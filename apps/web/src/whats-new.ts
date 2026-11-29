@@ -1,5 +1,13 @@
 export const whatsNew = [
   {
+    version: '1.0.31', date: '2026-11-29', title: 'Shared tab previews and hover cards',
+    highlights: [
+      ['Preview tabs on hover', 'Enable Preview tabs on hover in Appearance preferences to see cached page previews beside vertical tabs or below horizontal tabs. The setting is off by default and works independently of horizontal thumbnail cards.'],
+      ['One cache across tab views', 'Horizontal tabs, hover previews and the Ctrl+Tab recent-tab switcher share bounded, in-memory screenshots. Opening recent tabs no longer captures hidden pages; hovering never activates or wakes a sleeping tab.'],
+      ['Quiet, responsive hover cards', 'A short hover delay avoids flashing previews while moving across tabs. Cards dismiss on interaction, respect locked groups, preserve multi-tab group popups and appear over native webpages.'],
+    ],
+  },
+  {
     version: '1.0.30', date: '2026-11-29', title: 'Sidebar widgets, appearances and tab previews',
     highlights: [
       ['Make the sidebar yours', 'Hooks can customize the app frame and panels, animate pets and canvas scenes, or render sandboxed calendar and timezone widgets across the sidebar. Browser controls restore access to tabs, search and favorites.'],
