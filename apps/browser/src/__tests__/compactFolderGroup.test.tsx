@@ -83,6 +83,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     setExpandedGroups: expand,
     renameTarget: undefined,
     tabDisplayMode: 'horizontal-only',
+    hoverTabPreviews: true,
     preview,
     tabsForPreview: () => tabs,
     closePreview: preview.close,
