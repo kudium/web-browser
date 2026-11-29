@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.30', date: '2026-11-29', title: 'Sidebar widgets, appearances and tab previews',
+    highlights: [
+      ['Make the sidebar yours', 'Hooks can customize the app frame and panels, animate pets and canvas scenes, or render sandboxed calendar and timezone widgets across the sidebar. Browser controls restore access to tabs, search and favorites.'],
+      ['Preview horizontal tabs', 'Enable thumbnail previews in Preferences. Bounded, cached snapshots show the last page state without continuously capturing every tab. The new-tab target matches the preview row height.'],
+      ['Keep website sessions when moving tabs', 'Moving a tab to another group can copy its cookies and supported session data when the destination has no existing website session. Existing destination sessions and group isolation are preserved.'],
+      ['Safer shutdown and storage', 'Additional fixes handle destroyed native objects, late callbacks, native space gestures and Electron console events. Browser toasts warn when storage failures or low device space can prevent saving.'],
+      ['Cleaner everyday controls', 'Navigation stays beside the horizontal tabs. Space search reveals Add tab, Add group and clear controls on interaction. Open-link and open-image menu actions come first, and hook examples are searchable.'],
+      ['Freshly enabled hooks run', 'The Developer Run action reloads the current webpage so newly enabled hooks execute. Decorations stay visible through unrelated popups, and panel appearances cover their full containers.'],
+    ],
+  },
+  {
     version: '1.0.29', date: '2026-11-28', title: 'Safer shutdowns and a refreshed browser engine',
     highlights: [
       ['Safer closing and update restarts', 'Fixes destroyed-object errors when closing tabs, closing the browser, or restarting to install an update. Window cleanup and AI page logging safely handle native objects being destroyed.'],
