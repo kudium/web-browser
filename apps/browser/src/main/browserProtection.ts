@@ -1,4 +1,4 @@
-import { app, type WebContents } from 'electron';
+import { app, net, type WebContents } from 'electron';
 import { FiltersEngine, Request, type RequestType } from '@ghostery/adblocker';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -91,9 +91,11 @@ export class BrowserProtection {
   }
 }
 
-async function loadLists() {
+// Chromium owns browser background downloads. Node's streaming HTTP parser can
+// assert during cancellation/socket teardown instead of rejecting the fetch.
+export async function loadProtectionLists(fetchList: (url: string, options: RequestInit) => Promise<Response> = net.fetch.bind(net)) {
   const lists = await Promise.all(protectionListURLs.map(async url => {
-    const response = await fetch(url, {signal:AbortSignal.timeout(20000), redirect:'error', credentials:'omit', referrerPolicy:'no-referrer'});
+    const response = await fetchList(url, {signal:AbortSignal.timeout(20000), redirect:'error', credentials:'omit', referrerPolicy:'no-referrer'});
     if (!response.ok || !response.body) throw new Error('Filter list unavailable');
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -123,7 +125,7 @@ export function browserProtection() {
       fs.mkdirSync(path.dirname(file),{recursive:true});
       try { fs.writeFileSync(`${file}.tmp`,JSON.stringify(value),{mode:0o600}); fs.renameSync(`${file}.tmp`,file); }
       catch(error) { fs.rmSync(`${file}.tmp`,{force:true}); throw error; }
-    }, load:loadLists,
+    }, load:() => loadProtectionLists(),
   });
   const refresh = () => {if(Date.now()-(service?.status().updatedAt || 0) >= day) service?.update();};
   const timer = setInterval(refresh,3600000);timer.unref?.();

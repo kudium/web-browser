@@ -1,4 +1,8 @@
+import {registerHookVisualWindow} from './hookVisuals';
 import { observeSidebarHoverEdge } from './sidebarHoverEdge';
+import { TabThumbnailCache } from './tabThumbnails';
+import { tabThumbnailIdentity, type TabThumbnail } from '../browser/tabThumbnails';
+import { copyTabSiteSession, registerTabSessionTransfer, sessionForTabProfile, tabSessionTransferError } from './tabSessionTransfer';
 import { ProjectWorkspaceSync } from './projectWorkspaceSync';
 import { activeNoteFor, sameActiveNote } from './activeNote';
 import { captureSelectedText } from './selectionCapture';
@@ -7,6 +11,7 @@ import { registerTranslationPage, translationMenu, pageTranslationState, transla
 import { readFormContextState } from './formContextMenu';
 import { PageDevTools } from './pageDevTools';
 import { showAppToast } from './appToast';
+import { registerStoragePressure } from './storagePressure';
 import { registerEnergySaver } from './energySaver';
 import { NativeTooltip } from './nativeTooltip';
 import { createSidebarMediaSession } from './sidebarMediaSession';
@@ -40,7 +45,7 @@ import { effectiveHookConfig, enableGlobalHookForRun } from './globalHooks';
 import { registerHookMarketplace, openHookInstallLink } from './hookMarketplace';
 import { aiGroupId } from '../browser/aiGroups';
 import { projectFileNavigation } from './projectFileNavigation';
-import { onWindowClosed } from './windowLifecycle';
+import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
 import { suspendSidebarPanels, setSidebarPanelSession, sidebarPanelHostFor } from './sidebarPanels';
 import { extensionDocumentId, assertExtensionDocument } from './extensionDocuments';
 import { extensionCreatedTab } from '../browser/extensionTabs';
@@ -109,7 +114,7 @@ import { clearPageCookies } from './reload';
 import { menuAccelerator, matchShortcut } from '../browser/shortcuts';
 import { nativeMenuLabels } from '../browser/menuLabels';
 import { excludedFromSleep } from '../browser/sleepingTabs';
-import { retainTabHistory, tabResumeURL } from '../browser/tabDefaults';
+import { retainTabHistory, showsBrowserStartPage, tabResumeURL } from '../browser/tabDefaults';
 import { inspectDiscardCandidate } from './tabDiscard';
 import { registerTaskSource } from './taskManager';
 import type { BrowserTask } from '../browser/taskManager';
@@ -260,10 +265,12 @@ export function registerElectronBrowser(
       window.webContents.send('browser-shortcut', 'tab-switcher-cancel');
   });
   const pendingTabCleanup = new Set<() => void>();
+  const storagePressure = registerStoragePressure(window);
   const keyboard = (
     contents: WebContents,
     dataScope: () => string | undefined = () => undefined
   ) => {
+    storagePressure.watch(contents);
     if (!privateMode && contents !== window.webContents) {
       registerPasswordPage(contents, dataScope);
       registerTranslationPage(contents, () => !getGroupLocks().locked((dataScope() || '').replace(/^group:/, '')), () => { for (const [id, view] of views) if (view.webContents === contents) publish(id, view); }, (title, message, type) => { void showAppToast(window, {id:`page-translation-${contents.id}`, title, message, type}).catch(() => {}); });
@@ -403,6 +410,94 @@ export function registerElectronBrowser(
   let visible = new Set<string>();
   let pipVisible = new Set<string>();
   let suspended = false;
+  const thumbnailSubscribers = new Map<WebContents, { owner: BrowserWindow; cleanup: () => void }>();
+  const thumbnailOwners = new Map<string, number>();
+  const thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const thumbnailsEnabled = () => {
+    const preferences = getBrowserPreferences();
+    return preferences.horizontalTabPreviews === true && ['horizontal', 'horizontal-only'].includes(preferences.tabDisplayMode);
+  };
+  const publishThumbnails = (updates: TabThumbnail[]) => {
+    updates.forEach(frame => {
+      if (frame.image) thumbnailOwners.set(frame.id, hostFor(frame.id).id);
+      else thumbnailOwners.delete(frame.id);
+    });
+    for (const [contents, { owner }] of thumbnailSubscribers) {
+      if (!windowOwnsContents(owner, contents)) continue;
+      contents.send('browser-tab-thumbnails', { updates: updates.map(frame => {
+        const item = configurations.get(frame.id);
+        return !frame.image || (item && !isGroupLocked(item) && !removals.blocks(item) &&
+          (windows ? windows.allows(owner, frame.id) : owner === window)) ? frame : { id: frame.id };
+      }) });
+    }
+  };
+  const thumbnails = new TabThumbnailCache(publishThumbnails);
+  thumbnails.setEnabled(thumbnailsEnabled());
+  const cancelThumbnailTimer = (id: string) => {
+    clearTimeout(thumbnailTimers.get(id)); thumbnailTimers.delete(id);
+  };
+  const invalidateThumbnail = (id: string) => { cancelThumbnailTimer(id); thumbnails.invalidate(id); thumbnailOwners.delete(id); };
+  const captureThumbnail = (id: string) => {
+    cancelThumbnailTimer(id);
+    if (!thumbnailsEnabled() || suspended || !visible.has(id) || !loaded.has(id) || failures.has(id)) return;
+    const item = configurations.get(id);
+    const view = views.get(id);
+    const contents = view?.webContents;
+    if (!item || isGroupLocked(item) || removals.blocks(item) || !view || !contents || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
+    const owner = hostFor(id);
+    if (owner.isDestroyed() || owner.isMinimized?.()) return;
+    const profile = loginProfileKey(item);
+    const url = contents.getURL();
+    const identity = tabThumbnailIdentity(storedProfileKey(item), url);
+    if (!identity) return;
+    const cached = thumbnails.cached(id);
+    if (cached && thumbnailOwners.get(id) !== hostFor(id).id) publishThumbnails([cached]);
+    thumbnails.request({ id, identity,
+      isCurrent: () => {
+        const current = configurations.get(id);
+        return !!current && !suspended && !window.isDestroyed() && !owner.isDestroyed() && views.get(id) === view && !contents.isDestroyed() &&
+          !isGroupLocked(current) && !removals.blocks(current) && loginProfileKey(current) === profile && contents.getURL() === url;
+      },
+      capture: async () => {
+        const bounds = view.getBounds();
+        const width = Math.min(2048, bounds.width);
+        const height = Math.min(bounds.height, Math.round(width * 9 / 16));
+        if (width < 1 || height < 1 || contents.isDestroyed()) return undefined;
+        const image = await contents.capturePage({ x: 0, y: 0, width, height }, { stayHidden: true, stayAwake: false });
+        if (contents.isDestroyed() || image.isEmpty()) return undefined;
+        return `data:image/jpeg;base64,${image.resize({ width: Math.min(320, width), quality: 'good' }).toJPEG(65).toString('base64')}`;
+      },
+    });
+  };
+  const scheduleThumbnail = (id: string) => {
+    cancelThumbnailTimer(id);
+    if (!thumbnailsEnabled() || !visible.has(id) || suspended) return;
+    thumbnailTimers.set(id, setTimeout(() => { thumbnailTimers.delete(id); captureThumbnail(id); }, 650));
+  };
+  const stopThumbnailPreferences = onBrowserPreferencesChanged?.(() => {
+    const enabled = thumbnailsEnabled();
+    thumbnails.setEnabled(enabled);
+    if (!enabled) { thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear(); }
+    else visible.forEach(scheduleThumbnail);
+  });
+  const thumbnailOwner = (event: IpcMainEvent) => windows?.trusted(event) ||
+    (windowOwnsContents(window, event.sender) && event.senderFrame === hostContents.mainFrame ? window : undefined);
+  const observeThumbnails = (event: IpcMainEvent) => {
+    const owner = thumbnailOwner(event);
+    if (!owner) return;
+    const contents = event.sender;
+    if (!thumbnailSubscribers.has(contents)) {
+      const cleanup = () => { thumbnailSubscribers.delete(contents); contents.removeListener('destroyed', cleanup); };
+      thumbnailSubscribers.set(contents, { owner, cleanup }); contents.once('destroyed', cleanup);
+    }
+    contents.send('browser-tab-thumbnails', { reset: true, updates: thumbnails.snapshots().filter(frame => {
+      const item = configurations.get(frame.id);
+      return item && !isGroupLocked(item) && !removals.blocks(item) && (windows ? windows.allows(owner, frame.id) : owner === window);
+    }) });
+  };
+  const unobserveThumbnails = (event: IpcMainEvent) => { if (thumbnailOwner(event)) thumbnailSubscribers.get(event.sender)?.cleanup(); };
+  ipcMain.on('browser-observe-tab-thumbnails', observeThumbnails);
+  ipcMain.on('browser-unobserve-tab-thumbnails', unobserveThumbnails);
   let sidebarHidden = false;
   let autoPiPEnabled = getBrowserPreferences().automaticPictureInPicture;
   const linkPreviews = new Map<BrowserWindow, { tooltip: NativeTooltip; tabId?: string }>();
@@ -435,7 +530,8 @@ export function registerElectronBrowser(
       });
     const failure = failures.get(id);
     const initialLoading = !loaded.has(id) && !failure;
-    const showing = visible.has(id) && !suspended && !failure && !initialLoading;
+    const showing = visible.has(id) && !suspended && !failure && !initialLoading &&
+      !showsBrowserStartPage(configurations.get(id), {url:contents.getURL(),loading:contents.isLoadingMainFrame(),initialLoading});
     if (view.getVisible() !== showing) view.setVisible(showing);
     const origin = siteOrigin(contents.getURL());
     const profile = loginProfileKey(configurations.get(id) || ({} as IApp));
@@ -497,6 +593,7 @@ export function registerElectronBrowser(
     }
   };
   const close = (id: string) => {
+    invalidateThumbnail(id);
     hideLinkPreview(id);
     websiteTabRecovery.close(id, configurations.get(id)?.restorationId);
     const view = views.get(id);
@@ -647,11 +744,15 @@ export function registerElectronBrowser(
       return;
     }
     if (layout.suspended || focusedId !== layout.focusedId) hideLinkPreview();
+    const nextVisible = new Set(layout.visible.map(item => item.id));
+    if (!layout.suspended) visible.forEach(id => { if (!nextVisible.has(id)) captureThumbnail(id); });
+    const newlyVisible = [...nextVisible].filter(id => suspended || !visible.has(id));
     focusedId = layout.focusedId;
     const wasVisible = pipVisible;
     suspended = Boolean(layout.suspended);
     sidebarHidden = Boolean(layout.sidebarHidden);
     visible = new Set(layout.visible.map((item) => item.id));
+    newlyVisible.forEach(scheduleThumbnail);
     linkPreviews.forEach(entry => { if (entry.tabId && !visible.has(entry.tabId)) hideLinkPreview(entry.tabId); });
     if (!suspended) pictureInPicture.forEach((controller, id) => {
       if (wasVisible.has(id) !== visible.has(id))
@@ -1297,6 +1398,7 @@ export function registerElectronBrowser(
         });
         contents.on('did-start-navigation', (_, url, inPlace, mainFrame) => {
           if (mainFrame && !inPlace) {
+            invalidateThumbnail(item.id);
             themeRevision += 1;
             themeTarget = url;
             mediaSession.reset();
@@ -1325,6 +1427,7 @@ export function registerElectronBrowser(
               );
           }
           publish(item.id, browserView);
+          scheduleThumbnail(item.id);
         });
         contents.on('render-process-gone', (_, details) => {
           failures.set(item.id, {
@@ -1453,7 +1556,7 @@ export function registerElectronBrowser(
       if (slot || focusedId === item.id) hiddenSince.delete(item.id);
       else if (!hiddenSince.has(item.id)) hiddenSince.set(item.id, Date.now());
       if (!slot || suspended) pageDevTools.hide(view.webContents);
-      const showing = Boolean(slot) && !suspended && !failures.has(item.id) && loaded.has(item.id);
+      const showing = Boolean(slot) && !suspended && !failures.has(item.id) && loaded.has(item.id) && !showsBrowserStartPage(item, lastStates.get(item.id));
       if (view.getVisible() !== showing) view.setVisible(showing);
       if (slot) {
         const profileId = loginProfileKey(item);
@@ -2405,7 +2508,7 @@ export function registerElectronBrowser(
       }
       case 'navigate':
         if (request.url && openHookInstallLink(request.url, window)) break;
-        if (request.url && validURL(request.url))
+        if (request.url && (validURL(request.url) || request.url === 'about:blank'))
           contents.loadURL(request.url).catch(() => {});
         break;
       default:
@@ -2567,6 +2670,7 @@ export function registerElectronBrowser(
       });
   }, 60000);
   discardTimer.unref?.();
+  registerHookVisualWindow(window);
   let disposed = false;
   const attachAI = () =>
     registerAI(window, {
@@ -2896,6 +3000,31 @@ export function registerElectronBrowser(
   });
   ipcMain.on('browser-sync', sync);
   ipcMain.on('browser-command', command);
+  const disposeTabSessionTransfer = registerTabSessionTransfer((event, sourceId, targetId) => {
+    const owner = windows?.trusted(event) ||
+      (windowOwnsContents(window, event.sender) && event.senderFrame === hostContents.mainFrame ? window : undefined);
+    if (!owner) return undefined;
+    const source = configurations.get(sourceId);
+    const target = targetId ? configurations.get(targetId) : undefined;
+    const allowed = (item: IApp | undefined) => !!item && !item.archived && !isGroupLocked(item) && !removals.blocks(item) &&
+      (windows ? windows.allows(owner, item.id) : owner === window);
+    if (!allowed(source) || (targetId !== undefined && !allowed(target))) return Promise.reject(new Error('This tab or group is no longer available.'));
+    if (privateMode || (target && loginProfileKey(source!) === loginProfileKey(target))) return Promise.resolve({result:'shared'});
+    const contents = views.get(sourceId)?.webContents;
+    const url = contents && !contents.isDestroyed() ? contents.getURL() || source!.url : source!.url;
+    const sourceProfile = loginProfileKey(source!);
+    const newSessionId = target ? undefined : randomUUID();
+    const targetProfile = target ? loginProfileKey(target) : newSessionId!;
+    return copyTabSiteSession(
+      sessionForTabProfile(profilePartition(sourceProfile)),
+      sessionForTabProfile(profilePartition(targetProfile)),
+      url,
+      () => !disposed && !owner.isDestroyed() && allowed(configurations.get(sourceId)) &&
+        loginProfileKey(configurations.get(sourceId)!) === sourceProfile &&
+        (!targetId || (allowed(configurations.get(targetId)) && loginProfileKey(configurations.get(targetId)!) === targetProfile)) &&
+        (!contents || (!contents.isDestroyed() && (contents.getURL() || source!.url) === url)),
+    ).then(result => ({result,...(newSessionId && {sessionId:newSessionId})})).catch(error => { throw tabSessionTransferError(error); });
+  });
   const disposeGroupRemoval = privateMode
     ? () => {}
     : registerGroupRemoval(
@@ -2940,6 +3069,13 @@ export function registerElectronBrowser(
     workspaceSync?.dispose();
     if (disposed) return;
     disposed = true;
+    thumbnails.dispose();
+    stopThumbnailPreferences?.();
+    thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
+    thumbnailSubscribers.forEach(subscription => subscription.cleanup());
+    ipcMain.removeListener('browser-observe-tab-thumbnails', observeThumbnails);
+    ipcMain.removeListener('browser-unobserve-tab-thumbnails', unobserveThumbnails);
+    disposeTabSessionTransfer();
     if (privateMode) clearPrivateSiteSettings(privateProfilePrefix);
     faviconResolver.clear();
     disposeGroupRemoval();

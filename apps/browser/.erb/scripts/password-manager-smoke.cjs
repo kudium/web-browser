@@ -72,7 +72,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     },
   });
   page.webContents.on('preload-error', (_event, _file, error) => console.error('Fixture preload:', error.message));
-  page.webContents.on('console-message', (event) => { if (event.level >= 3) console.error('Fixture renderer:', event.message); });
+  page.webContents.on('console-message', (event) => { if (event.level === 'error') console.error('Fixture renderer:', event.message); });
   await manager.initializeLocalStorage();
   let osConfigured = false, authenticationCalls = 0, allowAuthentication = false;
   manager.registerPasswordManager((contents) => contents === ui.webContents, {

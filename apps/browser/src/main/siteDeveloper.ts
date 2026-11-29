@@ -1,3 +1,5 @@
+import {setHookVisual,removeHookVisuals} from './hookVisuals';
+import {validateHookAppearance,validateHookDecoration} from '../browser/hookVisuals';
 import { createAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
 import { upsertSuggestion, dismissSuggestion, removeSuggestions, suggestionResult } from './hookSuggestions';
 import { addTodo } from './todos';
@@ -236,7 +238,9 @@ if (window === window.top) {
           onCleanup(remove);return remove;
         }
       });
-      const context = Object.freeze({url: location.href, document, notify, activity, notes, todos, suggestions, panel, toast, os,
+      const appearance=Object.freeze({set:input=>{hasPanel=true;return output('appearance',input)},reset:()=>output('appearance-reset')});
+      const decorations=Object.freeze({add:input=>{hasPanel=true;return output('decoration',input)},remove:id=>output('decoration-remove',id),reset:()=>output('decoration-reset')});
+      const context = Object.freeze({url: location.href, document, notify, activity, notes, todos, suggestions, panel, toast, os, appearance, decorations,
         get theme() { return liveTheme; },
         runId: token + ':' + (hook.id || 'default') + ':' + phase,
         signal: controller.signal, onCleanup,
@@ -416,7 +420,7 @@ export function resetDeveloperState(contents: WebContents, origin: string) {
   const page = pages.get(contents);
   if (!page) return;
   page.osSubscriptions?.forEach(stop=>stop());page.osSubscriptions?.clear();
-  removeHookPanels(contents);
+  removeHookPanels(contents);removeHookVisuals(contents);
   removeSuggestions(contents);
   contents.send('site-developer-stop');
   page.token = undefined;
@@ -472,7 +476,7 @@ export function registerDeveloperPage(
   };
   const existing = pages.get(contents);
   if (existing) {
-    if (owner && existing.owner !== owner) {removeHookPanels(contents);removeSuggestions(contents);}
+    if (owner && existing.owner !== owner) {removeHookPanels(contents);removeHookVisuals(contents);removeSuggestions(contents);}
     existing.publish = publishState;
     existing.scope = scope;
     existing.previewConfig = previewConfig;
@@ -493,12 +497,12 @@ export function registerDeveloperPage(
   bindPageTheme(contents, pages.get(contents)!);
   contents.once('destroyed', () => {
     pages.get(contents)?.stopTheme?.();
-    removeHookPanels(contents);
+    removeHookPanels(contents);removeHookVisuals(contents);
     removeSuggestions(contents);
     pages.delete(contents);
   });
   contents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-    if (mainFrame) {removeHookPanels(contents);removeSuggestions(contents);}
+    if (mainFrame) {removeHookPanels(contents);removeHookVisuals(contents);removeSuggestions(contents);}
   });
   contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
     if (isMainFrame) contents.send('site-developer-route');
@@ -555,7 +559,7 @@ export function registerDeveloperPage(
       ? sidebarPanelsFor(page.owner).targetGroup || sidebarPanelsFor(page.owner).activeGroup || `hook-test-${event.sender.id}`
       : undefined;
     const identity = page?.scope() ||
-      (previewGroup && ['panel-state-load', 'panel-state-save', 'panel-state-clear', 'panel', 'panel-close', 'panel-response', 'panel-dispose', 'toast', 'battery', 'os-power', 'os-appearance', 'os-locale', 'os-subscribe', 'os-unsubscribe'].includes(String(data?.kind))
+      (previewGroup && ['appearance','appearance-reset','decoration','decoration-remove','decoration-reset','panel-state-load', 'panel-state-save', 'panel-state-clear', 'panel', 'panel-close', 'panel-response', 'panel-dispose', 'toast', 'battery', 'os-power', 'os-appearance', 'os-locale', 'os-subscribe', 'os-unsubscribe'].includes(String(data?.kind))
         ? { groupId: previewGroup, sourceId: `hook-test-${event.sender.id}` }
         : undefined);
     const origin = siteOrigin(event.senderFrame?.url || '');
@@ -599,8 +603,7 @@ export function registerDeveloperPage(
         return hookPanelState({ profile: page.profile, groupId: identity.groupId, origin, hookId: hook?.id || '' }, String(data.kind).replace('panel-state-', ''), data.input);
       });
     }
-    if (data.kind === 'panel-dispose')
-      return removeHookPanels(event.sender, hook?.id || '');
+    if (data.kind === 'panel-dispose') {removeHookVisuals(event.sender,hook?.id || '');return removeHookPanels(event.sender,hook?.id || '');}
     if (data.kind === 'panel-response')
       return respondHookPanel(event.sender, data.token, data.hookId, data.input);
     if (data.kind === 'os-subscribe' || data.kind === 'os-unsubscribe') {
@@ -628,7 +631,8 @@ export function registerDeveloperPage(
       return;
     }
     const now = Date.now();
-    const panelOutput = data.kind === 'panel' || data.kind === 'panel-close';
+    const visualOutput=['appearance','appearance-reset','decoration','decoration-remove','decoration-reset'].includes(String(data.kind));
+    const panelOutput = data.kind === 'panel' || data.kind === 'panel-close' || visualOutput;
     const counter = panelOutput ? 'panelOutputs' : 'outputs';
     page[counter] = (page[counter] || []).filter((time) => now - time < 60000);
     if (page[counter]!.length >= (panelOutput ? 60 : 10))
@@ -645,7 +649,7 @@ export function registerDeveloperPage(
         hookName: hook?.name || 'Default hook',
       },
     };
-    if (data.kind === 'panel' || data.kind === 'panel-close') {
+    if (data.kind === 'panel' || data.kind === 'panel-close' || visualOutput) {
       const owner = page.owner || BrowserWindow.fromWebContents(event.sender);
       if (!owner) throw new Error('This hook has no browser panel host.');
       const token = page.token!;
@@ -662,6 +666,12 @@ export function registerDeveloperPage(
         },
       };
       page.panelOutputs!.push(now);
+      if(visualOutput){
+        if(page.previewConfig){if(data.kind==='appearance')validateHookAppearance(data.input);if(data.kind==='decoration')validateHookDecoration(data.input);return {preview:true};}
+        if(data.kind==='appearance'||data.kind==='decoration')return setHookVisual(binding,data.kind,data.input);
+        if(data.kind==='decoration-remove'&&(typeof data.input!=='string'||!data.input))throw new Error('Provide a decoration id.');
+        return removeHookVisuals(event.sender,hook?.id||'',data.kind==='appearance-reset'?'appearance':'decoration',data.kind==='decoration-remove'?data.input as string:undefined);
+      }
       return data.kind === 'panel' ? showHookPanel(binding,data.input) : closeHookPanel(binding,data.input);
     }
     if (['os-power','os-appearance','os-locale'].includes(String(data.kind))) {
@@ -853,7 +863,7 @@ export function registerDeveloperPage(
       event.returnValue = null;
       return;
     }
-    removeHookPanels(event.sender);
+    removeHookPanels(event.sender);removeHookVisuals(event.sender);
     removeSuggestions(event.sender);
     page.token = randomUUID();
     page.scriptHash = hookScriptHash(config);

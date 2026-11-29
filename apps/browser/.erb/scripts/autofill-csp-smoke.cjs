@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('fixture', {
 `);
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, webPreferences: { preload, contextIsolation: true, sandbox: false } });
-  window.webContents.on('console-message', (_event, ...args) => console.log(...args));
+  window.webContents.on('console-message', ({level, message}) => console.log(level, message));
   try {
     for (const policy of ["default-src 'none'; style-src 'none'", "default-src 'none'; style-src 'nonce-fixture'"]) {
       const html = `<meta http-equiv="Content-Security-Policy" content="${policy}"><input type="email">`;

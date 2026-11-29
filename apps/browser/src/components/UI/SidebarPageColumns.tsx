@@ -226,6 +226,7 @@ export function SidebarPageColumns({
             <div
               className="sidebar-page-column"
               data-sidebar-page={id}
+              data-hook-panel-surface={id}
               hidden={!pages.includes(id)}
             >
               <SidebarPageLayoutContext.Provider

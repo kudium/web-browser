@@ -99,6 +99,13 @@
       "when": 1795627290355,
       "tag": "0013_chemical_scourge",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795978949739,
+      "tag": "0014_hook_discovery_indexes",
+      "breakpoints": true
     }
   ]
 }

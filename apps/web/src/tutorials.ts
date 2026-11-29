@@ -1,4 +1,5 @@
 import { hookPanelGuide } from './hook-panel-guide';
+import { hookAppearanceGuide } from './hook-appearance-guide';
 export type Tutorial = {
   slug: string;
   title: string;
@@ -21,6 +22,7 @@ export type Tutorial = {
 };
 export const tutorials: Tutorial[] = [
   hookPanelGuide,
+  hookAppearanceGuide,
   {
     slug: "first-workspace",
     title: "Your first workspace",
@@ -417,7 +419,7 @@ export const tutorials: Tutorial[] = [
       ],
       [
         "Enable and save",
-        "Turn on Manage this site, save your changes, and reload the target page.",
+        "Turn on Manage this site, then use the footer Run button to reload the target page and run all active hooks, including newly enabled ones. Save & Run saves your draft before reloading. Each hook’s Play button runs only that saved hook without reloading.",
       ],
       [
         "Inspect activity",

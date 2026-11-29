@@ -1,5 +1,4 @@
 import { app, ipcMain, BrowserWindow, IpcMainEvent } from 'electron';
-import { createRequire } from 'module';
 import fs from 'fs';
 import path from 'path';
 import type { SpaceWheelEvent } from '../browser/contracts';
@@ -20,7 +19,8 @@ export function registerSpaceGestures(window: BrowserWindow) {
     const file = candidates.find((candidate) => fs.existsSync(candidate));
     if (file) {
       try {
-        const native = createRequire(__filename)(file) as {
+        // Keep the dynamic native path out of Webpack's createRequire parser.
+        const native = process.getBuiltinModule('module').createRequire(__filename)(file) as {
           start(
             handle: Buffer,
             callback: (event: SpaceWheelEvent) => void

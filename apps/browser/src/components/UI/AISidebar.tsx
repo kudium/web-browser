@@ -1370,6 +1370,7 @@ export function AISidebar({
     { value: overlayContainer },
     <aside
       className={`ai-sidebar${openedPages ? ' ai-sidebar-multi' : ''}`}
+      data-hook-panel-surface={openedPages ? undefined : pane}
       aria-label={openedPages ? 'Open sidebar pages' : pane === 'panels' ? 'Sidebar panels' : 'Assistant'}
       onContextMenu={(event) => {
         if (

@@ -58,6 +58,45 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg').getBoundingClientRect();const text=document.querySelector('.space-title-name').getBoundingClientRect();return Math.abs(icon.left-h.left-8)<.5&&Math.abs(text.left-icon.right-8)<.5})()`), 'Search icon and title use the original compact left inset and icon gap');
   assert(await evaluate(main, `document.querySelector('.space-title-search').textContent==='Search Personal'&&Number(getComputedStyle(document.querySelector('.space-title-search .space-search-icon')).opacity)>.6&&!document.querySelector('.space-title-icon')`), 'Idle heading shows a single leading search icon and Search space name placeholder');
   assert(initialLayout.favoriteHeight > 0, 'Fixture includes a favorite strip');
+  const originalSidebarWidth = await evaluate(main, `document.querySelector('.workspace-sidebar').style.width`);
+  await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
+  await wait(150);
+  await evaluate(main, `document.activeElement?.blur();undefined`);
+  main.webContents.sendInputEvent({type:'mouseMove', x:1000, y:700});
+  await wait(100);
+  assert(await evaluate(main, `[...document.querySelectorAll('.space-title-action')].length===2&&[...document.querySelectorAll('.space-title-action')].every(b=>getComputedStyle(b).opacity==='0')`), 'Creation controls stay quiet when the heading is idle');
+  await evaluate(main, `document.querySelector('.space-title-action').focus();undefined`);
+  assert(await evaluate(main, `[...document.querySelectorAll('.space-title-action')].every(b=>getComputedStyle(b).opacity==='1')`), 'Keyboard focus reveals both creation controls');
+  assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect();return [...document.querySelectorAll('.space-title-action')].every(b=>b.getBoundingClientRect().right<=h.right)})()`), 'Creation controls fit the narrow search heading');
+  await click('.space-heading [aria-label="Add tab"]');
+  await until(`!!document.querySelector('.command-search-scope [aria-label="Clear group scope"]')`);
+  await wait(250);
+  await click('[aria-label="Close command dialog"]');
+  await until(`!document.querySelector('[aria-label="Close command dialog"]')`);
+  await wait(250);
+  await click('.space-heading [aria-label="Add group"]');
+  await until(`document.querySelector('.session-settings-dialog')?.textContent.includes('New group')`);
+  await wait(250);
+  await click('[aria-label="Close group settings"]');
+  await until(`!document.querySelector('.session-settings-dialog')`);
+  await wait(250);
+  await evaluate(main, `document.querySelector('.workspace-sidebar').style.width=${JSON.stringify(originalSidebarWidth)};undefined`);
+  await wait(150);
+  console.log('PASS space search creation controls: idle/keyboard visibility, 240px fit, current-group tab flow and new-group dialog.');
+  await click('.space-title-search');
+  main.webContents.insertText('face');
+  await evaluate(main, `document.activeElement?.blur();undefined`);
+  main.webContents.sendInputEvent({type:'mouseMove', x:1000, y:700});
+  await wait(100);
+  assert(await evaluate(main, `document.querySelector('.space-group-search input').value==='face'&&getComputedStyle(document.querySelector('.space-group-search button')).opacity==='0'`), 'Blurred search keeps its filter and hides the clear button while idle');
+  await evaluate(main, `document.querySelector('.space-group-search button').focus();undefined`);
+  assert(await evaluate(main, `getComputedStyle(document.querySelector('.space-group-search button')).opacity==='1'`), 'Keyboard focus reveals the clear button');
+  await click('.space-group-search button');
+  await until(`document.querySelector('.space-group-search input')?.value===''`);
+  await click('.space-group-search button');
+  await until(`!!document.querySelector('.space-title-search')`);
+  console.log('PASS space search clear control: idle visibility, retained filter, keyboard access and clearing.');
+  if (process.argv.includes('--space-search-actions-only')) return;
   await click('.space-title-search');
   await until(`document.activeElement?.matches('.space-group-search input')`);
   assertStable(await headerLayout(), initialLayout, 'Opening search leaves the header and surrounding content in place');
@@ -167,7 +206,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
         await wait(350);
         const hierarchy = await evaluate(main, `(()=>{const row=document.querySelector('.sidebar-app[aria-label="Shopping"]'),groupIcon=row.querySelector('.group-icon-slot').getBoundingClientRect(),groupText=row.querySelector('.sidebar-app-copy').getBoundingClientRect(),collectionIcon=document.querySelector('.sidebar-collection-icon').getBoundingClientRect(),collectionText=document.querySelector('.folder-heading strong').getBoundingClientRect(),parentIcon=document.querySelector('.space-search-icon').getBoundingClientRect(),parentText=document.querySelector('.space-title-name').getBoundingClientRect();return {groupIcon:groupIcon.left,collectionIcon:collectionIcon.left,groupText:groupText.left,collectionText:collectionText.left,parentIcon:parentIcon.left,parentText:parentText.left}})()`);
         assert(Math.abs(hierarchy.groupIcon-hierarchy.collectionIcon)<.5 && Math.abs(hierarchy.groupText-hierarchy.collectionText)<.5, 'Top-level groups and collections share icon and text columns at '+width+': '+JSON.stringify(hierarchy));
-        assert(hierarchy.parentIcon<=hierarchy.groupIcon && hierarchy.parentText<hierarchy.groupText, 'Space title reads as the parent without a large blank gutter at '+width);
+        assert(Math.abs(hierarchy.parentIcon-hierarchy.groupIcon)<.5 && Math.abs(hierarchy.parentText-hierarchy.groupText)<.5, 'Space search, groups and collections share icon and text columns at '+width+': '+JSON.stringify(hierarchy));
         fs.writeFileSync(path.join(out, 'sidebar-hierarchy-' + width + '.png'), (await main.capturePage()).toPNG());
       }
       await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
@@ -176,7 +215,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='true'`);
       assert(await evaluate(main, `(()=>{const outside=document.querySelector('.sidebar-app[aria-label="Shopping"] .group-icon-slot').getBoundingClientRect(),inside=document.querySelector('.folder-content .sidebar-app .group-icon-slot').getBoundingClientRect();return inside.left-outside.left>=7.5&&inside.left-outside.left<=8.5})()`), 'Groups inside collections retain a compact 8px nesting level');
       await click('.folder-heading');
-      await click('.sidebar-app[aria-label="Shopping"]');
+      await click('.sidebar-app[aria-label="Shopping"] .sidebar-app-copy');
       await until(`document.querySelector('.sidebar-app[aria-label="Shopping"]').getAttribute('aria-expanded')==='true'`);
       await wait(300);
       await click('.sidebar-group[data-expanded=true] .sidebar-group-tab-select');
@@ -201,7 +240,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
       await wait(350);
       await click('.folder-heading');
-      await click('.sidebar-app[aria-label="Shopping"]');
+      await click('.sidebar-app[aria-label="Shopping"] .sidebar-app-copy');
     }
   }
   await click('.favorites-grid .sidebar-app[aria-label="Pair"]');

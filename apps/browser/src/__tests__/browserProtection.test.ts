@@ -1,6 +1,6 @@
 import { FiltersEngine } from '@ghostery/adblocker';
 import { createHash } from 'crypto';
-import { BrowserProtection } from '../main/browserProtection';
+import { BrowserProtection, loadProtectionLists } from '../main/browserProtection';
 import { protectionListURLs } from '../browser/protection';
 
 const now=Date.now();
@@ -39,4 +39,15 @@ it('deduplicates concurrent updates and reports stale cached rules', async () =>
   const first=service.update();expect(service.update()).toBe(first);
   await Promise.resolve();complete(FiltersEngine.parse('||new.fixture.test^'));
   await first;expect(load).toHaveBeenCalledTimes(1);expect(service.status().phase).toBe('ready');
+});
+
+it('bounds protection downloads and cancels oversized or broken streams', async () => {
+  const cancelled = jest.fn(async () => {});
+  const fetchList = jest.fn(async (_url: string, _options: RequestInit) => ({ok:true,body:{getReader:()=>({read:async()=>({done:false,value:new Uint8Array(8*1024*1024+1)}),cancel:cancelled})}}));
+  await expect(loadProtectionLists(fetchList as any)).rejects.toThrow('too large');
+  expect(cancelled).toHaveBeenCalledTimes(protectionListURLs.length);
+  expect(fetchList.mock.calls[0][1]).toMatchObject({redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:expect.any(AbortSignal)});
+  const broken = jest.fn(async () => ({ok:true,body:{getReader:()=>({read:async()=>{throw new Error('Disconnected');},cancel:cancelled})}}));
+  await expect(loadProtectionLists(broken as any)).rejects.toThrow('Disconnected');
+  expect(cancelled).toHaveBeenCalledTimes(protectionListURLs.length*2);
 });

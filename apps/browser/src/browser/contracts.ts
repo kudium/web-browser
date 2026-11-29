@@ -27,6 +27,7 @@ import type {
   PreferenceInfo,
 } from './preferences';
 import type { IApp } from '../types';
+import type { TabThumbnailUpdate } from './tabThumbnails';
 import type { TaskManagerRequest, TaskManagerState } from './taskManager';
 
 export interface BrowserTabRequest {
@@ -238,7 +239,16 @@ export interface BrowserSnapshot {
 
 export type { BrowserPreferences } from './preferences';
 
+export interface TabSessionTransferReply {
+  result: 'copied' | 'existing' | 'shared' | 'empty';
+  sessionId?: string;
+}
 export interface BrowserClient {
+  visualRequest(request: unknown): Promise<void>;
+  hookVisuals(): Promise<import('./hookVisuals').HookVisualState>;
+  onHookVisuals(callback: (state: import('./hookVisuals').HookVisualState) => void): () => void;
+  onTabThumbnails(callback: (update: TabThumbnailUpdate) => void): () => void;
+  transferTabSession(sourceId: string, targetId?: string): Promise<TabSessionTransferReply>;
   sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState>;
   onSidebarPanels(callback: (state: SidebarPanelState) => void): () => void;
   taskManager(request: TaskManagerRequest): Promise<TaskManagerState>;

@@ -100,17 +100,13 @@ module.exports = async ({ main, evaluate, runtimeDir, out, url }) => {
     );
   };
   await until(
-    `!!document.querySelector('[aria-label^="Toggle Chat sidebar"]')`,
+    `!!document.querySelector('[aria-label="Toggle Developer sidebar"]:not([disabled])')`,
   );
   await evaluate(
     main,
-    `window.assetViolations=[];document.addEventListener('securitypolicyviolation',event=>window.assetViolations.push({directive:event.effectiveDirective,blocked:event.blockedURI}));document.querySelector('[aria-label^="Toggle Chat sidebar"]').click();undefined`,
+    `window.assetViolations=[];document.addEventListener('securitypolicyviolation',event=>window.assetViolations.push({directive:event.effectiveDirective,blocked:event.blockedURI}));document.querySelector('[aria-label="Toggle Developer sidebar"]').click();undefined`,
   );
   await wait(300);
-  await evaluate(
-    main,
-    `localStorage.setItem('kudiumbrowser-ai-page-pane',JSON.stringify('developer'));window.dispatchEvent(new CustomEvent('ai-page-preference-changed',{detail:'kudiumbrowser-ai-page-pane'}));undefined`,
-  );
   await until(
     `!!document.querySelector('[aria-label="Files"]:not([disabled])')`,
   );

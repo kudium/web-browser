@@ -858,7 +858,7 @@ export function SiteDeveloperPanel({
         status={
           dirty
             ? 'Unsaved changes · Save before publishing'
-            : 'Saved · Play runs one hook without reloading'
+            : 'Saved · Run reloads the page and runs all active hooks'
         }
       >
         <Button
@@ -882,30 +882,14 @@ export function SiteDeveloperPanel({
           Save hooks
         </Button>
         <Button
-          disabled={
-            disabled ||
-            !validDeveloperConfig(draft) ||
-            developer?.hookStatuses?.[selectedHook?.id || ''] === 'running'
-          }
+          disabled={disabled || !validDeveloperConfig(draft)}
+          title="Reload page and run all active hooks"
           onClick={() => {
             try { assertDeveloperSources(draft); } catch (error) { setSaveError((error as Error).message); return; }
-            if (
-              !draft.enabled ||
-              (selectedHook
-                ? !selectedHook.enabled
-                : draft.defaultEnabled === false)
-            ) {
-              setEnablePrompt({
-                config: draft,
-                hookId: selectedHook?.id || '',
-                run: true,
-              });
-              return;
-            }
             if (dirty) {
-              send('set-site-developer', { developer: draft, run: true, hookId: selectedHook?.id || '' });
+              send('set-site-developer', { developer: draft, reloadAfterSave: true });
             } else {
-              send('run-site-hook', { hookId: selectedHook?.id || '', url: new URL(origin).origin });
+              send('reload');
             }
           }}
         >

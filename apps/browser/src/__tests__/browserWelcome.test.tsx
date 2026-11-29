@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserWelcome } from '../components/UI/BrowserWelcome';
 import { browser } from '../browser/client';
 jest.mock('../browser/client', () => ({
@@ -49,6 +49,7 @@ it('starts browsing without changing optional settings', async () => {
   await waitFor(() =>
     expect(screen.queryByRole('button',{name:'Start browsing'})).not.toBeInTheDocument()
   );
+  expect(screen.getByTitle('Start page website')).toHaveAttribute('src','https://browser.kudium.com');
   expect(browser.preferenceAction).toHaveBeenCalledTimes(1);
 });
 it('disables system actions when running outside the installed app', async () => {
@@ -69,11 +70,9 @@ it('remembers completed onboarding', async () => {
     setupCompleted: true,
   });
   render(<BrowserWelcome />);
-  expect(await screen.findByRole('heading',{name:'Keep in Dock'})).toBeInTheDocument();
-  expect(screen.queryByTitle('Start page website')).not.toBeInTheDocument();
+  expect(await screen.findByTitle('Start page website')).toHaveAttribute('src','https://browser.kudium.com');
   expect(screen.queryByRole('button',{name:'Start browsing'})).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'Show in Finder'}));
-  await waitFor(()=>expect(browser.preferenceAction).toHaveBeenCalledWith('reveal-app-for-dock'));
+  expect(screen.queryByRole('heading',{name:'Keep in Dock'})).not.toBeInTheDocument();
 });
 
 it('shows a blank start page with browser shortcuts after setup', async () => {
@@ -84,6 +83,18 @@ it('shows a blank start page with browser shortcuts after setup', async () => {
   fireEvent.click(screen.getByRole('button',{name:'Manage global hooks'}));
   expect(browser.preferences).toHaveBeenCalledWith('open',{section:'hooks'});
 });
+
+it('updates the open start page when its saved Preferences change', async () => {
+  render(<BrowserWelcome />);
+  await screen.findByRole('heading', {name:'Default browser'});
+  const receive = (browser.onPreferences as jest.Mock).mock.calls.at(-1)[0];
+  act(() => receive({setupCompleted:true,startPage:'blank'}));
+  expect(screen.getByText('Open a tab or enter an address to start browsing.')).toBeInTheDocument();
+  act(() => receive({setupCompleted:true,startPage:'custom',startPageURL:'https://example.com/start'}));
+  expect(screen.getByTitle('Start page website')).toHaveAttribute('src','https://example.com/start');
+  act(() => receive({setupCompleted:true,startPage:'kudium'}));
+  expect(screen.getByTitle('Start page website')).toHaveAttribute('src','https://browser.kudium.com');
+});
 it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved data', async () => {
   (browser.preferences as jest.Mock).mockResolvedValue({setupCompleted:true,startPage:'custom',startPageURL:'https://example.com/start'});
   const view = render(<BrowserWelcome preview />);
@@ -92,6 +103,5 @@ it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved d
   view.unmount();
   (browser.preferences as jest.Mock).mockResolvedValue({setupCompleted:true,startPage:'custom',startPageURL:'javascript:alert(1)'});
   render(<BrowserWelcome />);
-  expect(await screen.findByRole('heading',{name:'Keep in Dock'})).toBeInTheDocument();
-  expect(screen.queryByTitle('Start page website')).not.toBeInTheDocument();
+  expect(await screen.findByTitle('Start page website')).toHaveAttribute('src','https://browser.kudium.com');
 });

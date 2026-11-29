@@ -45,8 +45,8 @@ app
         nodeIntegration: false,
       },
     });
-    w.webContents.on('console-message', (_event, level, message) => {
-      if (level >= 2) console.log('renderer', message);
+    w.webContents.on('console-message', ({level, message}) => {
+      if (['warning', 'error'].includes(level)) console.log('renderer', message);
     });
     prefs.registerPreferences(
       () => {},

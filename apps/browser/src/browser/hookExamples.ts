@@ -1,3 +1,4 @@
+import {hookVisualExamples} from '../../../../packages/hooks/visual-examples';
 import { hookPanelExamples } from './hookPanelExamples';
 import type { HookExample } from '../../../../packages/hooks/panel-examples';
 export type { HookExample, HookStage } from '../../../../packages/hooks/panel-examples';
@@ -171,6 +172,7 @@ if (text) {
     source: "log('Starting page', url);",
   },
   ...hookPanelExamples,
+  ...hookVisualExamples,
 ];
 const key = 'kudium-hook-examples-v1';
 export function readHookExamples(): HookExample[] {

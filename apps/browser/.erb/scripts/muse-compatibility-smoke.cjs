@@ -120,10 +120,8 @@ app
     host.activate(id);
     host.layout(id, { x: 600, y: 60, width: 360, height: 560 });
     const view = host.entries.get(id).view;
-    view.webContents.on('console-message', (...args) => {
-      const level = args[0].level ?? args[1],
-        message = args[0].message ?? args[2];
-      if (level >= 3) errors.push(message);
+    view.webContents.on('console-message', ({level, message}) => {
+      if (level === 'error') errors.push(message);
     });
     chrome.show();
     let text = '';

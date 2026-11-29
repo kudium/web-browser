@@ -1,3 +1,19 @@
+interface KudiumVisualBackground {
+  color?: string;
+  gradient?: {angle:number;colors:string[]};
+  image?: {asset:string;fit?:'cover'|'contain';opacity?:number};
+}
+interface KudiumAppearance {
+  target:'frame'|'panels'|{panel:'assistant'|'notes'|'activity'|'tasks'|'developer'|'email'|'panels'};
+  background?:KudiumVisualBackground;borderColor?:string;borderRadius?:number;
+}
+/** HTML surfaces expose scene.root for their isolated DOM. Interactive HTML requires surface.interactive:true and restoreOnHover:false, with browser-owned Show tabs/Show widgets controls. Space surfaces also expose scene.restore(), hiding only their own painting until attention ends. scene.viewport provides local width/height; declare resize to redraw with retained bounded backing pixels. Isolated scripts receive scene.canvas, scene.on, and scene.after(delayMs,handler) returning cancel. Delays 500–30000 ms of visible time; max 8 pending. */
+interface KudiumDecoration {
+  id:string;target:'space';layer?:'background'|'foreground';asset?:string;effect?:{type:'glutton';idleMs?:number};overlay?:{idleMs?:number;stepMs?:number};surface?:{type:'space-content'|'space';restoreOnHover?:boolean;idleMs?:number;interactive?:boolean};renderer?:'canvas'|'webgl'|'html';script?:string;content?:{type:'html';html:string;css?:string;script?:string};
+  size?:{width:number;height:number};position?:{anchor:'top-left'|'top-right'|'bottom-left'|'bottom-right';offsetX?:number;offsetY?:number};
+  animation?:{preset:'hop'|'float'|'wander';durationMs?:number;repeat?:boolean};
+  events?:('pointer'|'theme-changed'|'space-changed'|'overlay-changed'|'resize')[];
+}
 /** Globals injected into Kudium's asynchronous page hook callbacks. */
 interface KudiumActivityInput {
   /** Required title, up to 120 characters. */
@@ -54,6 +70,8 @@ interface KudiumHookContext {
 
   /** Current browser theme; read again after theme changes. Also available as panel CSS variables. */
   readonly theme: Readonly<{primary: string; frame: string; contrast: string}>;
+  readonly appearance:{set(input:KudiumAppearance):Promise<void>;reset():Promise<void>};
+  readonly decorations:{add(input:KudiumDecoration):Promise<{id:string}>;remove(id:string):Promise<void>;reset():Promise<void>};
   readonly panel: {
     show(output: KudiumPanelOutput): Promise<{ id: string }>;
     update(output: KudiumPanelOutput): Promise<{ id: string }>;

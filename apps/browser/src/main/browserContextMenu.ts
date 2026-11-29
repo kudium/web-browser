@@ -69,12 +69,35 @@ export function showBrowserContextMenu(
       enabled: canOpen(url),
       click: () => openTab(url, true),
     },
-    {
-      label: 'Creates a new tab with separate cookies and login state',
-      enabled: false,
-    },
   ];
-  // Keep the explicit form fallback ahead of page and editing commands.
+  const openActions = [
+    ...(params.linkURL ? openingActions('link', params.linkURL) : []),
+    ...(['image', 'video', 'audio'].includes(params.mediaType) && params.srcURL
+      ? openingActions(params.mediaType, params.srcURL)
+      : []),
+  ];
+  if (openActions.length) {
+    group([
+      ...openActions,
+      { label: 'Creates a new tab with separate cookies and login state', enabled: false },
+    ]);
+  }
+  if (params.linkURL) {
+    group([
+      {
+        label: nativeMenuLabels.saveLinkAs,
+        enabled: canOpen(params.linkURL),
+        click: () => contents.downloadURL(params.linkURL),
+      },
+      {
+        label: nativeMenuLabels.copyLinkAddress,
+        click: () => clipboard.writeText(params.linkURL),
+      },
+      { label: 'Copy Clean Link', enabled: canOpen(params.linkURL),
+        click: () => clipboard.writeText(cleanLink(params.linkURL)) },
+    ]);
+  }
+  // All opening actions lead; keep form actions ahead of page and editing commands.
   const formActions = hookActions.filter(action => action.label === 'Form');
   const translationActions = hookActions.filter(action => action.label?.startsWith('Translate to ') || action.label === 'Show original language');
   group(formActions);
@@ -134,25 +157,8 @@ export function showBrowserContextMenu(
       },
     );
   }
-  if (params.linkURL) {
-    group([
-      ...openingActions('link', params.linkURL),
-      {
-        label: nativeMenuLabels.saveLinkAs,
-        enabled: canOpen(params.linkURL),
-        click: () => contents.downloadURL(params.linkURL),
-      },
-      {
-        label: nativeMenuLabels.copyLinkAddress,
-        click: () => clipboard.writeText(params.linkURL),
-      },
-      { label: 'Copy Clean Link', enabled: canOpen(params.linkURL),
-        click: () => clipboard.writeText(cleanLink(params.linkURL)) },
-    ]);
-  }
   if (params.mediaType === 'image' && params.srcURL) {
     group([
-      ...openingActions('image', params.srcURL),
       {
         label: nativeMenuLabels.saveImageAs,
         click: () => contents.downloadURL(params.srcURL),
@@ -166,9 +172,6 @@ export function showBrowserContextMenu(
         click: () => clipboard.writeText(params.srcURL),
       },
     ]);
-  }
-  if (['video', 'audio'].includes(params.mediaType) && params.srcURL) {
-    group(openingActions(params.mediaType, params.srcURL));
   }
   if (
     params.mediaType === 'video' &&

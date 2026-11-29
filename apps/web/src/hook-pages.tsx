@@ -20,7 +20,7 @@ import {
   hookLicenses,
   type HookPackage,
 } from "../../../packages/hooks/package";
-import type { MarketplaceStore, HookQuery } from "./hook-marketplace";
+import type { MarketplaceStore, HookQuery, HookCardItem, RelatedHooks } from "./hook-marketplace";
 type ListingPage = Awaited<ReturnType<MarketplaceStore["list"]>>;
 type Detail = Awaited<ReturnType<MarketplaceStore["detail"]>>;
 const hookStylesheetVersion = createHash("sha256")
@@ -138,7 +138,7 @@ function Card({
   admin = false,
 }: {
   admin?: boolean;
-  item: ListingPage["items"][number];
+  item: HookCardItem;
   mine: boolean;
 }) {
   return (
@@ -184,9 +184,9 @@ function Card({
       </a>
       <p>{item.hook.description}</p>
       <div className="hook-card-footer">
-        <span>
+        <a href={`/hooks?q=${encodeURIComponent('@' + item.author.username)}`}>
           By {authorDisplayName(item.author.name)} · @{item.author.username}
-        </span>
+        </a>
         <span>♡ {item.hook.likes}</span>
       </div>
       {mine && (
@@ -291,7 +291,7 @@ export function hookIndexPage(
           <Input
             name="q"
             type="search"
-            placeholder="Search hooks"
+            placeholder="Search hooks or @username"
             defaultValue={query.q}
           />
         </label>
@@ -420,7 +420,7 @@ export function hookIndexPage(
     mine || admin,
   );
 }
-export function hookDetailPage(detail: Detail, viewer?: string, admin = false) {
+export function hookDetailPage(detail: Detail, viewer?: string, admin = false, related?: RelatedHooks) {
   const { hook, package: pkg } = detail;
   const packageURL = `/v1/hooks/${hook.id}/versions/${hook.version}/package`;
   return render(
@@ -467,10 +467,9 @@ export function hookDetailPage(detail: Detail, viewer?: string, admin = false) {
         </div>
         <p className="hook-description">{hook.description}</p>
         <div className="hook-byline">
-          <span>
-            By {authorDisplayName(detail.author.name)} · @
-            {detail.author.username}
-          </span>
+          <a href={`/hooks?q=${encodeURIComponent('@' + detail.author.username)}`}>
+            By {authorDisplayName(detail.author.name)} · @{detail.author.username}
+          </a>
           <span>Version {hook.version}</span>
           <Button
             type="button"
@@ -713,6 +712,17 @@ export function hookDetailPage(detail: Detail, viewer?: string, admin = false) {
           <div className="hook-feedback" role="status" data-hook-feedback />
         </aside>
       </div>
+      {related && <div className="hook-related">
+        {!!related.author.length && <section aria-labelledby="hook-author-heading">
+          <div className="hook-related-heading"><h2 id="hook-author-heading">More from @{detail.author.username}</h2>
+            <a href={`/hooks?q=${encodeURIComponent('@' + detail.author.username)}`}>View all</a></div>
+          <div className="hook-grid">{related.author.map(item => <Card key={item.hook.id} item={item} mine={false} />)}</div>
+        </section>}
+        {!!related.similar.length && <section aria-labelledby="hook-similar-heading">
+          <div className="hook-related-heading"><h2 id="hook-similar-heading">Similar hooks</h2></div>
+          <div className="hook-grid">{related.similar.map(item => <Card key={item.hook.id} item={item} mine={false} />)}</div>
+        </section>}
+      </div>}
     </main>,
     hook.name,
     `/hooks/${hook.id}`,

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { reportStorageFailure, requestStorageCheck } from './storagePressureEvents';
 import { isPrivateSession } from './privateSessions';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -200,11 +201,14 @@ function saveRecords(next: DownloadRecord[]) {
     throw new Error(
       'Download history could not be preserved. Existing history was not changed.',
     );
-  fs.mkdirSync(path.dirname(filename()), { recursive: true });
-  fs.writeFileSync(`${filename()}.tmp`, JSON.stringify(next), {
-    mode: 0o600,
-  });
-  fs.renameSync(`${filename()}.tmp`, filename());
+  try {
+    fs.mkdirSync(path.dirname(filename()), { recursive: true });
+    fs.writeFileSync(`${filename()}.tmp`, JSON.stringify(next), { mode: 0o600 });
+    fs.renameSync(`${filename()}.tmp`, filename());
+  } catch (error) {
+    reportStorageFailure(error);
+    throw error;
+  }
 }
 function commitRecords(next: DownloadRecord[], target?: Session) {
   const previous = recordsFor(target);
@@ -391,6 +395,7 @@ export function trackDownloads(browserSession: Session) {
       items.delete(id);
       interruptedTransfers.delete(id);
       if (state === 'interrupted') {
+        requestStorageCheck(path.dirname(record.path));
         try {
           const file = fs.lstatSync(record.path);
           const urlChain = item.getURLChain?.();

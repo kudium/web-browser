@@ -30,7 +30,7 @@ const folder=path.join(root,'workspace','hocasa');fs.mkdirSync(folder,{recursive
 const other=path.join(root,'Other project');fs.mkdirSync(other);
 process.env.SHELL='/bin/sh';
 let w=new BrowserWindow({show:true,width:420,height:640,useContentSize:true,webPreferences:{preload:path.join(root,'preload.cjs'),contextIsolation:true,backgroundThrottling:false}});
-w.webContents.on('console-message',(_event,_level,message)=>console.log(message));
+w.webContents.on('console-message',({message})=>console.log(message));
 let terminals=new ProjectTerminals(w,group=>{return group.includes('work')?folder:other;},path.join(root,'terminals.json'));
 
 const nativePage=new WebContentsView();w.contentView.addChildView(nativePage);

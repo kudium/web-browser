@@ -4,7 +4,7 @@
  * look like credentials are redacted before storage. Reading either log is a
  * page-authored read for the taint rule.
  */
-import type { Session, WebContents } from 'electron';
+import type { Event as ElectronEvent, Session, WebContents, WebContentsConsoleMessageEventParams } from 'electron';
 import { addRequestRule } from './requestRules';
 
 export const AI_LOG_LIMIT = 500;
@@ -120,7 +120,7 @@ export class AIConsoleLog {
   private ring = new Ring<AIConsoleEntry>();
 
   push(level: number | string, message: string, line?: number, source?: string) {
-    const index = typeof level === 'number' ? level : LEVELS.indexOf(level as AIConsoleLevel);
+    const index = typeof level === 'number' ? level : level === 'debug' ? 0 : LEVELS.indexOf(level as AIConsoleLevel);
     this.ring.push({
       at: Date.now(),
       level: LEVELS[index] ?? 'info',
@@ -225,13 +225,12 @@ export class AIPageLogs {
     this.consoles.set(id, console);
     this.requestLogs.set(id, requests);
     const onConsole = (
-      _event: unknown,
-      details: { level: number | string; message: string; lineNumber?: number; sourceId?: string }
+      details: ElectronEvent<WebContentsConsoleMessageEventParams>
     ) => {
       if (!details || typeof details !== 'object') return;
       console.push(details.level, details.message, details.lineNumber, details.sourceId);
     };
-    contents.on('console-message', onConsole as never);
+    contents.on('console-message', onConsole);
     // Native WebContents properties are unavailable in the destroyed callback.
     const session = contents.session;
     const observer = this.observe(session);
@@ -241,7 +240,7 @@ export class AIPageLogs {
       if (detached) return;
       detached = true;
       contents.removeListener('destroyed', detach);
-      contents.removeListener('console-message', onConsole as never);
+      contents.removeListener('console-message', onConsole);
       this.detachers.delete(id);
       this.consoles.delete(id);
       this.requestLogs.delete(id);

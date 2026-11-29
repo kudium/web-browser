@@ -18,7 +18,7 @@ fs.writeFileSync(path.join(temp,'index.html'),'<html><head><link rel="stylesheet
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 app.whenReady().then(async()=>{
  const w=new BrowserWindow({width:900,height:720,useContentSize:true,show:true,webPreferences:{preload:path.join(temp,'preload.cjs'),contextIsolation:true}});
- w.webContents.on('console-message',(_event,_level,message)=>console.log(message));
+ w.webContents.on('console-message',({message})=>console.log(message));
  let choice=null; const menus=[]; const terminalRequests=[]; let running=true;
  ipcMain.handle('menu',(_event,items)=>{menus.push(items);return items.find(item=>item.label===choice)?.id??null});
  ipcMain.handle('files',(_event,_source,request)=>projectFiles(folder,request,()=>{}));

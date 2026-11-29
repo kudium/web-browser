@@ -541,6 +541,15 @@ const electronHandler = {
       };
     },
   },
+  hookVisuals: {
+    request: (request: unknown): Promise<void> => ipcRenderer.invoke('hook-visuals',request),
+    get: (): Promise<import('../browser/hookVisuals').HookVisualState> => ipcRenderer.invoke('hook-visuals'),
+    onChange: (callback: (state: import('../browser/hookVisuals').HookVisualState) => void) => {
+      const listener = (_event: IpcRendererEvent, state: import('../browser/hookVisuals').HookVisualState) => callback(state);
+      ipcRenderer.on('hook-visuals-changed',listener);
+      return () => ipcRenderer.removeListener('hook-visuals-changed',listener);
+    },
+  },
   appTheme: {
     get(): Promise<import('../utils/appTheme').AppTheme | undefined> {
       return invokeWhenReady('app-theme', { action: 'get' });
@@ -779,6 +788,18 @@ const electronHandler = {
     },
   },
   browser: {
+    onTabThumbnails(callback: (update: import('../browser/tabThumbnails').TabThumbnailUpdate) => void) {
+      const listener = (_event: IpcRendererEvent, update: import('../browser/tabThumbnails').TabThumbnailUpdate) => callback(update);
+      ipcRenderer.on('browser-tab-thumbnails', listener);
+      ipcRenderer.send('browser-observe-tab-thumbnails');
+      return () => {
+        ipcRenderer.removeListener('browser-tab-thumbnails', listener);
+        ipcRenderer.send('browser-unobserve-tab-thumbnails');
+      };
+    },
+    transferTabSession(sourceId: string, targetId?: string): Promise<import('../browser/contracts').TabSessionTransferReply> {
+      return ipcRenderer.invoke('browser-transfer-tab-session', sourceId, targetId);
+    },
     taskManager(request: TaskManagerRequest): Promise<TaskManagerState> {
       return ipcRenderer.invoke('browser-task-manager', request);
     },

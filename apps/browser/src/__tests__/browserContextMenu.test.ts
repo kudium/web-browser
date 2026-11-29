@@ -81,7 +81,11 @@ test('page menu includes navigation, saving, printing, extensions and inspection
 });
 
 test('link menu opens a tab and copies the target address', () => {
-  const items = menu({ linkURL: 'https://example.com/path' });
+  const items = menu({ linkURL: 'https://example.com/path', selectionText: 'Linked text' }, [{ label: 'Form', submenu: [] }], jest.fn());
+  expect(items.slice(0, 2).map((item: any) => item.label)).toEqual([
+    'Open Link in New Tab',
+    'Open Link in New Group',
+  ]);
   items.find((entry: any) => entry.label === 'Open Link in New Tab').click();
   expect(openTab).toHaveBeenCalledWith('https://example.com/path');
   items.find((entry: any) => entry.label === 'Open Link in New Group').click();
@@ -127,7 +131,11 @@ test.each(['image', 'video', 'audio'] as const)(
   '%s URL offers both shared and isolated opening',
   (mediaType) => {
     const srcURL = `https://example.com/file.${mediaType}`;
-    const items = menu({ mediaType, srcURL });
+    const items = menu({ mediaType, srcURL, selectionText: 'Selected media' }, [{ label: 'Form', submenu: [] }], jest.fn());
+    expect(items.slice(0, 2).map((item: any) => item.label)).toEqual([
+      `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Tab`,
+      `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Group`,
+    ]);
     const shared = items.find(
       (entry: any) =>
         entry.label ===
@@ -153,6 +161,10 @@ test('linked images retain separate opening pairs for link and image targets', (
     srcURL: 'https://example.com/image.png',
     linkURL: 'https://example.com/article',
   });
+  expect(items.slice(0, 4).map((item: any) => item.label)).toEqual([
+    'Open Link in New Tab', 'Open Link in New Group',
+    'Open Image in New Tab', 'Open Image in New Group',
+  ]);
   items.find((entry: any) => entry.label === 'Open Image in New Group').click();
   expect(openTab).toHaveBeenLastCalledWith(
     'https://example.com/image.png',

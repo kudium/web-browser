@@ -63,7 +63,7 @@ app
     api.addTab(popup.webContents, popup);
     const popupErrors = [];
     popup.webContents.on('console-message', (event) => {
-      if (event.level >= 3) popupErrors.push(event.message);
+      if (event.level === 'error') popupErrors.push(event.message);
     });
     await popup.loadURL(
       `chrome-extension://${id}/${manifest.action.default_popup}`

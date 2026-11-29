@@ -44,6 +44,7 @@ export function SidebarPanelHost({
 }) {
   const dock = useRef<HTMLDivElement>(null);
   const [container] = useState(() => document.createElement('div'));
+  container.dataset.hookPanel = panel;
   const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
   const [floating, setFloating] = useState(false);
   const [panelDocument, setPanelDocument] = useState(document);
@@ -142,6 +143,7 @@ export function SidebarPanelHost({
     const stopFocusModality = installFocusModality(child.document);
     container.className =
       'assistant-panel-content ai-sidebar assistant-floating-panel';
+    container.dataset.hookPanelSurface = panel;
     windows.set(panel, child);
     setFloating(true);
     const save = (isFloating: boolean) => {
@@ -176,6 +178,7 @@ export function SidebarPanelHost({
       windows.delete(panel);
       dock.current?.appendChild(container);
       container.className = 'assistant-panel-content';
+      delete container.dataset.hookPanelSurface;
       setPanelDocument(document);
       setFloating(false);
       child.removeEventListener('beforeunload', close);
@@ -191,6 +194,7 @@ export function SidebarPanelHost({
   };
   useEffect(() => {
     container.className = 'assistant-panel-content';
+    delete container.dataset.hookPanelSurface;
     dock.current?.appendChild(container);
     try {
       if (JSON.parse(localStorage.getItem(placementKey) || 'null')?.floating)

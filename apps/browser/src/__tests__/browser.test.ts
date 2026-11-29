@@ -16,6 +16,7 @@ import { showBrowserDialog } from '../main/dialogs';
 import { inspectDiscardCandidate } from '../main/tabDiscard';
 import { bindDownloadSource } from '../main/downloads';
 import { registerAI } from '../main/ai';
+import * as tabSessionTransfer from '../main/tabSessionTransfer';
 
 jest.mock('../main/faviconDecoder', () => ({
   FaviconDecoder: jest.fn(() => ({
@@ -210,10 +211,63 @@ Object.assign(BrowserWindow, {
   getAllWindows: () => [],
   fromWebContents: () => undefined,
 });
+
+test('tab session transfer resolves profiles from trusted workspace tabs and creates independent profiles for new groups', async () => {
+  const contents = Object.assign(new EventEmitter(), {
+    send: jest.fn(), isFocused: () => false, isDestroyed: () => false,
+    setIgnoreMenuShortcuts: jest.fn(), mainFrame: {},
+  });
+  let destroyed = false;
+  const window = Object.assign(new EventEmitter(), {
+    isFocused: () => true,
+    isVisible: () => true,
+    isMinimized: () => false,
+    isDestroyed: () => destroyed, webContents: contents,
+    contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+  });
+  const profile = jest.spyOn(tabSessionTransfer, 'sessionForTabProfile').mockImplementation(partition => ({partition} as any));
+  const copy = jest.spyOn(tabSessionTransfer, 'copyTabSiteSession').mockResolvedValue('copied');
+  const timer = jest.spyOn(global, 'setInterval').mockReturnValue({unref:jest.fn()} as any);
+  const dispose = registerBrowser(window as any);
+  try {
+    const source = {id:'move-source',name:'Source',icon:'',url:'https://example.com/account',sessionId:'source-profile'};
+    const target = {id:'move-target',name:'Target',icon:'',url:'https://other.test',sessionId:'target-profile'};
+    ipcMain.emit('browser-sync',{sender:contents,senderFrame:contents.mainFrame},{apps:[source,target],visible:[]});
+    const invoke = (ipcMain.handle as jest.Mock).mock.calls.slice().reverse().find(call => call[0] === 'browser-transfer-tab-session')![1];
+    const event = {sender:contents,senderFrame:contents.mainFrame};
+    const listenerCount = contents.listenerCount('destroyed');
+    for (let i=0;i<20;i++) ipcMain.emit('browser-observe-tab-thumbnails',event);
+    expect(contents.listenerCount('destroyed')).toBe(listenerCount+1);
+    expect(contents.send).toHaveBeenLastCalledWith('browser-tab-thumbnails',{reset:true,updates:[]});
+    const sent = contents.send.mock.calls.length;
+    ipcMain.emit('browser-observe-tab-thumbnails',{...event,senderFrame:{}});
+    expect(contents.send).toHaveBeenCalledTimes(sent);
+    ipcMain.emit('browser-unobserve-tab-thumbnails',event);
+    expect(contents.listenerCount('destroyed')).toBe(listenerCount);
+    await expect(invoke(event,source.id,target.id)).resolves.toEqual({result:'copied'});
+    expect(copy).toHaveBeenLastCalledWith({partition:'persist:kudiumbrowser-source-profile'},{partition:'persist:kudiumbrowser-target-profile'},source.url,expect.any(Function));
+    await expect(invoke(event,source.id,source.id)).resolves.toEqual({result:'shared'});
+    const fresh = await invoke(event,source.id);
+    expect(fresh.result).toBe('copied');
+    expect(fresh.sessionId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(fresh.sessionId).not.toBe(source.sessionId);
+    expect(copy.mock.calls.at(-1)![1]).toEqual({partition:`persist:kudiumbrowser-${fresh.sessionId}`});
+    const stillCurrent = copy.mock.calls.at(-1)![3]!;
+    expect(stillCurrent()).toBe(true);
+    await expect(invoke(event,source.id,'missing')).rejects.toThrow('no longer available');
+    expect(() => invoke({...event,senderFrame:{}},source.id,target.id)).toThrow('Untrusted tab move');
+    destroyed = true;
+    expect(stillCurrent()).toBe(false);
+    expect(() => invoke(event,source.id,target.id)).toThrow('Untrusted tab move');
+  } finally { dispose(); profile.mockRestore(); copy.mockRestore(); timer.mockRestore(); }
+});
 it.each([false, true])(
   'keeps the browser attached while storage is pending (closed: %s)',
   async (closeBeforeReady) => {
     const window = Object.assign(new EventEmitter(), {
+      isFocused: () => true,
+      isVisible: () => true,
+      isMinimized: () => false,
       isDestroyed: () => false,
       webContents: Object.assign(new EventEmitter(), {
         send: jest.fn(),
@@ -254,6 +308,9 @@ afterAll(async () => {
 
 it('restores lazily, isolates groups, retains visited hidden views and closes removed views', async () => {
   const window = Object.assign(new EventEmitter(), {
+    isFocused: () => true,
+    isVisible: () => true,
+    isMinimized: () => false,
     isDestroyed: () => false,
     webContents: Object.assign(new EventEmitter(), {
       send: jest.fn(),
@@ -796,6 +853,9 @@ it.each(['same', 'cancel', 'closed', 'moved', 'frame', 'moved-during-clear'])(
   async (scenario) => {
     let closed = false;
     const window = Object.assign(new EventEmitter(), {
+      isFocused: () => true,
+      isVisible: () => true,
+      isMinimized: () => false,
       isDestroyed: () => closed,
       webContents: Object.assign(new EventEmitter(), {
         send: jest.fn(),
@@ -898,6 +958,9 @@ it.each(['navigation', 'removal', 'window', 'empty-list'])(
   'cancels pending favicon transport on %s',
   async (scenario) => {
     const window = Object.assign(new EventEmitter(), {
+      isFocused: () => true,
+      isVisible: () => true,
+      isMinimized: () => false,
       isDestroyed: () => false,
       webContents: Object.assign(new EventEmitter(), {
         send: jest.fn(),
@@ -999,6 +1062,9 @@ it('cleans up after the native host and tab views have been destroyed', async ()
     mainFrame: {},
   });
   const window = Object.assign(new EventEmitter(), {
+    isFocused: () => true,
+    isVisible: () => true,
+    isMinimized: () => false,
     isDestroyed: () => destroyed,
     webContents: contents,
     contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },

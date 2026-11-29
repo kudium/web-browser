@@ -1,6 +1,6 @@
 import { hookSourceValidator } from "./hook-validation";
 import { createHash, randomUUID } from 'node:crypto';
-import { and, desc, eq, lt, or, sql, count } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, or, sql, count, type SQL } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Database } from './db';
 import {
@@ -34,6 +34,20 @@ export type HookQuery = {
   site: string;
   sort?: 'newest' | 'trending';
 };
+export function hookSearch(value: string) {
+  const match = /^@([a-z][a-z0-9_]{2,29})(?:\s+|$)(.*)$/i.exec(value.trim());
+  return match ? { author: match[1].toLowerCase(), text: match[2].trim() } : { author: undefined, text: value.trim() };
+}
+export function relatedHookTerms(name: string) {
+  const ignored = new Set(['hook', 'hooks', 'browser', 'kudium', 'sidebar', 'theme', 'widget', 'the', 'and', 'for', 'with']);
+  return [...new Set(name.toLowerCase().match(/[a-z0-9]{3,}/g) || [])].filter(term => !ignored.has(term)).slice(0, 8);
+}
+export type HookCardItem = {
+  hook: typeof hookListings.$inferSelect;
+  author: { id: string; name: string; username: string };
+  package: Pick<HookPackage, 'applicability' | 'sites'>;
+};
+export type RelatedHooks = { author: HookCardItem[]; similar: HookCardItem[] };
 export function hookQuery(raw: Record<string, string | undefined>): HookQuery {
   const q = (raw.q || '').trim();
   const site = (raw.site || '').trim().toLowerCase();
@@ -138,7 +152,7 @@ export function marketplaceStore(db: Database) {
       owner?: string,
       admin = false
     ) {
-      const scope = { ...query, owner: owner || '', admin, ordering: 'updated-v1' };
+      const scope = { ...query, owner: owner || '', admin, ordering: 'updated-v2-author' };
       const after = cursor ? decodeHookCursor(cursor, scope) : undefined;
       const boundary = after?.boundary || new Date().toISOString();
       const conditions = [sql`${hookListings.updatedAt} <= ${boundary}`];
@@ -147,12 +161,17 @@ export function marketplaceStore(db: Database) {
         conditions.push(sql`${hookListings.status} = 'approved'`);
       if (query.kind !== 'all')
         conditions.push(eq(hookListings.applicability, query.kind));
-      if (query.q)
-        conditions.push(
-          sql`${hookListings.name} ILIKE ${
-            '%' + query.q.replace(/[\\%_]/g, '\\$&') + '%'
-          }`
-        );
+      const search = hookSearch(query.q);
+      if (search.author) conditions.push(eq(authUser.username, search.author));
+      if (search.text) {
+        const [publisher] = !search.author && /^[a-z][a-z0-9_]{2,29}$/i.test(search.text)
+          ? await db.select({ id: authUser.id }).from(authUser).where(eq(authUser.username, search.text.toLowerCase())).limit(1)
+          : [];
+        conditions.push(or(
+          sql`${hookListings.name} ILIKE ${'%' + search.text.replace(/[\\%_]/g, '\\$&') + '%'}`,
+          ...(publisher ? [eq(hookListings.authorId, publisher.id)] : []),
+        )!);
+      }
       if (query.site)
         conditions.push(
           sql`exists (select 1 from hook_targets t where t.hook_id = ${hookListings.id} and (t.host = ${query.site} or (t.include_subdomains and ${query.site} like '%.' || t.host)))`
@@ -203,26 +222,54 @@ export function marketplaceStore(db: Database) {
             : null,
       };
     },
+    async related(source: { hook: typeof hookListings.$inferSelect; package: HookPackage }): Promise<RelatedHooks> {
+      // Public metadata only: no hook source, historic versions, per-card queries or browser requests.
+      if (source.hook.status !== 'approved') return { author: [], similar: [] };
+      const select = {
+        hook: hookListings,
+        author: { id: authUser.id, name: authUser.name, username: authUser.username },
+        package: {
+          applicability: sql<HookPackage['applicability']>`${hookVersions.package}->>'applicability'`,
+          sites: sql<HookPackage['sites']>`${hookVersions.package}->'sites'`,
+        },
+      };
+      const candidates = (extra: SQL | undefined, limit: number) => db.select(select)
+        .from(hookListings).innerJoin(authUser, eq(authUser.id, hookListings.authorId))
+        .innerJoin(hookVersions, and(eq(hookVersions.hookId, hookListings.id), eq(hookVersions.version, hookListings.version)))
+        .where(and(eq(hookListings.status, 'approved'), ne(hookListings.id, source.hook.id), extra))
+        .orderBy(desc(hookListings.updatedAt), desc(hookListings.id)).limit(limit);
+      const terms = relatedHookTerms(source.hook.name);
+      const hosts = source.package.sites.map(site => site.host);
+      const matches = hosts.length
+        ? sql`${hookListings.id} in (select hook_id from hook_targets where host in (${sql.join(hosts.map(host => sql`${host}`), sql`, `)}))`
+        : terms.length
+          ? sql`to_tsvector('simple', ${hookListings.name}) @@ to_tsquery('simple', ${terms.join(' | ')})`
+          : undefined;
+      const [author, matching] = await Promise.all([
+        candidates(eq(hookListings.authorId, source.hook.authorId), 4),
+        matches ? candidates(and(eq(hookListings.applicability, source.hook.applicability), matches), 8) : Promise.resolve([]),
+      ]);
+      const excluded = new Set([source.hook.id, ...author.map(item => item.hook.id)]);
+      const similar = matching.filter(item => !excluded.has(item.hook.id)).slice(0, 4);
+      if (similar.length < 4) {
+        for (const item of await candidates(and(eq(hookListings.applicability, source.hook.applicability),
+          sql`${hookListings.id} not in (${sql.join([...excluded, ...similar.map(item => item.hook.id)].map(id => sql`${id}`), sql`, `)})`), 4 - similar.length)) similar.push(item);
+      }
+      return { author, similar };
+    },
     async detail(id: string, viewer?: string, admin = false) {
       const row = await publicRow(id, viewer, admin);
-      const versions = await db
-        .select()
-        .from(hookVersions)
-        .where(eq(hookVersions.hookId, id))
-        .orderBy(desc(hookVersions.version));
-      const liked = viewer
-        ? (
-            await db
-              .select()
-              .from(hookLikes)
-              .where(
-                and(eq(hookLikes.hookId, id), eq(hookLikes.userId, viewer))
-              )
-          ).length > 0
-        : false;
+      const [versions, [current], likes] = await Promise.all([
+        db.select({ status: hookVersions.status, version: hookVersions.version, contentHash: hookVersions.contentHash, createdAt: hookVersions.createdAt })
+          .from(hookVersions).where(eq(hookVersions.hookId, id)).orderBy(desc(hookVersions.version)),
+        db.select({ package: hookVersions.package }).from(hookVersions)
+          .where(and(eq(hookVersions.hookId, id), eq(hookVersions.version, row.hook.version))).limit(1),
+        viewer ? db.select({ hookId: hookLikes.hookId }).from(hookLikes)
+          .where(and(eq(hookLikes.hookId, id), eq(hookLikes.userId, viewer))).limit(1) : Promise.resolve([]),
+      ]);
       return {
         ...row,
-        package: versions[0].package,
+        package: current.package,
         versions: versions
           .filter(
             (v) =>
@@ -234,7 +281,7 @@ export function marketplaceStore(db: Database) {
             contentHash: v.contentHash,
             createdAt: v.createdAt,
           })),
-        liked,
+        liked: likes.length > 0,
       };
     },
     async package(id: string, version?: number) {

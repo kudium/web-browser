@@ -1,0 +1,3 @@
+CREATE INDEX "hook_public_author_updated" ON "hook_listings" USING btree ("author_id","updated_at" DESC NULLS FIRST,"id" DESC NULLS FIRST) WHERE "hook_listings"."status" = 'approved';--> statement-breakpoint
+CREATE INDEX "hook_public_kind_updated" ON "hook_listings" USING btree ("applicability","updated_at" DESC NULLS FIRST,"id" DESC NULLS FIRST) WHERE "hook_listings"."status" = 'approved';--> statement-breakpoint
+CREATE INDEX "hook_related_name" ON "hook_listings" USING gin (to_tsvector('simple', "name")) WHERE "hook_listings"."status" = 'approved';

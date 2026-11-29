@@ -14,6 +14,8 @@ const note =
   'create({\n  title: "${Page note}",\n  body: "${Markdown content}"\n})';
 const members: Record<string, Completion[]> = {
   context: [
+    {label:'appearance',type:'namespace',info:'Validated browser backgrounds; no arbitrary app CSS.'},
+    {label:'decorations',type:'namespace',info:'Mouse-transparent images and isolated canvas / Three.js scenes.'},
     {label:'theme',type:'namespace',info:'Read-only resolved browser colors: primary, frame and contrast.'},
     {label:'panel',type:'namespace',info:'Render structured output or sandboxed HTML in the shared sidebar Panels page.'},
     {
@@ -116,6 +118,18 @@ const members: Record<string, Completion[]> = {
   toast: [
     snippetCompletion('show({id:"${notice}",title:"${Notice}",message:"${Message}"})',{label:'show',type:'function',info:'Show a browser-owned toast. Five seconds, ten with action.'}),
     snippetCompletion('onAction("${action}",async()=>{\n  ${handler}\n})',{label:'onAction',type:'function',info:'Register a toast action; removed automatically when this hook stops.'}),
+  ],
+  appearance: [
+    snippetCompletion('set({target:"frame",background:{color:"#243b38"}})',{label:'set',type:'function',info:'Patch this hook’s validated appearance override.'}),
+    snippetCompletion('reset()',{label:'reset',type:'function',info:'Remove this hook’s appearance overrides.'}),
+  ],
+  decorations: [
+    snippetCompletion('add({id:"${widgets}",target:"space",layer:"foreground",renderer:"html",surface:{type:"space",interactive:true,restoreOnHover:false},content:{type:"html",html:"${markup}",css:"${styles}",script:"${widget code}"}})',{label:'add HTML widgets',type:'function',info:'Isolated interactive HTML/CSS, with local scene.root and scene.restore(). Browser-owned controls restore tabs. See the calendar/timezone example.'}),
+    snippetCompletion('add({id:"${space}",target:"space",layer:"foreground",renderer:"canvas",surface:{type:"space",restoreOnHover:true,idleMs:4000},size:{width:320,height:768},script:"${scene code}"})',{label:'add sidebar space',type:'function',info:'Paint favorites, search and tabs while preserving their state. Use space-content for list-only coverage. Hover restores access; scene.restore() hides only its own surface. See the quiet garden example.'}),
+    snippetCompletion('add({id:"${snacker}",target:"space",renderer:"webgl",script:"${scene code}",overlay:{idleMs:4000,stepMs:2800},events:["overlay-changed"]})',{label:'add cookie cat',type:'function',info:'A reusable idle cover; isolated scenes receive safe attention/progress events. See the mischievous cookie cat example.'}),
+    snippetCompletion('add({id:"${cat}",target:"space",asset:"${data:image/png;base64,...}",animation:{preset:"hop"}})',{label:'add',type:'function',info:'Add or replace a bounded decoration by id.'}),
+    snippetCompletion('remove("${cat}")',{label:'remove',type:'function',info:'Remove this hook’s decoration by id.'}),
+    snippetCompletion('reset()',{label:'reset',type:'function',info:'Remove all this hook’s decorations.'}),
   ],
   theme: [
     {label:'primary',type:'property',info:'The current browser primary color (hex).'},

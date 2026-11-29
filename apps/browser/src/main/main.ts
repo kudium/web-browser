@@ -1,3 +1,4 @@
+import {registerHookVisualWindow} from './hookVisuals';
 import { saveBrowserEnergy } from './energySaver';
 import { showAppToast, dismissAppToast } from './appToast';
 import { startLowBatteryNotifications } from './lowBattery';
@@ -317,6 +318,7 @@ export const createNewWindow = async ({
     ...options,
   });
 
+  if(view==='main')registerHookVisualWindow(newWindow);
   registerAppThemeWindow(newWindow, {
     producer: view === 'main',
     source: () =>

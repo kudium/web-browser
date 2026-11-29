@@ -55,6 +55,12 @@ it('keeps a bounded console ring with since and limit', () => {
   expect(log.read({ limit: 1 }).entries[0].level).toBe('verbose');
 });
 
+it('maps Electron event severity names while retaining numeric log compatibility', () => {
+  const log = new AIConsoleLog();
+  for (const level of ['debug', 'info', 'warning', 'error', 0, 1, 2, 3]) log.push(level, 'fixture');
+  expect(log.read().entries.map(entry => entry.level)).toEqual(['verbose', 'info', 'warning', 'error', 'verbose', 'info', 'warning', 'error']);
+});
+
 it('records request start, completion and failure with redacted URLs and answers wait filters', () => {
   const log = new AIRequestLog();
   log.started({ id: 1, method: 'GET', url: 'https://a.test/api/items?apiKey=k', resourceType: 'xhr', timestamp: 1000 });
@@ -114,7 +120,7 @@ it('fans one session observer out to each tab and detaches on destroy', () => {
   rule({ id: 9, method: 'GET', url: 'https://a.test/none', resourceType: 'xhr' });
   session.listeners.completed!({ id: 7, statusCode: 204, fromCache: true, webContentsId: 1 });
   session.listeners.error!({ id: 8, error: 'net::ERR_ABORTED', webContentsId: 2 });
-  one.emit('console-message', {}, { level: 3, message: 'boom', lineNumber: 12, sourceId: 'https://a.test/app.js' });
+  one.emit('console-message', { level: 'error', message: 'boom', lineNumber: 12, sourceId: 'https://a.test/app.js' });
   expect(logs.requests(one as never).read().entries).toEqual([
     expect.objectContaining({ id: 7, url: 'https://a.test/one', status: 204, fromCache: true }),
   ]);

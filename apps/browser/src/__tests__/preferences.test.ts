@@ -21,6 +21,15 @@ jest.mock('../main/extensions', () => ({
   installedExtensionOrigins: () => ['chrome-extension://safe'],
 }));
 
+test('Preview tabs is an opt-in Appearance setting with persisted boolean validation', () => {
+  expect(defaultPreferences.horizontalTabPreviews).toBe(false);
+  expect(preferenceControls.find(control=>control.key==='horizontalTabPreviews')).toEqual(expect.objectContaining({section:'appearance',title:'Preview tabs',kind:'toggle'}));
+  expect(()=>validatePreferences({horizontalTabPreviews:'yes'} as any)).toThrow('Invalid preference');
+  updateBrowserPreferences({horizontalTabPreviews:true});
+  expect(getBrowserPreferences().horizontalTabPreviews).toBe(true);
+  updateBrowserPreferences({horizontalTabPreviews:false});
+});
+
 it('validates and persists compact group and folder-preview preferences', () => {
   expect(() =>
     validatePreferences({ tabDisplayMode: 'floating' } as any)

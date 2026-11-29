@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { reportStorageFailure } from './storagePressureEvents';
 import fs from 'fs/promises';
 import path from 'path';
 import {
@@ -68,6 +69,7 @@ async function saveExport(
     // Rename is the commit boundary. Revocation after dispatch cannot undo it.
     await fs.rename(temporary, file);
   } catch (reason) {
+    reportStorageFailure(reason);
     if (signal.aborted) throw signal.reason;
     assertCurrent();
     const { code } = reason as { code?: string };

@@ -33,6 +33,7 @@ export type BrowserOption =
   | 'site-settings'
   | 'hooks'
   | 'extensions'
+  | 'reset-hook-visuals'
   | 'updates';
 const groups: {
   id: BrowserOption;
@@ -57,6 +58,7 @@ const groups: {
     { id: 'site-settings', label: 'Site settings…', icon: Globe, page: true },
     { id: 'extensions', label: 'Extensions', icon: Puzzle },
     { id: 'hooks', label: 'Global hooks', icon: HookIcon },
+    { id: 'reset-hook-visuals', label: 'Reset hook appearance and decorations', icon: RefreshCw },
   ],
   [
     { id: 'updates', label: 'Check for updates…', icon: RefreshCw },

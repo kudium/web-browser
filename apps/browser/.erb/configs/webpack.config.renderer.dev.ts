@@ -133,8 +133,8 @@ const configuration: webpack.Configuration = {
       debug: true,
     }),
 
-    // Webpack's overlay below handles compile and runtime errors. A second
-    // React Refresh overlay bypasses its ResizeObserver warning filter.
+    // Keep compile diagnostics in Webpack's overlay and runtime errors in the
+    // console / RenderErrorBoundary, without a second React Refresh overlay.
     new ReactRefreshWebpackPlugin({ overlay: false }),
 
     new HtmlWebpackPlugin({
@@ -163,12 +163,11 @@ const configuration: webpack.Configuration = {
     hot: true,
     client: {
       overlay: {
-        // Chromium defers resize notifications when callbacks change layout.
-        // Keep the warning in the console without covering native app views.
-        runtimeErrors: (error: Error) =>
-          error.message !==
-            'ResizeObserver loop completed with undelivered notifications.' &&
-          error.message !== 'ResizeObserver loop limit exceeded',
+        // Webpack Dev Server reconstructs function filters with new Function.
+        // A static flag preserves our CSP and avoids covering native page views
+        // with ResizeObserver warnings. Runtime errors remain in the console
+        // and the renderer's error boundary; compile errors still use the overlay.
+        runtimeErrors: false,
       },
     },
     headers: { 'Access-Control-Allow-Origin': '*' },

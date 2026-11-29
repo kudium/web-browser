@@ -16,6 +16,8 @@ import {
   encodeHookCursor,
   decodeHookCursor,
   hookQuery,
+  hookSearch,
+  relatedHookTerms,
 } from "../src/hook-marketplace";
 import { parseHookPackage } from "../../../packages/hooks/package";
 import { createApp } from "../src/app";
@@ -79,6 +81,13 @@ test("publisher usernames normalize case and reject invalid handles", () => {
   const page = hookPublishPage(undefined, "", "atlas_studio");
   expect(page).toContain('name="username"');
   expect(page).toContain('value="atlas_studio"');
+});
+test("author search parses exact handles and optional name terms", () => {
+  expect(hookSearch(" @Kudium matrix ")).toEqual({ author: "kudium", text: "matrix" });
+  expect(hookSearch("@kudium")).toEqual({ author: "kudium", text: "" });
+  expect(hookSearch("matrix rain")).toEqual({ author: undefined, text: "matrix rain" });
+  expect(hookSearch("@kudium_extra").author).toBe("kudium_extra");
+  expect(relatedHookTerms("The Sidebar Matrix Hook Matrix")).toEqual(["matrix"]);
 });
 const url = process.env.TEST_DATABASE_URL;
 describe.skipIf(!url)(
@@ -427,6 +436,49 @@ describe.skipIf(!url)(
         false,
       );
     });
+    test("publisher search preserves scope, name filters and public visibility", async () => {
+      const username = "discovery_" + suffix.replaceAll("-", "").slice(0, 12);
+      await store.updatePublisherUsername(alice, username);
+      const own = await store.publish(alice, sample("Discovery clock"));
+      const other = await store.publish(bob, sample("Discovery clock other"));
+      const hidden = await store.publish(alice, sample("Discovery clock hidden"));
+      await db.update(hookListings).set({ status: "pending" }).where(eq(hookListings.id, hidden.id));
+      const result = await store.list(hookQuery({ q: "@" + username.toUpperCase() + " Discovery clock" }));
+      expect(result.items.map(item => item.hook.id)).toEqual([own.id]);
+      expect((await store.list(hookQuery({ q: username }))).items.some(item => item.hook.id === own.id)).toBe(true);
+      expect((await store.list(hookQuery({ q: "@" + username }), undefined, bob)).items).toHaveLength(0);
+      expect((await store.list(hookQuery({ q: "@" + username + " Discovery clock" }), undefined, alice)).items.some(item => item.hook.id === hidden.id)).toBe(true);
+      expect((await store.list(hookQuery({ q: "Discovery clock" }))).items.some(item => item.hook.id === other.id)).toBe(true);
+      expect((await request("/hooks?q=" + encodeURIComponent("@" + username))).status).toBe(200);
+    });
+    test("related cards are bounded public metadata, unique and exclude the current hook", async () => {
+      for (let i = 0; i < 10; i++) await store.publish(i < 6 ? alice : bob, sample("Discovery clock " + i));
+      const hidden = await store.publish(bob, sample("Discovery clock private"));
+      await db.update(hookListings).set({ status: "pending" }).where(eq(hookListings.id, hidden.id));
+      const selected = await store.publish(alice, sample("Discovery clock selected"));
+      const related = await store.related(await store.detail(selected.id));
+      expect(related.author).toHaveLength(4);
+      expect(related.similar).toHaveLength(4);
+      const cards = [...related.author, ...related.similar];
+      expect(new Set(cards.map(item => item.hook.id)).size).toBe(8);
+      expect(cards.every(item => item.hook.status === "approved" && ![hidden.id, selected.id].includes(item.hook.id))).toBe(true);
+      expect(related.author.every(item => item.hook.authorId === alice)).toBe(true);
+      expect(cards.every(item => !("lifecycle" in item.package))).toBe(true);
+      const html = await (await request("/hooks/" + selected.id)).text();
+      expect(html).toContain("More from @");
+      expect(html).toContain("Similar hooks");
+      expect(html).toContain('loading="lazy"');
+      expect(html).not.toContain("Discovery clock private");
+      expect(await store.related(await store.detail(hidden.id, bob))).toEqual({ author: [], similar: [] });
+    });
+    test("related hooks fall back to the same type when there are no name matches", async () => {
+      const general = (name: string) => parseHookPackage({ ...sample(name), applicability: "general", sites: [] });
+      const other = await store.publish(bob, general("Orbital fallback"));
+      const selected = await store.publish(alice, general("Unmatched spectacle"));
+      const related = await store.related(await store.detail(selected.id));
+      expect(related.similar.some(item => item.hook.id === other.id)).toBe(true);
+      expect(related.similar.every(item => item.hook.applicability === "general")).toBe(true);
+    });
     test("recently updated hooks rise above newer publications", async () => {
       const older = await store.publish(bob, sample("Updated ordering older"));
       const newer = await store.publish(bob, sample("Updated ordering newer"));
@@ -464,6 +516,15 @@ describe.skipIf(!url)(
       expect(new Set(found).size).toBe(53);
       expect(found).not.toContain(fresh.id);
       expect(third.nextCursor).toBeNull();
+      const handle = (await store.publisher(bob)).username;
+      const authorQuery = hookQuery({ q: "@" + handle + " Pagination reader" });
+      const authorPage = await store.list(authorQuery);
+      expect(authorPage.items).toHaveLength(24);
+      const authorNext = await store.list(authorQuery, authorPage.nextCursor!);
+      expect(authorNext.items).toHaveLength(24);
+      expect(new Set([...authorPage.items, ...authorNext.items].map(item => item.hook.id)).size).toBe(48);
+      await expect(store.list(hookQuery({ q: "@another_publisher Pagination reader" }), authorPage.nextCursor!)).rejects.toThrow();
+
       expect(
         (
           await store.list(
@@ -506,6 +567,17 @@ describe.skipIf(!url)(
           ),
         );
         expect(targets).toContain("hook_target_host");
+        await tx.execute(sql`SET LOCAL enable_sort=off`);
+        const authorOrder = JSON.stringify(await tx.execute(sql`EXPLAIN SELECT id FROM hook_listings WHERE status='approved' AND author_id=${alice} ORDER BY updated_at DESC,id DESC LIMIT 4`));
+        expect(authorOrder).toContain("hook_public_author_updated");
+        expect(authorOrder).not.toContain("Sort");
+        const kindOrder = JSON.stringify(await tx.execute(sql`EXPLAIN SELECT id FROM hook_listings WHERE status='approved' AND applicability='site' ORDER BY updated_at DESC,id DESC LIMIT 4`));
+        expect(kindOrder).toContain("hook_public_kind_updated");
+        expect(kindOrder).not.toContain("Sort");
+        await tx.execute(sql`SET LOCAL enable_indexscan=off`);
+        const relatedName = JSON.stringify(await tx.execute(sql`EXPLAIN SELECT id FROM hook_listings WHERE status='approved' AND to_tsvector('simple',name) @@ to_tsquery('simple','pagination')`));
+        expect(relatedName).toContain("hook_related_name");
+
       });
     });
   },

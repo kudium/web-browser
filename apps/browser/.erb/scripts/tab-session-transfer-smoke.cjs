@@ -1,0 +1,116 @@
+/* Run with Electron, with ELECTRON_RUN_AS_NODE unset. All profiles are disposable. */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {app,session,WebContentsView} = require('electron');
+const root = path.resolve(__dirname,'../..');
+const ts = require(path.join(root,'node_modules/typescript'));
+require.extensions['.ts'] = (module,file) => module._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,file);
+const profile = fs.mkdtempSync(path.join(os.tmpdir(),'kudium-tab-session-transfer-'));
+app.setPath('userData',profile);
+app.on('window-all-closed',()=>{});
+process.on('uncaughtException',error=>{console.error(error);app.exit(1);});
+process.on('unhandledRejection',error=>{console.error(error);app.exit(1);});
+const timer=setTimeout(()=>{console.error('Tab session regression timed out');app.exit(1);},30000);
+const views=new Set();
+const probe=async (target,script,origin='https://app.example.com')=>{
+  const view=new WebContentsView({webPreferences:{session:target,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  views.add(view);
+  const contents=view.webContents;
+  try {
+    await contents.loadURL('data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">',{baseURLForDataURL:origin+'/'});
+    return await contents.executeJavaScript(script);
+  } finally {if(!contents.isDestroyed()) contents.close();views.delete(view);}
+};
+app.whenReady().then(async()=>{
+  const {copyTabSiteSession}=require(path.join(root,'src/main/tabSessionTransfer.ts'));
+  const fresh=()=>session.fromPartition('transfer-test-'+crypto.randomUUID());
+  const source=fresh(),destination=fresh();
+  let requests=0;
+  for(const target of [source,destination]) target.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>{requests++;callback({cancel:true});});
+  await source.cookies.set({url:'https://example.com/account',domain:'.example.com',path:'/account',name:'login',value:'fictional-source',secure:true,httpOnly:true,sameSite:'strict'});
+  await source.cookies.set({url:'https://unrelated.test/',name:'private',value:'unrelated'});
+  await probe(source,`(async()=>{
+    localStorage.setItem('login','fictional-local');
+    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('login-db',2);r.onupgradeneeded=()=>{const s=r.result.createObjectStore('accounts',{keyPath:'id',autoIncrement:true});s.createIndex('email','email',{unique:true});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('accounts','readwrite');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.objectStore('accounts').put({id:7,email:'fictional@example.test',date:new Date('2026-01-01'),bytes:new Uint8Array([1,2,3]),blob:new Blob(['fictional-blob'],{type:'text/plain'}),file:new File(['fictional-file'],'fixture.txt',{type:'text/plain',lastModified:123}),negativeZero:-0,map:new Map([['key',9]])});});
+    db.close();return true;
+  })()`);
+  const started=performance.now();
+  assert.equal(await copyTabSiteSession(source,destination,'https://app.example.com/account/home'),'copied');
+  console.log('Native site transfer duration: '+Math.round(performance.now()-started)+' ms');
+  const cookies=await destination.cookies.get({});
+  assert.equal(cookies.length,1);assert.equal(cookies[0].value,'fictional-source');
+  assert.equal(cookies[0].domain,'.example.com');assert.equal(cookies[0].path,'/account');assert.equal(cookies[0].httpOnly,true);assert.equal(cookies[0].sameSite,'strict');
+  const state=await probe(destination,`(async()=>{
+    const db=await new Promise(resolve=>{const r=indexedDB.open('login-db');r.onsuccess=()=>resolve(r.result);});
+    const store=db.transaction('accounts').objectStore('accounts');
+    const index=store.index('email');const schema={version:db.version,keyPath:store.keyPath,autoIncrement:store.autoIncrement,indexUnique:index.unique};
+    const value=await new Promise(resolve=>{const r=store.get(7);r.onsuccess=()=>resolve(r.result);});db.close();
+    return JSON.stringify({local:localStorage.getItem('login'),schema,date:value.date.toISOString(),bytes:[...value.bytes],blob:await value.blob.text(),file:[value.file.name,value.file.type,value.file.lastModified,await value.file.text()],negativeZero:Object.is(value.negativeZero,-0),map:value.map.get('key')});
+  })()`);
+  assert.deepEqual(JSON.parse(state),{local:'fictional-local',schema:{version:2,keyPath:'id',autoIncrement:true,indexUnique:true},date:'2026-01-01T00:00:00.000Z',bytes:[1,2,3],blob:'fictional-blob',file:['fixture.txt','text/plain',123,'fictional-file'],negativeZero:true,map:9});
+  assert.equal((await source.cookies.get({})).length,2);
+  assert.equal(await probe(destination,'localStorage.length','https://unrelated.test'),0);
+  assert.equal(requests,0);
+  console.log('PASS native cookies, local storage and IndexedDB transfer: security attributes, schema, structured values, origin isolation and zero website requests');
+  for(const kind of ['cookie','local','indexedDB']) {
+    const existing=fresh();
+    if(kind==='cookie') await existing.cookies.set({url:'https://example.com/',domain:'.example.com',name:'existing',value:'fictional-destination'});
+    if(kind==='local') await probe(existing,`localStorage.setItem('existing','fictional-destination')`);
+    if(kind==='indexedDB') await probe(existing,`new Promise(resolve=>{const r=indexedDB.open('existing-db');r.onsuccess=()=>{r.result.close();resolve(true);};})`);
+    assert.equal(await copyTabSiteSession(source,existing,'https://app.example.com/account/home'),'existing');
+    assert.equal((await existing.cookies.get({})).some(c=>c.name==='login'),false);
+    assert.equal(await probe(existing,`localStorage.getItem('login')`),null);
+  }
+  console.log('PASS existing cookie, local-storage and IndexedDB sessions are preserved');
+  const simultaneous=fresh();
+  assert.deepEqual(await Promise.all([copyTabSiteSession(source,simultaneous,'https://app.example.com/account/home'),copyTabSiteSession(source,simultaneous,'https://app.example.com/account/home')]),['copied','existing']);
+  const cancelled=fresh();
+  await assert.rejects(copyTabSiteSession(source,cancelled,'https://app.example.com/',()=>false),/changed/);
+  assert.equal((await cancelled.cookies.get({})).length,0);
+  assert.equal(await copyTabSiteSession(source,source,'https://app.example.com/'),'shared');
+  assert.equal(await copyTabSiteSession(source,fresh(),'about:blank'),'empty');
+  console.log('PASS serialized transfers, stale-request cancellation, shared profiles and internal pages');
+  const failureSource=fresh(),failureTarget=fresh();
+  await failureSource.cookies.set({url:'https://app.example.com/',name:'first',value:'fictional-one'});
+  await failureSource.cookies.set({url:'https://app.example.com/',name:'second',value:'fictional-two'});
+  const originalSet=failureTarget.cookies.set.bind(failureTarget.cookies);
+  let writes=0;
+  failureTarget.cookies.set=details=>++writes===2?Promise.reject(new Error('Fixture write failure')):originalSet(details);
+  await assert.rejects(copyTabSiteSession(failureSource,failureTarget,'https://app.example.com/'),/Fixture write failure/);
+  failureTarget.cookies.set=originalSet;
+  assert.equal((await failureTarget.cookies.get({})).length,0);
+  assert.equal(await copyTabSiteSession(failureSource,failureTarget,'https://app.example.com/'),'copied');
+  console.log('PASS failed cookie writes roll back and allow retry');
+  const unsupported=fresh(),untouched=fresh();
+  await probe(unsupported,`(async()=>{
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:128},false,['encrypt']);
+    const db=await new Promise(resolve=>{const r=indexedDB.open('protected-key');r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>resolve(r.result);});
+    await new Promise(resolve=>{const tx=db.transaction('keys','readwrite');tx.objectStore('keys').put(key,'key');tx.oncomplete=resolve;});db.close();
+  })()`);
+  await assert.rejects(copyTabSiteSession(unsupported,untouched,'https://app.example.com/'),/cannot be transferred safely/);
+  assert.equal(await probe(untouched,'indexedDB.databases().then(d=>d.length)'),0);
+  const oversized=fresh(),sizeTarget=fresh();
+  await probe(oversized,`(async()=>{
+    const db=await new Promise(resolve=>{const r=indexedDB.open('oversized');r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);});
+    await new Promise(resolve=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').put(new Blob([new Uint8Array(9*1024*1024)]),'large');tx.oncomplete=resolve;});db.close();
+  })()`);
+  await assert.rejects(copyTabSiteSession(oversized,sizeTarget,'https://app.example.com/'),/too much storage/);
+  assert.equal(await probe(sizeTarget,'indexedDB.databases().then(d=>d.length)'),0);
+  const slow=fresh();
+  const originalGet=slow.cookies.get.bind(slow.cookies);
+  let release;
+  slow.cookies.get=()=>new Promise(resolve=>{release=resolve;});
+  const deadlineStarted=performance.now();
+  await assert.rejects(copyTabSiteSession(source,slow,'https://app.example.com/'),/timed out/);
+  assert.ok(performance.now()-deadlineStarted<6000);
+  slow.cookies.get=originalGet;release([]);
+  await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal((await slow.cookies.get({})).length,0);
+  assert.equal(await copyTabSiteSession(source,slow,'https://app.example.com/'),'copied');
+  console.log('PASS protected and oversized storage leave destination untouched; five-second deadline rejects late work and allows retry');
+  clearTimeout(timer);app.quit();
+}).catch(error=>{console.error(error);app.exit(1);});
+app.on('will-quit',()=>{for(const view of views){const contents=view.webContents;if(contents&&!contents.isDestroyed())contents.close();}fs.rmSync(profile,{recursive:true,force:true});});

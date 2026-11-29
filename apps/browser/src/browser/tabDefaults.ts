@@ -6,6 +6,13 @@ export function savedNavigationURL(tab: IApp, state: BrowserState): string {
   return !state.initialLoading && state.url ? state.url : tab.url;
 }
 
+/** Website-created blank children keep their real opener/document semantics. */
+export function showsBrowserStartPage(tab: IApp | undefined, state?: Pick<BrowserState, 'url' | 'loading' | 'initialLoading'>): boolean {
+  if (!tab) return true;
+  return !tab.openerTabId && !state?.loading &&
+    (state && !state.initialLoading && state.url ? state.url : tab.url) === 'about:blank';
+}
+
 /** Only destinations supported by the browser may become saved tab defaults. */
 export function validTabDefaultURL(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value || value.length > 65536)

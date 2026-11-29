@@ -550,3 +550,8 @@ selection so stale menu choices cannot operate on closed pages.
 
 The sidebar page Electron fixture checks narrow Chat and Activity headers, button
 bounds and independent docking from More. It uses local disposable data.
+
+
+## Left-space HTML widgets
+
+Space decoration HTML reuses `HookPanelContent`, `validateHookPanel`, `hookHTMLPresentation` and the shared native `clipSidebarPanelBounds` primitive. Its owning visual registry and existing source authorization govern lifetime; it does not create a second workspace, group model or saved settings path. Interactive space widgets use `HookDecorationView` in their owner's content view, while passive visual decorations remain mouse-transparent child windows. The widget receives only local scene APIs; panel app actions, remote-image access and navigation are not exposed. Browser-owned restoration controls stay outside its viewport. See `hook-appearance.md` for the public API and fixture.

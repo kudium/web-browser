@@ -1,3 +1,4 @@
+import {HookVisuals} from '../../UI/HookVisuals';
 import { fittedSidebarPageWidth } from '../../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageAreaResizeHandle } from '../../UI/SidebarPageAreaResizeHandle';
 import { useSidebarPageDocks } from '../../../utils/hooks/useSidebarPageDocks';
@@ -15,6 +16,8 @@ import { revealHorizontalTab } from '../../../utils/horizontalTabScroll';
 import { openActivityDestination, type BrowserActivity } from '../../../browser/activity';
 import { focusColorStyle, itemFocusColor } from '../../../utils/focusColor';
 import { TabIcon } from '../../UI/TabIcon';
+import { TabThumbnail } from '../../UI/TabThumbnail';
+import type { TabThumbnail as Thumbnail } from '../../../browser/tabThumbnails';
 import type { BrowserPreferences } from '../../../browser/preferences';
 import { activeCollectionId } from '../../../utils/collectionGroups';
 import { duplicateGroup } from '../../../utils/tabMoves';
@@ -119,6 +122,7 @@ import { nextGroupTab, insertTabAfter } from '../../../utils/tabNeighbors';
 import {
   validTabDefaultURL,
   savedNavigationURL,
+  showsBrowserStartPage,
 } from '../../../browser/tabDefaults';
 import { AISidebar } from '../../UI/AISidebar';
 import { focusAssistantPanel } from '../../UI/AssistantPanelHost';
@@ -480,6 +484,8 @@ export function Main() {
   const [tabOverflowMode, setTabOverflowMode] = useState<'dropdown' | 'scroll'>(
     'scroll'
   );
+  const [horizontalTabPreviews, setHorizontalTabPreviews] = useState(false);
+  const [tabThumbnails, setTabThumbnails] = useState<Record<string, Thumbnail>>({});
   const [tabDisplayMode, setTabDisplayMode] = useState<
     BrowserPreferences['tabDisplayMode']
   >('horizontal');
@@ -1574,6 +1580,7 @@ export function Main() {
       translucentAI?: boolean;
       showExtensionIcons?: boolean;
       tabOverflowMode?: 'dropdown' | 'scroll';
+      horizontalTabPreviews?: boolean;
       tabDisplayMode?: BrowserPreferences['tabDisplayMode'];
       folderHoverPreviews?: boolean;
       showUnpinnedGroups?: boolean;
@@ -1586,6 +1593,7 @@ export function Main() {
     }) => {
       setShowExtensionIcons(preferences.showExtensionIcons !== false);
       setTabOverflowMode(preferences.tabOverflowMode || 'scroll');
+      setHorizontalTabPreviews(preferences.horizontalTabPreviews === true);
       setTabDisplayMode(preferences.tabDisplayMode || 'horizontal');
       setFolderHoverPreviews(preferences.folderHoverPreviews !== false);
       setShowUnpinnedGroups(
@@ -1641,6 +1649,13 @@ export function Main() {
     };
   }, []);
   useEffect(() => browser.onSnapshots(setSnapshots), []);
+  useEffect(() => browser.onTabThumbnails?.(update => {
+    setTabThumbnails(previous => {
+      const next = update.reset ? {} : { ...previous };
+      update.updates.forEach(frame => { if (frame.image) next[frame.id] = frame; else delete next[frame.id]; });
+      return next;
+    });
+  }), []);
   useEffect(
     () => window.electron.browser.onWindowMirrors?.(setWindowMirrors),
     []
@@ -2484,8 +2499,8 @@ export function Main() {
               ? `Move this tab to ${target.sessionName || target.name}?`
               : 'Move this tab to a new group?',
             detail: target
-              ? 'This tab will move out of its current group and reload using the selected group’s cookies and login state.'
-              : 'This tab will move out of its current group and reload with separate cookies and login state. You may need to sign in again.',
+              ? 'This tab will move out of its current group. Its website session will be copied if the selected group has no existing session for this site; otherwise the selected group’s session will be used.'
+              : 'This tab will move out of its current group. Its website session will be copied into a separate session for the new group.',
             confirm: 'Move tab',
           });
     if (!approved) return;
@@ -2496,6 +2511,23 @@ export function Main() {
       setMoveMessage('This group is no longer open. Choose another group.');
       return;
     }
+    let transferredSessionId: string | undefined;
+    setMoveMessage('Moving tab…');
+    {
+      try {
+        transferredSessionId = (await browser.transferTabSession(source.id, target?.id)).sessionId;
+      } catch (error) {
+        setMoveMessage(`Tab was not moved: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+      const currentSource = AppManager.getAll().find(app => app.id === source.id && !app.archived);
+      const currentTarget = target && AppManager.getAll().find(app => app.id === target.id && !app.archived);
+      if (!currentSource || loginProfileKey(currentSource) !== loginProfileKey(source) ||
+          (target && (!currentTarget || loginProfileKey(currentTarget) !== loginProfileKey(target))) || (states[source.id]?.url || currentSource.url) !== url) {
+        setMoveMessage('The tab or group changed. Try the move again.');
+        return;
+      }
+    }
     const next = moveTab(
       AppManager.getAll(),
       source.id,
@@ -2504,7 +2536,7 @@ export function Main() {
         ? { ...target, url: states[target.id]?.url || target.url }
         : undefined,
       active.id
-    );
+    ).map(item => transferredSessionId && item.id === source.id ? {...item,sessionId:transferredSessionId} : item);
     AppManager.set(next);
     const moved = next.find((item) => item.id === source.id);
     if (moved) select(moved);
@@ -3242,7 +3274,8 @@ export function Main() {
       <BrowserOptionsMenu
         pageAvailable={!!selected && !lockedGroup(selected)}
         onSelect={(option) => {
-          if (option === 'new-tab') setPaletteOpen(true);
+          if (option === 'reset-hook-visuals') void browser.visualRequest({action:'reset'}).catch(error=>setMoveMessage(String(error)));
+          else if (option === 'new-tab') setPaletteOpen(true);
           else if (option === 'new-window')
             window.electron.browser
               .windowRequest({ action: 'new-window' })
@@ -3777,6 +3810,7 @@ export function Main() {
             ? `pane-tab-strip ${split?.focused === side ? 'focused' : ''}`
             : ''
         }`}
+        data-tab-previews={horizontalTabPreviews || undefined}
         data-pane={side}
         onContextMenu={(event) => {
           if ((event.target as HTMLElement).closest('.horizontal-tab')) return;
@@ -3999,6 +4033,7 @@ export function Main() {
                       }}
                       onDoubleClick={() => rename(item, 'horizontal')}
                     >
+                      {horizontalTabPreviews && <TabThumbnail tab={item} url={tabState?.url || item.url} thumbnail={tabThumbnails[item.id]} />}
                       {aiActivityTab === item.id ? (
                         <Sparkles
                           className="ai-tab-active"
@@ -4272,7 +4307,9 @@ export function Main() {
               </Tooltip>
             </div>
           </div>
+          <div className="space-widget-header-slot" data-space-widget-controls />
         </div>
+        <HookVisuals groupId={selected ? groupKey(selected) : undefined} paused={compact || sidebarHidden || overlayOpen || sidebarPage !== active.id} theme={theme} />
         <SidebarPager
           page={sidebarPage}
           direction={sidebarDirection}
@@ -4381,6 +4418,47 @@ export function Main() {
                     setGroupSearch({ spaceId: active.id, value });
                   }}
                 />
+                <Tooltip
+                  collisionBoundary={sidebarBoundary}
+                  collisionPadding={8}
+                  className="sidebar-tooltip"
+                  content="Add tab in current group"
+                >
+                  <IconButton
+                    className="space-title-action"
+                    size="1"
+                    variant="ghost"
+                    aria-label="Add tab"
+                    onClick={() => {
+                      if (selected) openGroupTab(selected);
+                      else {
+                        closePreview();
+                        setPaletteOpen(true);
+                      }
+                    }}
+                  >
+                    <Plus size={15} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip
+                  collisionBoundary={sidebarBoundary}
+                  collisionPadding={8}
+                  className="sidebar-tooltip"
+                  content="Add group"
+                >
+                  <IconButton
+                    className="space-title-action"
+                    size="1"
+                    variant="ghost"
+                    aria-label="Add group"
+                    onClick={() => {
+                      closePreview();
+                      openNewGroup(active.id);
+                    }}
+                  >
+                    <FolderPlus size={15} />
+                  </IconButton>
+                </Tooltip>
                 <Tooltip
                   collisionBoundary={sidebarBoundary}
                   collisionPadding={8}
@@ -5096,6 +5174,7 @@ export function Main() {
       >
         <div
           className="browser-chrome"
+          data-tab-previews={horizontalTabPreviews && showHorizontalTabs || undefined}
           data-inline-address={addressBarPlacement === 'header' && !showHorizontalTabs || undefined}
         >
           <div className="sidebar-header-control">
@@ -5157,7 +5236,7 @@ export function Main() {
             </div>
           )}
           {!selected && !(addressBarPlacement === 'header' && !showHorizontalTabs) && <div className="browser-drag-region" />}
-          {addressBarPlacement === 'header' && !showHorizontalTabs && (
+          {addressBarPlacement === 'header' && (!showHorizontalTabs || horizontalTabPreviews) && (
             <div className="browser-address-header">{renderAddressBar()}</div>
           )}
           <div className="browser-window-drag-handle" aria-hidden="true" />
@@ -5171,7 +5250,7 @@ export function Main() {
             </div>
           )}
         </div>
-        {addressBarPlacement === 'header' && showHorizontalTabs && (
+        {addressBarPlacement === 'header' && showHorizontalTabs && !horizontalTabPreviews && (
           <div className="browser-address-header">{renderAddressBar()}</div>
         )}
         {!windowWorkspace.state()?.private && <StorageRecoveryBanner />}
@@ -5265,7 +5344,7 @@ export function Main() {
               if (!dock || dock === 'window' || dock === 'panel') return null;
               return <PageDevToolsFrame key={`devtools-${id}`} mode={dock} fraction={states[id!]?.devToolsFraction || .4} style={{left:split && index ? 'calc(50% + 1px)' : 0,width:split?'calc(50% - 1px)':'100%'}} menu={()=>browser.command({id:id!,action:'page-devtools-menu'})} close={()=>browser.command({id:id!,action:'page-devtools-close'})} resize={(fraction,live)=>browser.command({id:id!,action:'page-devtools-resize',devToolsFraction:fraction,devToolsLive:live})}/>;
             })}
-            {!split && selected && !lockedGroup(selected) && (
+            {!split && selected && !lockedGroup(selected) && !showsBrowserStartPage(selected, state) && (
               <PageStatus
                 state={state}
                 url={selected.url}
@@ -5293,6 +5372,8 @@ export function Main() {
                       <GroupAccessGate item={item}>
                         <span aria-hidden="true" />
                       </GroupAccessGate>
+                    ) : showsBrowserStartPage(item, states[split[side]]) ? (
+                      <BrowserWelcome privateMode={windowWorkspace.state()?.private} />
                     ) : (
                       <PageStatus
                         state={states[split[side]]}
@@ -5340,7 +5421,7 @@ export function Main() {
               .filter(
                 (frame) =>
                   appList.some(
-                    (tab) => tab.id === frame.id && !lockedGroup(tab)
+                    (tab) => tab.id === frame.id && !lockedGroup(tab) && !showsBrowserStartPage(tab, states[tab.id])
                   ) &&
                   !!frame.image &&
                   !states[frame.id]?.error
@@ -5372,6 +5453,7 @@ export function Main() {
                 const item = appList.find((tab) => tab.id === frame.id);
                 return (
                   item &&
+                  !showsBrowserStartPage(item, states[frame.id]) &&
                   !!frame.image &&
                   !states[frame.id]?.error &&
                   !lockedGroup(item) &&
@@ -5405,7 +5487,7 @@ export function Main() {
                 <span aria-hidden="true" />
               </GroupAccessGate>
             )}
-            {!selected && (
+            {!split && (!selected || (!lockedGroup(selected) && showsBrowserStartPage(selected, state))) && (
               <BrowserWelcome privateMode={windowWorkspace.state()?.private} />
             )}
           </div>

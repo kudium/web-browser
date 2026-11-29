@@ -27,6 +27,7 @@ export interface BrowserPreferences {
   auditRetentionDays: number;
   tabDisplayMode: 'horizontal' | 'horizontal-only' | 'hover' | 'click';
   tabOverflowMode: 'dropdown' | 'scroll';
+  horizontalTabPreviews: boolean;
   folderHoverPreviews: boolean;
   automaticPictureInPicture: boolean;
   showUnpinnedGroups: boolean;
@@ -86,6 +87,7 @@ export const defaultPreferences: BrowserPreferences = {
   auditRetentionDays: 90,
   tabDisplayMode: 'horizontal',
   tabOverflowMode: 'scroll',
+  horizontalTabPreviews: false,
   folderHoverPreviews: true,
   automaticPictureInPicture: false,
   showUnpinnedGroups: false,
@@ -137,7 +139,7 @@ export interface PreferenceControl {
   options?: { label: string; value: string | number }[];
 }
 export const preferenceControls: PreferenceControl[] = [
-  {key:'startPage',section:'appearance',title:'Start page',description:'Shown when no group is active, including after unloading all groups.',kind:'select',options:[{label:'Kudium',value:'kudium'},{label:'Blank',value:'blank'},{label:'Custom website',value:'custom'}]},
+  {key:'startPage',section:'appearance',title:'Start page',description:'Shown when no group is active and in about:blank tabs.',kind:'select',options:[{label:'Kudium',value:'kudium'},{label:'Blank',value:'blank'},{label:'Custom website',value:'custom'}]},
   {key:'startPageURL',section:'appearance',title:'Custom start page URL',description:'An HTTP or HTTPS address. Used when Start page is set to Custom website.',kind:'text'},
   {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
   {key:'showSpaceSuggestions',section:'appearance',title:'Space suggestions',description:'Show Today tasks and discovery suggestions above the space footer.',kind:'toggle'},
@@ -248,6 +250,13 @@ export const preferenceControls: PreferenceControl[] = [
       { label: 'Dropdown', value: 'dropdown' },
       { label: 'Scroll', value: 'scroll' },
     ],
+  },
+  {
+    key: 'horizontalTabPreviews',
+    section: 'appearance',
+    title: 'Preview tabs',
+    description: 'Show cached page thumbnails in the horizontal tab strip. Sleeping tabs keep their last preview. Previews stay in memory and are cleared when the browser closes.',
+    kind: 'toggle',
   },
   {
     key: 'folderHoverPreviews',

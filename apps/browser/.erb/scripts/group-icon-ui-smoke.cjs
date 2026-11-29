@@ -63,8 +63,8 @@ const wait = (ms) =>
     height: 780,
     webPreferences: { sandbox: true, preload: path.join(root, 'preload.cjs') },
   });
-  w.webContents.on('console-message', (_event, level, message) => {
-    if (level >= 2 && !message.includes('defaultProps')) console.log(message);
+  w.webContents.on('console-message', ({level, message}) => {
+    if (['warning', 'error'].includes(level) && !message.includes('defaultProps')) console.log(message);
   });
   const run = async (code) => {
     try {

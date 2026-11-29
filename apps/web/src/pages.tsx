@@ -862,6 +862,7 @@ export function documentation() {
             <a href="/tutorials">Browser tutorials ↗</a>
             <a href="/docs/notes-and-activity">Notes and Activity API</a>
             <a href="/tutorials/website-hooks#context-and-api">Hook actions: context and api</a>
+            <a href="/tutorials/hook-appearance">Hook backgrounds and decorations</a>
             <a href="#overview">Service overview</a>
             <a href="#updates">App updates</a>
             <a href="#sync">Encrypted sync</a>

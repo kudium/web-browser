@@ -1,4 +1,5 @@
 import { validAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
+import { reportStorageFailure } from './storagePressureEvents';
 import {
   app,
   BrowserWindow,
@@ -333,9 +334,14 @@ function persist(preferences: BrowserPreferences) {
   const snapshot = freezePreferences(preferences);
   configureDNS(snapshot.advanced);
   const file = filename();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(snapshot, null, 2));
-  fs.renameSync(`${file}.tmp`, file);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(snapshot, null, 2));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (error) {
+    reportStorageFailure(error);
+    throw error;
+  }
   // Publish before callbacks so permission checks and reentrant reads are current.
   cachedPreferences = { file, value: snapshot };
   browsers.forEach((contents) => apply(contents, snapshot, previous));

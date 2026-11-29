@@ -135,13 +135,9 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
   app.get("/hooks/:id", async (c) => {
     const viewer = await session(c.req.raw.headers);
     const admin = !!viewer && admins.has(viewer.user.id);
-    return c.html(
-      hookDetailPage(
-        await store.detail(c.req.param("id"), viewer?.user.id, admin),
-        viewer?.user.id,
-        admin,
-      ),
-    );
+    const detail = await store.detail(c.req.param("id"), viewer?.user.id, admin);
+    const related = await store.related(detail);
+    return c.html(hookDetailPage(detail, viewer?.user.id, admin, related));
   });
   app.get("/v1/hooks", async (c) =>
     c.json(await store.list(hookQuery(c.req.query()), c.req.query("cursor"))),

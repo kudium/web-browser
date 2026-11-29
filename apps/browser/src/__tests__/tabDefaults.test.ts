@@ -1,6 +1,7 @@
 import {
   retainTabHistory,
   savedNavigationURL,
+  showsBrowserStartPage,
   tabDefaultURL,
   tabResumeURL,
   validTabDefaultURL,
@@ -13,6 +14,16 @@ import type { IApp } from '../types';
 jest.mock('../utils/EventBus', () => ({ eventBus: { dispatch: jest.fn() } }));
 
 const scriptURL = ['java', 'script:alert(1)'].join('');
+
+it('uses the start page for standalone blank tabs without replacing loading pages or website children', () => {
+  const blank = {id:'blank',url:'about:blank',name:'New tab',icon:''};
+  expect(showsBrowserStartPage(undefined)).toBe(true);
+  expect(showsBrowserStartPage(blank)).toBe(true);
+  expect(showsBrowserStartPage({...blank,openerTabId:'parent'})).toBe(false);
+  expect(showsBrowserStartPage({...blank,url:'https://example.com'}, {id:'blank',url:'about:blank',initialLoading:true} as any)).toBe(false);
+  expect(showsBrowserStartPage(blank, {id:'blank',url:'https://example.com'} as any)).toBe(false);
+  expect(showsBrowserStartPage(blank, {id:'blank',url:'about:blank',loading:true} as any)).toBe(false);
+});
 
 const tab: IApp = {
   id: 'tab',

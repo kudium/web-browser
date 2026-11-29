@@ -322,8 +322,7 @@ it('keeps hook editing explicit, preserves unsaved code while switching stages, 
   expect(command).toHaveBeenLastCalledWith({
     id: 'page',
     url: 'https://example.com',
-    action: 'run-site-hook',
-    hookId: '',
+    action: 'reload',
   });
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
@@ -787,16 +786,16 @@ it('saves hook switches immediately, including the latest draft code', () => {
   expect(send.mock.calls.at(-1)?.[1].developer.hooks[0].enabled).toBe(false);
 });
 
-it('footer runs the selected saved hook even while another hook is running, and saves edits before rerunning it', () => {
+it('footer reloads all active hooks even while the selected hook is running, and saves edits before reloading', () => {
   const send = jest.fn();
   const hook = { id: 'reader', name: 'Reader', enabled: true, path: '/*', before: '', after: "log('reader')", css: '' };
   render(<Theme><SiteDeveloperPanel disabled={false} send={send} origin="https://example.com/article" selectedHookId="reader"
-    developer={{ config: { ...emptyDeveloperConfig, enabled: true, hooks: [hook] }, status: 'running', hookStatuses: { other: 'running', reader: 'success' }, logs: [] }} /></Theme>);
+    developer={{ config: { ...emptyDeveloperConfig, enabled: true, hooks: [hook] }, status: 'running', hookStatuses: { other: 'running', reader: 'running' }, logs: [] }} /></Theme>);
   fireEvent.click(screen.getByRole('button', { name: /^Run$/ }));
-  expect(send).toHaveBeenLastCalledWith('run-site-hook', { hookId: 'reader', url: 'https://example.com' });
+  expect(send).toHaveBeenLastCalledWith('reload', undefined);
   fireEvent.change(screen.getByRole('textbox', { name: 'After load code' }), { target: { value: "log('updated reader')" } });
   fireEvent.click(screen.getByRole('button', { name: 'Save & Run' }));
-  expect(send).toHaveBeenLastCalledWith('set-site-developer', expect.objectContaining({ run: true, hookId: 'reader', developer: expect.objectContaining({ hooks: [expect.objectContaining({ after: "log('updated reader')" })] }) }));
+  expect(send).toHaveBeenLastCalledWith('set-site-developer', expect.objectContaining({ reloadAfterSave: true, developer: expect.objectContaining({ hooks: [expect.objectContaining({ after: "log('updated reader')" })] }) }));
 });
 
 it('footer options save the current draft and request a page reload even with hooks disabled', async () => {
@@ -876,4 +875,29 @@ it('preserves an explicit default-hook target instead of automatically selecting
   const hook = { id: 'new', name: 'Newest', enabled: true, updatedAt: 200, path: '/*', before: '', after: '', css: '' };
   render(<Theme><SiteDeveloperPanel disabled={false} send={jest.fn()} selectedHookId="" developer={{ config: { ...emptyDeveloperConfig, enabled: true, hooks: [hook] }, status: 'waiting', logs: [] }} /></Theme>);
   expect(screen.getByRole('button', { name: 'Default hook' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('footer reloads freshly enabled hooks without enabling a disabled selected hook', () => {
+  const send = jest.fn();
+  const disabledHook = {
+    id: 'disabled', name: 'Disabled', enabled: false, path: '/*',
+    before: '', after: 'log("disabled")', css: '',
+  };
+  const freshHook = { ...disabledHook, id: 'fresh', name: 'Fresh', after: 'log("fresh")' };
+  const initial = { ...emptyDeveloperConfig, enabled: true, hooks: [disabledHook, freshHook] };
+  const content = (config: typeof initial) => (
+    <Theme>
+      <SiteDeveloperPanel disabled={false} send={send} origin="https://example.com"
+        selectedHookId="disabled" developer={{ config, status: 'waiting', logs: [] }} />
+    </Theme>
+  );
+  const view = render(content(initial));
+  fireEvent.click(screen.getByRole('switch', { name: 'Enable Fresh' }));
+  const saved = send.mock.calls.at(-1)![1].developer;
+  expect(saved.hooks[1].enabled).toBe(true);
+  view.rerender(content(saved));
+  fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+  expect(send).toHaveBeenLastCalledWith('reload', undefined);
+  expect(saved.hooks[0].enabled).toBe(false);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
 });

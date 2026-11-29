@@ -1,3 +1,4 @@
+import {hookPanelVisualStyle,onHookVisualsChanged} from './hookVisuals';
 import {
   app,
   clipboard,
@@ -74,7 +75,7 @@ function initialize() {
   preload = path.join(app.getPath('userData'), 'hook-panel-preload.cjs');
   fs.writeFileSync(
     preload,
-    `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('kudiumHookPanel',{invoke:(action,payload=null)=>ipcRenderer.invoke('hook-panel-event',{kind:'action',action,payload}),openLink:url=>ipcRenderer.invoke('hook-panel-event',{kind:'link',url}),onThemeChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-theme',listener);return()=>ipcRenderer.removeListener('hook-panel-theme',listener)},onUpdate:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-update',listener);return()=>ipcRenderer.removeListener('hook-panel-update',listener)}});`,
+    `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('kudiumHookPanel',{invoke:(action,payload=null)=>ipcRenderer.invoke('hook-panel-event',{kind:'action',action,payload}),onAppearanceChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-appearance',listener);return()=>ipcRenderer.removeListener('hook-panel-appearance',listener)},openLink:url=>ipcRenderer.invoke('hook-panel-event',{kind:'link',url}),onThemeChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-theme',listener);return()=>ipcRenderer.removeListener('hook-panel-theme',listener)},onUpdate:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-update',listener);return()=>ipcRenderer.removeListener('hook-panel-update',listener)}});`,
   );
   ipcMain.handle('hook-panel-event', async (event, request) => {
     const e = views.get(event.sender);
@@ -281,8 +282,11 @@ export function showHookPanel(binding: Binding, input: unknown) {
         link(destination);
       });
       view.webContents.on('will-redirect', (event) => event.preventDefault());
+      const publishAppearance=()=>{if(!view.webContents.isDestroyed())view.webContents.send('hook-panel-appearance',hookPanelVisualStyle(binding.owner,binding.groupId));};
+      const stopAppearance=onHookVisualsChanged(binding.owner,publishAppearance);
+      view.webContents.once('destroyed',stopAppearance);view.webContents.on('did-finish-load',publishAppearance);
       const publishTheme = () => {
-        if (!view.webContents.isDestroyed()) view.webContents.send('hook-panel-theme', getHookTheme(binding.owner));
+        if (!view.webContents.isDestroyed()) {view.webContents.send('hook-panel-theme', getHookTheme(binding.owner));publishAppearance();}
       };
       const stopTheme = onAppThemeChanged(binding.owner, publishTheme);
       view.webContents.once('destroyed', stopTheme);

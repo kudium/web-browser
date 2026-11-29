@@ -1,3 +1,4 @@
+import { reportStorageFailure } from './storagePressureEvents';
 import type {
   AppUpdatePreferences,
   AppUpdateState,
@@ -87,6 +88,7 @@ export class AppUpdateController {
     const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
     const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     const diskFull = code === 'ENOSPC' || /no space left on device|ENOSPC|not enough (?:free |disk )?space/i.test(detail);
+    if (diskFull) reportStorageFailure({ code: 'ENOSPC' });
     const wasInstalling = this.installing;
     this.installing = false;
     // Keep a downloaded update usable, and a known update available to retry.

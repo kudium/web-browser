@@ -37,7 +37,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const register=require(path.join(root,'ai.cjs')).registerAI;
  require(path.join(root,'groupLocks.cjs')).registerGroupLocks(contents=>contents===win.webContents,{available:async()=>false,authenticate:async()=>{throw new Error('OS authentication is outside this fixture');}});
  let dispose=register(win,access);
- win.webContents.on('console-message',(_e,level,message)=>{if(level>=2&&!message.includes('defaultProps')&&!message.includes('password-manager'))console.log('RENDER',message)});
+ win.webContents.on('console-message',({level,message})=>{if(['warning','error'].includes(level)&&!message.includes('defaultProps')&&!message.includes('password-manager'))console.log('RENDER',message)});
  await win.loadFile(path.join(root,'index.html'));await wait(300);
  const run=code=>win.webContents.executeJavaScript(code);
  const click=async label=>{await run(`document.querySelector('button[aria-label=${JSON.stringify(label)}]').click();undefined`);await wait(120)};

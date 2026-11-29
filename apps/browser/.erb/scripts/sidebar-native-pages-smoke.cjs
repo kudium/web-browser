@@ -67,7 +67,7 @@ app
       },
     });
     win.webContents.on('console-message', (event) => {
-      if (event.level >= 2) console.error(event.message);
+      if (['warning', 'error'].includes(event.level)) console.error(event.message);
     });
     registerSidebarPanelWindow(win);
     const host = sidebarPanelsFor(win),

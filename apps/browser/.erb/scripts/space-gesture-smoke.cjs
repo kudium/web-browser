@@ -17,7 +17,21 @@ function buildFixture() {
 }
 app.whenReady().then(async () => {
   buildFixture();
-  esbuild.buildSync({ entryPoints: [path.join(root, 'src/main/spaceGestures.ts')], bundle: true, platform: 'node', external: ['electron'], outfile: path.join(runtime, 'main.cjs') });
+  // Exercise Webpack's native loader handling, as in the real app build.
+  await new Promise((resolve, reject) => {
+    const compiler = require('webpack')({
+      mode: 'development', target: 'electron-main', devtool: false,
+      entry: path.join(root, 'src/main/spaceGestures.ts'),
+      output: { path: runtime, filename: 'main.cjs', library: { type: 'commonjs2' } },
+      resolve: { extensions: ['.ts', '.js'] },
+      module: { rules: [{ test: /\.ts$/, exclude: /node_modules/, use: { loader: require.resolve('ts-loader'), options: { transpileOnly: true, compilerOptions: { module: 'esnext' } } } }] },
+      node: { __filename: false, __dirname: false },
+    });
+    compiler.run((error, stats) => compiler.close(() => {
+      if (error || stats.hasErrors()) reject(error || new Error(stats.toString({ all: false, errors: true })));
+      else resolve();
+    }));
+  });
   fs.writeFileSync(path.join(runtime, 'client.ts'), `export const browser={command:window.api.command,onSpaceWheel:(callback)=>window.api.onWheel(event=>{if('available' in event)window.nativeReady=event.available;callback(event)})};`);
   fs.writeFileSync(path.join(runtime, 'renderer.tsx'), `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{SidebarPager}from${JSON.stringify(path.join(root,'src/components/UI/SidebarPager'))};function Test(){const[index,setIndex]=useState(0);const pages=['home','work','personal'];return <SidebarPager page={pages[index]} direction={1} onSwipe={direction=>{window.swipes.push(direction);setIndex(value=>(value+direction+pages.length)%pages.length)}}><h1>{pages[index]}</h1></SidebarPager>}window.swipes=[];createRoot(document.getElementById('root')).render(<Test/>);`);
   await esbuild.build({ entryPoints: [path.join(runtime, 'renderer.tsx')], bundle: true, platform: 'browser', plugins: [{ name: 'test-transport', setup(build) { build.onResolve({filter: /browser\/client$/}, () => ({path: path.join(runtime, 'client.ts')})); } }], define: { 'process.env.NODE_ENV': '"test"' }, outfile: path.join(runtime, 'renderer.js') });

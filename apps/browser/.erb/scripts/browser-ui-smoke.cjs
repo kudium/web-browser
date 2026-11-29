@@ -55,7 +55,7 @@ fs.writeFileSync(path.join(runtimeDir,'dialogs.js'),"module.exports={...require(
 require('esbuild').buildSync({entryPoints:['src/main/privateSessions.ts'],bundle:true,platform:'node',outfile:path.join(runtimeDir,'privateSessions.js')});
 require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences','./privateSessions'],outfile:path.join(runtimeDir,'downloads.js')});
 require('esbuild').buildSync({entryPoints:['src/main/websitePermissions.ts'],bundle:true,platform:'node',external:['electron','./preferences','./dialogs','./siteSettings'],outfile:path.join(runtimeDir,'websitePermissions.js')});
-fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
+fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
 require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
@@ -259,7 +259,11 @@ app
       }
       if (view === 'task-manager') { win.setParentWindow(windows.main); require(path.join(runtimeDir,'electronBrowser.js')).registerTaskManagerWindow(win); }
       if (view === 'main-secondary') { win.loadFile(path.resolve('release/app/dist/renderer/index.html'), { query: { view: 'main' } }).catch(console.error); return win; }
-      await win.loadFile(path.resolve(process.env.KUDIUMBROWSER_SMOKE_RENDERER || 'release/app/dist/renderer', 'index.html'), {
+      if (process.env.KUDIUMBROWSER_SMOKE_RENDERER_URL) {
+        const documentURL = new URL(process.env.KUDIUMBROWSER_SMOKE_RENDERER_URL);
+        documentURL.searchParams.set('view', view);
+        await win.loadURL(documentURL.href);
+      } else await win.loadFile(path.resolve(process.env.KUDIUMBROWSER_SMOKE_RENDERER || 'release/app/dist/renderer', 'index.html'), {
         query: { view },
       });
       await wait(600);
@@ -537,6 +541,18 @@ app
       server.close(); app.exit(0); return;
     }
     const main = await create('main', 1160, 850);
+    if (process.argv.includes('--blank-start-page-only')) {
+      await require('./blank-start-page-acceptance.cjs')({main,evaluate,url,out,create,getMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--hook-appearance-only')) {
+      await require('./hook-appearance-acceptance.cjs')({main,evaluate,out,url,create,api:require(path.join(runtimeDir,'electronBrowser.js'))});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--tab-previews-only')) {
+      await require('./tab-previews-acceptance.cjs')({main,evaluate,out,url,create,runtimeDir});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
     if (process.argv.includes('--sign-in-only')) {
       await require('./browser-signin-acceptance.cjs')({main,evaluate,out,url});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;

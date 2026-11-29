@@ -360,3 +360,21 @@ After deployment, allow analytics on a public page and check GA4 Realtime;
 standard page reports may take up to 48 hours to populate.
 
 Hook publishers have a unique `username` on their account, displayed as `@username` alongside their display name in marketplace listings, details and comments. The publish form lets publishers choose 3–30 ASCII letters, digits or underscores (first character a letter); handles are stored lowercase and uniqueness is enforced by PostgreSQL. Updates reuse the authenticated publisher account rather than accepting publisher identity from package source. Account settings let users change their publisher username without publishing a hook. Generated handles use the shorter `publisher_` plus 12 hexadecimal characters format; the migration replaces legacy UUID handles while preserving chosen usernames. Public package envelopes include `publisher.username`; older packages without that field remain readable. Apply the database migrations before deploying this change.
+
+### Marketplace discovery
+
+Search `@kudium` for an exact publisher handle, or `@kudium matrix` for that
+publisher's matching hook names. Handle matching ignores case; bare usernames
+also match their author's hooks. Author links on cards and detail pages open
+the same paginated search. Existing site/type filters and account visibility
+still apply.
+
+Detail pages render up to four “More from” and four “Similar hooks” cards using
+public metadata and lazy-loaded thumbnails. Similarity uses matching names or
+website hosts within the same hook type, then fills remaining slots with recent
+hooks of that type. Both sections exclude the current hook, hidden listings and
+duplicate cards. The current package is fetched once; historic versions provide
+metadata only. No recommendation requests or per-card code loads run in the browser.
+
+Deploy migration `0014_hook_discovery_indexes.sql` with this web change. It adds
+public author/type ordering indexes and a GIN index for related-name lookup.

@@ -2,6 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { reportStorageFailure } from './storagePressureEvents';
 
 export const MAX_STORAGE_FILE_BYTES = 128 * 1024 * 1024;
 export function readStorageFile(
@@ -19,9 +20,9 @@ export function atomicStorageWrite(
   data: Buffer | string,
   createOnly = false
 ) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const descriptor = fs.openSync(temporary, 'wx', 0o600);
     try {
       fs.writeFileSync(descriptor, data);
@@ -44,6 +45,9 @@ export function atomicStorageWrite(
         }
       }
     }
+  } catch (error) {
+    reportStorageFailure(error);
+    throw error;
   } finally {
     fs.rmSync(temporary, { force: true });
   }
