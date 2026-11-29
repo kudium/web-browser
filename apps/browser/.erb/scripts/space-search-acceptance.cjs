@@ -215,7 +215,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='true'`);
       assert(await evaluate(main, `(()=>{const outside=document.querySelector('.sidebar-app[aria-label="Shopping"] .group-icon-slot').getBoundingClientRect(),inside=document.querySelector('.folder-content .sidebar-app .group-icon-slot').getBoundingClientRect();return inside.left-outside.left>=7.5&&inside.left-outside.left<=8.5})()`), 'Groups inside collections retain a compact 8px nesting level');
       await click('.folder-heading');
-      await click('.sidebar-app[aria-label="Shopping"] .sidebar-app-copy');
+      await click('.sidebar-app[aria-label="Shopping"] .group-icon-slot');
       await until(`document.querySelector('.sidebar-app[aria-label="Shopping"]').getAttribute('aria-expanded')==='true'`);
       await wait(300);
       await click('.sidebar-group[data-expanded=true] .sidebar-group-tab-select');
@@ -240,7 +240,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
       await wait(350);
       await click('.folder-heading');
-      await click('.sidebar-app[aria-label="Shopping"] .sidebar-app-copy');
+      await click('.sidebar-app[aria-label="Shopping"] .group-icon-slot');
     }
   }
   await click('.favorites-grid .sidebar-app[aria-label="Pair"]');
