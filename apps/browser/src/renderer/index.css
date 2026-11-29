@@ -5689,10 +5689,10 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 .horizontal-tab-preview { grid-column:1 / -1; grid-row:1; display:block; overflow:hidden; width:100%; height:100%; min-height:0; border-radius:5px; background:var(--gray-a3); pointer-events:none; }
 .horizontal-tab-preview > img { display:block; width:100%; height:100%; object-fit:cover; object-position:center top; }
 .horizontal-tab-preview-placeholder { display:grid; place-items:center; width:100%; height:100%; background:linear-gradient(145deg,var(--gray-a2),var(--gray-a4)); }
-.session-tab-strip[data-tab-previews] .horizontal-tab-preview-placeholder .app-icon { display:grid; place-items:center; flex:none; width:40px; height:40px; min-width:40px; min-height:40px; border-radius:10px; background:transparent; line-height:1; font-size:30px; overflow:hidden; }
-.session-tab-strip[data-tab-previews] .horizontal-tab-preview-placeholder .app-icon img,
-.session-tab-strip[data-tab-previews] .horizontal-tab-preview-placeholder .app-icon svg { display:block; width:32px; height:32px; object-fit:contain; border-radius:6px; }
-.session-tab-strip[data-tab-previews] .horizontal-tab-preview-placeholder .app-icon-fallback-mark { width:32px; height:32px; min-width:32px; min-height:32px; }
+.horizontal-tab-preview-placeholder .app-icon { display:grid; place-items:center; flex:none; width:40px; height:40px; min-width:40px; min-height:40px; border-radius:10px; background:transparent; line-height:1; font-size:30px; overflow:hidden; }
+.horizontal-tab-preview-placeholder .app-icon img,
+.horizontal-tab-preview-placeholder .app-icon svg { display:block; width:32px; height:32px; object-fit:contain; border-radius:6px; }
+.horizontal-tab-preview-placeholder .app-icon-fallback-mark { width:32px; height:32px; min-width:32px; min-height:32px; }
 .session-tab-strip[data-tab-previews] .horizontal-tab-title,
 .session-tab-strip[data-tab-previews] .horizontal-tab.icon-only .horizontal-tab-title { display:block; grid-column:2; grid-row:2; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .session-tab-strip[data-tab-previews] .horizontal-tab-select > .app-icon,
@@ -6502,3 +6502,9 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
   .hook-space-access .chrome-icon-button { width:24px; min-width:24px; max-width:24px; flex-basis:24px; height:26px; }
   .navigation-history:has(+ .space-widget-header-slot:not(:empty)) .reload-options-button { width:12px; min-width:12px; max-width:12px; flex-basis:12px; }
 }
+
+/* One decorative card for cached tab previews; native overlap uses the shared host. */
+.tab-hover-preview { width:240px; max-width:calc(100vw - 16px); padding:8px !important; pointer-events:none; }
+[data-radix-popper-content-wrapper]:has(.tab-hover-preview) { pointer-events:none; }
+.tab-hover-preview-image { aspect-ratio:16 / 9; overflow:hidden; border-radius:6px; }
+.tab-hover-preview-title { padding:7px 2px 2px; font-size:12px; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }

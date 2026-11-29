@@ -1,9 +1,25 @@
-import { TabThumbnailCache } from '../main/tabThumbnails';
+import { TabThumbnailCache, captureTabThumbnail } from '../main/tabThumbnails';
 import { tabThumbnailIdentity } from '../browser/tabThumbnails';
 
 const image = 'data:image/jpeg;base64,ZmFrZQ==';
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const job = (id: string, capture = jest.fn().mockResolvedValue(image)) => ({id,identity:`profile-${id}`,capture,isCurrent:()=>true});
+
+test('shared native capture bounds the viewport and encoding without waking a page', async () => {
+  const jpeg = jest.fn(() => Buffer.from('image'));
+  const resize = jest.fn(() => ({ toJPEG: jpeg }));
+  let destroyed = false;
+  const capturePage = jest.fn(async () => ({ isEmpty: () => false, resize }));
+  const view = { getBounds: () => ({width:4096,height:3000}), webContents: {isDestroyed: () => destroyed,capturePage} };
+  expect(await captureTabThumbnail(view as any)).toMatch(/^data:image\/jpeg;base64,/);
+  expect(capturePage).toHaveBeenCalledWith({x:0,y:0,width:2048,height:1152},{stayHidden:true,stayAwake:false});
+  expect(resize).toHaveBeenCalledWith({width:320,quality:'good'});
+  expect(jpeg).toHaveBeenCalledWith(65);
+  capturePage.mockImplementationOnce(async () => { destroyed = true; return {isEmpty: () => false,resize}; });
+  expect(await captureTabThumbnail(view as any)).toBeUndefined();
+  await captureTabThumbnail(view as any);
+  expect(capturePage).toHaveBeenCalledTimes(2);
+});
 
 test('defaults to disabled and only captures requested live tabs, with a per-tab cooldown', async () => {
   let now = 0;

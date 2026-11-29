@@ -1,4 +1,18 @@
 import type { TabThumbnail } from '../browser/tabThumbnails';
+import type { WebContentsView } from 'electron';
+
+/** Shared low-resolution capture for tab cards. Never activates or wakes a page. */
+export async function captureTabThumbnail(view: WebContentsView) {
+  const contents = view.webContents;
+  if (!contents || contents.isDestroyed()) return undefined;
+  const bounds = view.getBounds();
+  const width = Math.min(2048, bounds.width);
+  const height = Math.min(bounds.height, Math.round(width * 9 / 16));
+  if (width < 1 || height < 1) return undefined;
+  const image = await contents.capturePage({ x: 0, y: 0, width, height }, { stayHidden: true, stayAwake: false });
+  if (contents.isDestroyed() || image.isEmpty()) return undefined;
+  return `data:image/jpeg;base64,${image.resize({ width: Math.min(320, width), quality: 'good' }).toJPEG(65).toString('base64')}`;
+}
 
 interface CaptureRequest {
   id: string;

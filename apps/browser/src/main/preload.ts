@@ -131,6 +131,7 @@ function sendTelemetry(request: Record<string, unknown>) {
   }
 }
 let storageReady: Promise<void> | undefined;
+let thumbnailSubscriptions = 0;
 function invokeWhenReady(channel: string, ...args: unknown[]) {
   if (
     channel.startsWith('ai-') ||
@@ -791,10 +792,15 @@ const electronHandler = {
     onTabThumbnails(callback: (update: import('../browser/tabThumbnails').TabThumbnailUpdate) => void) {
       const listener = (_event: IpcRendererEvent, update: import('../browser/tabThumbnails').TabThumbnailUpdate) => callback(update);
       ipcRenderer.on('browser-tab-thumbnails', listener);
+      thumbnailSubscriptions += 1;
       ipcRenderer.send('browser-observe-tab-thumbnails');
+      let live = true;
       return () => {
+        if (!live) return;
+        live = false;
         ipcRenderer.removeListener('browser-tab-thumbnails', listener);
-        ipcRenderer.send('browser-unobserve-tab-thumbnails');
+        thumbnailSubscriptions -= 1;
+        if (!thumbnailSubscriptions) ipcRenderer.send('browser-unobserve-tab-thumbnails');
       };
     },
     transferTabSession(sourceId: string, targetId?: string): Promise<import('../browser/contracts').TabSessionTransferReply> {

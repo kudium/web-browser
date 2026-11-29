@@ -28,6 +28,7 @@ export interface BrowserPreferences {
   tabDisplayMode: 'horizontal' | 'horizontal-only' | 'hover' | 'click';
   tabOverflowMode: 'dropdown' | 'scroll';
   horizontalTabPreviews: boolean;
+  hoverTabPreviews: boolean;
   folderHoverPreviews: boolean;
   automaticPictureInPicture: boolean;
   showUnpinnedGroups: boolean;
@@ -88,6 +89,7 @@ export const defaultPreferences: BrowserPreferences = {
   tabDisplayMode: 'horizontal',
   tabOverflowMode: 'scroll',
   horizontalTabPreviews: false,
+  hoverTabPreviews: false,
   folderHoverPreviews: true,
   automaticPictureInPicture: false,
   showUnpinnedGroups: false,
@@ -256,6 +258,13 @@ export const preferenceControls: PreferenceControl[] = [
     section: 'appearance',
     title: 'Preview tabs',
     description: 'Show cached page thumbnails in the horizontal tab strip. Sleeping tabs keep their last preview. Previews stay in memory and are cleared when the browser closes.',
+    kind: 'toggle',
+  },
+  {
+    key: 'hoverTabPreviews',
+    section: 'appearance',
+    title: 'Preview tabs on hover',
+    description: 'Show a cached page preview when hovering over horizontal or vertical tabs. Unvisited tabs show their icon; previews never wake a sleeping page.',
     kind: 'toggle',
   },
   {

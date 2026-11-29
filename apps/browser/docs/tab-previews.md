@@ -1,4 +1,4 @@
-# Cached horizontal tab previews
+# Shared cached tab previews
 
 Enable **Preferences → Appearance → Preview tabs** to show page thumbnails above
 tab titles and favicons. The setting defaults to off and applies to both
@@ -14,10 +14,26 @@ another row.
 When the sidebar is hidden on macOS, only the preview row reserves space for
 window controls; the toolbar stays aligned with the webpage below.
 
+Enable **Preferences → Appearance → Preview tabs on hover** for a small cached
+preview beside individual vertical tabs or below horizontal tabs. This independent
+setting defaults to off and works with horizontal preview cards disabled. One
+delegated listener and one popup serve the workspace; a 180 ms hover delay avoids
+flashing cards while moving across tabs. Leaving, clicking, scrolling, changing
+spaces or opening another menu cancels the preview. Locked groups cannot reveal
+previews, and multi-tab groups retain their existing group popup. Hovering never
+activates a tab or requests a new capture. The popup reuses the shared native
+overlay presentation so it can appear over an Electron webpage.
+
 Previews show the last captured visible part of a page. The main process schedules
 a capture 650 ms after load or reveal settles, and requests a refresh when leaving
 a tab. A five-second per-tab cooldown avoids repeated work during fast switching.
 No tab switch, menu opening or layout update awaits a thumbnail capture.
+
+Horizontal tab cards and the Ctrl+Tab recent-tab switcher share the same main-process
+`TabThumbnailCache`, `captureTabThumbnail` helper, workspace `useTabThumbnails`
+subscription and `TabThumbnail` renderer. The horizontal preference changes only
+the tab-strip presentation; it does not disable the cache used by Ctrl+Tab. Opening
+the switcher reads existing frames and never requests screenshots of hidden tabs.
 
 Only existing, loaded website views are eligible. The feature never opens,
 reloads or restores a sleeping tab to obtain an image. Sleeping tabs retain their
@@ -36,18 +52,31 @@ Images remain in memory in regular and private windows. They are excluded from
 saved workspaces, disk persistence, cloud sync and ordinary browser-state IPC.
 Only trusted workspace frames can subscribe to thumbnail updates. Profile and
 origin identities prevent reuse for a different website or session; navigation,
-group locking, tab closure, disabling previews and window disposal invalidate
+group locking, tab closure, the last workspace subscriber leaving and window disposal invalidate
 the relevant images and pending work. Evictions also remove renderer copies.
 
 Tests cover cache limits, cooldown/coalescing, stale results, slow native calls,
-subscription ownership and cleanup, profile/origin separation, fallback images
+subscription ownership and cleanup, shared consumer updates, profile/origin separation, fallback images
 and preference persistence. After a production build, the macOS native UI check
-uses disposable profiles and a local fictional site:
+uses disposable profiles and a local fictional site. The separate
+`--tab-switcher-only` fixture verifies cached images with the horizontal preference
+off, keyboard/MRU behavior and no hidden-page captures when the switcher opens.
+It also checks the opt-in horizontal and vertical hover cards, shared image reuse,
+unchanged tab selection, native overlay readiness and dismissal when disabled.
+Full-size snapshots in `snapshotPresentation.ts` serve the separate purpose of
+painting visible native pages and inspectors beneath overlays; they are not card
+previews and are not reused as cached thumbnails.
+
+```sh
+node .erb/scripts/run-tab-switcher.cjs
+```
+
+Horizontal preview acceptance:
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE node_modules/electron/dist/Electron.app/Contents/MacOS/Electron .erb/scripts/browser-ui-smoke.cjs --tab-previews-only
 ```
 
-It exercises the real Appearance toggle, disabled capture counts, page refresh,
+It exercises the real Appearance toggle, shared cache activity with horizontal previews disabled, page refresh,
 sleeping tabs, pinned controls, desktop/narrow layouts and both address-bar
 placements. Capture artifacts are local QA evidence, not product screenshots.

@@ -17,7 +17,8 @@ import { openActivityDestination, type BrowserActivity } from '../../../browser/
 import { focusColorStyle, itemFocusColor } from '../../../utils/focusColor';
 import { TabIcon } from '../../UI/TabIcon';
 import { TabThumbnail } from '../../UI/TabThumbnail';
-import type { TabThumbnail as Thumbnail } from '../../../browser/tabThumbnails';
+import { TabHoverPreview } from '../../UI/TabHoverPreview';
+import { useTabThumbnails } from '../../../utils/hooks/useTabThumbnails';
 import type { BrowserPreferences } from '../../../browser/preferences';
 import { activeCollectionId } from '../../../utils/collectionGroups';
 import { duplicateGroup } from '../../../utils/tabMoves';
@@ -485,7 +486,8 @@ export function Main() {
     'scroll'
   );
   const [horizontalTabPreviews, setHorizontalTabPreviews] = useState(false);
-  const [tabThumbnails, setTabThumbnails] = useState<Record<string, Thumbnail>>({});
+  const [hoverTabPreviews, setHoverTabPreviews] = useState(false);
+  const tabThumbnails = useTabThumbnails();
   const [tabDisplayMode, setTabDisplayMode] = useState<
     BrowserPreferences['tabDisplayMode']
   >('horizontal');
@@ -1581,6 +1583,7 @@ export function Main() {
       showExtensionIcons?: boolean;
       tabOverflowMode?: 'dropdown' | 'scroll';
       horizontalTabPreviews?: boolean;
+      hoverTabPreviews?: boolean;
       tabDisplayMode?: BrowserPreferences['tabDisplayMode'];
       folderHoverPreviews?: boolean;
       showUnpinnedGroups?: boolean;
@@ -1594,6 +1597,7 @@ export function Main() {
       setShowExtensionIcons(preferences.showExtensionIcons !== false);
       setTabOverflowMode(preferences.tabOverflowMode || 'scroll');
       setHorizontalTabPreviews(preferences.horizontalTabPreviews === true);
+      setHoverTabPreviews(preferences.hoverTabPreviews === true);
       setTabDisplayMode(preferences.tabDisplayMode || 'horizontal');
       setFolderHoverPreviews(preferences.folderHoverPreviews !== false);
       setShowUnpinnedGroups(
@@ -1649,13 +1653,6 @@ export function Main() {
     };
   }, []);
   useEffect(() => browser.onSnapshots(setSnapshots), []);
-  useEffect(() => browser.onTabThumbnails?.(update => {
-    setTabThumbnails(previous => {
-      const next = update.reset ? {} : { ...previous };
-      update.updates.forEach(frame => { if (frame.image) next[frame.id] = frame; else delete next[frame.id]; });
-      return next;
-    });
-  }), []);
   useEffect(
     () => window.electron.browser.onWindowMirrors?.(setWindowMirrors),
     []
@@ -1901,7 +1898,6 @@ export function Main() {
         nativeOverlayToken: nativeOverlay.open ? nativeOverlay.token : undefined,
         panelOverlayToken: panelOverlay.open ? panelOverlay.token : undefined,
         sidebarSuspended: panelSuspended,
-        tabSwitcher: !!tabSwitcher.shown,
         focusedId: geometryOnly ? undefined : selected?.id,
         apps: geometryOnly ? [] : browserLayoutApps,
         visible: pageSuspended
@@ -2924,10 +2920,12 @@ export function Main() {
     const tooltip = `${item.sessionName || item.name}${
       slug ? `\n@${slug.length > 36 ? `${slug.slice(0, 35)}…` : slug}` : ''
     }${locked ? '\nLocked group' : ''}`;
+    const groupPreviewTabs = tabsForPreview(item);
+    const singlePreviewTab = groupPreviewTabs.length === 1 ? groupPreviewTabs[0] : undefined;
     const hasPreview =
       (tabDisplayMode !== 'horizontal-only' || (compact && folderView)) &&
       !locked &&
-      tabsForPreview(item).length > 0;
+      groupPreviewTabs.length > 0;
     let ariaExpanded: boolean | undefined;
     if (folderView && !compact) ariaExpanded = expanded && !locked;
     else if (hasPreview)
@@ -2948,7 +2946,7 @@ export function Main() {
               data-tab-motion={`sidebar-${item.id}`}
               data-dragging={dragged?.id === item.id || undefined}
               onMouseEnter={(event) => {
-                if (hasPreview && !renaming && !dragged && !menuOpen)
+                if (hasPreview && !(hoverTabPreviews && singlePreviewTab) && !renaming && !dragged && !menuOpen)
                   preview.open({
                     kind: 'session',
                     id: item.id,
@@ -2961,13 +2959,14 @@ export function Main() {
               <Row
                 type="button"
                 className={`sidebar-app ${isActive ? 'active' : ''}`}
+                data-tab-hover-id={hoverTabPreviews && !locked && !renaming ? singlePreviewTab?.id : undefined}
                 style={{
                   ...(item.favorite && isActive && !locked ? websiteThemeStyle(spaceThemeColor) : undefined),
                   ...focusColorStyle(itemFocusColor(item)),
                 }}
                 data-background-color={!!itemFocusColor(item) || undefined}
                 title={
-                  hasPreview && tabDisplayMode !== 'click' ? undefined : tooltip
+                  (hoverTabPreviews && singlePreviewTab) || (hasPreview && tabDisplayMode !== 'click') ? undefined : tooltip
                 }
                 aria-haspopup={hasPreview ? 'dialog' : undefined}
                 aria-expanded={ariaExpanded}
@@ -3193,7 +3192,8 @@ export function Main() {
                     >
                       <div
                         className="sidebar-group-tab-select"
-                        title={tab.url}
+                        data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
+                        title={hoverTabPreviews ? undefined : tab.url}
                         role={
                           renameTarget?.id === tab.id &&
                           renameTarget.axis === 'folder'
@@ -4020,7 +4020,8 @@ export function Main() {
                       aria-label={
                         item.customName || states[item.id]?.title || item.name
                       }
-                      title={
+                      data-tab-hover-id={hoverTabPreviews && !renaming ? item.id : undefined}
+                      title={hoverTabPreviews ? undefined :
                         states[item.id]?.discarded
                           ? `${
                               states[item.id]?.title || item.name
@@ -5797,13 +5798,15 @@ export function Main() {
           />
         </Dialog.Content>
       </Dialog.Root>
+      <TabHoverPreview enabled={hoverTabPreviews} blocked={menuOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />
       {tabSwitcher.shown && (
         <TabSwitcher
           tabs={tabSwitcher.shown.tabs.filter((tab) =>
             switchableTabs.some((item) => item.id === tab.id)
           )}
           selectedId={tabSwitcher.shown.tabs[tabSwitcher.shown.index]?.id}
-          snapshots={snapshots}
+          thumbnails={tabThumbnails}
+          states={states}
           onSelect={(tab) => {
             tabSwitcher.finish(false);
             select(tab);

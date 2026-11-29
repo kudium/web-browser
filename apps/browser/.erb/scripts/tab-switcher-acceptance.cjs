@@ -1,4 +1,4 @@
-const { WebContentsView } = require('electron');
+const { WebContentsView, webContents, ipcMain } = require('electron');
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +18,8 @@ module.exports = async ({ main, evaluate, out, url }) => {
     url: url + '/' + id,
     sessionName: 'Switch fixture',
     sessionId: 'switch-fixture',
+    groupDisplay: 'folder',
+    pinned: true,
     spaceId: 'default',
     icon: '',
   }));
@@ -32,6 +34,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
       main,
       `document.querySelector('.horizontal-tab.active')?.getAttribute('data-tab-motion')?.split('-').pop()`,
     );
+  const captures = [];
   for (const id of ['two', 'three', 'one']) {
     await evaluate(
       main,
@@ -40,8 +43,28 @@ module.exports = async ({ main, evaluate, out, url }) => {
     await until(
       `document.querySelector('[data-tab-motion="horizontal-main-${id}"]').classList.contains('active')`,
     );
-    await wait(40);
+    let contents;
+    for (let index=0;index<100;index++) {
+      contents=webContents.getAllWebContents().find(item=>!item.isDestroyed()&&item.getURL()===url+'/'+id&&!item.isLoadingMainFrame());
+      if (contents) break;
+      await wait(20);
+    }
+    assert(contents, 'Visited page loaded: '+id);
+    const original=contents.capturePage.bind(contents);
+    contents.capturePage=(...args)=>{captures.push(id);return original(...args);};
+    // Let the event-driven shared cache capture the visited page, without
+    // enabling horizontal preview cards or requesting hidden-page screenshots.
+    await wait(800);
   }
+  let unobserves=0;
+  const observeCleanup=event=>{if(event.sender===main.webContents)unobserves++;};
+  ipcMain.on('browser-unobserve-tab-thumbnails',observeCleanup);
+  await evaluate(main,`window.extraThumbnailUpdates=0;window.extraThumbnailStops=[window.electron.browser.onTabThumbnails(()=>window.extraThumbnailUpdates++),window.electron.browser.onTabThumbnails(()=>{})];undefined`);
+  await until(`window.extraThumbnailUpdates>0`);
+  await evaluate(main,`window.extraThumbnailStops.forEach(stop=>{stop();stop();});delete window.extraThumbnailStops;undefined`);
+  await wait(50);
+  ipcMain.removeListener('browser-unobserve-tab-thumbnails',observeCleanup);
+  assert.equal(unobserves,0,'Unsubscribing additional consumers preserves the workspace thumbnail subscription');
   await evaluate(
     main,
     `window.switcherAppearances=0;new MutationObserver(()=>{if(document.querySelector('.tab-switcher-dialog'))window.switcherAppearances++}).observe(document.body,{childList:true,subtree:true});undefined`,
@@ -132,8 +155,13 @@ module.exports = async ({ main, evaluate, out, url }) => {
   await until(
     `!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-main-two"]').classList.contains('active')`,
   );
+  const beforeOpen=captures.length;
   begin(main.webContents, true);
   await until(`!!document.querySelector('.tab-switcher-dialog')`);
+  await until(`document.querySelectorAll('.tab-switcher-preview [data-captured="true"] > img').length===3`);
+  await wait(100);
+  assert.equal(captures.slice(beforeOpen).filter(id=>id!=='two').length,0,'Opening recent tabs never captures hidden pages');
+  assert(await evaluate(main,`!document.querySelector('.browser-chrome[data-tab-previews]')`),'Recent-tab screenshots work with horizontal previews off');
   key(main.webContents, 'keyDown', 'Escape', ['control']);
   key(main.webContents, 'keyUp', 'Escape', ['control']);
   end(main.webContents);
@@ -143,6 +171,27 @@ module.exports = async ({ main, evaluate, out, url }) => {
     'two',
     'Escape must cancel without activating the preview',
   );
+  await evaluate(main,`window.electron.browser.preferences('update',{hoverTabPreviews:true});undefined`);
+  const hover = async selector => {
+    await until(`!!document.querySelector(${JSON.stringify(selector)})`);
+    const point=await evaluate(main,`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+    main.webContents.sendInputEvent({type:'mouseMove',...point});
+    await until(`!!document.querySelector('.tab-hover-preview [data-captured="true"] img')`);
+    assert.equal(await active(),'two','Hover previews never activate the hovered tab');
+    assert(await evaluate(main,`(()=>{const b=document.querySelector('.tab-hover-preview')?.getBoundingClientRect();return !!b&&b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()`),'Hover card fits the window');
+  };
+  await hover('.horizontal-tab-select[data-tab-hover-id="three"]');
+  const hoverImage=await evaluate(main,`document.querySelector('.tab-hover-preview img').src`);
+  main.webContents.sendInputEvent({type:'mouseMove',x:1100,y:800});
+  await until(`!document.querySelector('.tab-hover-preview')`);
+  await evaluate(main,`document.querySelector('.sidebar-app[aria-label="Switch fixture"]').click();undefined`);
+  await until(`!!document.querySelector('.sidebar-group[data-expanded="true"] .sidebar-group-tab-select[data-tab-hover-id="three"]')`);
+  await wait(200);
+  await hover('.sidebar-group[data-expanded="true"] .sidebar-group-tab-select[data-tab-hover-id="three"]');
+  assert.equal(await evaluate(main,`document.querySelector('.tab-hover-preview img').src`),hoverImage,'Horizontal and vertical hover cards reuse the same frame');
+  await until(`!!document.querySelector('.tab-hover-preview[data-native-overlay-page="ready"]')`);
+  await evaluate(main,`window.electron.browser.preferences('update',{hoverTabPreviews:false});undefined`);
+  await until(`!document.querySelector('.tab-hover-preview')`);
   fs.writeFileSync(
     path.join(out, 'tab-switcher-results.json'),
     JSON.stringify(
@@ -153,6 +202,9 @@ module.exports = async ({ main, evaluate, out, url }) => {
           chromium: process.versions.chrome,
         },
         checks: [
+          'Opt-in horizontal and vertical hover cards reuse cached frames, preserve selection and render over the webpage',
+          'Shared cached images work with horizontal previews off and no hidden-tab captures',
+          'Additional thumbnail consumers replay cached state and unsubscribe independently',
           'Quick Ctrl+Tab toggles last/current from chrome and websites without popup',
           'Holding Control after releasing Tab opens chooser promptly',
           'Repeated Tab while held browses without activating',

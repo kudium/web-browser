@@ -30,6 +30,16 @@ test('Preview tabs is an opt-in Appearance setting with persisted boolean valida
   updateBrowserPreferences({horizontalTabPreviews:false});
 });
 
+test('hover previews are an independent opt-in Appearance preference', () => {
+  expect(defaultPreferences.hoverTabPreviews).toBe(false);
+  expect(preferenceControls.find(control=>control.key==='hoverTabPreviews')).toEqual(expect.objectContaining({section:'appearance',title:'Preview tabs on hover',kind:'toggle'}));
+  expect(()=>validatePreferences({hoverTabPreviews:'yes'} as any)).toThrow('Invalid preference');
+  updateBrowserPreferences({hoverTabPreviews:true,horizontalTabPreviews:false});
+  expect(getBrowserPreferences().hoverTabPreviews).toBe(true);
+  expect(getBrowserPreferences().horizontalTabPreviews).toBe(false);
+  updateBrowserPreferences({hoverTabPreviews:false});
+});
+
 it('validates and persists compact group and folder-preview preferences', () => {
   expect(() =>
     validatePreferences({ tabDisplayMode: 'floating' } as any)

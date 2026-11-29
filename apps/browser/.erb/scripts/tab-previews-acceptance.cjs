@@ -22,7 +22,7 @@ module.exports=async({main,evaluate,out,url,create})=>{
     contents.capturePage=(rect,options)=>{captures.push({id:contents.id,rect,options,started:Date.now()});return original(rect,options);};
   };
   instrument(first);await wait(900);
-  assert.equal(captures.length,0,'Disabled previews perform no captures');
+  assert(!await evaluate(main,`!!document.querySelector('.browser-chrome[data-tab-previews]')`),'Horizontal previews default off while the shared recent-tab cache remains available');
   fs.writeFileSync(path.join(out,'preview-tabs-standard.png'),(await main.capturePage()).toPNG());
   const settings=await create('settings',940,800);
   await until(`!![...document.querySelectorAll('[role="tab"]')].find(tab=>tab.textContent.trim().startsWith('Appearance'))`,settings);
@@ -84,10 +84,11 @@ module.exports=async({main,evaluate,out,url,create})=>{
   await until(`!document.querySelector('.workspace').classList.contains('hidden-sidebar')`);
   await evaluate(main,`window.electron.browser.preferences('update',{horizontalTabPreviews:false,tabOverflowMode:'scroll',addressBarPlacement:'sidebar'});undefined`);
   await until(`!document.querySelector('.horizontal-tab-preview')`);
-  const afterDisable=captures.length;await wait(800);assert.equal(captures.length,afterDisable);
+  await wait(800);
+  assert.equal(nativeFor('preview-sleeping'),undefined,'Turning horizontal previews off never wakes an unopened page for the shared cache');
   await main.reload();await until(`!!document.getElementById('page-tab-preview-a')`);
   assert(!await evaluate(main,`!!document.querySelector('.browser-chrome[data-tab-previews]')`),'Preference remains off after reload');
   assert(captures.every(c=>c.options?.stayHidden===true&&c.options?.stayAwake===false&&c.rect.width<=2048&&c.rect.height<=1152));
-  fs.writeFileSync(path.join(out,'preview-tabs-results.json'),JSON.stringify({electron:process.versions.electron,switchMs,captures:captures.length,placeholders,checks:['actual Appearance switch','default zero capture','cached page content','refresh on leave','sleeping retention without wake','pinned controls','square centered globe, emoji and pinned favicon placeholders','desktop and narrow bounds','disable and preference persistence']},null,2));
+  fs.writeFileSync(path.join(out,'preview-tabs-results.json'),JSON.stringify({electron:process.versions.electron,switchMs,captures:captures.length,placeholders,checks:['actual Appearance switch','horizontal preference off with shared cache available','cached page content','refresh on leave','sleeping retention without wake','pinned controls','square centered globe, emoji and pinned favicon placeholders','desktop and narrow bounds','disable and preference persistence']},null,2));
   console.log('PASS Preview tabs: actual Preferences toggle, bounded cached capture, last state, sleeping tabs, pinned cards, responsive header, disabling and reload. Switch fixture: '+switchMs+' ms. Evidence: '+out);
 };

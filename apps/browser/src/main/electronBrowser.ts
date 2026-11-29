@@ -1,6 +1,6 @@
 import {registerHookVisualWindow} from './hookVisuals';
 import { observeSidebarHoverEdge } from './sidebarHoverEdge';
-import { TabThumbnailCache } from './tabThumbnails';
+import { TabThumbnailCache, captureTabThumbnail } from './tabThumbnails';
 import { tabThumbnailIdentity, type TabThumbnail } from '../browser/tabThumbnails';
 import { copyTabSiteSession, registerTabSessionTransfer, sessionForTabProfile, tabSessionTransferError } from './tabSessionTransfer';
 import { ProjectWorkspaceSync } from './projectWorkspaceSync';
@@ -413,10 +413,8 @@ export function registerElectronBrowser(
   const thumbnailSubscribers = new Map<WebContents, { owner: BrowserWindow; cleanup: () => void }>();
   const thumbnailOwners = new Map<string, number>();
   const thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const thumbnailsEnabled = () => {
-    const preferences = getBrowserPreferences();
-    return preferences.horizontalTabPreviews === true && ['horizontal', 'horizontal-only'].includes(preferences.tabDisplayMode);
-  };
+  // Both horizontal cards and Ctrl+Tab share one workspace subscription.
+  const thumbnailsEnabled = () => thumbnailSubscribers.size > 0;
   const publishThumbnails = (updates: TabThumbnail[]) => {
     updates.forEach(frame => {
       if (frame.image) thumbnailOwners.set(frame.id, hostFor(frame.id).id);
@@ -432,7 +430,6 @@ export function registerElectronBrowser(
     }
   };
   const thumbnails = new TabThumbnailCache(publishThumbnails);
-  thumbnails.setEnabled(thumbnailsEnabled());
   const cancelThumbnailTimer = (id: string) => {
     clearTimeout(thumbnailTimers.get(id)); thumbnailTimers.delete(id);
   };
@@ -458,15 +455,7 @@ export function registerElectronBrowser(
         return !!current && !suspended && !window.isDestroyed() && !owner.isDestroyed() && views.get(id) === view && !contents.isDestroyed() &&
           !isGroupLocked(current) && !removals.blocks(current) && loginProfileKey(current) === profile && contents.getURL() === url;
       },
-      capture: async () => {
-        const bounds = view.getBounds();
-        const width = Math.min(2048, bounds.width);
-        const height = Math.min(bounds.height, Math.round(width * 9 / 16));
-        if (width < 1 || height < 1 || contents.isDestroyed()) return undefined;
-        const image = await contents.capturePage({ x: 0, y: 0, width, height }, { stayHidden: true, stayAwake: false });
-        if (contents.isDestroyed() || image.isEmpty()) return undefined;
-        return `data:image/jpeg;base64,${image.resize({ width: Math.min(320, width), quality: 'good' }).toJPEG(65).toString('base64')}`;
-      },
+      capture: () => captureTabThumbnail(view),
     });
   };
   const scheduleThumbnail = (id: string) => {
@@ -474,12 +463,6 @@ export function registerElectronBrowser(
     if (!thumbnailsEnabled() || !visible.has(id) || suspended) return;
     thumbnailTimers.set(id, setTimeout(() => { thumbnailTimers.delete(id); captureThumbnail(id); }, 650));
   };
-  const stopThumbnailPreferences = onBrowserPreferencesChanged?.(() => {
-    const enabled = thumbnailsEnabled();
-    thumbnails.setEnabled(enabled);
-    if (!enabled) { thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear(); }
-    else visible.forEach(scheduleThumbnail);
-  });
   const thumbnailOwner = (event: IpcMainEvent) => windows?.trusted(event) ||
     (windowOwnsContents(window, event.sender) && event.senderFrame === hostContents.mainFrame ? window : undefined);
   const observeThumbnails = (event: IpcMainEvent) => {
@@ -487,8 +470,16 @@ export function registerElectronBrowser(
     if (!owner) return;
     const contents = event.sender;
     if (!thumbnailSubscribers.has(contents)) {
-      const cleanup = () => { thumbnailSubscribers.delete(contents); contents.removeListener('destroyed', cleanup); };
+      const cleanup = () => {
+        thumbnailSubscribers.delete(contents); contents.removeListener('destroyed', cleanup);
+        if (!thumbnailsEnabled()) {
+          thumbnails.setEnabled(false);
+          thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
+        }
+      };
+      const first = !thumbnailsEnabled();
       thumbnailSubscribers.set(contents, { owner, cleanup }); contents.once('destroyed', cleanup);
+      if (first) { thumbnails.setEnabled(true); visible.forEach(scheduleThumbnail); }
     }
     contents.send('browser-tab-thumbnails', { reset: true, updates: thumbnails.snapshots().filter(frame => {
       const item = configurations.get(frame.id);
@@ -688,25 +679,13 @@ export function registerElectronBrowser(
       pendingOverlay = layout;
       overlayGeneration += 1;
       const generation = overlayGeneration;
-      const previewIds = layout.tabSwitcher
-        ? layout.apps
-            .filter(
-              (item) =>
-                !isGroupLocked(item) &&
-                views.has(item.id) &&
-                (item.favorite ||
-                  (item.spaceId || 'default') ===
-                    (configurations.get(layout.focusedId || '')?.spaceId ||
-                      'default'))
-            )
-            .slice(0, 20)
-            .map((item) => item.id)
-        : [];
-      const snapshots = [...new Set([...visible, ...previewIds])].map(id => {
+      // Capture full-size visible surfaces only for painting the overlay backdrop.
+      // Tab cards read the shared thumbnail cache, never this transient batch.
+      const snapshots = [...visible].map(id => {
         const view = views.get(id);
         if (!view) return Promise.resolve([]);
-        const inspector = visible.has(id) ? pageDevTools.snapshotView(view.webContents, hostFor(id)) : undefined;
-        return captureNativeViewSnapshots(id, [{view}, ...(inspector ? [{view:inspector, surface:'devtools' as const}] : [])], {previewOnly: !visible.has(id)});
+        const inspector = pageDevTools.snapshotView(view.webContents, hostFor(id));
+        return captureNativeViewSnapshots(id, [{view}, ...(inspector ? [{view:inspector, surface:'devtools' as const}] : [])]);
       });
       Promise.all(snapshots)
         .then(async (frames) => {
@@ -3070,7 +3049,6 @@ export function registerElectronBrowser(
     if (disposed) return;
     disposed = true;
     thumbnails.dispose();
-    stopThumbnailPreferences?.();
     thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
     thumbnailSubscribers.forEach(subscription => subscription.cleanup());
     ipcMain.removeListener('browser-observe-tab-thumbnails', observeThumbnails);

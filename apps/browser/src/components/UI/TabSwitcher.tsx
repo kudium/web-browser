@@ -1,19 +1,22 @@
 import { useEffect, useRef } from 'react';
 import { Dialog } from '@radix-ui/themes';
-import { Globe } from 'lucide-react';
 import { AppIcon } from './AppIcon/AppIcon';
-import type { BrowserSnapshot, IApp } from '../../types';
+import type { BrowserState, IApp } from '../../types';
+import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
+import { TabThumbnail } from './TabThumbnail';
 
 export function TabSwitcher({
   tabs,
   selectedId = undefined,
-  snapshots,
+  thumbnails,
+  states,
   onSelect,
   onCancel,
 }: {
   tabs: IApp[];
   selectedId: string | undefined;
-  snapshots: BrowserSnapshot[];
+  thumbnails: Record<string, Thumbnail>;
+  states: Record<string, BrowserState>;
   onSelect: (tab: IApp) => void;
   onCancel: () => void;
 }) {
@@ -53,7 +56,6 @@ export function TabSwitcher({
         </Dialog.Description>
         <div className="tab-switcher-strip">
           {tabs.map((tab) => {
-            const frame = snapshots.find((item) => item.id === tab.id && !item.surface);
             const active = tab.id === selectedId;
             return (
               <button
@@ -66,11 +68,7 @@ export function TabSwitcher({
                 onClick={() => onSelect(tab)}
               >
                 <div className="tab-switcher-preview">
-                  {frame ? (
-                    <img src={frame.image} alt="" />
-                  ) : (
-                    <Globe size={40} />
-                  )}
+                  <TabThumbnail tab={tab} url={states[tab.id]?.url || tab.url} thumbnail={thumbnails[tab.id]} />
                   {tab.sessionName && (
                     <span className="tab-switcher-group">
                       {tab.sessionName}

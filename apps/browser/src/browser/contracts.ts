@@ -109,7 +109,6 @@ export interface BrowserLayout {
   /** Correlate popup readiness with this window's current suspension request. */
   nativeOverlayToken?: number;
   panelOverlayToken?: number;
-  tabSwitcher?: boolean;
   apps: IApp[];
   visible: {
     id: string;
