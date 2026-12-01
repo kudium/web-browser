@@ -7,7 +7,7 @@ export const hookAppearanceGuide: Tutorial = {
   summary:
     "Customize browser backgrounds and add isolated canvas or Three.js decorations.",
   path: "Developer → Hook editor → After load → Examples → Appearance / Decoration",
-  note: "Available in the development source. Not yet included in a published stable installer.",
+  note: "Available in stable version 1.0.32 and later.",
   steps: [
     [
       "Choose an example",

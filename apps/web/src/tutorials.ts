@@ -27,7 +27,7 @@ export const tutorials: Tutorial[] = [
     slug: "focus-mode", title: "Focus on a few groups", category: "Everyday browsing",
     summary: "Keep just the groups and collections you need in view.",
     path: "Group or collection context menu → Focus · Space search → Filter",
-    image: "focus-workspace", note: "Coming in the next stable release. This screenshot previews the current development build.",
+    image: "focus-workspace", note: "Available in stable version 1.0.32 and later.",
     steps: [
       ["Choose your focus", "Choose Focus from a group or collection context menu, or use the filter beside space search to select several groups and collections."],
       ["Keep working", "Favorites and unrelated groups are hidden without closing tabs or changing their sessions. Hover over the space to reveal Add tab and Add to focus."],

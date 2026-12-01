@@ -1,6 +1,6 @@
 # Hook appearance and decorations specification
 
-Status: implemented in the working development source; not released or deployed.
+Status: included in stable version 1.0.32 and later. Website deployment is separate.
 These APIs are lifecycle-hook APIs, not worker Hook Actions.
 
 ## Appearance

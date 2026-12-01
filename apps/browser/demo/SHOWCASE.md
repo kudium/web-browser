@@ -59,7 +59,7 @@ and titles with each verified screenshot. The website exposes only allowlisted
 WebP images and the search MP4; raw PNGs, frame files and manifests stay private.
 Inspect public pages for skeletons and placeholders as well as error screens.
 
-The homepage refresh also captures Focus (labelled as an upcoming stable feature),
+The homepage refresh also captures Focus (available in stable 1.0.32 and later),
 Today tasks saved through the production todo service, fictional `.example` email
 aliases, a sandboxed Atlas Studio dashboard, and External AI settings with control
 disabled. Do not connect a personal inbox or install a client during photography.

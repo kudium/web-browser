@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.32', date: '2026-12-01', title: 'Focus, a guided start and Today reminders',
+    highlights: [
+      ['Focus your workspace', 'Focus selected groups or collections to hide unrelated groups and favorites. Add more groups to Focus or return to the full workspace without closing tabs. Footer Quick access brings creation actions and recent open tabs together.'],
+      ['Take a tour', 'An optional five-page first-launch tour introduces the workspace, everyday tools, Developer, External AI and setup preferences. Replay it from Browser options or the start page with Take a tour.'],
+      ['Remember Today tasks', 'Enable Today task reminders in Activity settings and choose your hours, days and interval. Open, Done and Snooze use your saved tasks; reminders stay quiet while inactive and skip protected or unavailable content.'],
+      ['Clearer text and steadier panels', 'Refreshed typography respects saved text sizes. Narrow panel headers keep More and Close accessible, undocking preserves content and drafts, and tooltips dismiss when the app loses focus.'],
+      ['Safer AI access', 'Bounded note and todo reads respect existing AI opt-ins and group access. External MCP access requests provide a browser review link and explicit pending, approved, declined or cancelled states; stale approvals cannot grant access.'],
+    ],
+  },
+  {
     version: '1.0.31', date: '2026-11-29', title: 'Shared tab previews and hover cards',
     highlights: [
       ['Preview tabs on hover', 'Enable Preview tabs on hover in Appearance preferences to see cached page previews beside vertical tabs or below horizontal tabs. The setting is off by default and works independently of horizontal thumbnail cards.'],

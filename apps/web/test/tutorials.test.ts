@@ -57,7 +57,8 @@ describe("browser tutorials", () => {
     expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(8);
     expect(homepage).toContain("Designed in the open");
     expect(homepage).toContain("Explore Kudium on GitHub");
-    expect(homepage).toContain("Coming next");
+    expect(homepage).toContain("Available now");
+    expect(homepage).not.toContain("Coming next");
     expect(homepage).toContain("npx @kudiumbrowser/mcp setup");
     for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
       expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=13`);
