@@ -44,6 +44,9 @@ with its lid open until publication finishes: closing the lid can suspend networ
 transfers despite the sleep assertion, causing timeouts and connection resets.
 A publication retry reuses completed GitHub assets, but an interrupted large file
 must upload again because GitHub asset uploads are not resumable.
+Publication retries require the publication token and GitHub authentication;
+they do not load Apple's notarization key again. Retained installers must still
+pass signature, notarization, updater metadata and checksum verification.
 
 | Command | Result |
 | --- | --- |

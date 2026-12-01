@@ -48,7 +48,12 @@ if (!release) {
   const notesFile = path.resolve(root, '../github-release-notes.md');
   await fs.writeFile(notesFile, notes || `Kudium Browser ${version}`);
   gh(['release', 'create', tag, '--repo', repository, '--verify-tag', '--draft', '--title', `Kudium Browser ${version}`, '--notes-file', notesFile, ...(channel === 'beta' ? ['--prerelease'] : [])]);
-  release = gh(['api', '--paginate', '--slurp', `repos/${repository}/releases`], true).flat().find(r => r.tag_name === tag);
+  // GitHub can briefly omit a newly created draft from its REST list.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    release = gh(['api', '--paginate', '--slurp', `repos/${repository}/releases`], true).flat().find(r => r.tag_name === tag);
+    if (release) break;
+    if (attempt < 4) await delay(1000);
+  }
   if (!release) throw new Error('Created draft release is unavailable');
 }
 if (release.prerelease !== (channel === 'beta')) throw new Error('Existing GitHub release has the wrong channel');

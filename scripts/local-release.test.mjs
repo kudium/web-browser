@@ -5,8 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { options, buildSteps, verifyArtifacts } from './local-release.mjs';
+import { options, buildSteps, verifyArtifacts, releaseEnvironment } from './local-release.mjs';
 import { verifyMacRelease } from './ci/verify-macos-release.mjs';
+
+test('publication retry does not read an unavailable notarization key, but still requires publication credentials', () => {
+  const config = { appleApiKeyPath: '/unavailable/notarization-key.p8', publishToken: 'fixture-token' };
+  assert.equal(releaseEnvironment(config, {}, true).RELEASE_PUBLISH_TOKEN, 'fixture-token');
+  assert.throws(() => releaseEnvironment(config, {}), /ENOENT/);
+  assert.throws(() => releaseEnvironment({}, {}, true), /Missing RELEASE_PUBLISH_TOKEN/);
+  assert.throws(() => releaseEnvironment({ publishToken: 'fixture-token' }, {}), /Missing APPLE_ID/);
+  assert.equal(releaseEnvironment(config, { RELEASE_PUBLISH_TOKEN: 'override' }, true).RELEASE_PUBLISH_TOKEN, 'override');
+});
 
 test('installer verification rejects missing DMGs and inconsistent release targets', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-pair-test-'));

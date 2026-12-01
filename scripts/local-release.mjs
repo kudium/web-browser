@@ -82,18 +82,24 @@ function pushRelease(commit, tag) {
   if (!alreadyOnMain) git('merge-base', '--is-ancestor', 'origin/main', commit);
   run('git', ['push', '--atomic', 'origin', ...(!alreadyOnMain ? [`${commit}:refs/heads/main`] : []), `refs/tags/${tag}`]);
 }
-function credentials() {
-  const configPath = process.env.KUDIUM_RELEASE_CONFIG || path.join(os.homedir(), 'Library/Application Support/Kudium/release.json');
-  const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {};
-  const env = { ...process.env, RELEASE_SIGNING_REQUIRED: 'true', CSC_NAME: identity, CSC_IDENTITY_AUTO_DISCOVERY: 'true' };
-  if (config.appleApiKeyPath && !env.APPLE_API_KEY) env.APPLE_API_KEY = fs.readFileSync(config.appleApiKeyPath, 'utf8');
-  env.APPLE_API_KEY_ID ||= config.appleApiKeyId;
-  env.APPLE_API_ISSUER ||= config.appleApiIssuer;
+export function releaseEnvironment(config, baseEnv, publicationOnly = false) {
+  const env = { ...baseEnv, RELEASE_SIGNING_REQUIRED: 'true', CSC_NAME: identity, CSC_IDENTITY_AUTO_DISCOVERY: 'true' };
+  if (!publicationOnly) {
+    if (config.appleApiKeyPath && !env.APPLE_API_KEY) env.APPLE_API_KEY = fs.readFileSync(config.appleApiKeyPath, 'utf8');
+    env.APPLE_API_KEY_ID ||= config.appleApiKeyId;
+    env.APPLE_API_ISSUER ||= config.appleApiIssuer;
+  }
   env.RELEASE_PUBLISH_TOKEN ||= config.publishToken;
-  const required = env.APPLE_API_KEY?.trim()
+  const required = publicationOnly ? ['RELEASE_PUBLISH_TOKEN'] : env.APPLE_API_KEY?.trim()
     ? ['APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'RELEASE_PUBLISH_TOKEN']
     : ['APPLE_ID', 'APPLE_ID_PASS', 'APPLE_TEAM_ID', 'RELEASE_PUBLISH_TOKEN'];
-  for (const name of required) if (!env[name]?.trim()) throw new Error(`Missing ${name}. Configure ${configPath} or your shell environment; never commit secrets.`);
+  for (const name of required) if (!env[name]?.trim()) throw new Error(`Missing ${name}. Configure the private release config or your shell environment; never commit secrets.`);
+  return env;
+}
+function credentials(publicationOnly = false) {
+  const configPath = process.env.KUDIUM_RELEASE_CONFIG || path.join(os.homedir(), 'Library/Application Support/Kudium/release.json');
+  const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {};
+  const env = releaseEnvironment(config, process.env, publicationOnly);
   const github = spawnSync('gh', ['auth', 'status'], { encoding: 'utf8' });
   if (github.error || github.status !== 0) throw new Error('Authenticate GitHub CLI with release write access before building');
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
@@ -134,7 +140,7 @@ export function main(args = process.argv.slice(2)) {
     if (git('status', '--porcelain')) throw new Error('Commit your changes first. Beta/stable releases require a clean working tree');
   }
   const commit = git('rev-parse', 'HEAD');
-  const env = opt.dryRun ? {} : credentials();
+  const env = opt.dryRun ? {} : credentials(Boolean(opt.retry));
   if (!opt.dryRun) {
     run('git', ['fetch', 'origin', 'main', '--tags']);
     git('merge-base', '--is-ancestor', 'origin/main', commit);
