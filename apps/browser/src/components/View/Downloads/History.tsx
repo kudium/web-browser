@@ -1,5 +1,6 @@
+import { Tooltip } from '../../UI/Tooltip';
 import { useEffect, useRef, useState } from 'react';
-import { Button, IconButton, Tooltip } from '@radix-ui/themes';
+import { Button, IconButton, } from '@radix-ui/themes';
 import { Globe, X } from 'lucide-react';
 import { SearchControl } from '../../UI/FormControls';
 import { LibraryHeader } from './LibraryHeader';

@@ -5559,6 +5559,7 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 
 /* Without horizontal tabs, navigation and the sidebar toggle share one row. */
 .browser-shell[data-address-placement='header'] .browser-chrome[data-inline-address] { height:auto; min-height:40px; flex:0 0 auto; align-items:center; }
+.browser-chrome[data-inline-address] > .browser-window-drag-handle { flex-basis:6px; width:6px; min-width:6px; }
 .browser-chrome[data-inline-address] > .browser-address-header { flex:1 1 0; min-width:0; padding:2px 0 2px 2px; }
 
 /* Collection and group backgrounds stay visible; tab colors apply on selection. */
@@ -5710,7 +5711,7 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 .browser-chrome > .browser-window-drag-handle { flex:0 0 16px; width:16px; min-width:16px; height:36px; align-self:center; -webkit-app-region:drag; user-select:none; }
 
 /* Optional cached previews keep tab actions and labels within each card. */
-.browser-shell .browser-chrome[data-tab-previews] { display:grid; grid-template-columns:40px auto minmax(16px,1fr) auto 16px; grid-template-rows:104px 32px; height:136px; flex-basis:136px; }
+.browser-shell .browser-chrome[data-tab-previews] { display:grid; grid-template-columns:40px auto minmax(16px,1fr) auto 6px; grid-template-rows:104px 32px; height:136px; flex-basis:136px; }
 .browser-shell .browser-chrome[data-tab-previews] > .pane-tab-strips { grid-column:1 / -1; grid-row:1; }
 [data-platform='darwin'] .hidden-sidebar .browser-chrome[data-tab-previews] { padding-left:0; }
 [data-platform='darwin'] .hidden-sidebar .browser-chrome[data-tab-previews] > .pane-tab-strips { box-sizing:border-box; padding-left:82px; }
@@ -6281,10 +6282,10 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
 @media (hover:none) { .action-suggestions .suggestion-task-actions > .suggestion-complete-overlay { opacity:1; pointer-events:auto; } }
 
 /* Task text shares the Notes typeface, including when captured links wrap it. */
-.todo-row .todo-content > .todo-title { display:block; width:100%; min-height:28px; margin:0; padding:5px 0; border:0; border-radius:0; background:transparent; color:var(--gray-12); font:inherit; font-size:var(--note-font-size,14px); line-height:1.5; box-shadow:none; resize:none; field-sizing:content; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }
-.todo-row .todo-content > .todo-title:focus,
-.todo-row .todo-content > .todo-title:focus-visible { background:transparent; border:0; outline:none; box-shadow:none; }
-.todo-row[data-completed=true] .todo-content > .todo-title { color:var(--gray-11); text-decoration:line-through; }
+.todo-row .todo-content .todo-rich-text > .todo-title { display:block; width:100%; min-height:28px; margin:0; padding:5px 0; border:0; border-radius:0; background:transparent; color:var(--gray-12); font:inherit; font-size:var(--note-font-size,14px); line-height:1.5; box-shadow:none; resize:none; field-sizing:content; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }
+.todo-row .todo-content .todo-rich-text > .todo-title:focus,
+.todo-row .todo-content .todo-rich-text > .todo-title:focus-visible { background:transparent; border:0; outline:none; box-shadow:none; }
+.todo-row[data-completed=true] .todo-content .todo-rich-text > .todo-title { color:var(--gray-11); text-decoration:line-through; }
 .todo-row .todo-content:focus-within { border-radius:3px; box-shadow:0 1px 0 var(--gray-a4); }
 
 .todo-row .todo-checkbox { height:calc(var(--note-font-size,14px) * 1.5 + 10px); }

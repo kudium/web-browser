@@ -139,28 +139,9 @@ function TaskChecklist({
                 <Check className="todo-checkbox-check" size={14} strokeWidth={3} aria-hidden="true" />
               </label>
               <div className="todo-content">
-              {task.markdown || /https?:\/\/|\*\*|_[^_]+_|`/.test(task.title) ? <TaskTextEditor title={task.title} markdown={task.markdown || task.title} disabled={busy} onSave={(title,markdown)=>onChange(task,'rename',title,markdown)} /> : <textarea
-                rows={1}
-                className="todo-title"
-                aria-label={`Task title: ${task.title}`}
-                key={`${key}:${task.title}`}
-                defaultValue={task.title}
-                maxLength={500}
-                disabled={busy}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    event.currentTarget.blur();
-                  }
-                }}
-                onBlur={(event) => {
-                  const value = event.target.value.trim();
-                  if (value && value !== task.title)
-                    onChange(task, 'rename', value);
-                  else event.target.value = task.title;
-                }}
-              />
-              }
+              <TaskTextEditor title={task.title} markdown={task.markdown || task.title}
+                plain={!task.markdown && !/https?:\/\/|\*\*|_[^_]+_|`/.test(task.title)}
+                disabled={busy} onSave={(title, markdown) => onChange(task, 'rename', title, markdown)} />
               {task.details && <TaskDetails text={task.details} />}
               {todayView && task.today && task.today !== day && !task.completedAt && <small className="todo-scheduled-date">{task.today < day ? 'Overdue · ' : ''}{new Date(`${task.today}T12:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}</small>}
               </div>

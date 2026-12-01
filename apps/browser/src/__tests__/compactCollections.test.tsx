@@ -56,6 +56,8 @@ function fixture() {
     menu = jest.fn().mockResolvedValue('folder');
   const context = vm.createContext({
     React,
+    scopeActive: false,
+    quickAccessOpen: false,
     CollectionIcon,
     ChromeIconButton,
     Plus,
@@ -69,6 +71,7 @@ function fixture() {
     folderHoverPreviews: false,
     previewIndex: { folders: new Map() },
     active: { id: 'default', name: 'Personal' },
+    filteredGroupsByCollection: new Map([['docs', [{ id: 'one', folderId: 'docs' }, { id: 'two', folderId: 'docs' }]]]),
     filteredGroups: [
       { id: 'one', folderId: 'docs' },
       { id: 'two', folderId: 'docs' },

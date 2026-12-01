@@ -1,3 +1,4 @@
+import { Tooltip } from '../../../UI/Tooltip';
 import { useState } from 'react';
 import {
   Checkbox,
@@ -6,7 +7,6 @@ import {
   Button,
   IconButton,
   Text,
-  Tooltip,
 } from '@radix-ui/themes';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { BulkActions } from './BulkActions';

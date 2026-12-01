@@ -85,6 +85,8 @@ function fixture(favorites: IApp[] = []) {
   const setDropTarget = jest.fn();
   const context = vm.createContext({
     React,
+    scopeActive: false,
+    quickAccessOpen: false,
     Error,
     favorites,
     dragged: undefined,

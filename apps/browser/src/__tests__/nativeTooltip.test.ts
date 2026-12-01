@@ -41,7 +41,7 @@ beforeEach(() => {
     isDestroyed: () => false,
     isFocused: () => true,
     getContentBounds: () => ({ x: 0, y: 0, width: 400, height: 500 }),
-    webContents: Object.assign(new EventEmitter(), { getZoomFactor: () => 1 }),
+    webContents: Object.assign(new EventEmitter(), { getZoomFactor: () => 1, isDestroyed: () => false }),
   });
   (BrowserWindow as unknown as jest.Mock).mockImplementation(() => hint);
   (screen.getDisplayMatching as jest.Mock).mockReturnValue({
@@ -145,4 +145,20 @@ it('removes glass when the shared accessibility policy disables it', async () =>
   await tooltip.update(request, footer);
   expect(hint.setVibrancy).not.toHaveBeenCalled();
   expect(hint.webContents.executeJavaScript.mock.calls[1][0]).toContain('"dark footer"');
+});
+
+it('hides when the owner regains focus and cancels late measurements', async () => {
+  const tooltip = new NativeTooltip(owner);
+  await tooltip.update(request);
+  owner.emit('focus');
+  expect(hint.hide).toHaveBeenCalled();
+  hint.showInactive.mockClear();
+  let measured!: (size: { width: number; height: number }) => void;
+  hint.webContents.executeJavaScript.mockImplementation(() => new Promise(resolve => { measured = resolve; }));
+  const pending = tooltip.update(request);
+  await Promise.resolve();
+  owner.emit('blur'); owner.emit('focus');
+  measured({ width: 160, height: 42 });
+  await pending;
+  expect(hint.showInactive).not.toHaveBeenCalled();
 });

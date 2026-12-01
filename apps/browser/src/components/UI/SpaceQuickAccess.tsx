@@ -1,4 +1,5 @@
-import { DropdownMenu, IconButton, Tooltip } from '@radix-ui/themes';
+import { Tooltip } from './Tooltip';
+import { DropdownMenu, IconButton, } from '@radix-ui/themes';
 import {
   ChevronDown,
   Plus,

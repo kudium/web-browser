@@ -1,5 +1,6 @@
+import { Tooltip } from '../../UI/Tooltip';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, IconButton, Tooltip } from '@radix-ui/themes';
+import { Button, Dialog, IconButton, } from '@radix-ui/themes';
 import {
   ArrowDownToLine,
   ArrowLeft,

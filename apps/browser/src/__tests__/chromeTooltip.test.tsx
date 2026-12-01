@@ -48,3 +48,18 @@ it('shows on keyboard focus, forwards input handlers, and dismisses on Escape an
   unmount();
   expect(browser.tooltip).toHaveBeenLastCalledWith({ id: expect.any(String) });
 });
+
+it('cancels hover timers on app blur and does not reopen on restored focus', () => {
+  render(<ChromeIconButton icon={MessageCircle} label="Chat" />);
+  const button = screen.getByRole('button', { name: 'Chat' });
+  fireEvent.pointerEnter(button);
+  act(() => window.dispatchEvent(new Event('blur')));
+  act(() => { window.dispatchEvent(new Event('focus')); jest.advanceTimersByTime(600); });
+  fireEvent.focus(button);
+  act(() => jest.advanceTimersByTime(600));
+  expect(browser.tooltip).not.toHaveBeenCalledWith(expect.objectContaining({ label: 'Chat' }));
+  fireEvent.keyDown(document, { key: 'Tab' });
+  fireEvent.focus(button);
+  act(() => jest.advanceTimersByTime(500));
+  expect(browser.tooltip).toHaveBeenCalledWith(expect.objectContaining({ label: 'Chat' }));
+});

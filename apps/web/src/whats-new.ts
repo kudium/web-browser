@@ -6,6 +6,7 @@ export const whatsNew = [
       ['Create and return quickly', 'The footer Quick access menu brings tabs, groups, spaces, notes, todos and AI chats together, alongside up to ten recently used open tabs. Long titles stay within the popup.'],
       ['A clearer app', 'Refreshed native typography reaches the sidebar, AI chat, panels, notes, email and preferences. Saved text sizes remain respected, and neutral focus outlines keep the interface quieter.'],
       ['Responsive folder groups', 'Folder groups expand and collapse immediately while saves are coalesced. Renaming requires a rapid double-click rather than ordinary open and close clicks.'],
+      ['Todo formatting and reliable hints', 'Shift+Enter opens the todo formatting editor. Tooltips dismiss when leaving the app and stay closed when focus returns. A smaller header spacer removes unnecessary empty room.'],
       ['Panels that make room', 'Undocking removes the panel column while preserving floating content and drafts. Dock back restores it, and narrow headers keep More and Close accessible.'],
     ],
   },

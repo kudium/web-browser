@@ -49,7 +49,7 @@ export class NativeTooltip {
 
 
   constructor(private owner: BrowserWindow) {
-    ['blur', 'move', 'resize', 'hide', 'minimize'].forEach((event) => {
+    ['blur', 'focus', 'move', 'resize', 'hide', 'minimize'].forEach((event) => {
       owner.on(event as 'blur', this.hide);
     });
     owner.webContents.on('did-start-navigation', this.hide);
@@ -109,7 +109,9 @@ export class NativeTooltip {
     if (
       version !== this.version ||
       hint.isDestroyed() ||
-      this.owner.isDestroyed()
+      this.owner.isDestroyed() ||
+      this.owner.webContents.isDestroyed() ||
+      !this.owner.isFocused()
     )
       return;
     const glass = !!footer && usesNativeGlass();
@@ -123,6 +125,8 @@ export class NativeTooltip {
     if (
       version !== this.version ||
       hint.isDestroyed() ||
+      this.owner.isDestroyed() ||
+      this.owner.webContents.isDestroyed() ||
       !this.owner.isFocused()
     )
       return;

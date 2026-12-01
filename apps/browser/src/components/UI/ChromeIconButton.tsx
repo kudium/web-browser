@@ -2,6 +2,10 @@
 /* eslint-disable react/require-default-props */
 import { ButtonHTMLAttributes, forwardRef, useEffect, useRef } from 'react';
 import type { LucideIcon } from 'lucide-react';
+import {
+  subscribeTooltipLifecycle,
+  tooltipInteractionAllowed,
+} from '../../utils/tooltipLifecycle';
 import { browser } from '../../browser/client';
 
 type ChromeIconButtonProps = Omit<
@@ -20,7 +24,7 @@ export const ChromeIconButton = forwardRef<
   ChromeIconButtonProps
 >(function ChromeIconButton(
   { label, icon: Icon, className = '', badgeCount = 0, text, ...props },
-  ref
+  ref,
 ) {
   const tooltipId = useRef<string | undefined>(undefined);
   if (!tooltipId.current) tooltipId.current = crypto.randomUUID();
@@ -41,7 +45,11 @@ export const ChromeIconButton = forwardRef<
       return;
     }
     timer.current = setTimeout(() => {
-      if (!button.isConnected) return;
+      if (
+        !button.isConnected ||
+        !tooltipInteractionAllowed(button.ownerDocument)
+      )
+        return;
       const rect = button.getBoundingClientRect();
       browser
         .tooltip?.({
@@ -59,6 +67,7 @@ export const ChromeIconButton = forwardRef<
     }, 500);
   };
   useEffect(() => hide, [label, props.disabled]);
+  useEffect(() => subscribeTooltipLifecycle(document, hide), []);
   return (
     <button
       // Radix supplies trigger events and ARIA attributes through this wrapper.
@@ -82,7 +91,12 @@ export const ChromeIconButton = forwardRef<
       }}
       onFocus={(event) => {
         props.onFocus?.(event);
-        show(event.currentTarget);
+        if (
+          tooltipInteractionAllowed(event.currentTarget.ownerDocument) &&
+          event.currentTarget.ownerDocument.documentElement.dataset
+            .inputModality !== 'pointer'
+        )
+          show(event.currentTarget);
       }}
       onBlur={(event) => {
         props.onBlur?.(event);

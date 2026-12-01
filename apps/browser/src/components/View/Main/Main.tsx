@@ -1,3 +1,4 @@
+import { Tooltip } from '../../UI/Tooltip';
 import { useRapidDoubleClick } from '../../../utils/hooks/useRapidDoubleClick';
 import type { SidebarMenuRequest } from '../../../browser/sidebarActions';
 import { useGroupExpansion } from '../../../utils/hooks/useGroupExpansion';
@@ -55,7 +56,6 @@ import {
   Popover,
   Text,
   TextField,
-  Tooltip,
 } from '@radix-ui/themes';
 import {
   LockKeyhole,
