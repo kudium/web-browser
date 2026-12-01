@@ -53,14 +53,17 @@ describe("browser tutorials", () => {
 
   test("the homepage serves refreshed screenshots and only its public recording", async () => {
     const homepage = await (await app.request("/")).text();
-    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/design-workspace.webp?v=13");
+    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/developer-terminal.webp?v=13");
     expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(8);
     expect(homepage).toContain('aria-label="Footer navigation"');
     expect(homepage).toContain('class="nav-menu"');
-    for (const removed of ["Designed in the open", "Coming next", "Coming soon", "Available now", "Real browser UI.", "Spaces, groups &amp; collections", "↗", "whats-new-fab"]) {
+    expect(homepage).toContain('class="whats-new-fab"');
+    expect(homepage).toContain('aria-label="Kudium on GitHub"');
+    expect(homepage).toContain('href="/use-cases#developers"');
+    for (const removed of ["Designed in the open", "Coming next", "Coming soon", "Available now", "Real browser UI.", "Spaces, groups &amp; collections", "↗"]) {
       expect(homepage).not.toContain(removed);
     }
-    for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
+    for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "developer-files", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
       expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=13`);
       expect((await app.request(`/assets/product/demo/${name}.webp`)).status).toBe(200);
     }

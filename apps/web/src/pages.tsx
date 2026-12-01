@@ -19,16 +19,16 @@ const navigationScriptVersion = createHash("sha256").update(readFileSync(new URL
 const githubUrl = "https://github.com/kudium/web-browser";
 const sponsorsUrl = "https://github.com/sponsors/kudium";
 const homeShowcase = [
+  {image: "developer-terminal", title: "Your terminal. Your files. Your browser.", description: "Project files and a built-in terminal beside your documentation and live preview.", guide: "developer-project", label: "Terminal"},
   {image: "design-workspace", title: "A little more room for everything.", description: "Your favorite sites, separate sessions and project groups in one calm workspace.", guide: "spaces-and-groups", label: "Workspace"},
   {image: "ai-context", title: "Keep your page in the conversation.", description: "An AI sidebar with a project brief attached, ready for your next question.", guide: "ai-assistant", label: "AI chat"},
-  {image: "developer-terminal", title: "Build right beside the web.", description: "A linked project, its files and a real terminal, alongside your documentation.", guide: "project-terminal", label: "Terminal"},
 ] as const;
 const homeFeatures = [
+  {id:"terminal", title:"Build without switching apps.", description:"Link a local folder. Browse and edit your files, run commands, and keep your documentation and live preview beside you.", image:"developer-terminal", alt:"Bun documentation beside project files and a terminal test", secondaryImage:"developer-files", secondaryAlt:"Kudium’s file manager browsing a linked local project", href:"/tutorials/developer-project", link:"Explore the terminal and file manager"},
   {id:"groups", title:"A place for every project.", description:"Organize tabs into groups and collections. Separate logins keep work and personal browsing comfortably apart.", image:"design-workspace", alt:"Kudium Browser with favorites and tab groups organized in the Atlas Studio workspace", href:"/tutorials/spaces-and-groups", link:"Explore groups"},
   {id:"focus", title:"Less noise.\nMore focus.", description:"Keep the groups you need in view. Everything else stays out of the way, ready when you are.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", href:"/tutorials/focus-mode", link:"Explore Focus"},
   {id:"assistant", title:"AI, beside your work.", description:"Ask about a page or bring a project into the conversation. You choose what your assistant can see and do.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an attached project brief", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
   {id:"todos", title:"Your day, in view.", description:"Keep today’s tasks and project notes beside the pages you’re working on.", image:"today-workspace", alt:"Kudium Today list with Atlas Studio launch tasks beside a webpage", secondaryImage:"notes-workspace", secondaryAlt:"Project notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and tasks"},
-  {id:"terminal", title:"Build without switching apps.", description:"Your project files, editor and terminal. Right beside your documentation and live preview.", image:"developer-terminal", alt:"Bun documentation beside project files and a terminal test", href:"/tutorials/developer-project", link:"Explore Developer"},
   {id:"external-ai", title:"Your agent.\nInside your browser.", description:"Connect Codex, Claude Code or another coding assistant. Give it browser access on your terms.", image:"external-ai-workspace", alt:"Kudium External AI settings with coding-agent setup and access controls", href:"/tutorials/external-ai", link:"Connect your assistant"},
   {id:"panels", title:"Your tools.\nYour workspace.", description:"Create custom panels and widgets with hooks. Arrange them beside or below the page, just how you like.", image:"custom-panels-workspace", alt:"A custom project dashboard in a Kudium sidebar panel", href:"/tutorials/hook-panels", link:"Explore custom panels"},
   {id:"email", title:"A fresh address.\nFor every sign-up.", description:"Use forwarding aliases to keep your real email private. Manage them alongside your connected inboxes.", image:"email-workspace", alt:"Kudium Email sidebar showing demonstration forwarding aliases", href:"/tutorials/email-aliases", link:"Explore email aliases"},
@@ -109,7 +109,10 @@ export function Layout({
                   <a href="/account">Account</a>
                 </div>
               </details>
-              <a className="nav-button" href="/download">Get Browser</a>
+              <a className="nav-github" href={githubUrl} aria-label="Kudium on GitHub">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.62 1.22 3.26.93.1-.73.39-1.22.71-1.5-2.5-.29-5.13-1.25-5.13-5.57 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.42.11-2.96 0 0 .95-.3 3.1 1.15A10.8 10.8 0 0 1 12 6.17c.96 0 1.92.13 2.82.38 2.15-1.45 3.09-1.15 3.09-1.15.62 1.54.23 2.68.12 2.96.72.79 1.15 1.79 1.15 3.02 0 4.33-2.63 5.28-5.14 5.56.4.35.76 1.03.76 2.08v3.11c0 .3.2.65.78.54A11.25 11.25 0 0 0 12 .75Z"/></svg>
+              </a>
+              <a className="nav-button" href="/download" aria-label="Get Kudium Browser"><span className="nav-download-full">Get Browser</span><span className="nav-download-short">Get</span></a>
             </>}
           </nav>
         </header>
@@ -137,6 +140,13 @@ export function Layout({
             <button type="button" data-analytics-decline>Decline</button>
           </section>
           <script src={`/assets/analytics.js?v=${analyticsScriptVersion}`} defer />
+        </>}
+        {!privatePage && canonicalPath !== "/whats-new" && <>
+          <a className="whats-new-fab" href="/whats-new">
+            <span className="whats-new-fab-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7M12 7v5l3 2" /></svg></span>
+            <span>What’s new</span>
+          </a>
+          <script src="/assets/whats-new-fab.js?v=1" defer />
         </>}
       </body>
       </Theme>
@@ -182,7 +192,7 @@ export function homepage() {
           <section className="campaign-hero" aria-labelledby="hero-title">
             <h1 id="hero-title">Space to do more.</h1>
             <p className="hero-line">
-              Your tabs, tools and ideas. Together in one browser.
+              Tabs, a terminal and your project files. Together in one browser.
             </p>
             <div className="campaign-actions">
               <a className="button" href="/download">
@@ -272,6 +282,11 @@ export function homepage() {
               </div>
             </section>)}
           </div>
+          <section className="home-use-cases" aria-labelledby="home-use-cases-title">
+            <h2 id="home-use-cases-title">Built for the way you work.</h2>
+            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><img src={`/assets/product/demo/${item.image}.webp?v=13`} width="1440" height="940" alt={item.alt} loading="lazy" decoding="async"/><strong>{item.label}</strong></a>)}</div>
+            <a className="text-link" href="/use-cases">Explore use cases</a>
+          </section>
           <section className="campaign-download" id="download" aria-labelledby="download-title">
             <h2 id="download-title">Make room for more.</h2>
             <p>Free and open source.</p>
