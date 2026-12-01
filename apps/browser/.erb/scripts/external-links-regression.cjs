@@ -39,6 +39,8 @@ const context = vm.createContext({
   process: { argv: ['KudiumBrowser', 'https://example.com/cold?q=1#anchor'] },
   URL,
   randomUUID: require('crypto').randomUUID,
+  MCP_APPROVAL_LINK: "kudium://mcp-approval",
+  focusMCPApproval: () => {},
   queueHookInstallLink: () => {},
   deliverHookInstallLinks: () => {},
   MAIN_WINDOW: {},

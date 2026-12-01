@@ -76,3 +76,31 @@ test('skill prints the agent skill with the contract version and pair sends only
  const source = fs.readFileSync(path.join(__dirname, 'cli.cjs'), 'utf8');
  assert.ok(source.includes("body: JSON.stringify({ name })"));
 });
+
+test('stdio authentication failure returns a readable browser action without credentials', async () => {
+ const http = require('http'); const {spawn} = require('child_process');
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-mcp-auth-'));
+ const server = http.createServer((_request,response) => {response.writeHead(401, {'Content-Type':'application/json'});response.end(JSON.stringify({error:'Reconnect'}));});
+ let child;
+ try {
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const file = path.join(root,'connection.json');
+  fs.writeFileSync(file, JSON.stringify({mcpServers:{kudiumbrowser:{url:`http://127.0.0.1:${server.address().port}/mcp`,headers:{Authorization:`Bearer ${'a'.repeat(64)}`}}}}));
+  child = spawn(process.execPath, [path.join(__dirname,'bridge.cjs'),file], {stdio:['pipe','pipe','pipe']});
+  const reply = new Promise((resolve,reject) => {
+   let output='';const timer=setTimeout(()=>reject(new Error('No bridge error response')),5000);
+   child.stdout.on('data',data=>{output+=data; if(output.includes('\n')){clearTimeout(timer);resolve(JSON.parse(output.split('\n')[0]));}});
+   child.once('error',reject);
+  });
+  child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{}})+'\n');
+  const response=await reply;
+  assert.equal(response.id,1);
+  assert.equal(response.error.data.approvalAction.url,'kudium://mcp-approval');
+  assert.ok(response.error.message.includes('npx @kudiumbrowser/mcp setup'));
+  assert.ok(!JSON.stringify(response).includes('a'.repeat(64)));
+ } finally {
+  if(child){const closed=new Promise(resolve=>child.once('close',resolve));child.kill();await closed;}
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});

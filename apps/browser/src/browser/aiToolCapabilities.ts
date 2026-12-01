@@ -11,9 +11,11 @@ export const families = {
   preferences: ['get_preferences', 'set_preferences'],
   skills: ['list_skills', 'read_skill'],
   tasks: ['create_task', 'save_flow'],
-  todos: ['create_todo'],
+  todos: ['create_todo', 'list_todos', 'list_notes', 'read_personal_data'],
   sessions: ['find_tabs', 'switch_group', 'read_clipboard'],
   personal_data: [
+    'list_notes',
+    'list_todos',
     'request_personal_data',
     'search_personal_data',
     'read_personal_data',
@@ -121,7 +123,7 @@ export const intentBundles = [
   },
   {
     pattern: /\b(todos?|to[ -]?dos?|checklist|today|(?:add|create|make|new).{0,30}(?:tasks?|action items?))\b/i,
-    tools: ['create_todo'],
+    tools: ['create_todo', 'list_todos', 'list_notes', 'read_personal_data'],
   },
   {
     pattern: /\b(schedule|remind me|save.{0,15}task)\b/i,

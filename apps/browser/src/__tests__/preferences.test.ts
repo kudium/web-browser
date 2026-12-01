@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import fs from 'fs';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import { defaultPreferences, preferenceControls } from '../browser/preferences';
+import { defaultTodoReminders } from '../browser/reminders';
 import { showBrowserDialog } from '../main/dialogs';
 import { getExtensionProfile } from '../main/extensions';
 import {
@@ -20,6 +21,15 @@ jest.mock('../main/extensions', () => ({
   getExtensionProfile: jest.fn(),
   installedExtensionOrigins: () => ['chrome-extension://safe'],
 }));
+
+test('Today reminders are opt-in with validated persisted local schedule', () => {
+  expect(defaultPreferences.todoReminders).toEqual(defaultTodoReminders);
+  expect(()=>validatePreferences({todoReminders:{...defaultTodoReminders,intervalMinutes:1}})).toThrow('Invalid reminder');
+  const schedule={...defaultTodoReminders,enabled:true,intervalMinutes:30,days:[1,3,5]};
+  updateBrowserPreferences({todoReminders:schedule});
+  expect(getBrowserPreferences().todoReminders).toEqual(schedule);
+  updateBrowserPreferences({todoReminders:defaultTodoReminders});
+});
 
 test('Preview tabs is an opt-in Appearance setting with persisted boolean validation', () => {
   expect(defaultPreferences.horizontalTabPreviews).toBe(false);

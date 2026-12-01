@@ -1063,15 +1063,6 @@ export class PasswordVault {
     );
   }
 
-  private publicNotes(scope?: string) {
-    return this.publicNoteSummaries(scope).map((note) => ({
-      ...note,
-      password: '',
-      fields: [],
-      notes: '',
-    }));
-  }
-
   private publicNote(id: string, scope?: string) {
     const summary = this.publicNoteSummaries(undefined, true).find(
       (note) => note.id === id,
@@ -1132,12 +1123,28 @@ export class PasswordVault {
     });
   }
 
+  /** Metadata is enough for discovery; only content requests load note bodies. */
+  aiNoteSummaries(scope?: string) {
+    this.checkNoteAccess();
+    return this.publicNoteSummaries(scope).filter(note => note.allowAI && !note.sensitive);
+  }
+
+  aiNotes(scope?: string, todosOnly = false) {
+    return this.aiNoteSummaries(scope).filter(note => !todosOnly || note.noteType === 'todo').flatMap(note => {
+      const item = this.ordinaryNotes?.get
+        ? this.ordinaryNotes.get(note.id)
+        : this.ordinaryNotes?.load().find(entry => entry.id === note.id);
+      return item?.allowAI && !item.sensitive ? [item] : [];
+    });
+  }
+
   search(query: string, scope?: string, origin?: string) {
     this.checkNoteAccess();
     const site = origin ? new URL(origin).origin : undefined;
+    const tasks = this.status().locked ? new Map(this.aiNotes(scope, true).map(note => [note.id, note])) : undefined;
     return searchRecords(
-      (this.status().locked
-        ? this.publicNotes(scope)
+      (tasks
+        ? this.aiNoteSummaries(scope).map(note => tasks.get(note.id) || {...note,password:'',fields:[],notes:''})
         : this.records(scope)
       ).filter((item) => !site || !item.origin || item.origin === site),
       query,

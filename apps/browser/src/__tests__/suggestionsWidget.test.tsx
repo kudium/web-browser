@@ -25,3 +25,18 @@ test('quickly showing the widget again cancels pending cleanup',async()=>{
     expect(screen.getByText('Task')).toBeInTheDocument();
   }finally{view.unmount();jest.useRealTimers();}
 });
+test('aurora runs only for reminders, ends cleanly and respects reduced motion', () => {
+  let reduced = false;
+  const original = window.matchMedia;
+  window.matchMedia = query => ({...original(query), matches:reduced});
+  const view = render(<SuggestionsWidget expanded onHide={()=>{}}>Task</SuggestionsWidget>);
+  const remind = () => screen.getByText('Task').dispatchEvent(new Event('kudiumbrowser-suggestion-attention',{bubbles:true}));
+  expect(view.container.querySelector('.suggestions-aurora')).toBeNull();
+  act(()=>remind());
+  const glow=view.container.querySelector('.suggestions-aurora')!;
+  expect(glow).toHaveAttribute('aria-hidden','true');
+  fireEvent.animationEnd(glow); expect(view.container.querySelector('.suggestions-aurora')).toBeNull();
+  reduced=true; act(()=>remind()); expect(view.container.querySelector('.suggestions-aurora')).toBeNull();
+  view.unmount();
+  window.matchMedia = original;
+});

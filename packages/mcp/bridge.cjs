@@ -48,10 +48,14 @@ input.on('line', async (line) => {
     if (issued) sessionId = issued;
     if (response.status === 404 && sessionId) sessionId = undefined;
     if (response.status === 202 || request.id === undefined) return;
-    if (!response.ok) throw new Error(`Kudium Browser returned ${response.status}. Check that external control is enabled and the connection token is current.`);
+    if (!response.ok) {
+      const error = new Error(`Kudium Browser returned ${response.status}. Enable External control or run npx @kudiumbrowser/mcp setup to reconnect. [Open Kudium Browser](kudium://mcp-approval)`);
+      if ([401,403,429].includes(response.status)) error.approvalAction = {label:'Open Kudium Browser',url:'kudium://mcp-approval'};
+      throw error;
+    }
     output(await response.json());
   } catch (error) {
-    if (request?.id !== undefined) output({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: error.message } });
+    if (request?.id !== undefined) output({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: error.message, ...(error.approvalAction ? {data:{approvalAction:error.approvalAction}} : {}) } });
     else process.stderr.write(`${error.message}\n`);
   } finally { if (request?.id !== undefined && pending.get(request.id) === controller) pending.delete(request.id); }
 });

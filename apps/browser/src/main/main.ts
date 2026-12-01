@@ -1,3 +1,4 @@
+import { MCP_APPROVAL_LINK, focusMCPApproval } from './mcpApproval';
 import {registerHookVisualWindow} from './hookVisuals';
 import { saveBrowserEnergy } from './energySaver';
 import { showAppToast, dismissAppToast } from './appToast';
@@ -61,6 +62,7 @@ import { registerPrivateBrowserWindow } from './browserWindows';
 import { isSiteDeveloperEditor } from './siteDeveloperWindow';
 import { registerHookLanguage } from './hookLanguage';
 import { registerActivity } from './activity';
+import { registerTodoReminders } from './todoReminders';
 import { registerEmail } from './email';
 import { registerBrowserMigration } from './browserMigration';
 import { registerAppUpdates, startAppUpdates } from './appUpdates';
@@ -483,6 +485,11 @@ configurePrivateWindowFactory(async (privateSession) => {
 const openExternalLink = (value: string) => {
   try {
     const url = new URL(value);
+    if (value === MCP_APPROVAL_LINK || value === `${MCP_APPROVAL_LINK}/`) {
+      const host = activeWindows.main;
+      if (host && !host.isDestroyed()) focusMCPApproval(host);
+      return;
+    }
     if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
       queueHookInstallLink(value);
     else if (['http:', 'https:'].includes(url.protocol))
@@ -525,7 +532,7 @@ if (!hasInstanceLock) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
     argv
-      .filter((value) => /^(https?:\/\/|kudium:\/\/install-hook)/i.test(value))
+      .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval))/i.test(value))
       .forEach(openExternalLink);
     const host = activeWindows.main;
     if (host?.isMinimized()) host.restore();
@@ -533,7 +540,7 @@ else {
     host?.focus();
   });
   process.argv
-    .filter((value) => /^(https?:\/\/|kudium:\/\/install-hook)/i.test(value))
+    .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval))/i.test(value))
     .forEach(openExternalLink);
 }
 
@@ -588,6 +595,7 @@ registerBrowserMigration(
     isBrowserChrome(contents)
 );
 registerActivity((contents) => isBrowserChrome(contents));
+registerTodoReminders((contents) => isBrowserChrome(contents));
 registerEmail((contents) => isBrowserChrome(contents));
 registerHookLanguage(
   (contents) => isBrowserChrome(contents) || isSiteDeveloperEditor(contents)

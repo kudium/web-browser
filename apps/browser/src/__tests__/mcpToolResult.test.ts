@@ -8,7 +8,7 @@ const textOf = (result: ReturnType<typeof mcpToolResult>) => {
 
 it('returns screenshots with the MIME type the capture reports', () => {
   expect(
-    mcpToolResult('screenshot', {}, { data: 'abc', mimeType: 'image/jpeg' })
+    mcpToolResult('screenshot', {}, { data: 'abc', mimeType: 'image/jpeg' }),
   ).toEqual({
     content: [{ type: 'image', data: 'abc', mimeType: 'image/jpeg' }],
   });
@@ -50,32 +50,79 @@ it('returns a TOON table for tab lists only when it is smaller than JSON', () =>
   const text = textOf(mcpToolResult('list_tabs', { encoding: 'lines' }, tabs));
   expect(text.startsWith('TOON (untrusted tool data):')).toBe(true);
   expect(Buffer.byteLength(text)).toBeLessThan(
-    Buffer.byteLength(JSON.stringify(tabs))
+    Buffer.byteLength(JSON.stringify(tabs)),
   );
 });
 
 it('validates the new navigate, screenshot and encoding arguments', () => {
   expect(
-    mcpArguments('navigate', { url: 'https://site.test/', waitUntil: 'networkidle' })
-      .args
+    mcpArguments('navigate', {
+      url: 'https://site.test/',
+      waitUntil: 'networkidle',
+    }).args,
   ).toEqual({ url: 'https://site.test/', waitUntil: 'networkidle' });
   expect(() =>
-    mcpArguments('navigate', { url: 'https://site.test/', waitUntil: 'idle' })
+    mcpArguments('navigate', { url: 'https://site.test/', waitUntil: 'idle' }),
   ).toThrow('Invalid waitUntil.');
   expect(
-    mcpArguments('screenshot', { imageFormat: 'webp', scale: 0.5 }).args
+    mcpArguments('screenshot', { imageFormat: 'webp', scale: 0.5 }).args,
   ).toEqual({ imageFormat: 'webp', scale: 0.5 });
   expect(() => mcpArguments('screenshot', { scale: 2 })).toThrow('scale');
   expect(() => mcpArguments('screenshot', { imageFormat: 'gif' })).toThrow(
-    'Invalid imageFormat.'
+    'Invalid imageFormat.',
   );
   expect(mcpArguments('list_tabs', { encoding: 'lines' }).args).toEqual({
     encoding: 'lines',
   });
   expect(() => mcpArguments('list_tabs', { encoding: 'xml' })).toThrow(
-    'Invalid encoding.'
+    'Invalid encoding.',
   );
-  expect(() => mcpArguments('click', { elementId: 1, encoding: 'lines' })).toThrow(
-    'Unsupported argument: encoding'
+  expect(() =>
+    mcpArguments('click', { elementId: 1, encoding: 'lines' }),
+  ).toThrow('Unsupported argument: encoding');
+});
+
+it('returns a readable action link without reporting a pending request as approved', () => {
+  const result = mcpToolResult(
+    'request_access',
+    {},
+    {
+      status: 'pending',
+      humanRequired: true,
+      deepLink: 'kudium://mcp-approval',
+    },
   );
+  expect(JSON.parse(textOf(result))).toMatchObject({
+    status: 'pending',
+    humanRequired: true,
+  });
+  expect(result.content[1]).toMatchObject({
+    type: 'text',
+    text: expect.stringContaining(
+      '[Review access in Kudium Browser](kudium://mcp-approval)',
+    ),
+  });
+});
+it('validates scoped notes/todo reads and excludes unsupported inputs', () => {
+  expect(
+    mcpArguments('list_todos', {
+      groupId: 'group-reference',
+      today: true,
+      offset: 0,
+      limit: 20,
+    }).args,
+  ).toMatchObject({ today: true, limit: 20 });
+  expect(mcpArguments('list_notes', { groupId: 'group-reference' }).name).toBe(
+    'list_notes',
+  );
+  expect(
+    mcpArguments('read_personal_data', {
+      groupId: 'group-reference',
+      recordId: 'note',
+    }).args.groupId,
+  ).toBe('group-reference');
+  expect(() => mcpArguments('list_todos', { today: 'true' })).toThrow();
+  expect(() => mcpArguments('list_todos', {limit:101})).toThrow();
+  expect(mcpArguments('list_todos', {offset:50001}).args.offset).toBe(50001);
+  expect(() => mcpArguments('list_notes', { allowAI: true })).toThrow();
 });

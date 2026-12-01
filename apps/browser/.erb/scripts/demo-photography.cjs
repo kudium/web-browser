@@ -61,7 +61,7 @@ fs.writeFileSync(
   path.join(runtimeDir, 'browser-entry.ts'),
   `export * from ${JSON.stringify(
     path.resolve('src/main/electronBrowser')
-  )};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/passwordManager'))};export * from ${JSON.stringify(path.resolve('src/main/localStorage'))};export * from ${JSON.stringify(path.resolve('src/main/taskManager'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};`
+  )};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/passwordManager'))};export * from ${JSON.stringify(path.resolve('src/main/localStorage'))};export * from ${JSON.stringify(path.resolve('src/main/taskManager'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export * from ${JSON.stringify(path.resolve('src/main/todos'))};`
 );
 require('esbuild').buildSync({
   entryPoints: [path.join(runtimeDir, 'browser-entry.ts')],
@@ -179,7 +179,7 @@ const evaluate = async (win, code) => {
   try {
     return await win.webContents.executeJavaScript(code);
   } catch (error) {
-    console.error('Failed UI expression:', code);
+    console.error('Failed UI expression:', code);console.error(await win.webContents.executeJavaScript('document.body.innerText.slice(-6000)'));
     throw error;
   }
 };
@@ -234,6 +234,7 @@ fs.writeFileSync(
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';import '@radix-ui/themes/styles.css';import ${imp(
     'src/renderer/index.css'
   )};
+import {ExternalAISettings} from ${imp('src/components/View/Settings/ExternalAISettings')};
 import {DeveloperTerminal} from ${imp('src/components/UI/DeveloperTerminal')};
 import {DeveloperFiles} from ${imp(
     'src/components/UI/DeveloperFiles'
@@ -244,9 +245,9 @@ import {DeveloperFiles} from ${imp(
   )};
 const p=new URLSearchParams(location.search);const theme=p.get('theme')||'light';localStorage.setItem('kudiumbrowser-appearance',theme);for(const key of Object.keys(localStorage))if(key.startsWith('kudiumbrowser-file-position:'))localStorage.removeItem(key);
 const scripts=[{id:'dev',name:'Start development server',command:'bun run dev',scope:'project'},{id:'check',name:'Check project',command:'bun run check',scope:'project'},{id:'build',name:'Build for production',command:'bun run build',scope:'project'}];
-window.electron={siteDeveloper:{files:(_id,r)=>window.demoFiles.request(r),scripts:async()=>({scripts}),terminal:window.demoFiles.terminal,onTerminal:window.demoFiles.onTerminal}};
+window.electron={ai:{mcpStatus:async()=>({enabled:false,running:false,port:43187,url:'http://127.0.0.1:43187/mcp',clients:[]}),onMCP:()=>()=>{},personalAgents:async()=>({agents:['hermes','openclaw'].map(id=>({id,state:'missing',configPath:''}))})},siteDeveloper:{files:(_id,r)=>window.demoFiles.request(r),scripts:async()=>({scripts}),terminal:window.demoFiles.terminal,onTerminal:window.demoFiles.onTerminal}};
 const initial={config:{enabled:true,before:'',after:"const heading = document.querySelector('h1');\\nlog('Project page ready', heading?.textContent);\\n\\n// Keep the collection title accessible.\\nheading?.setAttribute('aria-label', 'Atlas Studio overview');",css:'button:focus-visible {\\n  outline: 3px solid #5aaca8;\\n  outline-offset: 4px;\\n}'},status:'success',logs:[{time:Date.now(),level:'info',message:'Project page ready Good morning, Alex.'},{time:Date.now(),level:'info',message:'After load completed'}]};
-function Preview(){const [developer,setDeveloper]=React.useState(initial);return <Theme appearance={theme}><div style={{height:'100vh',padding:24,boxSizing:'border-box',background:theme==='dark'?'#151718':'#fafafa'}}><header style={{display:'flex',gap:16,alignItems:'center',marginBottom:16}}><strong>{p.get('view')==='hooks'?'Website Developer · Atlas Studio':p.get('view')==='terminal'?'Atlas Studio · Terminal':'Atlas Studio · Project files'}</strong><span style={{marginLeft:'auto',fontSize:12,opacity:.55}}>Demonstration workspace</span>{p.get('view')==='files'&&<DeveloperScripts sourceId="atlas" disabled={false}/>}</header>{p.get('view')==='terminal'?<div className="ai-sidebar" style={{width:'100%',height:'calc(100vh - 82px)',border:0}}><DeveloperTerminal group="atlas" active openRequest={1} onHide={()=>{}}/></div>:p.get('view')==='files'?<aside className="ai-sidebar" style={{width:'100%',height:'calc(100vh - 82px)',border:0}}><DeveloperFiles sourceId="atlas" projectName="atlas-studio" projectPath=${JSON.stringify(
+function Preview(){const [developer,setDeveloper]=React.useState(initial);return <Theme appearance={theme}><div style={{height:'100vh',padding:24,boxSizing:'border-box',background:theme==='dark'?'#151718':'#fafafa'}}><header style={{display:'flex',gap:16,alignItems:'center',marginBottom:16}}><strong>{p.get('view')==='hooks'?'Website Developer · Atlas Studio':p.get('view')==='terminal'?'Atlas Studio · Terminal':p.get('view')==='external'?'Kudium · External AI':'Atlas Studio · Project files'}</strong><span style={{marginLeft:'auto',fontSize:12,opacity:.55}}>Demonstration workspace</span>{p.get('view')==='files'&&<DeveloperScripts sourceId="atlas" disabled={false}/>}</header>{p.get('view')==='external'?<div className=\"settings-content\" style={{maxWidth:940,margin:'0 auto'}}><ExternalAISettings/></div>:p.get('view')==='terminal'?<div className="ai-sidebar" style={{width:'100%',height:'calc(100vh - 82px)',border:0}}><DeveloperTerminal group="atlas" active openRequest={1} onHide={()=>{}}/></div>:p.get('view')==='files'?<aside className="ai-sidebar" style={{width:'100%',height:'calc(100vh - 82px)',border:0}}><DeveloperFiles sourceId="atlas" projectName="atlas-studio" projectPath=${JSON.stringify(
     demoProject
   )}/></aside>:<div className="site-developer-page" style={{height:'calc(100vh - 82px)'}}><SiteDeveloperPanel origin="http://127.0.0.1:4178" developer={developer} disabled={false} send={(action,patch)=>{if(patch?.developer)setDeveloper({...developer,config:patch.developer})}}/></div>}</div></Theme>}createRoot(document.getElementById('root')).render(<Preview/>);
 `
@@ -264,7 +265,20 @@ fs.writeFileSync(
   path.join(runtimeDir, 'demo.html'),
   '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="demo.css"><body><div id="root"></div><script src="demo.js"></script></body></html>'
 );
-const checks = [];
+const featuresOnly=process.env.KUDIUM_PHOTO_FEATURES_ONLY==='1';
+const featureImages=['focus-workspace.png','today-workspace.png','email-workspace.png','custom-panels-workspace.png','external-ai-workspace.png'];
+const previous=featuresOnly?JSON.parse(fs.readFileSync(path.join(out,'manifest.json'),'utf8')):undefined;
+if(previous && (!previous.checks?.length || previous.checks.some(check=>!check.verified)))throw Error('Feature refresh requires a verified full capture manifest.');
+const checks = previous ? previous.checks.filter(check=>!featureImages.includes(check.image)).map(check=>({...check,retainedCaptureAt:check.retainedCaptureAt||previous.createdAt})) : [];
+const createComponent = () => {
+  const window=new BrowserWindow({width:1280,height:800,useContentSize:true,show:true,webPreferences:{preload:path.join(runtimeDir,'demo-preload.cjs'),contextIsolation:true}});
+  demoTerminals=new ProjectTerminals(window,()=>demoProject,path.join(runtimeDir,'demo-terminals.json'));
+  return window;
+};
+const reloadMain = async () => {
+  await evaluate(windows.main, "const pane=JSON.parse(localStorage.getItem('kudiumbrowser-ai-page-pane')||'\"assistant\"');const pages=localStorage.getItem('kudiumbrowser-ai-page-open')==='true'?[pane]:[];sessionStorage.setItem('kudium-open-sidebar-pages',JSON.stringify(pages));localStorage.setItem('kudium-sidebar-layout',JSON.stringify({pages,activePage:pane}));undefined");
+  await windows.main.reload();
+};
 async function photograph(contents) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -323,6 +337,12 @@ app
     const production = require(path.join(runtimeDir,'electronBrowser.js'));
     await production.initializeLocalStorage();
     production.registerPasswordManager(contents => Object.values(windows).some(win => !win.isDestroyed() && win.webContents===contents));
+    production.registerSidebarPanelWindow(main);
+    ipcMain.handle('email', (_event, request) => {
+      if (request.action !== 'status') throw new Error('Photography does not change email providers.');
+      return {available:true,unavailable:[],aliasProviders:[{id:'atlas-aliases',providerId:'simplelogin',label:'SimpleLogin',summary:'studio@atlas.example',configuredAt:Date.now()}],mailboxes:[],aliases:['research','design','updates'].map((name,index)=>({id:'atlas-'+name,email:name+'@atlas.example',providerId:'simplelogin',accountId:'atlas-aliases',forwardTo:['studio@atlas.example'],name:['Research tools','Design workspace','Product updates'][index],enabled:true,createdAt:Date.now()-index*86400000})),messages:[]};
+    });
+    require(path.join(runtimeDir, 'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     await main.loadURL('http://localhost:1212/?view=main');
     await wait(900);
     const groups = [
@@ -441,7 +461,7 @@ app
         ])
       )});undefined`
     );
-    await main.reload();
+    await reloadMain();
     await wait(2500);
     const videoFrames = path.join(runtimeDir, 'video-frames');
     fs.mkdirSync(videoFrames);
@@ -457,6 +477,10 @@ app
         if(expand)await evaluate(main, `(()=>{const row=document.querySelector('[data-tab-motion="sidebar-${expand}"] .sidebar-app');if(row?.getAttribute('aria-expanded')==='false')row.click()})();undefined`);
       }
       const pages = [];
+      if(win===main&&!recording&&!['folder-group','address-group-picker'].includes(name)){
+        const deadline=Date.now()+30000;
+        while(Date.now()<deadline&&!main.contentView.children.some(view=>view.webContents&&view.getVisible()&&view.getBounds().width>0))await wait(200);
+      }
       await wait(recording ? 80 : 450);
       const broken = await evaluate(win, `!!document.querySelector('iframe#webpack-dev-server-client-overlay') || /Failed to compile|Module not found:/.test(document.body.innerText)`);
       if (broken) throw Error('Renderer compile error in ' + name + '; fix it before capturing.');
@@ -527,6 +551,8 @@ app
         verified: true,
       });
     };
+    let component;
+    if(!featuresOnly){
     await wait(6500);
     await evaluate(
       main,
@@ -537,7 +563,7 @@ app
       main,
       "localStorage.setItem('kudiumbrowser-appearance','dark');window.dispatchEvent(new Event('storage'));undefined"
     );
-    await main.reload();
+    await reloadMain();
     await wait(1800);
     await capture(main, 'workspace-dark', 'Development');
     main.webContents.send('browser-tab-request',{action:'select',id:'demo-24'});
@@ -561,9 +587,10 @@ app
 
     production.passwordVault().save({id:'atlas-launch-note',title:'Coastal collection — launch checklist and accessibility review',kind:'note',sensitive:false,allowAI:false,notes:fs.readFileSync(path.join(demoProject,'docs/launch-plan.md'),'utf8'),origin:'',username:'',password:'',fields:[]},'group:development');
     await evaluate(main, `localStorage.setItem('user_last_app_id','demo-15');localStorage.setItem('kudiumbrowser-ai-page-open','true');localStorage.setItem('kudiumbrowser-ai-page-pane','"notes"');undefined`);
-    await main.reload();
+    await reloadMain();
     await wait(1600);
-    await evaluate(main, `document.querySelector('.notes-landing-list .ai-chat-history-row button').click();undefined`);
+    await evaluate(main, `document.querySelector('button[aria-label=\"Note history\"]')?.click();undefined`);await wait(400);
+    await evaluate(main, `document.querySelector('button[aria-label=\"Coastal collection — launch checklist and accessibility review\"]').click();undefined`);
     await wait(1600);
     await capture(main,'notes-workspace','Coastal collection');
     const manager = new BrowserWindow({width:1100,height:720,show:true,parent:main,titleBarStyle:'hiddenInset',webPreferences:{preload:path.join(runtimeDir,'preload.js'),contextIsolation:true,backgroundThrottling:false}});
@@ -580,7 +607,7 @@ app
       main,
       "localStorage.setItem('kudiumbrowser-ai-page-open','true');localStorage.setItem('kudiumbrowser-ai-page-pane','\"assistant\"');undefined"
     );
-    await main.reload();
+    await reloadMain();
     await wait(1000);
     await evaluate(
       main,
@@ -616,9 +643,9 @@ app
       main,
       "localStorage.setItem('kudiumbrowser-ai-page-pane','\"developer\"');undefined"
     );
-    await main.reload();
+    await reloadMain();
     await wait(1800);
-    await capture(main, 'developer-workspace', 'atlas-studio');
+    await capture(main, 'developer-workspace', 'Development');
     await evaluate(
       main,
       'document.querySelector(\'[aria-label="Files"]\').click()'
@@ -652,27 +679,13 @@ app
     );
     await wait(1800);
     await capture(main, 'developer-terminal', '1 pass');
-    const component = new BrowserWindow({
-      width: 1280,
-      height: 800,
-      useContentSize: true,
-      show: true,
-      webPreferences: {
-        preload: path.join(runtimeDir, 'demo-preload.cjs'),
-        contextIsolation: true,
-      },
-    });
-    demoTerminals = new ProjectTerminals(
-      component,
-      () => demoProject,
-      path.join(runtimeDir, 'demo-terminals.json')
-    );
+    component=createComponent();
     for (const theme of ['light', 'dark']) {
       await component.loadFile(path.join(runtimeDir, 'demo.html'), {
         query: { view: 'files', theme },
       });
       await wait(1200);
-      await capture(component, 'project-files-' + theme, 'README.md');
+      await capture(component, 'project-files-' + theme, 'package.json');
       await evaluate(
         component,
         "(()=>{const el=document.querySelector('[title=\"src\"]');el.click();el.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));})();undefined"
@@ -738,7 +751,7 @@ app
           id
         )};localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));localStorage.setItem('kudiumbrowser-ai-page-open','false');localStorage.setItem('kudiumbrowser-appearance','light');undefined`
       );
-      await main.reload();
+      await reloadMain();
       await wait(7000);
       await capture(main, name, 'Social');
     }
@@ -747,7 +760,7 @@ app
       main,
       `localStorage.setItem('user_last_app_id','demo-11');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces.find(s=>s.id==='default').selectedAppId='demo-11';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));localStorage.setItem('kudiumbrowser-sidebar-hidden','false');undefined`
     );
-    await main.reload();
+    await reloadMain();
     await wait(6500);
     await capture(main, 'sidebar-expanded', 'Product Studio');
     main.webContents.debugger.attach('1.3');
@@ -764,7 +777,7 @@ app
       main,
       "localStorage.setItem('kudiumbrowser-sidebar-hidden','true');undefined"
     );
-    await main.reload();
+    await reloadMain();
     await wait(6500);
     await capture(main, 'sidebar-collapsed', 'Switch group');
     await evaluate(
@@ -773,6 +786,33 @@ app
     );
     await wait(600);
     await capture(main, 'address-group-picker', 'Search switch group');
+    } else {component=createComponent();component.setContentSize(1100,620);}
+    await evaluate(main, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");
+    await evaluate(main, "localStorage.setItem('user_last_app_id','demo-13');localStorage.setItem('kudiumbrowser-ai-page-open','false');localStorage.setItem('kudiumbrowser-sidebar-hidden','false');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-15';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined");
+    await reloadMain();await wait(2500);
+    await evaluate(main, "document.querySelector('button[aria-label=\"Filter groups and collections\"]').click();undefined");await wait(250);
+    await evaluate(main, "[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Development')).click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");await wait(500);
+    await capture(main,'focus-workspace','Exit focus');
+    await reloadMain();await wait(700);
+    for(const title of ['Review the Coastal collection brief','Check keyboard navigation','Prepare the launch handoff'])production.addTodo(title,true,'group:development');
+    await evaluate(main, "localStorage.setItem('kudiumbrowser-ai-page-open','true');localStorage.setItem('kudiumbrowser-ai-page-pane','\"notes\"');undefined");
+    await reloadMain();await wait(1500);
+    await evaluate(main, "document.querySelector('button[aria-label=\"Note history\"]')?.click();undefined");await wait(500);
+    await evaluate(main, "document.querySelector('button[aria-label=\"Today todo\"]')?.click();undefined");await wait(600);
+    await capture(main,'today-workspace','Review the Coastal collection brief');
+    await evaluate(main, "localStorage.setItem('kudiumbrowser-ai-page-pane','\"email\"');undefined");await reloadMain();await wait(1400);
+    await capture(main,'email-workspace','research@atlas.example');
+    const panelHost=production.sidebarPanelsFor(main);
+    panelHost.register({info:{id:'atlas-dashboard',title:'Coastal dashboard',kind:'hook'},contentKey:'atlas-v1',createView:()=>{
+      const view=new (require('electron').WebContentsView)({webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      void view.webContents.loadFile(path.join(demoProject,'public/dashboard.html'));return view;
+    }});
+    await evaluate(main, "localStorage.setItem('kudiumbrowser-ai-page-pane','\"panels\"');undefined");await reloadMain();await wait(1500);
+    await evaluate(main, "window.electron.browser.sidebarPanels({action:'activate',id:'atlas-dashboard'})");await wait(700);
+    await evaluate(main, `document.querySelector('[data-sidebar-page="panels"] button[aria-label="Close sidebar panel"]')?.click();undefined`);await wait(600);
+    await capture(main,'custom-panels-workspace','Coastal dashboard');
+    await component.loadFile(path.join(runtimeDir,'demo.html'),{query:{view:'external',theme:'light'}});await wait(900);
+    await capture(component,'external-ai-workspace','Connect your coding agent');
     demoTerminals.dispose();
     fs.writeFileSync(
       path.join(out, 'manifest.json'),
@@ -780,7 +820,7 @@ app
         {
           createdAt: new Date().toISOString(),
           source:
-            'Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.',
+            'Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled, without client installation or authentication. Focus mode is an upcoming-release preview. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.',
           checks,
         },
         null,
@@ -797,5 +837,8 @@ app
   })
   .catch((error) => {
     console.error(error);
+    fs.rmSync(runtimeDir,{recursive:true,force:true});
     app.exit(1);
   });
+
+app.on('will-quit',()=>fs.rmSync(runtimeDir,{recursive:true,force:true}));

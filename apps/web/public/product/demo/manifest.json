@@ -1,6 +1,6 @@
 {
-  "createdAt": "2026-11-17T00:17:04.805Z",
-  "source": "Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.",
+  "createdAt": "2026-12-01T20:02:18.313Z",
+  "source": "Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled, without client installation or authentication. Focus mode is an upcoming-release preview. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.",
   "checks": [
     {
       "image": "workspace-light.png",
@@ -11,7 +11,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "workspace-dark.png",
@@ -22,7 +23,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "favorites-workspace.png",
@@ -33,7 +35,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "space-search.png",
@@ -44,12 +47,14 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "video": "space-search.mp4",
       "verified": true,
-      "source": "Recorded native browser captures while filtering real public website tabs; no invented UI."
+      "source": "Recorded native browser captures while filtering real public website tabs; no invented UI.",
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "notes-workspace.png",
@@ -60,13 +65,15 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "task-manager.png",
       "expectedText": "Task Manager",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "ai-context.png",
@@ -77,7 +84,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "ai-glassy.png",
@@ -88,7 +96,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "ai-mentions.png",
@@ -99,18 +108,20 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "developer-workspace.png",
-      "expectedText": "atlas-studio",
+      "expectedText": "Development",
       "pages": [
         {
           "url": "https://bun.sh/",
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "developer-files.png",
@@ -121,7 +132,8 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "developer-terminal.png",
@@ -132,61 +144,71 @@
           "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-files-light.png",
-      "expectedText": "README.md",
+      "expectedText": "package.json",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-editor-light.png",
       "expectedText": "completion",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-files-dark.png",
-      "expectedText": "README.md",
+      "expectedText": "package.json",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-editor-dark.png",
       "expectedText": "completion",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "file-filter.png",
       "expectedText": "README.md",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-scripts.png",
       "expectedText": "Start development server",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "site-hooks-light.png",
       "expectedText": "Project page ready",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "site-hooks-dark.png",
       "expectedText": "Project page ready",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "project-terminal.png",
       "expectedText": "1 pass",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "design-workspace.png",
@@ -197,7 +219,8 @@
           "title": "Apple (Canada)"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "social-workspace.png",
@@ -208,7 +231,8 @@
           "title": "Mastodon Blog"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "sidebar-expanded.png",
@@ -219,13 +243,15 @@
           "title": "Apple (Canada)"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "folder-group.png",
       "expectedText": "Coastal collection",
       "pages": [],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "sidebar-collapsed.png",
@@ -236,35 +262,69 @@
           "title": "Apple (Canada)"
         }
       ],
-      "verified": true
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
       "image": "address-group-picker.png",
       "expectedText": "Search switch group",
       "pages": [],
+      "verified": true,
+      "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
+    },
+    {
+      "image": "focus-workspace.png",
+      "expectedText": "Exit focus",
+      "pages": [
+        {
+          "url": "http://127.0.0.1:4178/",
+          "title": "Atlas Studio · Project overview"
+        }
+      ],
       "verified": true
     },
     {
-      "image": "toast-stack.png",
-      "expectedText": [
-        "Information",
-        "Low battery",
-        "Saved",
-        "Dismiss all",
-        "Save energy"
+      "image": "today-workspace.png",
+      "expectedText": "Review the Coastal collection brief",
+      "pages": [
+        {
+          "url": "http://127.0.0.1:4178/",
+          "title": "Atlas Studio · Project overview"
+        }
       ],
-      "verified": true,
-      "source": "Production native appToast overlays, fictional Atlas Studio local fixture, disposable profile; Electron renderer captures composited at actual native window bounds; system backdrop blur is not represented by renderer capture."
+      "verified": true
     },
     {
-      "image": "toast-error.png",
-      "expectedText": [
-        "Could not save",
-        "Try again"
+      "image": "email-workspace.png",
+      "expectedText": "research@atlas.example",
+      "pages": [
+        {
+          "url": "http://127.0.0.1:4178/",
+          "title": "Atlas Studio · Project overview"
+        }
       ],
-      "verified": true,
-      "source": "Production native appToast overlays, fictional Atlas Studio local fixture, disposable profile; Electron renderer captures composited at actual native window bounds; system backdrop blur is not represented by renderer capture."
+      "verified": true
+    },
+    {
+      "image": "custom-panels-workspace.png",
+      "expectedText": "Coastal dashboard",
+      "pages": [
+        {
+          "url": "http://127.0.0.1:4178/",
+          "title": "Atlas Studio · Project overview"
+        },
+        {
+          "url": "file:///tmp/kudium-showcase-QP5qJy/atlas-studio/public/dashboard.html",
+          "title": "Coastal dashboard · Atlas Studio"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "external-ai-workspace.png",
+      "expectedText": "Connect your coding agent",
+      "pages": [],
+      "verified": true
     }
-  ],
-  "toastUpdatedAt": "2026-11-24T15:54:10.594Z"
+  ]
 }

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ActionSuggestions } from '../components/UI/ActionSuggestions';
 import type { TodoEntry } from '../browser/todos';
 let entries: TodoEntry[] = [];
@@ -10,6 +10,24 @@ jest.mock('../components/UI/BrowserRecommendations', () => ({
   BrowserRecommendations: () => <div>Discover fallback</div>,
 }));
 const request = jest.fn();
+test('reports the selected task and synchronizes an incoming reminder without remounting', async () => {
+  let incoming: (task:{noteId:string;taskId:string}) => void = () => {};
+  const report = jest.fn(async()=>{});
+  Object.assign(window.electron,{setReminderTask:report,onTodoReminder:(callback:typeof incoming)=>{incoming=callback;return ()=>{};}});
+  const view = render(<ActionSuggestions onMarketplace={()=>true} />);
+  const attention = jest.fn();
+  view.container.addEventListener('kudiumbrowser-suggestion-attention', attention);
+  await waitFor(()=>expect(report).toHaveBeenCalledWith({noteId:'list',taskId:'a'}));
+  fireEvent.click(screen.getByRole('button',{name:'Next'}));
+  await waitFor(()=>expect(report).toHaveBeenCalledWith({noteId:'list',taskId:'b'}));
+  act(()=>incoming({noteId:'list',taskId:'a'}));
+  expect(attention).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button',{name:'First'})).toBeInTheDocument();
+  act(()=>incoming({noteId:'other-group',taskId:'missing'}));
+  expect(attention).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button',{name:'First'})).toBeInTheDocument();
+  view.unmount(); expect(report).toHaveBeenLastCalledWith(undefined);
+});
 beforeEach(() => {
   entries = [
     {

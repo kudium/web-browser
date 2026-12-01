@@ -62,6 +62,7 @@ function configure(agent, root = process.cwd(), home = os.homedir(), options = {
 // the token is kept in ~/.kudium and never in a project file.
 async function pair(port, https, log = console.log, clientName = 'Agent') {
   log('Approve the connection in Kudium Browser.');
+  log('[Review access in Kudium Browser](kudium://mcp-approval)');
   // The client name becomes this connection's identity in Kudium (its own token,
   // optional permission ceiling, name on receipts). Never a secret.
   const name = (process.argv.includes('--name') ? process.argv[process.argv.indexOf('--name') + 1] : undefined) || clientName;

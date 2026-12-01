@@ -24,6 +24,39 @@ export const tutorials: Tutorial[] = [
   hookPanelGuide,
   hookAppearanceGuide,
   {
+    slug: "focus-mode", title: "Focus on a few groups", category: "Everyday browsing",
+    summary: "Keep just the groups and collections you need in view.",
+    path: "Group or collection context menu → Focus · Space search → Filter",
+    image: "focus-workspace", note: "Coming in the next stable release. This screenshot previews the current development build.",
+    steps: [
+      ["Choose your focus", "Choose Focus from a group or collection context menu, or use the filter beside space search to select several groups and collections."],
+      ["Keep working", "Favorites and unrelated groups are hidden without closing tabs or changing their sessions. Hover over the space to reveal Add tab and Add to focus."],
+      ["Return to the whole space", "Choose Exit focus to restore your full workspace."],
+    ],
+  },
+  {
+    slug: "external-ai", title: "Connect an external AI assistant", category: "Developer",
+    summary: "Let a compatible coding assistant work with your browser through MCP.",
+    path: "Preferences → Assistant → External AI", image: "external-ai-workspace",
+    steps: [
+      ["Enable external control", "Open External AI preferences and enable the local MCP server. Review the access settings before connecting an assistant."],
+      ["Set up your assistant", "Run npx @kudiumbrowser/mcp setup in your project terminal and follow the client configuration steps. Approve the connection in Kudium, then reconnect your assistant if it needs to reload its tool list."],
+      ["Choose what to share", "Browser tools follow your group locks and AI permissions. Enable AI access deliberately for notes and files you want to share; keep sensitive work restricted."],
+      ["Disconnect when finished", "Review connected clients in External AI preferences and revoke access or disable external control when you no longer need it."],
+    ],
+  },
+  {
+    slug: "email-aliases", title: "Use email aliases for sign-ups", category: "Everyday browsing",
+    summary: "Keep forwarding addresses and connected inboxes beside your browsing.",
+    path: "Email panel → Add provider", image: "email-workspace",
+    imageCaption: "Fictional Atlas Studio aliases demonstrate the Email panel; no personal account is shown.",
+    steps: [
+      ["Connect a provider", "Open Email and choose a supported mailbox or alias provider. Complete its connection steps in the browser."],
+      ["Choose an alias", "Review your forwarding aliases and select the address you want to use for a website. Keep different sign-ups organized with meaningful alias names."],
+      ["Use with the assistant", "With the appropriate permissions, the assistant can reuse an alias and read matching verification messages from a configured inbox. Review sign-up and form actions before confirming them."],
+    ],
+  },
+  {
     slug: "first-workspace",
     title: "Your first workspace",
     category: "Start here",
@@ -1182,7 +1215,7 @@ tutorials.push({
 tutorials.push({
   slug: "notes", title: "Write notes beside your tabs", category: "Everyday browsing",
   summary: "Keep project checklists and research in the browser.", path: "Notes → New note", image: "notes-workspace", imageAlt: "A fictional Atlas Studio launch checklist in the real visual note editor.",
-  steps: [["Create a project note", "Open Notes and create a note in the group where you need it. Give it a meaningful title and start writing."], ["Choose your view", "Use the view control to switch between the visual editor and Markdown. Long titles wrap so you can read the full name."], ["Manage settings when needed", "Open the options menu to change location, AI access, or locking. Ordinary notes and protected notes follow their respective access settings."]],
+  steps: [["Plan your day", "Open Today in Notes, add a todo and choose which tasks belong on today’s list. Mark tasks complete as you work."], ["Create a project note", "Open Notes and create a note in the group where you need it. Give it a meaningful title and start writing."], ["Choose your view", "Use the view control to switch between the visual editor and Markdown. Long titles wrap so you can read the full name."], ["Manage settings when needed", "Open the options menu to change location, AI access, or locking. Ordinary notes and protected notes follow their respective access settings."]],
 });
 tutorials.push({
   slug: "task-manager", title: "Find and manage resource-heavy tabs", category: "Everyday browsing",

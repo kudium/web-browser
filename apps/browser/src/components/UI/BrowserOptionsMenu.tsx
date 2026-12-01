@@ -14,6 +14,7 @@ import {
   Globe,
   Puzzle,
   RefreshCw,
+  Compass,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { HookIcon } from './HookIcon';
@@ -34,7 +35,8 @@ export type BrowserOption =
   | 'hooks'
   | 'extensions'
   | 'reset-hook-visuals'
-  | 'updates';
+  | 'updates'
+  | 'tour';
 const groups: {
   id: BrowserOption;
   label: string;
@@ -62,6 +64,7 @@ const groups: {
   ],
   [
     { id: 'updates', label: 'Check for updates…', icon: RefreshCw },
+    { id: 'tour', label: 'Take a tour', icon: Compass },
     { id: 'settings', label: 'Settings…', icon: Settings2 },
   ],
 ];

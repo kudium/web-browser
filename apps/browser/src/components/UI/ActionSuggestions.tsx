@@ -44,6 +44,7 @@ export function ActionSuggestions({
   const [details, setDetails] = useState(false);
   const [picker, setPicker] = useState(false);
   const identity = useRef('');
+  const surface = useRef<HTMLElement>(null);
   identity.current = JSON.stringify([scope, groupId]);
   useEffect(() => {
     let alive = true;
@@ -141,6 +142,20 @@ export function ActionSuggestions({
   const task = activeQueue === 'today' ? todos[0] : undefined;
   const hook = activeQueue === 'hooks' ? suggestions[0] : undefined;
   const count = task ? todos.length : suggestions.length;
+  const reminderNoteId = task?.noteId;
+  const reminderTaskId = task?.id;
+  useEffect(() => {
+    void window.electron.setReminderTask?.(reminderNoteId && reminderTaskId ? {noteId: reminderNoteId, taskId: reminderTaskId} : undefined)?.catch(() => {});
+    return () => { void window.electron.setReminderTask?.(undefined)?.catch(() => {}); };
+  }, [reminderNoteId, reminderTaskId]);
+  useEffect(() => window.electron.onTodoReminder?.(reminder => {
+    const selected = entries.find(item => item.noteId === reminder.noteId && item.id === reminder.taskId && !item.completedAt && item.today === day);
+    if (!selected) return;
+    setQueue('today');
+    setTodayOrder(order => [taskKey(selected), ...order.filter(id => id !== taskKey(selected))]);
+    setDetails(false);
+    surface.current?.dispatchEvent(new Event('kudiumbrowser-suggestion-attention', {bubbles:true}));
+  }), [entries, day]);
   const links = useMemo(() => todoLinks(task?.details || task?.markdown || task?.title || ''), [task?.title, task?.markdown, task?.details]);
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
     if (busy) return;
@@ -184,6 +199,7 @@ export function ActionSuggestions({
   }
   return (
     <section
+      ref={surface}
       className="browser-recommendations action-suggestions"
       aria-label="Suggested actions"
     >

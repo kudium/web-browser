@@ -7,7 +7,7 @@ export const hookPanelGuide: Tutorial = {
   summary:
     "Display hook results or build an interactive dashboard in the browser sidebar.",
   path: "Developer → Hook editor → After load → Examples → Panel",
-  note: "Available in the development build. These APIs are not yet included in a published stable installer.",
+  note: "Custom hook panels are available in stable Kudium Browser. Use the latest installer for the newest supported APIs.",
   steps: [
     [
       "Choose an example",

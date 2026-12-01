@@ -16,6 +16,7 @@ import {
 import fs from 'fs';
 import path from 'path';
 import { validActivitySound } from '../browser/activitySound';
+import { validateReminderSchedule } from '../browser/reminders';
 import { validateLinkRoutingRules } from '../browser/linkRouting';
 import { browserProtection } from './browserProtection';
 import { version as projectVersion } from '../../package.json';
@@ -119,6 +120,10 @@ export function validatePreferences(
     }
     if (key === 'linkRoutingRules') {
       validated.linkRoutingRules = validateLinkRoutingRules(value);
+      return;
+    }
+    if (key === 'todoReminders') {
+      validated.todoReminders = validateReminderSchedule(value);
       return;
     }
     if ((key === 'activityNotifications' || key === 'activityToasts') && typeof value === 'boolean') {

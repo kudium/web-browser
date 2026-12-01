@@ -1,5 +1,6 @@
 import type { AutofillPopupPlacement } from './autofillPopupPlacement';
 import type { ActivitySoundName } from './activitySound';
+import { defaultTodoReminders, type ReminderSchedule } from './reminders';
 import type { LinkRoutingRule } from './linkRouting';
 import { AdvancedPreferences, defaultAdvanced } from './advancedPreferences';
 import { defaultSyncSettings, SyncSettings } from './cloudSync';
@@ -63,6 +64,7 @@ export interface BrowserPreferences {
   allowPopups: boolean;
   activityNotifications: boolean;
   activityToasts: boolean;
+  todoReminders: ReminderSchedule;
   lowBatteryAlerts: boolean;
   activitySoundName: ActivitySoundName;
   activitySound: boolean;
@@ -124,6 +126,7 @@ export const defaultPreferences: BrowserPreferences = {
   allowPopups: true,
   activityNotifications: false,
   activityToasts: false,
+  todoReminders: defaultTodoReminders,
   lowBatteryAlerts: true,
   activitySoundName: 'chime',
   activitySound: true,

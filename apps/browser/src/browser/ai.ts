@@ -114,6 +114,8 @@ export const AI_TOOLS = [
   'save_personal_data',
   'manage_note',
   'create_todo',
+  'list_notes',
+  'list_todos',
   'create_activity',
   'create_email_alias',
   'get_email_context',

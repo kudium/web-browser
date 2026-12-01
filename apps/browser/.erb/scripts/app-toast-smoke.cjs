@@ -59,6 +59,33 @@ app.whenReady().then(async()=>{
     await wait(150);
     assert.equal(actions,1,'Action runs exactly once');
     assert(actionable.isDestroyed(),'Action dismisses toast');
+    const reminderActions = [];
+    for (let chosen=0; chosen<3; chosen++) {
+      await showAppToast(owner,{id:'today-reminder',title:'On your Today list',message:'Review the launch checklist',actions:['Open','Done','Snooze 15m'].map((label,index)=>({label,run:()=>{reminderActions.push(index)}}))});
+      const reminder=owner.getChildWindows()[0];
+      const layout=await reminder.webContents.executeJavaScript(`(()=>{const buttons=[...document.querySelectorAll('.action')],bounds=buttons.map(button=>button.getBoundingClientRect());return{labels:buttons.map(button=>button.textContent),fits:bounds.every(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight),point:{x:Math.round(bounds[${chosen}].x+bounds[${chosen}].width/2),y:Math.round(bounds[${chosen}].y+bounds[${chosen}].height/2)}}})()`);
+      assert.deepStrictEqual(layout.labels,['Open','Done','Snooze 15m']);assert(layout.fits,'All reminder actions fit');
+      reminder.webContents.sendInputEvent({type:'mouseDown',...layout.point,button:'left',clickCount:1});
+      reminder.webContents.sendInputEvent({type:'mouseUp',...layout.point,button:'left',clickCount:1});await wait(150);
+      assert(reminder.isDestroyed(),'Reminder action closes toast');
+    }
+    assert.deepStrictEqual(reminderActions,[0,1,2],'Each reminder action routes once');
+    for (const width of [800,380,260]) {
+      owner.setContentSize(width,600);
+      await showAppToast(owner,{id:'storage-layout',title:'Free up space to continue',message:'Device storage is low. Downloads and saving data may fail until you free space.',action:{label:'Storage settings',run:()=>{}}});
+      const storage=owner.getChildWindows()[0];
+      const layout=await storage.webContents.executeJavaScript(`(()=>{const button=document.querySelector('.action'),r=button.getBoundingClientRect(),s=getComputedStyle(button);return{text:button.textContent,width:r.width,height:r.height,lineHeight:parseFloat(s.lineHeight),display:s.display,clipped:button.scrollWidth>button.clientWidth||button.scrollHeight>button.clientHeight,outside:r.left<0||r.right>innerWidth||r.bottom>innerHeight,scroll:document.documentElement.scrollWidth>innerWidth}})()`);
+      assert.equal(layout.text,'Storage settings');assert(['flex','inline-flex'].includes(layout.display),'Action centers its label with flex layout');
+      assert(layout.width>90&&layout.height>=28,'Action uses label width and a comfortable target');
+      assert(!layout.clipped&&!layout.outside&&!layout.scroll,'Storage action fits without clipping at width '+width+': '+JSON.stringify(layout));
+      assert(layout.height<layout.lineHeight*2+12,'Normal action label stays on one line');
+      if (width===800) {
+        owner.setContentSize(260,600);await wait(120);
+        assert.equal(await storage.webContents.executeJavaScript("document.documentElement.scrollHeight>innerHeight||document.documentElement.scrollWidth>innerWidth||document.querySelector('.action').getBoundingClientRect().bottom>innerHeight"),false,'Existing toast remeasures after narrowing its owner');
+      }
+      storage.destroy();
+    }
+    owner.setContentSize(800,600);
     const moveListeners = owner.listenerCount('move');
     for (let index=0;index<5;index++) await showAppToast(owner,{id:'stack-'+index,title:'Notice '+index,message:'Stacked message',durationMs:1000,onDismiss:()=>{acknowledgements++}});
     const stack=owner.getChildWindows().sort((a,b)=>a.getBounds().y-b.getBounds().y);

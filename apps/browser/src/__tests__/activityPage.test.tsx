@@ -10,6 +10,7 @@ import {
 import { Theme } from '@radix-ui/themes';
 import { ActivityPage } from '../components/UI/ActivityPage';
 import { browser } from '../browser/client';
+import { defaultTodoReminders } from '../browser/reminders';
 jest.mock('../browser/client', () => ({
   browser: { command: jest.fn(), preferences: jest.fn() },
 }));
@@ -331,4 +332,27 @@ it('persists the Activity browser toast toggle independently',async()=>{
   await waitFor(()=>expect(browser.preferences).toHaveBeenCalledWith('update',{activityToasts:true}));
   await waitFor(()=>expect(toggle).toBeChecked());
   expect(screen.getByRole('switch',{name:'System notifications'})).not.toBeChecked();
+});
+
+it('persists opt-in Today reminders and custom timing without enabling other notifications', async () => {
+  let reminders = {...defaultTodoReminders};
+  (browser.preferences as jest.Mock).mockImplementation(async (_action, patch) => {
+    reminders = patch?.todoReminders || reminders;
+    return {activitySound:true,activityNotifications:false,activityToasts:false,todoReminders:reminders};
+  });
+  render(<Theme><ActivityPage active /></Theme>);
+  await screen.findByText(entry.title);
+  fireEvent.click(screen.getByRole('button', {name:'Activity settings'}));
+  const toggle = await screen.findByRole('switch', {name:'Today task reminders'});
+  await waitFor(()=>expect(toggle).toBeEnabled());
+  expect(toggle).not.toBeChecked(); fireEvent.click(toggle);
+  await waitFor(()=>expect(toggle).toBeChecked());
+  expect(screen.getByLabelText('Reminder start time')).toHaveValue('09:00');
+  expect(screen.getByLabelText('Reminder end time')).toHaveValue('17:00');
+  fireEvent.change(screen.getByLabelText('Reminder interval'),{target:{value:'30'}});
+  await waitFor(()=>expect(reminders.intervalMinutes).toBe(30));
+  fireEvent.change(screen.getByLabelText('Reminder start time'),{target:{value:'10:00'}});
+  await waitFor(()=>expect(reminders.startMinute).toBe(600));
+  expect(screen.getByRole('switch',{name:'System notifications'})).not.toBeChecked();
+  expect(screen.getByRole('switch',{name:'Browser toasts'})).not.toBeChecked();
 });

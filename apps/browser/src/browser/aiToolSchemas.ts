@@ -22,8 +22,10 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   read_site_hooks: ['tabId'],
   configure_site_hooks: ['tabId', 'developer', 'notification', 'reason', 'expectedHash', 'removeHookIds'],
   find_hook_personal_data: ['tabId', 'query'],
-  search_personal_data: ['tabId', 'query'],
-  read_personal_data: ['tabId', 'recordId', 'offset'],
+  search_personal_data: ['tabId', 'groupId', 'query'],
+  read_personal_data: ['tabId', 'groupId', 'recordId', 'offset'],
+  list_notes: ['tabId', 'groupId', 'offset', 'limit'],
+  list_todos: ['tabId', 'groupId', 'today', 'offset', 'limit'],
   fill_personal_data: ['tabId', 'recordId'],
   create_activity: ['tabId', 'title', 'activityMessage', 'url', 'recordId'],
   create_email_alias: ['aliasHostname', 'aliasNote', 'emailAccountId', 'emailForwardTo'],
@@ -794,7 +796,11 @@ export function aiToolParameters(name: AITool) {
     type: 'object' as const,
     properties: Object.fromEntries(
       AI_TOOL_FIELDS[name].map((field) => [field,
-        name === 'create_todo' && field === 'title'
+        (name === 'list_notes' || name === 'list_todos') && (field === 'offset' || field === 'limit')
+          ? {type:'integer', minimum:field === 'limit' ? 1 : 0, maximum:field === 'limit' ? 100 : 2000000}
+          : name === 'list_todos' && field === 'today'
+          ? { type:'boolean', description:'True lists incomplete tasks in local Today; false lists incomplete unscheduled tasks; omit for all tasks in scope.' }
+          : name === 'create_todo' && field === 'title'
           ? { ...properties[field], maxLength: 500 }
           : properties[field],
       ])

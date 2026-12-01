@@ -1,3 +1,7 @@
+import {
+  shouldShowOnboarding,
+  type OnboardingAction,
+} from '../../../browser/onboarding';
 import { Tooltip } from '../../UI/Tooltip';
 import { useRapidDoubleClick } from '../../../utils/hooks/useRapidDoubleClick';
 import type { SidebarMenuRequest } from '../../../browser/sidebarActions';
@@ -39,6 +43,8 @@ import { sidebarLabel } from '../../../utils/sidebarLabel';
 import { BrowserOptionsMenu } from '../../UI/BrowserOptionsMenu';
 import {
   CSSProperties,
+  lazy,
+  Suspense,
   useContext,
   useCallback,
   DragEvent,
@@ -225,6 +231,12 @@ import { eventBus } from '../../../utils/EventBus';
 import { EVENT_KEY } from '../../../utils/constant';
 
 import { useAIPagePreference } from '../../../utils/useAIPagePreference';
+
+const BrowserOnboarding = lazy(() =>
+  import('../../UI/BrowserOnboarding').then(module => ({
+    default: module.BrowserOnboarding,
+  }))
+);
 
 export function Main() {
   const groupAccess = useGroupAccess();
@@ -702,6 +714,10 @@ export function Main() {
   const sidebarDropBusy = useRef(false);
   const [groupPersonalData, setGroupPersonalData] = useState(false);
   useEffect(() => setGroupPersonalData(false), [editingGroup?.id]);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingError, setOnboardingError] = useState('');
+  const onboardingCompletion = useRef<Promise<void> | undefined>(undefined);
+  const onboardingCompleted = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [quickAccessOpen, setQuickAccessOpen] = useState(false);
   const [sidebarBoundary, setSidebarBoundary] = useState<HTMLElement | null>(
@@ -1606,6 +1622,42 @@ export function Main() {
     select,
     active.id
   );
+  const completeOnboarding = () => {
+    if (onboardingCompletion.current) return onboardingCompletion.current;
+    const complete = (async () => {
+      if (!windowWorkspace.state()?.private && !onboardingCompleted.current) {
+        await browser.preferences('update', { setupCompleted: true });
+        onboardingCompleted.current = true;
+      }
+      setOnboardingOpen(false);
+    })();
+    onboardingCompletion.current = complete;
+    void complete
+      .finally(() => { onboardingCompletion.current = undefined; })
+      .catch(() => {});
+    return complete;
+  };
+  const tryOnboardingFeature = async (action: OnboardingAction) => {
+    if (action === 'external' || action === 'panels') {
+      await browser.preferences('open', {
+        section: action === 'external' ? 'ai' : 'hooks',
+      });
+    } else if (action === 'terminal' || action === 'email') {
+      setAIMounted(true);
+      setAIPane(action === 'terminal' ? 'developer' : 'email');
+    } else if (action === 'focus') {
+      setSidebarHidden(false);
+      setCompact(false);
+      activateSidebarPage(active.id);
+      setScopePickerOpen(true);
+    } else {
+      activateSidebarPage(active.id);
+      await applySpaceMenuChoice(({
+        group: 'new-group', collection: 'folder', note: 'new-note',
+        todo: 'new-todo', chat: 'new-chat',
+      } as const)[action]);
+    }
+  };
   const selectRecentTab = (id: string) => {
     setQuickAccessOpen(false);
     const tab = AppManager.getBy('id', id);
@@ -1762,6 +1814,7 @@ export function Main() {
   }, [selectedId, state?.siteSettings?.origin]);
   useEffect(() => {
     const save = (preferences: {
+      setupCompleted: boolean;
       searchEngine: string;
       searchEngines: unknown;
       smartTabLabels: boolean;
@@ -1784,6 +1837,7 @@ export function Main() {
       addressBarExtensionsExpanded?: boolean;
       extensionToolbarOrder?: string[] | null;
     }) => {
+      onboardingCompleted.current = preferences.setupCompleted;
       setShowExtensionIcons(preferences.showExtensionIcons !== false);
       setTabOverflowMode(preferences.tabOverflowMode || 'scroll');
       setHorizontalTabPreviews(preferences.horizontalTabPreviews === true);
@@ -1829,6 +1883,8 @@ export function Main() {
       .then(([preferences, info]) => {
         if (!live) return null;
         save(preferences);
+        if (shouldShowOnboarding(preferences, windowWorkspace.state()?.private))
+          setOnboardingOpen(true);
         if (
           info &&
           'extensionCatalog' in info &&
@@ -3469,7 +3525,8 @@ export function Main() {
       <BrowserOptionsMenu
         pageAvailable={!!selected && !lockedGroup(selected)}
         onSelect={(option) => {
-          if (option === 'reset-hook-visuals') void browser.visualRequest({action:'reset'}).catch(error=>setMoveMessage(String(error)));
+          if (option === 'tour') { setOnboardingError(''); setOnboardingOpen(true); }
+          else if (option === 'reset-hook-visuals') void browser.visualRequest({action:'reset'}).catch(error=>setMoveMessage(String(error)));
           else if (option === 'new-tab') setPaletteOpen(true);
           else if (option === 'new-window')
             window.electron.browser
@@ -5577,7 +5634,7 @@ export function Main() {
                         <span aria-hidden="true" />
                       </GroupAccessGate>
                     ) : showsBrowserStartPage(item, states[split[side]]) ? (
-                      <BrowserWelcome privateMode={windowWorkspace.state()?.private} />
+                      <BrowserWelcome passive privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
                     ) : (
                       <PageStatus
                         state={states[split[side]]}
@@ -5692,7 +5749,7 @@ export function Main() {
               </GroupAccessGate>
             )}
             {!split && (!selected || (!lockedGroup(selected) && showsBrowserStartPage(selected, state))) && (
-              <BrowserWelcome privateMode={windowWorkspace.state()?.private} />
+              <BrowserWelcome passive privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
             )}
           </div>
           {aiMounted && (
@@ -6001,6 +6058,39 @@ export function Main() {
               }
             }}
           />
+        </Dialog.Content>
+      </Dialog.Root>
+      <Dialog.Root
+        open={onboardingOpen}
+        onOpenChange={open => {
+          if (open) setOnboardingOpen(true);
+          else void completeOnboarding().catch(error => setOnboardingError(String(error)));
+        }}
+      >
+        <Dialog.Content
+          className="onboarding-dialog"
+          maxWidth="1100px"
+          aria-describedby="onboarding-dialog-description"
+        >
+          <Dialog.Title className="visually-hidden">Welcome to Kudium Browser</Dialog.Title>
+          <Dialog.Description id="onboarding-dialog-description" className="visually-hidden">
+            Explore your browser’s features and optional setup.
+          </Dialog.Description>
+          {onboardingOpen && (
+            <Suspense fallback={<div className="browser-window-loading">Opening your tour…</div>}>
+              <BrowserOnboarding
+                onComplete={completeOnboarding}
+                onAction={async action => {
+                  try { await tryOnboardingFeature(action); }
+                  catch (error) {
+                    setMoveMessage(error instanceof Error
+                      ? error.message : 'Could not open this feature. Please try again.');
+                  }
+                }}
+              />
+            </Suspense>
+          )}
+          {onboardingError && <p role="alert" className="onboarding-tour-error">{onboardingError}</p>}
         </Dialog.Content>
       </Dialog.Root>
       <TabHoverPreview enabled={hoverTabPreviews} blocked={menuOpen || quickAccessOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />

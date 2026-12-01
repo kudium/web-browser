@@ -58,3 +58,8 @@ and a short MP4 recording of the actual space-search control. It stores page URL
 and titles with each verified screenshot. The website exposes only allowlisted
 WebP images and the search MP4; raw PNGs, frame files and manifests stay private.
 Inspect public pages for skeletons and placeholders as well as error screens.
+
+The homepage refresh also captures Focus (labelled as an upcoming stable feature),
+Today tasks saved through the production todo service, fictional `.example` email
+aliases, a sandboxed Atlas Studio dashboard, and External AI settings with control
+disabled. Do not connect a personal inbox or install a client during photography.

@@ -16,16 +16,16 @@ it('opens the custom menu, disables page actions, and routes settings', async ()
   render(
     <Theme>
       <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
-    </Theme>
+    </Theme>,
   );
   fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
     key: 'Enter',
   });
   expect(
-    await screen.findByRole('menuitem', { name: 'Find on page…' })
+    await screen.findByRole('menuitem', { name: 'Find on page…' }),
   ).toHaveAttribute('data-disabled');
   expect(
-    screen.getByRole('menuitem', { name: 'Passwords and autofill' })
+    screen.getByRole('menuitem', { name: 'Passwords and autofill' }),
   ).not.toHaveAttribute('data-disabled');
   fireEvent.click(screen.getByRole('menuitem', { name: 'Settings…' }));
   expect(select).toHaveBeenCalledWith('settings');
@@ -36,7 +36,7 @@ it('offers Global hooks without an open page and routes to the Hooks preferences
   render(
     <Theme>
       <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
-    </Theme>
+    </Theme>,
   );
   fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
     key: 'Enter',
@@ -47,13 +47,36 @@ it('offers Global hooks without an open page and routes to the Hooks preferences
   expect(select).toHaveBeenCalledWith('hooks');
 });
 
-
 it('offers Check for updates without an open page', async () => {
   const select = jest.fn();
-  render(<Theme><BrowserOptionsMenu onSelect={select} pageAvailable={false} /></Theme>);
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), { key: 'Enter' });
-  const item = await screen.findByRole('menuitem', { name: 'Check for updates…' });
+  render(
+    <Theme>
+      <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
+    </Theme>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
+    key: 'Enter',
+  });
+  const item = await screen.findByRole('menuitem', {
+    name: 'Check for updates…',
+  });
   expect(item).not.toHaveAttribute('data-disabled');
   fireEvent.click(item);
   expect(select).toHaveBeenCalledWith('updates');
+});
+
+it('can replay the tour without an open webpage', async () => {
+  const select = jest.fn();
+  render(
+    <Theme>
+      <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
+    </Theme>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
+    key: 'Enter',
+  });
+  const item = await screen.findByRole('menuitem', { name: 'Take a tour' });
+  expect(item).not.toHaveAttribute('data-disabled');
+  fireEvent.click(item);
+  expect(select).toHaveBeenCalledWith('tour');
 });

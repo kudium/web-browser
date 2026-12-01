@@ -10,6 +10,7 @@ export type AppToast = {
   durationMs?: number;
   onDismiss?: () => void | Promise<void>;
   action?: { label: string; run: () => void | Promise<void> };
+  actions?: { label: string; run: () => void | Promise<void> }[];
 };
 
 type ToastEntry = { id: string; dismiss: (user?: boolean) => void; update: () => void; height: number; ready: boolean; window: BrowserWindow };
@@ -23,10 +24,14 @@ export function dismissAppToast(id: string) {
 /** A small native overlay remains above WebContentsViews without hiding them. */
 export async function showAppToast(owner: BrowserWindow, toast: AppToast) {
   if (owner.isDestroyed()) return;
+  const actions = toast.actions || (toast.action ? [toast.action] : []);
+  if (actions.length > 3 || actions.some(action => !action.label || action.label.length > 40 || typeof action.run !== 'function'))
+    throw new Error('Invalid toast actions');
   const tone = toast.type === 'warn' ? 'warning' : toast.type || toast.tone || 'info';
   if (!toast.id || toast.title.length > 120 || toast.message.length > 500)
     throw new Error('Invalid toast');
   active.get(owner.id)?.find(entry => entry.id === toast.id)?.dismiss();
+  const initialWidth = Math.min(340, Math.max(180, owner.getContentBounds().width - 48));
   const window = new BrowserWindow({
     parent: owner, show: false, frame: false, transparent: true,
     resizable: false, movable: false, minimizable: false, maximizable: false,
@@ -36,10 +41,10 @@ export async function showAppToast(owner: BrowserWindow, toast: AppToast) {
       vibrancy: usesNativeGlass() ? ('popover' as const) : undefined,
       visualEffectState: 'followWindow' as const,
     }),
-    width: 340, height: 100,
+    width: initialWidth, height: 100,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
-  const defaultDuration = toast.action ? 10000 : 5000;
+  const defaultDuration = actions.length ? 10000 : 5000;
   const duration = toast.durationMs === undefined ? defaultDuration : Math.max(100, Math.min(toast.durationMs, 60000));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let started = false;
@@ -102,11 +107,21 @@ export async function showAppToast(owner: BrowserWindow, toast: AppToast) {
   });
   let actionUsed = false;
   window.webContents.on('console-message', (event) => {
+    const reportedHeight = /^kudium-toast-height:(\d{1,5})$/.exec(event.message);
+    if (reportedHeight) {
+      const height = Number(reportedHeight[1]);
+      if (entry.ready && height > 0 && height <= 5000 && height !== entry.height && !owner.isDestroyed() && !window.isDestroyed()) {
+        entry.height = height;
+        refresh(owner);
+      }
+      return;
+    }
     if (event.message === 'kudium-toast-dismiss-all') { dismissAll(owner, true); return; }
     if (event.message === 'kudium-toast-dismiss') { dismiss(true); return; }
-    if (event.message !== 'kudium-toast-action' || actionUsed || !toast.action) return;
+    const index = event.message === 'kudium-toast-action' ? 0 : /^kudium-toast-action-[0-2]$/.test(event.message) ? Number(event.message.slice(-1)) : -1;
+    if (index < 0 || actionUsed || !actions[index]) return;
     actionUsed = true;
-    const run = toast.action.run;
+    const run = actions[index].run;
     dismiss();
     void Promise.resolve().then(run).catch(() => {});
   });
@@ -118,11 +133,11 @@ html,body{margin:0;background:transparent;overflow:hidden;border-radius:12px}bod
 body.glass #toast{background:#ffffff0f;box-shadow:0 2px 7px #0000000d}body.dark.glass #toast{background:#18181a14;box-shadow:0 2px 7px #00000014}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){body.glass #toast{background:#fafafa;backdrop-filter:none;-webkit-backdrop-filter:none}body.dark.glass #toast{background:#29292c}}
 #icon{display:grid;place-items:center;flex:0 0 16px;color:#727780}#icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}body[data-tone=info] #icon{color:#588cdc}body[data-tone=warning] #icon{color:#b77b10}body[data-tone=error] #icon{color:#d45049}body[data-tone=success] #icon{color:#3b9860}
-.copy{padding-right:12px;flex:1;min-width:0;overflow-wrap:anywhere}.title-row{display:flex;align-items:center;gap:6px;min-height:18px}#title{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dismiss-all{width:auto;height:18px;flex:none;border-radius:5px;padding:0 5px;font:inherit;font-size:10px;opacity:.75}.dismiss-all[hidden]{display:none}#message{opacity:.78;font-size:11px;line-height:1.35}.action{display:inline-block;width:auto;height:24px;margin-top:6px;padding:0 8px;border:0;border-radius:6px;background:#8881;font:inherit;font-weight:500}.action[hidden]{display:none}button{position:relative;display:grid;place-items:center;flex:0 0 26px;width:26px;height:26px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer;padding:0}button:hover{background:#8882}button:focus-visible{outline:2px solid #5a91ed}
+.copy{padding-right:12px;flex:1;min-width:0;overflow-wrap:anywhere}.title-row{display:flex;align-items:center;gap:6px;min-height:18px}#title{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dismiss-all{width:auto;height:18px;flex:none;border-radius:5px;padding:0 5px;font:inherit;font-size:10px;opacity:.75}.dismiss-all[hidden]{display:none}#message{opacity:.78;font-size:11px;line-height:1.35}.toast-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.toast-actions:has(>button[hidden]:only-child){display:none}.toast-actions>button.action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;flex:none;width:max-content;min-width:0;max-width:100%;height:auto;min-height:28px;margin:0;padding:6px 10px;border:0;border-radius:6px;background:#8881;color:inherit;font:inherit;font-weight:500;line-height:1.25;text-align:center;white-space:normal;overflow-wrap:anywhere;word-break:normal}.toast-actions>button.action[hidden]{display:none}button{position:relative;display:grid;place-items:center;flex:0 0 26px;width:26px;height:26px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer;padding:0}button:hover{background:#8882}button:focus-visible{outline:2px solid #5a91ed}
 .dismiss{position:absolute;top:-6px;right:-6px;background:#fafafa;border:0;box-shadow:0 1px 4px #0002}body.dark .dismiss{background:#29292c;}body.glass .dismiss{background:#ffffff18}body.dark.glass .dismiss{background:#28282a26}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){body.glass .dismiss{background:#fafafa}body.dark.glass .dismiss{background:#29292c}}
 .dismiss .countdown{position:absolute;inset:2px;width:22px;height:22px;pointer-events:none;transform:rotate(-90deg)}.countdown circle{fill:none;stroke:currentColor;stroke-width:1}.countdown .track{opacity:.08}.countdown .remaining{opacity:.4;stroke-dasharray:1;stroke-dashoffset:0;stroke-linecap:round}body.counting .remaining{animation:toast-countdown var(--toast-duration) linear forwards}@keyframes toast-countdown{to{stroke-dashoffset:1}}@media(prefers-reduced-motion:reduce){body.counting .remaining{animation-timing-function:steps(20,end)}}
-</style><div id="toast" role="status" aria-live="polite"><span id="icon" aria-hidden="true">!</span><div class="copy"><div class="title-row"><div id="title"></div><button class="dismiss-all" hidden aria-label="Dismiss all notifications">Dismiss all</button></div><div id="message"></div><button class="action" hidden></button></div><button class="dismiss" aria-label="Dismiss notification" title="Dismiss notification"><svg class="countdown" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="10"/><circle class="remaining" cx="12" cy="12" r="10" pathLength="1"/></svg><svg class="close-mark" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg></button></div>`;
+</style><div id="toast" role="status" aria-live="polite"><span id="icon" aria-hidden="true">!</span><div class="copy"><div class="title-row"><div id="title"></div><button class="dismiss-all" hidden aria-label="Dismiss all notifications">Dismiss all</button></div><div id="message"></div><div class="toast-actions"><button class="action" hidden></button></div></div><button class="dismiss" aria-label="Dismiss notification" title="Dismiss notification"><svg class="countdown" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="10"/><circle class="remaining" cx="12" cy="12" r="10" pathLength="1"/></svg><svg class="close-mark" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg></button></div>`;
   try {
     await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     if (window.isDestroyed() || owner.isDestroyed()) return;
@@ -133,13 +148,17 @@ body.glass #toast{background:#ffffff0f;box-shadow:0 2px 7px #0000000d}body.dark.
       document.getElementById('title').textContent=${JSON.stringify(toast.title)};
       document.getElementById('message').textContent=${JSON.stringify(toast.message)};
       document.getElementById('icon').innerHTML=${JSON.stringify('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/>' + (tone === 'success' ? '<path d="m8 12 3 3 5-6"/>' : tone === 'info' ? '<path d="M12 11v6m0-10h.01"/>' : '<path d="M12 7v6m0 3h.01"/>') + '</svg>')};
-      const action=document.querySelector('.action');
-      action.hidden=${JSON.stringify(!toast.action)};
-      action.textContent=${JSON.stringify(toast.action?.label || '')};
-      action.addEventListener('click',()=>console.info('kudium-toast-action'));
+      const labels=${JSON.stringify(actions.map(action => action.label))};
+      const container=document.querySelector('.toast-actions');
+      for(let index=0;index<labels.length;index++){
+        const button=index===0 ? container.querySelector('button') : container.appendChild(document.createElement('button'));
+        button.className='action';button.hidden=false;button.textContent=labels[index];
+        button.addEventListener('click',()=>console.info('kudium-toast-action-'+index));
+      }
       document.querySelector('.dismiss-all').addEventListener('click',()=>console.info('kudium-toast-dismiss-all'));
       document.querySelector('.dismiss').addEventListener('click',()=>console.info('kudium-toast-dismiss'));
       document.addEventListener('keydown',event=>{if(event.key==='Escape')console.info('kudium-toast-dismiss')});
+      new ResizeObserver(()=>console.info('kudium-toast-height:'+ (Math.ceil(document.getElementById('toast').getBoundingClientRect().height)+12))).observe(document.getElementById('toast'));
       return Math.ceil(document.getElementById('toast').getBoundingClientRect().height)+12;
     })()`);
     if (window.isDestroyed() || owner.isDestroyed()) return;

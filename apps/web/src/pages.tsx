@@ -18,111 +18,19 @@ const analyticsScriptVersion = createHash("sha256").update(readFileSync(new URL(
 const githubUrl = "https://github.com/kudium/web-browser";
 const sponsorsUrl = "https://github.com/sponsors/kudium";
 const homeShowcase = [
-  {
-    "image": "developer-terminal",
-    "title": "Your files and terminal. Beside the web.",
-    "description": "Browse your linked project’s file system and run commands in its built-in terminal, beside your documentation. This capture shows a real passing Bun test.",
-    "guide": "project-terminal",
-    "label": "Terminal"
-  },
-  {
-    "image": "project-editor-dark",
-    "title": "Open the folder. Make the change.",
-    "description": "Navigate the project tree, open source files, and edit and save code in the built-in editor. This is the Atlas Studio project’s real source.",
-    "guide": "file-manager",
-    "label": "Editor"
-  },
-  {
-    "image": "developer-files",
-    "title": "Browse and edit your project files.",
-    "description": "Browse folders, filter files, and edit source without losing your place.",
-    "guide": "file-manager",
-    "label": "Files"
-  },
-  {
-    "image": "developer-workspace",
-    "title": "Link your project to a tab group.",
-    "description": "Link a local project to your development group. Keep its files and tools beside the web.",
-    "guide": "developer-project",
-    "label": "Project"
-  },
-  {
-    "image": "design-workspace",
-    "title": "A space for every part of your day.",
-    "description": "Keep everyday sites in groups, gather related groups into collections, and choose a folder or stack view. Your favorites stay within reach.",
-    "guide": "spaces-and-groups",
-    "label": "Everyday"
-  },
-  {
-    "image": "sidebar-collapsed",
-    "title": "More room for the web.",
-    "description": "Hide the sidebar. Your Design group stays in the address bar, ready to switch whenever you need it.",
-    "guide": "sidebar-and-group-picker",
-    "label": "Focus"
-  },
-  {
-    "image": "social-workspace",
-    "title": "Keep your social tabs together.",
-    "description": "YouTube, Mastodon, Instagram, and LinkedIn. Keep your social tabs together, with a separate home for work.",
-    "guide": "spaces-and-groups",
-    "label": "Social"
-  },
-  {
-    "image": "ai-context",
-    "title": "Chat with AI beside your page.",
-    "description": "Keep your page in view while you bring a project brief into the AI sidebar and plan your next move.",
-    "guide": "ai-assistant",
-    "label": "AI assistant"
-  },
-  {
-    "image": "ai-glassy",
-    "title": "Make the AI panel your own.",
-    "description": "Choose a solid AI panel for everyday reading, or turn on Glassy AI panel in Preferences → Appearance for softer, translucent surfaces. Glassy AI panel is off by default.",
-    "guide": "ai-assistant",
-    "label": "Appearance"
-  },
-  {
-    "image": "ai-mentions",
-    "title": "Bring your tabs into the conversation.",
-    "description": "Mention a tab or group while drafting your request. Review the context and permissions before sending it.",
-    "guide": "ai-assistant",
-    "label": "AI context"
-  },
-  {
-    "image": "favorites-workspace",
-    "title": "Your everyday sites, in a smaller space.",
-    "description": "Compact, centered favorites keep more sites within reach. The active favorite takes its subtle border color from the website.",
-    "guide": "spaces-and-groups",
-    "label": "Favorites"
-  },
-  {
-    "image": "folder-group",
-    "title": "Turn a folder into a workspace.",
-    "description": "Drop a folder into the sidebar, review the name and project link in the shared Create group dialog, then save when you’re ready.",
-    "guide": "developer-project",
-    "label": "Folder drop"
-  },
-  {
-    "image": "space-search",
-    "title": "Find the tab you need.",
-    "description": "Search your space by tab title, address, group, or collection. Matching tabs stay in context, with favorites always within reach.",
-    "guide": "space-search",
-    "label": "Search"
-  },
-  {
-    "image": "notes-workspace",
-    "title": "Keep the plan beside your project.",
-    "description": "Write a launch checklist in the visual note editor or switch to Markdown. Long titles wrap and note settings stay out of the writing area.",
-    "guide": "notes",
-    "label": "Notes"
-  },
-  {
-    "image": "task-manager",
-    "title": "See what your browser is doing.",
-    "description": "Inspect real CPU and memory usage, filter and sort activities, and stop a page or close its tab when you need resources back.",
-    "guide": "task-manager",
-    "label": "Performance"
-  }
+  {image: "design-workspace", title: "A little more room for everything.", description: "Your favorite sites, separate sessions and project groups in one calm workspace.", guide: "spaces-and-groups", label: "Workspace"},
+  {image: "ai-context", title: "Keep your page in the conversation.", description: "An AI sidebar with a project brief attached, ready for your next question.", guide: "ai-assistant", label: "AI chat"},
+  {image: "developer-terminal", title: "Build right beside the web.", description: "A linked project, its files and a real terminal, alongside your documentation.", guide: "project-terminal", label: "Terminal"},
+] as const;
+const homeFeatures = [
+  {id:"groups", eyebrow:"Spaces, groups & collections", title:"Everything has its place.", description:"Bring related tabs together in groups. Keep work and personal logins in separate sessions, then gather your groups into collections. Favorites stay close wherever you work.", image:"design-workspace", alt:"Kudium Browser with favorite tiles and tab groups organized in the Atlas Studio workspace", caption:"Real browser UI. Atlas Studio is a fictional demonstration workspace.", href:"/tutorials/spaces-and-groups", link:"Explore groups and sessions"},
+  {id:"focus", status:"Coming next", eyebrow:"Focus mode", title:"Just what matters.\nFor right now.", description:"Focus a group or collection to put the rest of your space out of sight, including favorites. Add another group when you need it, or return to the whole workspace in one click.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", caption:"Focus keeps the selected groups in view without closing your other tabs.", href:"/tutorials/focus-mode", link:"Explore Focus mode"},
+  {id:"assistant", eyebrow:"AI chat", title:"Think with your browser.", description:"Ask about a page, bring in a project brief, or reference a tab with @. Keep the conversation beside your work and choose which context and actions your assistant can access.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an unsent draft and attached Atlas Studio project brief", caption:"A real project attachment and an unsent draft. No invented AI response.", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
+  {id:"todos", eyebrow:"Today, todos & notes", title:"Keep the next step close.", description:"Choose what to do today. Keep checklists, project notes and Markdown beside the page that inspired them, so your plan stays in the same workspace as your work.", image:"today-workspace", alt:"Kudium Today list with fictional Atlas Studio launch tasks beside a webpage", caption:"The Atlas Studio launch checklist in the browser’s real Today view.", secondaryImage:"notes-workspace", secondaryAlt:"Atlas Studio launch notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and checklists"},
+  {id:"terminal", eyebrow:"Terminal & project files", title:"From a tab to a working project.", description:"Link a local folder to a group. Browse and edit its files, run saved scripts, and use a real terminal without moving away from your documentation or live preview.", image:"developer-terminal", alt:"Bun documentation beside Atlas Studio project files and a real passing terminal test", caption:"A real Bun test run in the linked demonstration project.", href:"/tutorials/developer-project", link:"Build in your browser"},
+  {id:"external-ai", eyebrow:"External AI control · MCP", title:"Your coding agent.\nYour browser.", description:"Connect Codex, Claude Code, Cursor or another MCP client. Let your agent read pages, work with tabs and use browser tools through the access you approve in Kudium.", image:"external-ai-workspace", alt:"Kudium External AI settings showing the coding-agent setup command and access controls", caption:"External control is opt-in. Setup and access approval happen in Kudium.", command:"npx @kudiumbrowser/mcp setup", href:"/tutorials/external-ai", link:"Connect an external agent"},
+  {id:"panels", eyebrow:"Custom panels & hooks", title:"Make room for your own tools.", description:"Turn a hook into a dashboard, a widget or a custom panel. Keep multiple panels beside or below the page, resize them independently, and make your workspace feel like yours.", image:"custom-panels-workspace", alt:"A custom Atlas Studio project dashboard running in a real Kudium sidebar panel", caption:"A sandboxed demonstration hook panel beside a webpage.", href:"/tutorials/hook-panels", link:"Explore custom panels"},
+  {id:"email", eyebrow:"Email aliases", title:"A different address.\nFor every sign-up.", description:"Connect an alias provider, keep forwarding addresses together, and manage the inboxes you use for sign-ups. Your real email address doesn’t have to follow you to every website.", image:"email-workspace", alt:"Kudium Email sidebar with fictional Atlas Studio forwarding aliases", caption:"Illustrative aliases in the production Email interface; no personal account or inbox is shown.", href:"/tutorials/email-aliases", link:"Explore email identities"},
 ] as const;
 export function Layout({
   children,
@@ -193,6 +101,7 @@ export function Layout({
             <a href="/docs" aria-current={docs ? "page" : undefined}>
               Docs
             </a>
+            <a className="nav-source" href={githubUrl} aria-label="Kudium Browser source on GitHub">GitHub <span aria-hidden="true">↗</span></a>
             <a className="account-link" href="/account">
               Account
             </a>
@@ -258,7 +167,7 @@ export function useCasesPage() {
         </nav>
         {useCases.map(item => <section id={item.id} className="use-case-story" aria-labelledby={`${item.id}-title`} key={item.id}>
           <div className="use-case-story-heading"><h2 id={`${item.id}-title`}>{item.title}</h2><p>{item.summary}</p></div>
-          <figure className="use-case-screen"><img src={`/assets/product/demo/${item.image}.webp?v=12`} alt={item.alt} width="1440" height="940" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
+          <figure className="use-case-screen"><img src={`/assets/product/demo/${item.image}.webp?v=13`} alt={item.alt} width="1440" height="940" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
           <div className="use-case-steps">{item.steps.map(([title, description]) => <div key={title}><h3>{title}</h3><p>{description}</p></div>)}</div>
           <div className="use-case-outcome"><p><strong>What you get</strong>{item.outcome}</p><div>{item.guides.map(([slug, label]) => <a href={`/tutorials/${slug}`} key={slug}>{label}</a>)}{item.id === 'website-hooks' && <a href="/hooks">Explore the marketplace</a>}</div></div>
         </section>)}
@@ -280,19 +189,18 @@ export function homepage() {
       <Layout>
         <main className="campaign">
           <section className="campaign-hero" aria-labelledby="hero-title">
+            <a className="open-source-kicker" href={githubUrl}>Designed in the open <span aria-hidden="true">↗</span></a>
             <h1 id="hero-title">Space to do more.</h1>
             <p className="hero-line">
-              Everything you love about the web.
+              Your tabs, tools and ideas. Together.
               <br />
-              And room for everything you’re making.
+              A free, open-source browser you can make your own.
             </p>
             <div className="campaign-actions">
               <a className="button" href="/download">
                 Get Browser
               </a>
-              <a className="text-link" href="/use-cases">
-                Find your workflow <span aria-hidden="true">›</span>
-              </a>
+              <a className="text-link" href={githubUrl}>Explore the source <span aria-hidden="true">↗</span></a>
             </div>
             <div
               className="hero-showcase"
@@ -309,7 +217,7 @@ export function homepage() {
                   >
                     <div className="hero-screen">
                       <img
-                        src={`/assets/product/demo/${image}.webp?v=12`}
+                        src={`/assets/product/demo/${image}.webp?v=13`}
                         alt={description}
                         width="1440"
                         height="940"
@@ -362,269 +270,31 @@ export function homepage() {
             <script src="/assets/showcase.js?v=2" defer />
             <details className="showcase-recording">
               <summary>Watch space search in the real browser</summary>
-              <video controls preload="none" poster="/assets/product/demo/space-search.webp?v=12" width="1440" height="940" aria-label="Recorded Kudium Browser space search filtering real website tabs">
-                <source src="/assets/product/demo/space-search.mp4?v=12" type="video/mp4" />
+              <video controls preload="none" poster="/assets/product/demo/space-search.webp?v=13" width="1440" height="940" aria-label="Recorded Kudium Browser space search filtering real website tabs">
+                <source src="/assets/product/demo/space-search.mp4?v=13" type="video/mp4" />
               </video>
               <p>A recorded public-website workspace in Kudium Browser. Atlas Studio is a fictional demonstration project.</p>
             </details>
           </section>
-          <section className="home-use-cases" aria-labelledby="home-use-cases-title">
-            <div><h2 id="home-use-cases-title">One browser. Many ways to work.</h2><p>Find a workspace for your next project, your research, or your everyday tabs.</p></div>
-            <div className="home-use-case-links">{useCases.slice(0, 3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><span>{item.audience}</span><strong>{item.title}</strong><span aria-hidden="true">Explore the workflow</span></a>)}</div>
-            <a className="text-link" href="/use-cases">Explore all use cases</a>
+          <section className="home-open-source" id="open-source" aria-labelledby="open-source-title">
+            <div><p className="eyebrow">Designed in the open</p><h2 id="open-source-title">Trust starts with being able to look.</h2><p>Kudium is free and open source. Read the code, follow the changes, report an issue, or help shape what comes next.</p></div>
+            <div className="open-source-links"><a className="button" href={githubUrl}>Explore Kudium on GitHub <span aria-hidden="true">↗</span></a><a href={`${githubUrl}/issues`}>Discuss ideas and report issues ↗</a><a href="/releases">Browse release history ›</a><a href="/privacy">Read the privacy policy ›</a></div>
           </section>
-          <section
-            className="product-chapter focus-chapter"
-            id="highlights"
-            aria-labelledby="focus-title"
-          >
-            <div className="chapter-heading">
-              <h2 id="focus-title">
-                Separate groups.
-                <br />
-                Separate logins.
-              </h2>
-              <p>
-                Organise related groups in collections. Use folders to browse tabs
-                or stacks for a compact view. Groups can share a collection’s
-                login session, or keep separate logins for work and personal accounts.
-              </p>
-              <a
-                className="text-link"
-                href="/tutorials/spaces-and-groups"
-              >
-                Explore groups and separate logins <span aria-hidden="true">›</span>
-              </a>
-            </div>
-            <div className="sidebar-demo" aria-label="Compare sidebar layouts">
-              <div
-                className="sample-switch"
-                role="group"
-                aria-label="Sidebar layout"
-              >
-                <button
-                  type="button"
-                  data-sidebar-view="expanded"
-                  aria-pressed="false"
-                >
-                  Sidebar open
-                </button>
-                <button
-                  type="button"
-                  data-sidebar-view="collapsed"
-                  aria-pressed="true"
-                >
-                  Focus view
-                </button>
+          <div className="home-feature-stories" id="highlights">
+            {homeFeatures.map((feature,index) => <section key={feature.id} id={feature.id} className="home-feature-story" data-reverse={index % 2 === 1} aria-labelledby={`feature-${feature.id}`}>
+              <div className="home-feature-copy"><p className="eyebrow">{feature.eyebrow}{"status" in feature && <span className="home-feature-status">{feature.status}</span>}</p><h2 id={`feature-${feature.id}`}>{feature.title}</h2><p>{feature.description}</p>
+                {"command" in feature && <div className="home-agent-command"><code>{feature.command}</code><a href="https://www.npmjs.com/package/@kudiumbrowser/mcp">View the npm package ↗</a></div>}
+                <a className="text-link" href={feature.href}>{feature.link} <span aria-hidden="true">›</span></a>
               </div>
-              <figure data-sidebar-sample="expanded" hidden>
-                <img
-                  src="/assets/product/demo/sidebar-expanded.webp?v=12"
-                  width="2880"
-                  height="1880"
-                  alt="Apple’s website in Kudium, with favorite tiles, Product Studio and Engineering collections, and folder and stack groups"
-                  loading="lazy"
-                />
-                <figcaption>
-                  Favorites at the top. Collections, folders and stacks below.
-                  A clear home for your work and everyday browsing.
-                </figcaption>
-              </figure>
-              <figure data-sidebar-sample="collapsed">
-                <img
-                  src="/assets/product/demo/sidebar-collapsed.webp?v=12"
-                  width="2880"
-                  height="1880"
-                  alt="The same Apple page with the sidebar hidden and the Design group switcher in the address bar"
-                  loading="lazy"
-                />
-                <figcaption>
-                  The sidebar steps away. Your current group stays right in the
-                  address bar.
-                </figcaption>
-              </figure>
-            </div>
-            <div className="detail-samples">
-              <article>
-                <div className="detail-copy">
-                  <h3>
-                    Switch tab groups.
-                    <br />
-                    Keep your focus.
-                  </h3>
-                  <p>
-                    Click your group’s name beside the URL. Search or choose
-                    another group without opening the sidebar.
-                  </p>
-                  <a
-                    className="text-link"
-                    href="/tutorials/sidebar-and-group-picker"
-                  >
-                    See the steps <span aria-hidden="true">›</span>
-                  </a>
-                </div>
-                <figure className="detail-image picker-image">
-                  <img
-                    src="/assets/product/address-picker-detail.webp?v=12"
-                    width="644"
-                    height="708"
-                    alt="The open Design group picker beside the URL, with Social, Work, Development, and Reading choices"
-                    loading="lazy"
-                  />
-                </figure>
-              </article>
-              <article>
-                <div className="detail-copy">
-                  <h3>
-                    Your favourite tools.
-                    <br />
-                    Always close.
-                  </h3>
-                  <p>
-                    Keep ChatGPT, Perplexity, Gemini, and Translate in Favorites
-                    across spaces. Pin work and project groups inside the space
-                    where they belong.
-                  </p>
-                  <a
-                    className="text-link"
-                    href="/tutorials/favorites-and-pinned-groups"
-                  >
-                    Make it yours <span aria-hidden="true">›</span>
-                  </a>
-                </div>
-                <figure className="detail-image favorites-image">
-                  <img
-                    src="/assets/product/favorites-detail.webp?v=12"
-                    width="568"
-                    height="622"
-                    alt="Five compact favorite tiles for ChatGPT, Perplexity, Gemini, Google Translate and Bun, with a website-colored active border"
-                    loading="lazy"
-                  />
-                </figure>
-              </article>
-            </div>
-          </section>
-          <section
-            className="product-chapter developer-chapter"
-            id="developer"
-            aria-labelledby="developer-title"
-          >
-            <div className="chapter-heading">
-              <h2 id="developer-title">
-                Your project files.
-                <br />
-                Your browser workspace.
-              </h2>
-              <p>
-                Link a local project to a group. Keep documentation, a live
-                preview, source files, and a real terminal in the same
-                workspace.
-              </p>
-              <a className="text-link" href="/tutorials/developer-project">
-                Set up your project <span aria-hidden="true">›</span>
-              </a>
-            </div>
-            <figure className="chapter-screen">
-              <img
-                src="/assets/product/demo/developer-terminal.webp?v=12"
-                width="2880"
-                height="1880"
-                alt="Bun documentation beside the Atlas Studio file system and its built-in terminal with a passing test"
-                loading="lazy"
-              />
-              <figcaption>
-                Bun on the left. Atlas Studio files and a passing Bun test on
-                the right. One workspace.
-              </figcaption>
-            </figure>
-            <div className="developer-tool-gallery">
-              <figure>
-                <img src="/assets/product/demo/project-editor-dark.webp?v=12" alt="Atlas Studio file tree and TypeScript source in the built-in editor" width="1440" height="940" loading="lazy" />
-                <figcaption>A real project tree and editable source.</figcaption>
-              </figure>
-              <figure>
-                <img src="/assets/product/demo/project-terminal.webp?v=12" alt="The built-in project terminal running Atlas Studio’s Bun test successfully" width="1440" height="940" loading="lazy" />
-                <figcaption>Commands run in the linked folder. Real output.</figcaption>
-              </figure>
-            </div>
-            <div className="developer-details">
-              {[
-                [
-                  "Browse and edit project files.",
-                  "Browse folders, filter by filename, and edit and save source in your linked local project.",
-                  "file-manager",
-                  "Explore files",
-                ],
-                [
-                  "Run commands in the built-in terminal.",
-                  "Run commands from your project directory. Open terminal tabs and keep output beside your preview.",
-                  "project-terminal",
-                  "Open the terminal",
-                ],
-                [
-                  "Save and run project scripts.",
-                  "Save project scripts for the work you run often. Give each one a clear name and working directory.",
-                  "scripts-and-terminal",
-                  "Set up scripts",
-                ],
-                [
-                  "DevTools, website hooks and styles.",
-                  "Inspect pages with DevTools. Configure website hooks and styles for the sites you work with.",
-                  "devtools-and-config",
-                  "Explore developer tools",
-                ],
-              ].map(([title, description, guide, link]) => (
-                <article key={guide}>
-                  <h3>{title}</h3>
-                  <p>{description}</p>
-                  <a className="text-link" href={`/tutorials/${guide}`}>
-                    {link} <span aria-hidden="true">›</span>
-                  </a>
-                </article>
-              ))}
-            </div>
-            <div className="developer-guide-links">
-              <a href="/tutorials/website-hooks">Website hooks ›</a>
-              <a href="/tutorials/edit-and-save">Editing &amp; saving ›</a>
-            </div>
-          </section>
-          <section
-            className="product-chapter assistant-chapter"
-            id="workspace"
-            aria-labelledby="assistant-title"
-          >
-            <div className="chapter-heading">
-              <h2 id="assistant-title">AI help for your pages and projects.</h2>
-              <p>
-                Bring a page or project brief into the conversation. Your
-                assistant sits beside the web, with your context close at hand.
-                Type @ to reference a group or page, or / to choose a skill.
-                Suggestions appear beside the line you’re typing.
-              </p>
-              <a className="text-link" href="/tutorials/ai-assistant">
-                Meet the assistant <span aria-hidden="true">›</span>
-              </a>
-              <p>
-                Follow the count on the AI button, then open Active AI tabs above
-                the Assistant input to see which page is active and jump to it.
-              </p>
-              <a className="text-link" href="/tutorials/ai-active-tabs">
-                Track AI tabs <span aria-hidden="true">›</span>
-              </a>
-            </div>
-            <figure className="chapter-screen">
-              <img
-                src="/assets/product/demo/ai-mentions.webp?v=12"
-                width="2880"
-                height="1880"
-                alt="The Atlas Studio collection overview beside Kudium’s AI sidebar, with an attached project brief and group suggestions directly beneath the draft’s typing line"
-                loading="lazy"
-              />
-              <figcaption>
-                An attached brief and group suggestions beside your draft.
-                Keep the page and the right context close at hand.
-              </figcaption>
-            </figure>
+              <div className="home-feature-media"><figure><img src={`/assets/product/demo/${feature.image}.webp?v=13`} width={feature.id === "external-ai" ? 1100 : 1440} height={feature.id === "external-ai" ? 620 : 940} alt={feature.alt} loading="lazy" decoding="async"/><figcaption>{feature.caption}</figcaption></figure>
+                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=13`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/><figcaption>Project notes, with visual editing and Markdown.</figcaption></figure>}
+              </div>
+            </section>)}
+          </div>
+          <section className="home-use-cases" aria-labelledby="home-use-cases-title">
+            <div><h2 id="home-use-cases-title">Find your own way to work.</h2><p>Start with a workspace for your next project, research, or everyday browsing.</p></div>
+            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><span>{item.audience}</span><strong>{item.title}</strong><span aria-hidden="true">Explore the workflow</span></a>)}</div>
+            <a className="text-link" href="/use-cases">Explore all use cases ›</a>
           </section>
           <section className="campaign-download" id="download">
             <div className="download-heading">
@@ -1163,7 +833,7 @@ export function tutorialPage(tutorial: Tutorial) {
                 aria-label="Open full size screenshot"
               >
                 <img
-                  src={`/assets/product/demo/${tutorial.image}.webp?v=12`}
+                  src={`/assets/product/demo/${tutorial.image}.webp?v=13`}
                   alt={tutorial.imageAlt || `${tutorial.title} in the real Kudium Browser interface with fictional Atlas Studio demo data`}
                   width="1280"
                   height="800"
@@ -1188,8 +858,8 @@ export function tutorialPage(tutorial: Tutorial) {
               {section.paragraphs?.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
               {section.images?.map((image) => (
                 <figure className="tutorial-screen" key={image.name}>
-                  <a href={`/assets/product/demo/${image.name}.webp?v=toast-1`} aria-label="Open full size screenshot">
-                    <img src={`/assets/product/demo/${image.name}.webp?v=toast-1`} alt={image.alt} width="820" height="580" loading="lazy" />
+                  <a href={`/assets/product/demo/${image.name}.webp?v=13`} aria-label="Open full size screenshot">
+                    <img src={`/assets/product/demo/${image.name}.webp?v=13`} alt={image.alt} width="820" height="580" loading="lazy" />
                   </a>
                   <figcaption>{image.caption}</figcaption>
                 </figure>
@@ -1715,8 +1385,8 @@ export function whatsNewPage() {
                 </div>
                 {'screenshots' in release && <div className="whats-new-screenshots">
                   {release.screenshots.map(shot => <figure key={shot.asset}>
-                    <a href={`/assets/product/demo/${shot.asset}.webp?v=12`}>
-                      <img src={`/assets/product/demo/${shot.asset}.webp?v=12`} alt={shot.alt} loading="lazy" />
+                    <a href={`/assets/product/demo/${shot.asset}.webp?v=13`}>
+                      <img src={`/assets/product/demo/${shot.asset}.webp?v=13`} alt={shot.alt} loading="lazy" />
                     </a>
                     <figcaption>{shot.caption}</figcaption>
                   </figure>)}

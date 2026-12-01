@@ -19,7 +19,7 @@ describe("browser tutorials", () => {
       const guideHtml=await page.text();
       expect(guideHtml).toContain(guide.title.replaceAll("&", "&amp;"));
       for(const section of guide.sections || []) for(const screenshot of section.images || []) {
-        expect(guideHtml).toContain(`/assets/product/demo/${screenshot.name}.webp?v=toast-1`);
+        expect(guideHtml).toContain(`/assets/product/demo/${screenshot.name}.webp?v=13`);
         expect(guideHtml).toContain(screenshot.alt);
         const image=await app.request(`/assets/product/demo/${screenshot.name}.webp`);
         expect(image.status).toBe(200);
@@ -53,11 +53,19 @@ describe("browser tutorials", () => {
 
   test("the homepage serves refreshed screenshots and only its public recording", async () => {
     const homepage = await (await app.request("/")).text();
-    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/developer-terminal.webp?v=12");
-    expect(homepage.indexOf("/assets/product/demo/project-editor-dark.webp?v=12")).toBeLessThan(homepage.indexOf("/assets/product/demo/design-workspace.webp?v=12"));
-    for (const name of ["favorites-workspace", "folder-group", "space-search", "notes-workspace", "task-manager"]) {
-      expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=12`);
+    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/design-workspace.webp?v=13");
+    expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(8);
+    expect(homepage).toContain("Designed in the open");
+    expect(homepage).toContain("Explore Kudium on GitHub");
+    expect(homepage).toContain("Coming next");
+    expect(homepage).toContain("npx @kudiumbrowser/mcp setup");
+    for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
+      expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=13`);
       expect((await app.request(`/assets/product/demo/${name}.webp`)).status).toBe(200);
+    }
+    for(const slug of ["focus-mode", "external-ai", "email-aliases"]) {
+      expect(homepage).toContain(`/tutorials/${slug}`);
+      expect((await app.request(`/tutorials/${slug}`)).status).toBe(200);
     }
     const video = await app.request("/assets/product/demo/space-search.mp4");
     expect(video.status).toBe(200);

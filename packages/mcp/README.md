@@ -25,3 +25,27 @@ Some clients refuse plain http. In Kudium, open External AI and choose **Use htt
 ## Publishing
 
 From this directory, run `npm test` and `npm pack --dry-run`, then `npm publish --access public` using an npm account with permission to publish in the `@kudiumbrowser` scope. Until published, test locally with `node cli.cjs setup codex` and configure the client to launch the absolute local `cli.cjs` path instead of npx.
+
+### Approval links and shared notes
+
+Updated browsers bring approval requests forward. Setup prints a clickable
+`kudium://mcp-approval` link; it opens the browser's review and never grants access
+by itself. External `request_access` returns `pending` with `approvalAction` and a
+Markdown link. Show it to the user, wait for their review, then check `get_access`
+for the approval result and effective mode. Requests expire after two minutes;
+Stop, revocation and scope changes cancel them.
+
+Use `list_notes` to discover AI-enabled note/todo-list references, `list_todos`
+with `today:true` to read Today, and `read_personal_data` to read a bounded note or
+checklist passage. Optional `groupId` from `list_groups` chooses an accessible
+group without waking a tab. Shared browser data is inherited; note opt-outs,
+locked groups, protected records and global Personal Data AI settings remain in
+force. Follow `nextOffset` for pagination. `create_todo` adds a user task;
+`create_task` schedules AI execution.
+
+Reconnect the configured MCP server or restart the AI client after updating the
+browser to refresh cached tools. Re-run setup to refresh the locally copied bridge
+when updating this npm package. These changes require an updated browser; copying
+or restarting a bridge cannot add tools to an older installed app. Do not bypass a
+client's missing-tool problem by automatically starting an unconfigured direct
+server.

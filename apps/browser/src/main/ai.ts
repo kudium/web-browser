@@ -1,3 +1,5 @@
+import { listAINoteData } from './aiNoteReads';
+import { MCPAccessReview, focusMCPApproval } from './mcpApproval';
 import { registerWorkspaceAccess } from './aiWorkspaceAccess';
 import { createAccountRelayDevice, accountRelayStatus } from './accountRelay';
 import { appleFillRequested } from './aiAppleIntent';
@@ -1433,6 +1435,7 @@ return function registerScopedAI(
   let referencedGroupId: string | undefined;
   let { accessMode } = composerPreferences.value;
   let taskAccessMode: AIAccessMode | undefined;
+  const externalAccessReview = new MCPAccessReview();
   const permissionStatus = (): AIAccessStatus => ({
     mode: accessMode,
     effectiveMode: taskAccessMode ?? accessMode,
@@ -1440,6 +1443,7 @@ return function registerScopedAI(
   });
   let authorityRevision = 0;
   const permissionsChanged = () => {
+    externalAccessReview.cancel();
     authorityRevision += 1;
     clearPrivateInputs();
     sendUI('ai-permissions-changed', permissionStatus());
@@ -1486,6 +1490,7 @@ return function registerScopedAI(
       throw new Error('Choose a group ID or null for All groups.');
     const available = scopedAITabs(access.tabs(), next);
     groupId = next;
+    externalAccessReview.cancel();
     authorityRevision += 1;
     clearPrivateInputs();
     taint.reset();
@@ -2258,6 +2263,7 @@ return function registerScopedAI(
       text: externalRun ? `External AI · ${text}` : text,
     });
   const stopOwnedWork = async (includeBuiltIn = true) => {
+    externalAccessReview.cancel();
     if (includeBuiltIn) {
       run?.abort();
       taskDraftRun?.abort();
@@ -2664,25 +2670,30 @@ return function registerScopedAI(
       return skills.read(args.skillId, args.resource);
     }
     if (name === 'read_hook_api') return hookAuthoring.execute(name, args, undefined, signal, () => signal.throwIfAborted());
-    if (name === 'get_access') return permissionStatus();
+    if (name === 'get_access') return { ...permissionStatus(), ...(externalAccessReview.status() ? {approval:externalAccessReview.status()} : {}) };
     if (name === 'request_access') {
       const mode = aiAccessMode(args.mode);
       const reason = aiHandoffReason(args.reason);
-      const answer = await dialog.showMessageBox(host, {
-        type: 'question',
-        signal,
-        message: `Change AI permissions to ${
-          AI_ACCESS_MODES.find((entry) => entry.id === mode)!.name
-        }?`,
-        detail: reason,
-        buttons: ['Keep permissions', 'Change permissions'],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      signal.throwIfAborted();
-      if (answer.response !== 1)
-        throw new Error('User declined changing AI permissions.');
-      chooseAccess(mode);
+      const revision = authorityRevision;
+      const requester = externalClient?.name || relayConnector?.name;
+      const review = async (reviewSignal: AbortSignal) => {
+        focusMCPApproval(host);
+        const answer = await showBrowserDialog(host, {
+          type: 'question', signal: reviewSignal,
+          message: `Change AI permissions to ${AI_ACCESS_MODES.find(entry => entry.id === mode)!.name}?`,
+          detail: `${requester ? `Requested by ${requester}\n\n` : ''}${reason}`, buttons: ['Keep permissions', 'Change permissions'],
+          defaultId: 0, cancelId: 0,
+        });
+        reviewSignal.throwIfAborted();
+        if (host.isDestroyed() || authorityRevision !== revision || (groupId && !scopedAITabs(access.tabs(), groupId).some(item => !isGroupLocked(item)))) return false;
+        if (answer.response !== 1) return false;
+        // Finish the review before permissionsChanged cancels other pending work.
+        externalAccessReview.approved(reviewSignal);
+        chooseAccess(mode);
+        return true;
+      };
+      if (externalRun) return { ...permissionStatus(), ...externalAccessReview.start(review) };
+      if (!(await review(signal))) throw new Error('User declined changing AI permissions.');
       return permissionStatus();
     }
     if (name === 'list_groups') {
@@ -3048,10 +3059,19 @@ return function registerScopedAI(
           };
         });
     }
+    const isNoteRead = ['search_personal_data', 'read_personal_data', 'list_notes', 'list_todos'].includes(name);
+    const requestedDataGroup = isNoteRead && typeof args.groupId === 'string'
+      ? tabs.find(item => aiGroupId(item) === args.groupId)
+      : undefined;
+    if (isNoteRead && typeof args.groupId === 'string' && !requestedDataGroup)
+      throw new Error('Group is unavailable or outside AI scope.');
+    if (requestedDataGroup && typeof args.tabId === 'string' &&
+        !tabs.some(item => item.id === args.tabId && aiGroupId(item) === args.groupId))
+      throw new Error('tabId does not belong to the requested group.');
     const id =
       typeof args.tabId === 'string'
         ? args.tabId
-        : workingTabId ||
+        : requestedDataGroup?.id || (tabs.some(entry => entry.id === workingTabId) ? workingTabId : undefined) ||
           (tabs.some((entry) => entry.id === access.focused())
             ? access.focused()
             : tabs[0]?.id);
@@ -3061,13 +3081,14 @@ return function registerScopedAI(
     )
       throw new Error('Tab is unavailable or outside AI scope.');
     const tab = tabs.find((item) => item.id === id);
+    const dataScope = tab ? personalDataScope(tab) : undefined;
     if (id && tab) {
       workingTabId = id;
       emit({ type: 'status', tabId: id, text: `Action: ${name}` });
     }
     if (name === 'create_todo') {
       const todo = validateAITodo(args);
-      const currentScope = tab ? personalDataScope(tab) : groupId ? `group:${groupId}` : undefined;
+      const currentScope = dataScope;
       return bindAction(tab, signal, async (checkOwner) => {
         const answer = await approve(name, {
           type: 'question', signal,
@@ -3432,6 +3453,135 @@ return function registerScopedAI(
           `New tab ${newId} creation was not confirmed. List tabs before retrying.`
         );
       return { tabId: newId, url, loaded: false };
+    }
+    if (name === 'create_activity') {
+      return bindAction(tab, signal, async (checkOwner) => {
+        checkOwner();
+        const input = {
+          title: args.title,
+          message: args.activityMessage,
+          url: args.url,
+          noteId: args.recordId,
+        };
+        if (input.noteId !== undefined) {
+          const note = passwordVault()
+            .noteSummaries()
+            .find((entry) => entry.id === input.noteId);
+          if (!note || (note.scope && note.scope !== dataScope))
+            throw new Error('Note outside this group or unavailable.');
+        }
+        return browserActivity().create(
+          input as import('../browser/activity').ActivityInput,
+          {
+            source: 'ai',
+            scope: dataScope,
+            groupId: tab ? groupKey(tab) : undefined,
+          }
+        );
+      });
+    }
+    if (name === 'manage_note') {
+      return bindAction(tab, signal, async (checkOwner) => {
+        const vault = passwordVault();
+        const action = String(args.noteAction || '');
+        if (!['create', 'update', 'delete'].includes(action))
+          throw new Error('Choose create, update or delete.');
+        let scope = dataScope;
+        let existing:
+          | import('../browser/passwordManager').VaultItem
+          | undefined;
+        if (action !== 'create') {
+          const summary = vault
+            .noteSummaries()
+            .find((note) => note.id === args.recordId);
+          if (
+            !summary ||
+            (summary.scope && summary.scope !== dataScope) ||
+            !summary.allowAI
+          )
+            throw new Error('Note unavailable or AI access is off.');
+          if (summary.sensitive) await authenticatePersonalData();
+          checkOwner();
+          scope = summary.scope;
+          existing = vault.edit(summary.id, scope);
+          if (!existing.allowAI) throw new Error('Note AI access was revoked.');
+        } else if (args.destination === 'browser') scope = undefined;
+        checkOwner();
+        if (action === 'delete') {
+          vault.delete(existing!.id, scope);
+          return { recordId: existing!.id, deleted: true };
+        }
+        const title = args.title ?? existing?.title;
+        const body = args.noteBody ?? existing?.notes;
+        if (
+          typeof title !== 'string' ||
+          !title.trim() ||
+          title.length > 120 ||
+          typeof body !== 'string' ||
+          body.length > 100000
+        )
+          throw new Error(
+            'Provide a title (up to 120 characters) and noteBody (up to 100,000 characters).'
+          );
+        return saveNoteWithActivity(
+          {
+            ...(existing || {
+              id: '',
+              kind: 'note',
+              origin: '',
+              username: '',
+              password: '',
+              fields: [],
+              allowAI: true,
+            }),
+            title,
+            notes: body,
+            asRead: false,
+          },
+          scope,
+          { source: 'ai', groupId: tab ? groupKey(tab) : undefined }
+        );
+      });
+    }
+    const dataOrigin = isNoteRead ? (id ? access.contents(id)?.getURL() : undefined) || tab?.url : undefined;
+    if (name === 'list_notes' || name === 'list_todos')
+      return readEnabledData(tab, signal, () => listAINoteData(passwordVault(), dataScope, args, name === 'list_todos'));
+    if (name === 'search_personal_data')
+      return readEnabledData(tab, signal, () => {
+        const vault = passwordVault();
+        const notes = vault.search(
+          String(args.query || ''),
+          dataScope,
+          dataOrigin
+        );
+        if (notes.length || !vault.status().initialized) return notes;
+        return withPersonalData((current) =>
+          current.search(String(args.query || ''), dataScope, dataOrigin)
+        );
+      });
+    if (name === 'read_personal_data') {
+      const vault = passwordVault();
+      const recordId = String(args.recordId || '');
+      const note = vault.noteSummaries().find((item) => item.id === recordId);
+      if (note && (!note.allowAI || (note.scope && note.scope !== dataScope))) throw new Error('Note unavailable or AI access is off.');
+      if (note?.sensitive) await authenticatePersonalData();
+      return readEnabledData(tab, signal, () => {
+        if (vault.isOrdinaryNote(recordId))
+          return vault.readSafe(
+            recordId,
+            dataScope,
+            Number(args.offset || 0),
+            dataOrigin
+          );
+        return withPersonalData((current) =>
+          current.readSafe(
+            recordId,
+            dataScope,
+            Number(args.offset || 0),
+            dataOrigin
+          )
+        );
+      });
     }
     if (!tab || !id) throw new Error('Select an open tab first.');
     if (
@@ -3828,96 +3978,6 @@ return function registerScopedAI(
     const contents = access.contents(id);
     if (!contents || contents.isDestroyed())
       throw new Error('Select this tab to wake it before reading.');
-    const dataScope = tab ? personalDataScope(tab) : undefined;
-    if (name === 'create_activity') {
-      return bindAction(tab, signal, async (checkOwner) => {
-        checkOwner();
-        const input = {
-          title: args.title,
-          message: args.activityMessage,
-          url: args.url,
-          noteId: args.recordId,
-        };
-        if (input.noteId !== undefined) {
-          const note = passwordVault()
-            .noteSummaries()
-            .find((entry) => entry.id === input.noteId);
-          if (!note || (note.scope && note.scope !== dataScope))
-            throw new Error('Note outside this group or unavailable.');
-        }
-        return browserActivity().create(
-          input as import('../browser/activity').ActivityInput,
-          {
-            source: 'ai',
-            scope: dataScope,
-            groupId: tab ? groupKey(tab) : undefined,
-          }
-        );
-      });
-    }
-    if (name === 'manage_note') {
-      return bindAction(tab, signal, async (checkOwner) => {
-        const vault = passwordVault();
-        const action = String(args.noteAction || '');
-        if (!['create', 'update', 'delete'].includes(action))
-          throw new Error('Choose create, update or delete.');
-        let scope = dataScope;
-        let existing:
-          | import('../browser/passwordManager').VaultItem
-          | undefined;
-        if (action !== 'create') {
-          const summary = vault
-            .noteSummaries()
-            .find((note) => note.id === args.recordId);
-          if (
-            !summary ||
-            (summary.scope && summary.scope !== dataScope) ||
-            !summary.allowAI
-          )
-            throw new Error('Note unavailable or AI access is off.');
-          if (summary.sensitive) await authenticatePersonalData();
-          checkOwner();
-          scope = summary.scope;
-          existing = vault.edit(summary.id, scope);
-          if (!existing.allowAI) throw new Error('Note AI access was revoked.');
-        } else if (args.destination === 'browser') scope = undefined;
-        checkOwner();
-        if (action === 'delete') {
-          vault.delete(existing!.id, scope);
-          return { recordId: existing!.id, deleted: true };
-        }
-        const title = args.title ?? existing?.title;
-        const body = args.noteBody ?? existing?.notes;
-        if (
-          typeof title !== 'string' ||
-          !title.trim() ||
-          title.length > 120 ||
-          typeof body !== 'string' ||
-          body.length > 100000
-        )
-          throw new Error(
-            'Provide a title (up to 120 characters) and noteBody (up to 100,000 characters).'
-          );
-        return saveNoteWithActivity(
-          {
-            ...(existing || {
-              id: '',
-              kind: 'note',
-              origin: '',
-              username: '',
-              password: '',
-              fields: [],
-              allowAI: true,
-            }),
-            title,
-            notes: body,
-            asRead: false,
-          },
-          scope,
-          { source: 'ai', groupId: tab ? groupKey(tab) : undefined }
-        );
-      });
-    }
     if (name === 'request_personal_data') {
       return bindAction(tab, signal, async (checkOwner, retainUntil) => {
         const epoch = personalDataRevision();
@@ -4062,42 +4122,6 @@ return function registerScopedAI(
         } finally {
           if (!retained) lease.dispose();
         }
-      });
-    }
-    if (name === 'search_personal_data')
-      return readEnabledData(tab, signal, () => {
-        const vault = passwordVault();
-        const notes = vault.search(
-          String(args.query || ''),
-          dataScope,
-          contents.getURL()
-        );
-        if (notes.length || !vault.status().initialized) return notes;
-        return withPersonalData((current) =>
-          current.search(String(args.query || ''), dataScope, contents.getURL())
-        );
-      });
-    if (name === 'read_personal_data') {
-      const vault = passwordVault();
-      const recordId = String(args.recordId || '');
-      const note = vault.noteSummaries().find((item) => item.id === recordId);
-      if (note?.sensitive) await authenticatePersonalData();
-      return readEnabledData(tab, signal, () => {
-        if (vault.isOrdinaryNote(recordId))
-          return vault.readSafe(
-            recordId,
-            dataScope,
-            Number(args.offset || 0),
-            contents.getURL()
-          );
-        return withPersonalData((current) =>
-          current.readSafe(
-            recordId,
-            dataScope,
-            Number(args.offset || 0),
-            contents.getURL()
-          )
-        );
       });
     }
     if (name === 'save_personal_data' || name === 'capture_personal_form') {
@@ -7703,6 +7727,7 @@ return function registerScopedAI(
     beforeStart: externalShutdown,
     approveConnector: async (clientName) => {
       if (host.isDestroyed()) return false;
+      focusMCPApproval(host);
       const answer = await showBrowserDialog(host, {
         message: clientName
           ? `Allow “${clientName}” to control Kudium?`
@@ -7720,6 +7745,7 @@ return function registerScopedAI(
       stopOwnedWork(false).catch(() => {});
     },
     changed: (status) => {
+      externalAccessReview.cancel();
       notifyMCP(status);
       relay?.mcpChanged(status.enabled && status.running).catch(() => {});
     },
@@ -7823,6 +7849,7 @@ return function registerScopedAI(
     // client and its redirect host; Full is never granted at consent.
     approveConsent: async (client) => {
       if (host.isDestroyed()) return { approved: false };
+      focusMCPApproval(host);
       const answer = await showBrowserDialog(host, {
         message: `Allow “${client.name}” to control this browser through the relay?`,
         detail: `Redirects to ${client.redirectHost} · scope ${client.scope}\n\nRemote clients are capped at Standard access and cannot use project folders, scripts or terminals unless you allow that in External AI → Relay. You can lower or revoke this connector there at any time.`,
@@ -8124,6 +8151,7 @@ return function registerScopedAI(
     interrupts.forEach((cleanup) => cleanup());
     run?.abort();
     taskDraftRun?.abort();
+    externalAccessReview.cancel();
     externalRun?.abort();
     dialogs.stop().catch(() => {});
     relay?.dispose().catch(() => {});
