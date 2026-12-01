@@ -26,6 +26,5 @@ test('use cases are public, discoverable, and link to real guides and screenshot
   }
   const homepage = await (await app.request('/')).text();
   expect(homepage).toContain('href="/use-cases"');
-  expect(homepage).toContain('href="/use-cases#developers"');
-  expect(homepage).toContain('href="/use-cases#research"');
+  expect(homepage).toContain('aria-label="Footer navigation"');
 });

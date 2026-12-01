@@ -55,11 +55,11 @@ describe("browser tutorials", () => {
     const homepage = await (await app.request("/")).text();
     expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/design-workspace.webp?v=13");
     expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(8);
-    expect(homepage).toContain("Designed in the open");
-    expect(homepage).toContain("Explore Kudium on GitHub");
-    expect(homepage).toContain("Available now");
-    expect(homepage).not.toContain("Coming next");
-    expect(homepage).toContain("npx @kudiumbrowser/mcp setup");
+    expect(homepage).toContain('aria-label="Footer navigation"');
+    expect(homepage).toContain('class="nav-menu"');
+    for (const removed of ["Designed in the open", "Coming next", "Coming soon", "Available now", "Real browser UI.", "Spaces, groups &amp; collections", "↗", "whats-new-fab"]) {
+      expect(homepage).not.toContain(removed);
+    }
     for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
       expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=13`);
       expect((await app.request(`/assets/product/demo/${name}.webp`)).status).toBe(200);

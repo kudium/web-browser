@@ -15,6 +15,7 @@ const authScriptVersion = createHash("sha256").update(readFileSync(new URL("../p
 const passkeyScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/passkeys.ts", import.meta.url))).digest("hex").slice(0, 12);
 const uiStylesheetVersion = createHash("sha256").update(readFileSync(new URL("../public/ui.css", import.meta.url))).digest("hex").slice(0, 12);
 const analyticsScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/analytics.js", import.meta.url))).digest("hex").slice(0, 12);
+const navigationScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/navigation.js", import.meta.url))).digest("hex").slice(0, 12);
 const githubUrl = "https://github.com/kudium/web-browser";
 const sponsorsUrl = "https://github.com/sponsors/kudium";
 const homeShowcase = [
@@ -23,14 +24,14 @@ const homeShowcase = [
   {image: "developer-terminal", title: "Build right beside the web.", description: "A linked project, its files and a real terminal, alongside your documentation.", guide: "project-terminal", label: "Terminal"},
 ] as const;
 const homeFeatures = [
-  {id:"groups", eyebrow:"Spaces, groups & collections", title:"Everything has its place.", description:"Bring related tabs together in groups. Keep work and personal logins in separate sessions, then gather your groups into collections. Favorites stay close wherever you work.", image:"design-workspace", alt:"Kudium Browser with favorite tiles and tab groups organized in the Atlas Studio workspace", caption:"Real browser UI. Atlas Studio is a fictional demonstration workspace.", href:"/tutorials/spaces-and-groups", link:"Explore groups and sessions"},
-  {id:"focus", status:"Available now", eyebrow:"Focus mode", title:"Just what matters.\nFor right now.", description:"Focus a group or collection to put the rest of your space out of sight, including favorites. Add another group when you need it, or return to the whole workspace in one click.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", caption:"Focus keeps the selected groups in view without closing your other tabs.", href:"/tutorials/focus-mode", link:"Explore Focus mode"},
-  {id:"assistant", eyebrow:"AI chat", title:"Think with your browser.", description:"Ask about a page, bring in a project brief, or reference a tab with @. Keep the conversation beside your work and choose which context and actions your assistant can access.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an unsent draft and attached Atlas Studio project brief", caption:"A real project attachment and an unsent draft. No invented AI response.", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
-  {id:"todos", eyebrow:"Today, todos & notes", title:"Keep the next step close.", description:"Choose what to do today. Keep checklists, project notes and Markdown beside the page that inspired them, so your plan stays in the same workspace as your work.", image:"today-workspace", alt:"Kudium Today list with fictional Atlas Studio launch tasks beside a webpage", caption:"The Atlas Studio launch checklist in the browser’s real Today view.", secondaryImage:"notes-workspace", secondaryAlt:"Atlas Studio launch notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and checklists"},
-  {id:"terminal", eyebrow:"Terminal & project files", title:"From a tab to a working project.", description:"Link a local folder to a group. Browse and edit its files, run saved scripts, and use a real terminal without moving away from your documentation or live preview.", image:"developer-terminal", alt:"Bun documentation beside Atlas Studio project files and a real passing terminal test", caption:"A real Bun test run in the linked demonstration project.", href:"/tutorials/developer-project", link:"Build in your browser"},
-  {id:"external-ai", eyebrow:"External AI control · MCP", title:"Your coding agent.\nYour browser.", description:"Connect Codex, Claude Code, Cursor or another MCP client. Let your agent read pages, work with tabs and use browser tools through the access you approve in Kudium.", image:"external-ai-workspace", alt:"Kudium External AI settings showing the coding-agent setup command and access controls", caption:"External control is opt-in. Setup and access approval happen in Kudium.", command:"npx @kudiumbrowser/mcp setup", href:"/tutorials/external-ai", link:"Connect an external agent"},
-  {id:"panels", eyebrow:"Custom panels & hooks", title:"Make room for your own tools.", description:"Turn a hook into a dashboard, a widget or a custom panel. Keep multiple panels beside or below the page, resize them independently, and make your workspace feel like yours.", image:"custom-panels-workspace", alt:"A custom Atlas Studio project dashboard running in a real Kudium sidebar panel", caption:"A sandboxed demonstration hook panel beside a webpage.", href:"/tutorials/hook-panels", link:"Explore custom panels"},
-  {id:"email", eyebrow:"Email aliases", title:"A different address.\nFor every sign-up.", description:"Connect an alias provider, keep forwarding addresses together, and manage the inboxes you use for sign-ups. Your real email address doesn’t have to follow you to every website.", image:"email-workspace", alt:"Kudium Email sidebar with fictional Atlas Studio forwarding aliases", caption:"Illustrative aliases in the production Email interface; no personal account or inbox is shown.", href:"/tutorials/email-aliases", link:"Explore email identities"},
+  {id:"groups", title:"A place for every project.", description:"Organize tabs into groups and collections. Separate logins keep work and personal browsing comfortably apart.", image:"design-workspace", alt:"Kudium Browser with favorites and tab groups organized in the Atlas Studio workspace", href:"/tutorials/spaces-and-groups", link:"Explore groups"},
+  {id:"focus", title:"Less noise.\nMore focus.", description:"Keep the groups you need in view. Everything else stays out of the way, ready when you are.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", href:"/tutorials/focus-mode", link:"Explore Focus"},
+  {id:"assistant", title:"AI, beside your work.", description:"Ask about a page or bring a project into the conversation. You choose what your assistant can see and do.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an attached project brief", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
+  {id:"todos", title:"Your day, in view.", description:"Keep today’s tasks and project notes beside the pages you’re working on.", image:"today-workspace", alt:"Kudium Today list with Atlas Studio launch tasks beside a webpage", secondaryImage:"notes-workspace", secondaryAlt:"Project notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and tasks"},
+  {id:"terminal", title:"Build without switching apps.", description:"Your project files, editor and terminal. Right beside your documentation and live preview.", image:"developer-terminal", alt:"Bun documentation beside project files and a terminal test", href:"/tutorials/developer-project", link:"Explore Developer"},
+  {id:"external-ai", title:"Your agent.\nInside your browser.", description:"Connect Codex, Claude Code or another coding assistant. Give it browser access on your terms.", image:"external-ai-workspace", alt:"Kudium External AI settings with coding-agent setup and access controls", href:"/tutorials/external-ai", link:"Connect your assistant"},
+  {id:"panels", title:"Your tools.\nYour workspace.", description:"Create custom panels and widgets with hooks. Arrange them beside or below the page, just how you like.", image:"custom-panels-workspace", alt:"A custom project dashboard in a Kudium sidebar panel", href:"/tutorials/hook-panels", link:"Explore custom panels"},
+  {id:"email", title:"A fresh address.\nFor every sign-up.", description:"Use forwarding aliases to keep your real email private. Manage them alongside your connected inboxes.", image:"email-workspace", alt:"Kudium Email sidebar showing demonstration forwarding aliases", href:"/tutorials/email-aliases", link:"Explore email aliases"},
 ] as const;
 export function Layout({
   children,
@@ -94,37 +95,40 @@ export function Layout({
             Kudium
           </a>
           <nav aria-label="Main navigation">
-            <a href="/#highlights">Overview</a>
-            <a href="/use-cases" aria-current={canonicalPath === "/use-cases" ? "page" : undefined}>Use cases</a>
-            <a href="/hooks">Hooks</a>
-            <a href="/tutorials">Tutorials</a>
-            <a href="/docs" aria-current={docs ? "page" : undefined}>
-              Docs
-            </a>
-            <a className="nav-source" href={githubUrl} aria-label="Kudium Browser source on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-            <a className="account-link" href="/account">
-              Account
-            </a>
-            <a className="nav-button" href="/download">
-              Get Browser
-            </a>
+            {privatePage ? <a className="account-link" href="/account">Account</a> : <>
+              <a className="nav-primary" href="/#highlights">Features</a>
+              <a className="nav-primary" href="/hooks">Hooks</a>
+              <a className="nav-primary" href="/docs" aria-current={docs ? "page" : undefined}>Docs</a>
+              <details className="nav-menu">
+                <summary>Menu</summary>
+                <div className="nav-menu-links">
+                  <a href="/#highlights">Features</a>
+                  <a href="/hooks">Hooks</a>
+                  <a href="/docs">Documentation</a>
+                  <a href="/tutorials">Tutorials</a>
+                  <a href="/account">Account</a>
+                </div>
+              </details>
+              <a className="nav-button" href="/download">Get Browser</a>
+            </>}
           </nav>
         </header>
+        {!privatePage && <script src={`/assets/navigation.js?v=${navigationScriptVersion}`} defer />}
         {children}
-        <footer>
-          <a className="brand" href="/">
-            Kudium
-          </a>
-          <span>Free and open source.</span>
-          <a href="/use-cases">Use cases</a>
-          <a href="/tutorials">Tutorials</a>
-          <a href="/docs">Documentation</a>
-          <a href="/privacy" className="privacy-link">Privacy</a>
-          <a href="/releases">Release history</a>
-          <a href="/whats-new">What’s New</a>
-          <a href={githubUrl}>GitHub</a>
-          <a href={sponsorsUrl}>Support the project</a>
-          {!privatePage && <button type="button" data-analytics-settings>Analytics preferences</button>}
+        <footer className="site-footer">
+          <div className="footer-main">
+            <a className="brand" href="/">Kudium</a>
+            {!privatePage && <nav className="footer-navigation" aria-label="Footer navigation">
+              <div><h2>Browser</h2><a href="/download">Download</a><a href="/use-cases" aria-current={canonicalPath === "/use-cases" ? "page" : undefined}>Use cases</a><a href="/whats-new">What’s new</a></div>
+              <div><h2>Resources</h2><a href="/tutorials">Tutorials</a><a href="/docs">Documentation</a><a href="/releases">Release history</a></div>
+              <div><h2>Project</h2><a href={githubUrl}>GitHub</a><a href={`${githubUrl}/issues`}>Report an issue</a><a href={sponsorsUrl}>Sponsor</a></div>
+            </nav>}
+          </div>
+          <div className="footer-bottom">
+            <span>© {new Date().getUTCFullYear()} Kudium</span>
+            <a href="/privacy" className="privacy-link">Privacy</a>
+            {!privatePage && <><a href="/account">Account</a><button type="button" data-analytics-settings>Analytics preferences</button></>}
+          </div>
         </footer>
         {!privatePage && <>
           <section className="analytics-consent" aria-label="Analytics preferences" hidden data-analytics-consent>
@@ -134,19 +138,6 @@ export function Layout({
           </section>
           <script src={`/assets/analytics.js?v=${analyticsScriptVersion}`} defer />
         </>}
-        {!privatePage && canonicalPath !== "/whats-new" && (
-          <>
-          <a className="whats-new-fab" href="/whats-new">
-            <span className="whats-new-fab-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7M12 7v5l3 2" />
-              </svg>
-            </span>
-            <span>What’s new</span>
-          </a>
-          <script src="/assets/whats-new-fab.js?v=1" defer />
-          </>
-        )}
       </body>
       </Theme>
     </html>
@@ -189,18 +180,15 @@ export function homepage() {
       <Layout>
         <main className="campaign">
           <section className="campaign-hero" aria-labelledby="hero-title">
-            <a className="open-source-kicker" href={githubUrl}>Designed in the open <span aria-hidden="true">↗</span></a>
             <h1 id="hero-title">Space to do more.</h1>
             <p className="hero-line">
-              Your tabs, tools and ideas. Together.
-              <br />
-              A free, open-source browser you can make your own.
+              Your tabs, tools and ideas. Together in one browser.
             </p>
             <div className="campaign-actions">
               <a className="button" href="/download">
                 Get Browser
               </a>
-              <a className="text-link" href={githubUrl}>Explore the source <span aria-hidden="true">↗</span></a>
+              <a className="text-link" href="#highlights">Explore Kudium</a>
             </div>
             <div
               className="hero-showcase"
@@ -227,12 +215,11 @@ export function homepage() {
                     </div>
                     <figcaption>
                       <h2>{title}</h2>
-                      <p>{description}</p>
                       <a
                         className="text-link"
                         href={`/tutorials/${guide}`}
                       >
-                        See how it works <span aria-hidden="true">›</span>
+                        Learn more
                       </a>
                     </figcaption>
                   </figure>
@@ -269,74 +256,26 @@ export function homepage() {
             </div>
             <script src="/assets/showcase.js?v=2" defer />
             <details className="showcase-recording">
-              <summary>Watch space search in the real browser</summary>
+              <summary>See space search in action</summary>
               <video controls preload="none" poster="/assets/product/demo/space-search.webp?v=13" width="1440" height="940" aria-label="Recorded Kudium Browser space search filtering real website tabs">
                 <source src="/assets/product/demo/space-search.mp4?v=13" type="video/mp4" />
               </video>
-              <p>A recorded public-website workspace in Kudium Browser. Atlas Studio is a fictional demonstration project.</p>
             </details>
-          </section>
-          <section className="home-open-source" id="open-source" aria-labelledby="open-source-title">
-            <div><p className="eyebrow">Designed in the open</p><h2 id="open-source-title">Trust starts with being able to look.</h2><p>Kudium is free and open source. Read the code, follow the changes, report an issue, or help shape what comes next.</p></div>
-            <div className="open-source-links"><a className="button" href={githubUrl}>Explore Kudium on GitHub <span aria-hidden="true">↗</span></a><a href={`${githubUrl}/issues`}>Discuss ideas and report issues ↗</a><a href="/releases">Browse release history ›</a><a href="/privacy">Read the privacy policy ›</a></div>
           </section>
           <div className="home-feature-stories" id="highlights">
             {homeFeatures.map((feature,index) => <section key={feature.id} id={feature.id} className="home-feature-story" data-reverse={index % 2 === 1} aria-labelledby={`feature-${feature.id}`}>
-              <div className="home-feature-copy"><p className="eyebrow">{feature.eyebrow}{"status" in feature && <span className="home-feature-status">{feature.status}</span>}</p><h2 id={`feature-${feature.id}`}>{feature.title}</h2><p>{feature.description}</p>
-                {"command" in feature && <div className="home-agent-command"><code>{feature.command}</code><a href="https://www.npmjs.com/package/@kudiumbrowser/mcp">View the npm package ↗</a></div>}
-                <a className="text-link" href={feature.href}>{feature.link} <span aria-hidden="true">›</span></a>
+              <div className="home-feature-copy"><h2 id={`feature-${feature.id}`}>{feature.title}</h2><p>{feature.description}</p>
+                <a className="text-link" href={feature.href}>{feature.link}</a>
               </div>
-              <div className="home-feature-media"><figure><img src={`/assets/product/demo/${feature.image}.webp?v=13`} width={feature.id === "external-ai" ? 1100 : 1440} height={feature.id === "external-ai" ? 620 : 940} alt={feature.alt} loading="lazy" decoding="async"/><figcaption>{feature.caption}</figcaption></figure>
-                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=13`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/><figcaption>Project notes, with visual editing and Markdown.</figcaption></figure>}
+              <div className="home-feature-media"><figure><img src={`/assets/product/demo/${feature.image}.webp?v=13`} width={feature.id === "external-ai" ? 1100 : 1440} height={feature.id === "external-ai" ? 620 : 940} alt={feature.alt} loading="lazy" decoding="async"/></figure>
+                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=13`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/></figure>}
               </div>
             </section>)}
           </div>
-          <section className="home-use-cases" aria-labelledby="home-use-cases-title">
-            <div><h2 id="home-use-cases-title">Find your own way to work.</h2><p>Start with a workspace for your next project, research, or everyday browsing.</p></div>
-            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><span>{item.audience}</span><strong>{item.title}</strong><span aria-hidden="true">Explore the workflow</span></a>)}</div>
-            <a className="text-link" href="/use-cases">Explore all use cases ›</a>
-          </section>
-          <section className="campaign-download" id="download">
-            <div className="download-heading">
-              <h2>Download Kudium Browser.</h2>
-              <p>Your tabs, AI, and projects. Together.</p>
-            </div>
-            <div className="platform-grid">
-              {(["darwin", "win32", "linux"] as const).map((platform, i) => (
-                <article key={platform}>
-                  <h3>{["macOS", "Windows", "Linux"][i]}</h3>
-                  <a
-                    className="platform-link"
-                    href={`/download/${platform}/arm64`}
-                  >
-                    {i === 0 ? "Apple silicon" : "ARM64"}
-                  </a>
-                  <a
-                    className="platform-link"
-                    href={`/download/${platform}/x64`}
-                  >
-                    {i === 0 ? "Intel Mac" : "Intel / AMD"}
-                  </a>
-                </article>
-              ))}
-            </div>
-            <p className="availability">
-              Free and open source.{" "}
-              <a href="/docs#updates">
-                About updates
-              </a>
-            </p>
-          </section>
-          <section className="community-section" aria-labelledby="community-title">
-            <h2 id="community-title">Made better, together.</h2>
-            <p>
-              Support the project or help build what comes next.
-            </p>
-            <div className="community-links">
-              <a className="text-link" href={sponsorsUrl}>Sponsor</a>
-              <a className="text-link" href={`${githubUrl}/issues`}>Report an issue</a>
-              <a className="text-link" href={`${githubUrl}/pulls`}>Contribute</a>
-            </div>
+          <section className="campaign-download" id="download" aria-labelledby="download-title">
+            <h2 id="download-title">Make room for more.</h2>
+            <p>Free and open source.</p>
+            <a className="button" href="/download">Download Kudium</a>
           </section>
         </main>
       </Layout>
