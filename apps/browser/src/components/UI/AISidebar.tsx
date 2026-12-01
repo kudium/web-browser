@@ -1,3 +1,4 @@
+import type { SidebarMenuRequest, NotesScopeRequest } from '../../browser/sidebarActions';
 import { nativeSidebarPage } from '../../utils/hooks/useSidebarPages';
 import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
 import type { SidebarPageWidths } from '../../utils/hooks/useSidebarPageWidths';
@@ -39,7 +40,7 @@ import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { ActivityPage } from './ActivityPage';
 import { EmailPage } from './EmailPage';
 import { normalizeHostname } from '../../browser/email';
-import { AssistantPanelHost, focusAssistantPanel } from './AssistantPanelHost';
+import { AssistantPanelHost, focusAssistantPanel, isAssistantPanelFloating } from './AssistantPanelHost';
 import { SidebarPanels } from './SidebarPanels';
 import { EMPTY_SIDEBAR_PANELS, SidebarPanelState } from '../../browser/sidebarPanels';
 import { HistoryToolbar } from './HistorySidebarFrame';
@@ -149,11 +150,7 @@ export function AISidebar({
   focusedTabId?: string;
   developerRequest?: number;
   terminalOpenRequest?: number;
-  menuPaneRequest?: {
-    pane: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email';
-    notesScope?: string;
-    token: number;
-  };
+  menuPaneRequest?: SidebarMenuRequest;
   onFocusTab?: (id: string) => void;
   contextRequest?: {
     reference: AIContextReference;
@@ -204,7 +201,7 @@ export function AISidebar({
 
   const [showStats] = useAIPagePreference('showStats', true);
   const [notesScopeRequest, setNotesScopeRequest] = useState<
-    { scope: string; token: number } | undefined
+    NotesScopeRequest | undefined
   >();
   const handledMenuPaneRequest = useRef<number | undefined>(undefined);
   const handledDeveloperRequest = useRef(0);
@@ -214,10 +211,11 @@ export function AISidebar({
       menuPaneRequest.token !== handledMenuPaneRequest.current
     ) {
       handledMenuPaneRequest.current = menuPaneRequest.token;
-      if (menuPaneRequest.pane === 'notes' && menuPaneRequest.notesScope) {
+      if (menuPaneRequest.pane === 'notes' && (menuPaneRequest.notesScope || menuPaneRequest.creation)) {
         setNotesScopeRequest({
-          scope: menuPaneRequest.notesScope,
+          scope: menuPaneRequest.notesScope || 'all',
           token: menuPaneRequest.token,
+          action: menuPaneRequest.creation === 'chat' ? undefined : menuPaneRequest.creation,
         });
       }
       setPane(menuPaneRequest.pane);
@@ -281,6 +279,7 @@ export function AISidebar({
   const attachmentRef = useRef<AIComposerAttachment[]>([]);
   attachmentRef.current = attachments;
   const [busy, setBusy] = useState(false);
+  const [chatReady, setChatReady] = useState(false);
   const submitting = useRef(false);
   const [queue, setQueue] = useState<AIQueueState>({
     messages: [],
@@ -673,6 +672,31 @@ export function AISidebar({
       setChangingChat(false);
     }
   };
+  const handledCreateChat = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (
+      menuPaneRequest?.creation !== 'chat' ||
+      !chatReady ||
+      !chatState ||
+      handledCreateChat.current === menuPaneRequest.token
+    )
+      return;
+    handledCreateChat.current = menuPaneRequest.token;
+    if (changingChat || busy || attaching || queue.messages.length) {
+      setNotice('Finish or stop the current chat before starting a new one.');
+      return;
+    }
+    void changeChat({ action: 'create' });
+  }, [
+    menuPaneRequest,
+    chatReady,
+    chatState,
+    changingChat,
+    busy,
+    attaching,
+    queue.messages.length,
+    changeChat,
+  ]);
   const changePermissions = (mode: string) =>
     window.electron.ai
       .permissions(mode as AIAccessStatus['mode'])
@@ -682,7 +706,7 @@ export function AISidebar({
   useChatAutoScroll(
     log,
     followLog,
-    visible && pageOpen('assistant'),
+    isAssistantPanelFloating('assistant') || (visible && pageOpen('assistant')),
     chatState?.selectedId,
     changingChat
   );
@@ -719,13 +743,14 @@ export function AISidebar({
       if (['message', 'error', 'handoff', 'done'].includes(event.type))
         setStreamingText('');
       receivedEvent = true;
-      if (event.type === 'status') setBusy(true);
+      if (event.type === 'status') { setChatReady(true); setBusy(true); }
       if (
         event.source !== 'external' &&
         (event.type === 'error' || event.type === 'handoff')
       )
         setResumable(!!event.resumable);
       if (event.type === 'done') {
+        setChatReady(true);
         setBusy(false);
         if (event.source !== 'external') setResumable(!!event.resumable);
       } else
@@ -739,7 +764,9 @@ export function AISidebar({
     window.electron.ai
       .taskStatus()
       .then((status) => {
-        if (!mounted || receivedEvent) return undefined;
+        if (!mounted) return undefined;
+        setChatReady(true);
+        if (receivedEvent) return undefined;
         setBusy(status.busy);
         setFeedbackId(status.feedbackId);
         setResumable(status.resumable);

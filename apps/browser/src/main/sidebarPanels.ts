@@ -226,6 +226,10 @@ export class SidebarPanelRegistry {
       if (reveal) this.request++;
       this.publish(); return;
     }
+    if (this.floating?.id === id) {
+      this.floating.window.focus();
+      return;
+    }
     if (this.error && entry.view) {
       this.destroyView(entry.view);
       entry.view = undefined;
@@ -253,7 +257,7 @@ export class SidebarPanelRegistry {
       if (selected) this.laneFor(selected)?.close();
       this.refresh(); return;
     }
-    this.dock();
+    this.dock(undefined, false);
     const entry = this.entries.get(this.activeId || '');
     entry?.view?.setVisible(false);
     if (this.changed && entry) entry.shown = false;
@@ -461,7 +465,7 @@ export class SidebarPanelRegistry {
     child.on('close', (event) => {
       if (this.floating?.window !== child) return;
       event.preventDefault();
-      this.dock();
+      this.close();
     });
     const dockURL = 'https://kudium.invalid/dock-sidebar-panel';
     child.webContents.on('will-navigate', (event, url) => {
@@ -493,8 +497,8 @@ export class SidebarPanelRegistry {
       });
     this.publish();
   }
-  dock(id?: string) {
-    if (this.independent) { this.laneFor(id || this.activeId || '')?.dock(); return; }
+  dock(id?: string, notify = true) {
+    if (this.independent) { this.laneFor(id || this.activeId || '')?.dock(undefined, notify); return; }
     const floating = this.floating;
     if (!floating) return;
     this.floating = undefined;
@@ -508,7 +512,7 @@ export class SidebarPanelRegistry {
       floating.view.setVisible(false);
     }
     if (!floating.window.isDestroyed()) floating.window.destroy();
-    this.publish();
+    if (notify) this.publish();
   }
   dispose() {
     if (this.independent) { this.lanes.forEach(lane => lane.dispose()); this.lanes.clear(); this.entries.clear(); return; }

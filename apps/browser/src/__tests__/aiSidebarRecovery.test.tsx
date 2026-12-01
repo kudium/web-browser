@@ -1088,3 +1088,73 @@ it('keeps actual Developer, Email and Chat pages open together and closes only E
   expect(order()).toEqual(['developer', 'assistant', 'email']);
   expect(input).toHaveValue('Keep my chat draft');
 });
+
+it('footer new-chat requests wait for restored status and create once while preserving the old draft', async () => {
+  let resolveStatus!: (value: AITaskStatus) => void;
+  const mock = mockAI(
+    new Promise((resolve) => {
+      resolveStatus = resolve;
+    }),
+  );
+  const current = {
+    selectedId: 'old',
+    conversations: [
+      { id: 'old', title: 'Old chat', updatedAt: 1, paused: false },
+    ],
+    history: [],
+    draft: 'Keep my draft',
+  };
+  const conversations = jest.fn(async (request) =>
+    request.action === 'create'
+      ? { ...current, selectedId: 'new', draft: '' }
+      : current,
+  );
+  Object.assign(mock.ai, { conversations });
+  const request = {
+    pane: 'assistant' as const,
+    creation: 'chat' as const,
+    token: 1,
+  };
+  const view = render(<AISidebar menuPaneRequest={request} />);
+  await waitFor(() =>
+    expect(conversations).toHaveBeenCalledWith({ action: 'list' }),
+  );
+  expect(
+    conversations.mock.calls.filter(([request]) => request.action === 'create'),
+  ).toHaveLength(0);
+  act(() => resolveStatus({ busy: false, resumable: false }));
+  await waitFor(() =>
+    expect(conversations).toHaveBeenCalledWith({
+      action: 'create',
+      draft: 'Keep my draft',
+    }),
+  );
+  view.rerender(<AISidebar menuPaneRequest={{ ...request }} />);
+  expect(
+    conversations.mock.calls.filter(([request]) => request.action === 'create'),
+  ).toHaveLength(1);
+});
+
+it('footer new-chat requests preserve a running chat and explain why creation is unavailable', async () => {
+  const mock = mockAI(Promise.resolve({ busy: true, resumable: false }));
+  const conversations = jest
+    .fn()
+    .mockResolvedValue({
+      selectedId: 'old',
+      conversations: [],
+      history: [],
+      draft: 'Existing draft',
+    });
+  Object.assign(mock.ai, { conversations });
+  render(
+    <AISidebar
+      menuPaneRequest={{ pane: 'assistant', creation: 'chat', token: 1 }}
+    />,
+  );
+  await screen.findByText(
+    'Finish or stop the current chat before starting a new one.',
+  );
+  expect(
+    conversations.mock.calls.some(([request]) => request.action === 'create'),
+  ).toBe(false);
+});

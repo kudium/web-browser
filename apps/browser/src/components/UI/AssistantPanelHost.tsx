@@ -1,7 +1,10 @@
 /* eslint-disable react/require-default-props */
 import type { ReactNode } from 'react';
 import { SidebarPanelHost } from './SidebarPanelHost';
-export { focusSidebarPanel as focusAssistantPanel } from './SidebarPanelHost';
+export {
+  focusSidebarPanel as focusAssistantPanel,
+  isSidebarPanelFloating as isAssistantPanelFloating,
+} from './SidebarPanelHost';
 
 export type AssistantPanel =
   'assistant' | 'notes' | 'activity' | 'tasks' | 'developer' | 'email';
@@ -35,6 +38,7 @@ export function AssistantPanelHost({
   visible = true,
   children,
   onOpen,
+  onUndock,
   onClose,
 }: {
   panel: AssistantPanel;
@@ -42,6 +46,7 @@ export function AssistantPanelHost({
   visible?: boolean;
   children: ReactNode;
   onOpen?: () => void;
+  onUndock?: () => void;
   onClose?: () => void;
 }) {
   return (
@@ -53,6 +58,7 @@ export function AssistantPanelHost({
       windowName={`kudium-assistant-${panel}`}
       placementKey={`kudium-assistant-window-${panel}`}
       onDock={onOpen || (() => preference(panel, true))}
+      onUndock={onUndock || onClose || (() => preference(panel, false))}
       onWindowClose={onClose || (() => preference(panel, false))}
       onClose={onClose}
     >

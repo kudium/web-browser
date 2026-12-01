@@ -74,7 +74,7 @@ export const defaultPreferences: BrowserPreferences = {
   setupCompleted: false,
   startPage:'kudium',
   startPageURL:'',
-  spaceFontSize:13,
+  spaceFontSize:14,
   showSpaceSuggestions: true,
   spaceBackground:true,
   linkRoutingRules: [],
@@ -143,7 +143,7 @@ export interface PreferenceControl {
 export const preferenceControls: PreferenceControl[] = [
   {key:'startPage',section:'appearance',title:'Start page',description:'Shown when no group is active and in about:blank tabs.',kind:'select',options:[{label:'Kudium',value:'kudium'},{label:'Blank',value:'blank'},{label:'Custom website',value:'custom'}]},
   {key:'startPageURL',section:'appearance',title:'Custom start page URL',description:'An HTTP or HTTPS address. Used when Start page is set to Custom website.',kind:'text'},
-  {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
+  {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of collection names, group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
   {key:'showSpaceSuggestions',section:'appearance',title:'Space suggestions',description:'Show Today tasks and discovery suggestions above the space footer.',kind:'toggle'},
   {key:'spaceBackground',section:'appearance',title:'Space container background',description:'Show the background behind space content. Turn off for a lighter sidebar.',kind:'toggle'},
   {

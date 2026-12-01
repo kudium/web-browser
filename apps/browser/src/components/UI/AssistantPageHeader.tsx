@@ -22,12 +22,15 @@ export function AssistantPageHeader({
   className = '',
   hidden = false,
   edgeToEdge = false,
+  closeAction,
 }: {
   children?: ReactNode;
   className?: string;
   hidden?: boolean;
   /** Use in pages whose content extends beyond the sidebar's normal inset. */
   edgeToEdge?: boolean;
+  /** Native feature panels reuse the protected close slot with their own action. */
+  closeAction?: { label: string; onClick: () => void };
 }) {
   const header = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -35,6 +38,8 @@ export function AssistantPageHeader({
   const placement = useContext(AssistantPanelWindowContext);
   const layout = useContext(SidebarPageLayoutContext);
   const { title, floating, toggle, close } = placement || {};
+  const closePanel = closeAction?.onClick || close;
+  const closeLabel = closeAction?.label || `Close ${title}`;
   return (
     <div
       ref={header}
@@ -65,31 +70,34 @@ export function AssistantPageHeader({
         />
       )}
       <div className="assistant-page-header-actions">{children}</div>
-      {placement && !floating && <PanelDockButton />}
-      {placement && (
+      <div className="assistant-page-header-controls">
+        {placement && !floating && <PanelDockButton />}
+        {placement && (
+          <ChromeIconButton
+            label={floating ? `Dock ${title} back` : `Undock ${title}`}
+            icon={floating ? SquareArrowDownLeft : ArrowUpRight}
+            onClick={toggle}
+          />
+        )}
         <ChromeIconButton
-          label={floating ? `Dock ${title} back` : `Undock ${title}`}
-          icon={floating ? SquareArrowDownLeft : ArrowUpRight}
-          onClick={toggle}
+          ref={more}
+          icon={Ellipsis}
+          label="More panel options"
+          aria-haspopup="menu"
+          data-header-more
+          hidden
+          onClick={showMore}
         />
-      )}
-      <ChromeIconButton
-        ref={more}
-        icon={Ellipsis}
-        label="More panel options"
-        aria-haspopup="menu"
-        data-header-more
-        hidden
-        onClick={showMore}
-      />
-      {close && (
-        <ChromeIconButton
-          icon={X}
-          label={`Close ${title}`}
-          data-header-essential
-          onClick={close}
-        />
-      )}
+        {closePanel && (
+          <ChromeIconButton
+            icon={X}
+            label={closeLabel}
+            data-header-essential
+            data-header-close
+            onClick={closePanel}
+          />
+        )}
+      </div>
     </div>
   );
 }

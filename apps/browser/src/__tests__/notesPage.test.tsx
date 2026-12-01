@@ -765,3 +765,65 @@ test('an external note append refreshes the visible editor through one change li
   await waitFor(()=>expect(screen.getByRole('textbox',{name:'Note content'})).toHaveTextContent('Appended immediately'));
   expect(screen.getByRole('textbox',{name:'Note content'})).toBe(originalEditor);
 });
+
+test('footer creation requests use the existing editor, save the current draft and consume each token once', async () => {
+  const tabs = [
+    {
+      id: 'work-tab',
+      sessionId: 'work',
+      name: 'Work',
+      url: 'https://work.test',
+      icon: '',
+    },
+  ];
+  const view = render(
+    <Theme>
+      <NotesPage
+        tabs={tabs}
+        scopeRequest={{ scope: 'group:work', token: 1, action: 'note' }}
+      />
+    </Theme>,
+  );
+  const title = await screen.findByRole('textbox', { name: 'Note title' });
+  fireEvent.change(title, { target: { value: 'Keep this draft' } });
+  view.rerender(
+    <Theme>
+      <NotesPage
+        tabs={tabs}
+        scopeRequest={{ scope: 'group:work', token: 1, action: 'note' }}
+      />
+    </Theme>,
+  );
+  expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue(
+    'Keep this draft',
+  );
+  view.rerender(
+    <Theme>
+      <NotesPage
+        tabs={tabs}
+        scopeRequest={{ scope: 'group:work', token: 2, action: 'todo' }}
+      />
+    </Theme>,
+  );
+  await screen.findByRole('textbox', { name: 'New task' });
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: 'save',
+      scope: 'group:work',
+      item: expect.objectContaining({
+        title: 'Keep this draft',
+        kind: 'note',
+        scope: 'group:work',
+      }),
+    }),
+  );
+  view.rerender(
+    <Theme>
+      <NotesPage
+        tabs={tabs}
+        scopeRequest={{ scope: 'group:work', token: 3, action: 'today' }}
+      />
+    </Theme>,
+  );
+  await screen.findByRole('textbox', { name: 'New task for Today' });
+});

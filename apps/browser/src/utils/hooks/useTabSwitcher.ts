@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { IApp } from '../../types';
 
 export const TAB_SWITCHER_DELAY = 200;
@@ -10,7 +16,7 @@ export function useTabSwitcher(
   tabs: IApp[],
   selectedId: string | undefined,
   select: (tab: IApp) => void,
-  scope: string
+  scope: string,
 ) {
   const [shown, setShown] = useState<Session>();
   const session = useRef<Session | undefined>(undefined);
@@ -53,6 +59,22 @@ export function useTabSwitcher(
     finish(false);
     return () => clearTimeout(timer.current);
   }, [scope, finish]);
+  // Both the shortcut switcher and footer read this one MRU list. Build the
+  // lookup only on request, and stop after the requested number of matches.
+  const getRecentTabs = useCallback(
+    (limit = 10, include: (tab: IApp) => boolean = () => true) => {
+      if (!Number.isFinite(limit) || Math.floor(limit) <= 0) return [];
+      const byId = new Map(latest.current.tabs.map((tab) => [tab.id, tab]));
+      const recent: IApp[] = [];
+      for (const id of history.current) {
+        const tab = byId.get(id);
+        if (tab && include(tab)) recent.push(tab);
+        if (recent.length >= Math.floor(limit)) break;
+      }
+      return recent;
+    },
+    [],
+  );
   const handle = (action: string) => {
     if (action === 'tab-switcher-commit' || action === 'tab-switcher-cancel') {
       finish(action === 'tab-switcher-commit');
@@ -62,11 +84,7 @@ export function useTabSwitcher(
       return false;
     const direction = action === 'tab-switcher-next' ? 1 : -1;
     if (!session.current) {
-      const byId = new Map(latest.current.tabs.map((tab) => [tab.id, tab]));
-      const recent = history.current.flatMap((id) => {
-        const tab = byId.get(id);
-        return tab ? [tab] : [];
-      });
+      const recent = getRecentTabs(latest.current.tabs.length);
       if (recent.length < 2) return true;
       session.current = {
         tabs: recent,
@@ -93,5 +111,5 @@ export function useTabSwitcher(
       if (previous) latest.current.select(previous);
     }
   };
-  return { shown, handle, finish, remove };
+  return { shown, handle, finish, remove, getRecentTabs };
 }

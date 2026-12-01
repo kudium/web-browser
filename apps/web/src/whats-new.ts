@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.32', date: '2026-12-01', title: 'Focus your workspace and keep panels flexible',
+    highlights: [
+      ['Focus on what matters', 'Choose groups and collections from their context menus or the space search filter. Focus hides favorites and unrelated groups, with quick controls to add tabs, include more groups and exit focus.'],
+      ['Create and return quickly', 'The footer Quick access menu brings tabs, groups, spaces, notes, todos and AI chats together, alongside up to ten recently used open tabs. Long titles stay within the popup.'],
+      ['A clearer app', 'Refreshed native typography reaches the sidebar, AI chat, panels, notes, email and preferences. Saved text sizes remain respected, and neutral focus outlines keep the interface quieter.'],
+      ['Responsive folder groups', 'Folder groups expand and collapse immediately while saves are coalesced. Renaming requires a rapid double-click rather than ordinary open and close clicks.'],
+      ['Panels that make room', 'Undocking removes the panel column while preserving floating content and drafts. Dock back restores it, and narrow headers keep More and Close accessible.'],
+    ],
+  },
+  {
     version: '1.0.31', date: '2026-11-29', title: 'Shared tab previews and hover cards',
     highlights: [
       ['Preview tabs on hover', 'Enable Preview tabs on hover in Appearance preferences to see cached page previews beside vertical tabs or below horizontal tabs. The setting is off by default and works independently of horizontal thumbnail cards.'],

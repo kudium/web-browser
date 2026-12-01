@@ -171,7 +171,18 @@ it('docks a retained floating page back without replacing another open page', ()
   fireEvent.click(screen.getByText('Open Email'));
   fireEvent.click(screen.getByRole('button', { name: 'Undock Developer' }));
   expect(child.document.contains(draft)).toBe(true);
-  fireEvent.click(screen.getByText('Dock back'));
+  expect(
+    view.container.querySelector(
+      '.sidebar-page-column[data-sidebar-page="developer"]:not([hidden])',
+    ),
+  ).toBeNull();
+  expect(screen.queryByText('Show window')).toBeNull();
+  expect(screen.queryByText('Dock back')).toBeNull();
+  act(() =>
+    child.document
+      .querySelector<HTMLButtonElement>('[aria-label="Dock Developer back"]')!
+      .click(),
+  );
   expect(screen.getByLabelText('developer draft')).toBe(draft);
   expect(
     screen.getByRole('button', { name: 'Close Email' }),
@@ -182,7 +193,18 @@ it('docks a retained floating page back without replacing another open page', ()
         '.sidebar-page-column:not([hidden])',
       ),
     ].map((column) => column.dataset.sidebarPage),
-  ).toEqual(['developer', 'email']);
+  ).toEqual(['email', 'developer']);
+  child.closed = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Undock Developer' }));
+  act(() => child.close());
+  expect(
+    view.container.querySelector(
+      '.sidebar-page-column[data-sidebar-page="developer"]:not([hidden])',
+    ),
+  ).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Close Email' }),
+  ).toBeInTheDocument();
   view.unmount();
   open.mockRestore();
 });

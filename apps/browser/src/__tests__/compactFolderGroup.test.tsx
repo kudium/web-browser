@@ -79,9 +79,12 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     appList: tabs,
     selected: item,
     focusedTab: item,
-    expandedGroups: [],
-    setExpandedGroups: expand,
+    groupExpansion: {
+      isExpanded: (tab: any) => !tab.sessionChromeCollapsed,
+      setExpanded: expand,
+    },
     renameTarget: undefined,
+    rapidRename: { record: jest.fn(), consume: jest.fn(() => false) },
     tabDisplayMode: 'horizontal-only',
     hoverTabPreviews: true,
     preview,
@@ -93,6 +96,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     focusColorStyle: () => ({}),
     dragged: undefined,
     menuOpen: false,
+    quickAccessOpen: false,
     dropTarget: undefined,
     closedGroups: new Set(),
     renderGroupMenu: jest.fn(),
@@ -135,6 +139,21 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     view.container.querySelector('.sidebar-group-content'),
   ).toHaveAttribute('data-expanded', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Work' }));
-  expect(set).toHaveBeenCalled();
-  expect(expand).toHaveBeenCalled();
+  expect(set).not.toHaveBeenCalled();
+  expect(expand).toHaveBeenCalledWith(item, false);
+  preview.open.mockClear();
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Work' }), {
+    key: 'ArrowRight',
+  });
+  expect(expand).toHaveBeenLastCalledWith(item, true);
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Work' }), {
+    key: 'ArrowLeft',
+  });
+  expect(expand).toHaveBeenLastCalledWith(item, false);
+  expect(preview.open).not.toHaveBeenCalled();
+  context.groupExpansion.isExpanded = () => false;
+  view.rerender(row());
+  expect(
+    view.container.querySelector('.sidebar-group-content'),
+  ).toHaveAttribute('inert');
 });

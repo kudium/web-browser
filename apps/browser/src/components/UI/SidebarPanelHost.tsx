@@ -11,6 +11,10 @@ import {
 import { installFocusModality } from '../../utils/focusModality';
 
 const windows = new Map<string, Window>();
+export function isSidebarPanelFloating(panel: string) {
+  const floating = windows.get(panel);
+  return !!floating && !floating.closed;
+}
 export function focusSidebarPanel(panel: string) {
   const floating = windows.get(panel);
   if (!floating || floating.closed) return false;
@@ -28,6 +32,7 @@ export function SidebarPanelHost({
   windowName = `kudium-sidebar-${panel}`,
   placementKey = `kudium-panel-window-${panel}`,
   onDock,
+  onUndock,
   onWindowClose,
   onClose,
 }: {
@@ -39,6 +44,7 @@ export function SidebarPanelHost({
   windowName?: string;
   placementKey?: string;
   onDock?: () => void;
+  onUndock?: () => void;
   onWindowClose?: () => void;
   onClose?: () => void;
 }) {
@@ -51,7 +57,7 @@ export function SidebarPanelHost({
   const [visited, setVisited] = useState(active);
   const shuttingDown = useRef(false);
   const [error, setError] = useState('');
-  const cleanup = useRef<() => void | undefined>(undefined);
+  const cleanup = useRef<((restore?: boolean) => void) | undefined>(undefined);
   const dockBack = () => {
     cleanup.current?.();
     cleanup.current = undefined;
@@ -168,7 +174,7 @@ export function SidebarPanelHost({
     }, 1000);
     let finished = false;
     let close: () => void;
-    cleanup.current = () => {
+    cleanup.current = (restore = true) => {
       if (finished) return;
       finished = true;
       save(shuttingDown.current);
@@ -183,13 +189,15 @@ export function SidebarPanelHost({
       setFloating(false);
       child.removeEventListener('beforeunload', close);
       if (!child.closed) child.close();
-      if (!shuttingDown.current) onDock?.();
+      if (!shuttingDown.current && restore) onDock?.();
     };
     close = () => {
-      dockBack();
+      cleanup.current?.(false);
+      cleanup.current = undefined;
       onWindowClose?.();
     };
     child.addEventListener('beforeunload', close);
+    onUndock?.();
     child.focus();
   };
   useEffect(() => {
@@ -223,18 +231,11 @@ export function SidebarPanelHost({
     }
   }, [active, panel]);
   return (
-    <div className="assistant-panel-host" hidden={!active} ref={dock}>
-      {floating && (
-        <div className="assistant-panel-away">
-          <span>{title} is open in its own window.</span>
-          <button type="button" onClick={() => focusSidebarPanel(panel)}>
-            Show window
-          </button>
-          <button type="button" onClick={dockBack}>
-            Dock back
-          </button>
-        </div>
-      )}
+    <div
+      className="assistant-panel-host"
+      hidden={!active || floating}
+      ref={dock}
+    >
       {createPortal(
         <AssistantPanelDocumentContext.Provider value={panelDocument}>
           <PanelOverlayProvider container={overlay}>

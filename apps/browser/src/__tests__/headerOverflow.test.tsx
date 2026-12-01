@@ -154,17 +154,84 @@ it('ignores stale choices after a control disappears or becomes disabled', async
 
 it('collapses overlapping flex controls even when scrollWidth says the header fits', () => {
   width = 600;
-  jest.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function(this: HTMLElement) {
-    return (this.hidden ? [] : [this.getBoundingClientRect()]) as unknown as DOMRectList;
-  });
-  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
-    const name = this.getAttribute('aria-label') || this.textContent;
-    const left = this.tagName === 'H2' ? 0 : name === 'Close' ? 565 : name === 'More panel options' ? 530 : name === 'Secondary' ? 550 : 0;
-    const size = this.classList.contains('assistant-page-header') ? 600 : this.tagName === 'H2' ? 80 : 26;
-    return { x: left, y: 0, left, right: left + size, top: 0, bottom: 26, width: size, height: 26, toJSON: () => ({}) };
-  });
-  render(<Theme><AssistantPageHeader><h2>Activity</h2><button>Secondary</button><button data-header-essential>Close</button></AssistantPageHeader></Theme>);
+  jest
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockImplementation(function (this: HTMLElement) {
+      return (this.hidden
+        ? []
+        : [this.getBoundingClientRect()]) as unknown as DOMRectList;
+    });
+  jest
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      const name = this.getAttribute('aria-label') || this.textContent;
+      const left =
+        this.tagName === 'H2'
+          ? 0
+          : name === 'Close'
+            ? 565
+            : name === 'More panel options'
+              ? 530
+              : name === 'Secondary'
+                ? 550
+                : 0;
+      const size = this.classList.contains('assistant-page-header')
+        ? 600
+        : this.tagName === 'H2'
+          ? 80
+          : 26;
+      return {
+        x: left,
+        y: 0,
+        left,
+        right: left + size,
+        top: 0,
+        bottom: 26,
+        width: size,
+        height: 26,
+        toJSON: () => ({}),
+      };
+    });
+  render(
+    <Theme>
+      <AssistantPageHeader>
+        <h2>Activity</h2>
+        <button>Secondary</button>
+        <button data-header-essential>Close</button>
+      </AssistantPageHeader>
+    </Theme>,
+  );
   expect(screen.getByText('Secondary')).not.toBeVisible();
-  expect(screen.getByRole('button', { name: 'More panel options' })).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'More panel options' }),
+  ).toBeVisible();
   expect(screen.getByText('Close')).toBeVisible();
+});
+
+it('keeps an explicit feature close action outside the flexible picker area and avoids a second close button', () => {
+  const close = jest.fn();
+  render(
+    <Theme>
+      <AssistantPageHeader
+        closeAction={{ label: 'Close sidebar panel', onClick: close }}
+      >
+        <button className="group-picker-trigger" aria-haspopup="dialog">
+          Choose a panel
+        </button>
+        <button className="group-picker-trigger" aria-haspopup="dialog">
+          Auto · current group
+        </button>
+        <button>Undock panel</button>
+      </AssistantPageHeader>
+    </Theme>,
+  );
+  const button = screen.getByRole('button', { name: 'Close sidebar panel' });
+  expect(button.closest('.assistant-page-header-controls')).not.toBeNull();
+  expect(button.closest('.assistant-page-header-actions')).toBeNull();
+  expect(button).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /^Close/ })).toHaveLength(1);
+  fireEvent.click(button);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Choose a panel')).toBeVisible();
+  expect(screen.getByText('Auto · current group')).toBeVisible();
 });

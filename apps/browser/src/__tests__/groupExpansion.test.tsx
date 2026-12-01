@@ -1,0 +1,196 @@
+import { act, renderHook } from '@testing-library/react';
+import {
+  useGroupExpansion,
+  GROUP_EXPANSION_SAVE_DELAY,
+} from '../utils/hooks/useGroupExpansion';
+import { AppManager } from '../utils/AppManager';
+import type { IApp } from '../types';
+
+jest.mock('../utils/AppManager', () => ({
+  AppManager: { getAll: jest.fn(), set: jest.fn() },
+}));
+const locked = new Set<string>();
+jest.mock('../utils/groupAccess', () => ({
+  lockedGroup: (tab: IApp) => locked.has(tab.id),
+}));
+const base = {
+  id: 'one',
+  sessionId: 'shared',
+  name: 'Docs',
+  url: 'https://example.test',
+  icon: '',
+  spaceId: 'work',
+  sessionChromeCollapsed: false,
+} as IApp;
+let tabs: IApp[];
+let tasks: Map<number, () => void>;
+let taskId = 0;
+const originalIdle = window.requestIdleCallback;
+const originalCancel = window.cancelIdleCallback;
+beforeEach(() => {
+  jest.useFakeTimers();
+  locked.clear();
+  tabs = [
+    base,
+    { ...base, id: 'two' },
+    { ...base, id: 'other-space', spaceId: 'personal' },
+  ];
+  tasks = new Map();
+  window.requestIdleCallback = jest.fn((callback) => {
+    const id = ++taskId;
+    tasks.set(id, () =>
+      callback({ didTimeout: false, timeRemaining: () => 20 }),
+    );
+    return id;
+  });
+  window.cancelIdleCallback = jest.fn((id) => {
+    tasks.delete(id);
+  });
+  jest
+    .mocked(AppManager.getAll)
+    .mockReset()
+    .mockImplementation(() => tabs);
+  jest
+    .mocked(AppManager.set)
+    .mockReset()
+    .mockImplementation((next) => {
+      tabs = next;
+    });
+});
+afterEach(() => jest.useRealTimers());
+afterAll(() => {
+  window.requestIdleCallback = originalIdle;
+  window.cancelIdleCallback = originalCancel;
+});
+function flush() {
+  act(() => {
+    jest.advanceTimersByTime(GROUP_EXPANSION_SAVE_DELAY);
+    const work = [...tasks.values()];
+    tasks.clear();
+    work.forEach((task) => task());
+  });
+}
+
+test('updates the visible toggle immediately and coalesces rapid clicks into one space-scoped save', () => {
+  const { result, rerender } = renderHook(
+    ({ list }) => useGroupExpansion(list, jest.fn()),
+    { initialProps: { list: tabs } },
+  );
+  act(() => result.current.setExpanded(base, false));
+  expect(result.current.isExpanded(base)).toBe(false);
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  act(() => result.current.setExpanded(base, true));
+  act(() => result.current.setExpanded(base, false));
+  expect(tasks.size).toBe(0);
+  act(() => jest.advanceTimersByTime(GROUP_EXPANSION_SAVE_DELAY - 1));
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  expect(tasks.size).toBe(0);
+  act(() => jest.advanceTimersByTime(1));
+  expect(tasks.size).toBe(1);
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+  expect(
+    tabs
+      .filter((tab) => tab.spaceId === 'work')
+      .every((tab) => tab.sessionChromeCollapsed),
+  ).toBe(true);
+  expect(
+    tabs.find((tab) => tab.id === 'other-space')?.sessionChromeCollapsed,
+  ).toBe(false);
+  rerender({ list: tabs });
+  expect(result.current.isExpanded(tabs[0])).toBe(false);
+});
+
+test('legacy view state does not write workspace data and an external unload takes precedence', () => {
+  const legacy: IApp = { ...base, sessionChromeCollapsed: undefined };
+  const { result, rerender } = renderHook(
+    ({ list }) => useGroupExpansion(list, jest.fn()),
+    { initialProps: { list: [legacy] } },
+  );
+  expect(result.current.isExpanded(legacy)).toBe(false);
+  act(() => result.current.setExpanded(legacy, true));
+  expect(result.current.isExpanded(legacy)).toBe(true);
+  expect(tasks.size).toBe(0);
+  const unloaded = { ...legacy, sessionChromeCollapsed: true };
+  rerender({ list: [unloaded] as IApp[] });
+  expect(result.current.isExpanded(unloaded)).toBe(false);
+  expect(AppManager.set).not.toHaveBeenCalled();
+});
+
+test('ignores stale work after locking, moving, deleting or externally collapsing the group', () => {
+  const { result } = renderHook(() => useGroupExpansion(tabs, jest.fn()));
+  act(() => result.current.setExpanded(base, false));
+  locked.add('one');
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  locked.clear();
+  act(() => result.current.setExpanded(base, false));
+  tabs = tabs.map((tab) =>
+    tab.spaceId === 'work' ? { ...tab, spaceId: 'moved' } : tab,
+  );
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  tabs = [base];
+  act(() => result.current.setExpanded(base, false));
+  tabs = [{ ...base, sessionChromeCollapsed: true }];
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  act(() => result.current.setExpanded(base, false));
+  tabs = [];
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+});
+
+test('skips a no-op save, cancels pending work on unmount and reports save failures', () => {
+  const error = jest.fn();
+  const { result, unmount } = renderHook(() => useGroupExpansion(tabs, error));
+  act(() => result.current.setExpanded(base, false));
+  act(() => result.current.setExpanded(base, true));
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  jest.mocked(AppManager.set).mockImplementation(() => {
+    throw new Error('Storage unavailable');
+  });
+  act(() => result.current.setExpanded(base, false));
+  flush();
+  expect(error).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Storage unavailable' }),
+  );
+  expect(result.current.isExpanded(base)).toBe(true);
+  act(() => result.current.setExpanded(base, false));
+  act(() => jest.advanceTimersByTime(GROUP_EXPANSION_SAVE_DELAY));
+  expect(tasks.size).toBe(1);
+  unmount();
+  expect(tasks.size).toBe(0);
+});
+
+test('fallback saves only after the settling delay, animation frame and following task', () => {
+  jest.useFakeTimers();
+  window.requestIdleCallback =
+    undefined as unknown as typeof window.requestIdleCallback;
+  let paint!: FrameRequestCallback;
+  const request = jest
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => {
+      paint = callback;
+      return 42;
+    });
+  const cancel = jest
+    .spyOn(window, 'cancelAnimationFrame')
+    .mockImplementation(() => {});
+  const { result, unmount } = renderHook(() =>
+    useGroupExpansion(tabs, jest.fn()),
+  );
+  act(() => result.current.setExpanded(base, false));
+  expect(AppManager.set).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(GROUP_EXPANSION_SAVE_DELAY));
+  act(() => paint(0));
+  expect(AppManager.set).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(0));
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+  unmount();
+  request.mockRestore();
+  cancel.mockRestore();
+  jest.useRealTimers();
+});

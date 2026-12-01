@@ -49,10 +49,16 @@ export function GroupPicker({
   footer,
   triggerDetail,
   triggerContent,
+  trigger,
   onManage,
   header,
   unselectedLabel = 'Choose a group',
+  values,
+  open: controlledOpen,
 }: {
+  /** Multi-selection keeps the picker open; the caller toggles IDs in onChange. */
+  values?: readonly string[];
+  open?: boolean;
   header?: ReactNode;
   onManage?: (option: GroupOption) => void;
   options: GroupOption[];
@@ -72,6 +78,8 @@ export function GroupPicker({
   footer?: ReactNode;
   triggerDetail?: string;
   triggerContent?: ReactNode;
+  /** Custom chrome trigger; Radix forwards its ref, events and ARIA state. */
+  trigger?: ReactNode;
   unselectedLabel?: string;
 }) {
   const tabs = AppManager.getAll();
@@ -95,7 +103,9 @@ export function GroupPicker({
     );
   };
   const selected = options.find((option) => option.id === value);
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const selectedIds = useMemo(() => new Set(values || [value]), [values, value]);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -133,6 +143,7 @@ export function GroupPicker({
   const choose = (next: string) => {
     if (options.find(option => option.id === next)?.disabled) return;
     onChange(next);
+    if (values) return;
     setOpen(false);
     onOpenChange?.(false);
   };
@@ -162,7 +173,7 @@ export function GroupPicker({
       }}
     >
       <Popover.Trigger>
-        <Button
+        {trigger || (<Button
           type="button"
           variant="soft"
           disabled={disabled}
@@ -185,7 +196,7 @@ export function GroupPicker({
               <ChevronDown size={14} />
             </>
           )}
-        </Button>
+        </Button>)}
       </Popover.Trigger>
       <PanelPopoverContent
         className={`group-picker ${contentClassName}`}
@@ -231,6 +242,7 @@ export function GroupPicker({
         <div
           id={`${id}-list`}
           role="listbox"
+          aria-multiselectable={values ? true : undefined}
           aria-label={label}
           className="group-picker-results"
         >
@@ -243,7 +255,7 @@ export function GroupPicker({
                 disabled={option.disabled}
                 id={`${id}-${index}`}
                 tabIndex={searchable ? -1 : 0}
-                aria-selected={option.id === value}
+                aria-selected={selectedIds.has(option.id)}
                 title={option.hint || option.name}
                 data-active={index === active || undefined}
                 onMouseEnter={() => setActive(index)}
@@ -256,7 +268,7 @@ export function GroupPicker({
                   <strong>{option.name}</strong>
                   {option.detail && <small>{option.detail}</small>}
                 </span>
-                {option.id === value && <Check size={14} />}
+                {selectedIds.has(option.id) && <Check size={14} />}
               </button>
             );
             if (!onManage && !option.actionLabel) return choice;

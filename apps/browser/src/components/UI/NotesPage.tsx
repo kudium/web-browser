@@ -1,3 +1,4 @@
+import type { NotesScopeRequest } from '../../browser/sidebarActions';
 import { lastNoteView, rememberNoteView } from './lastNoteView';
 import { TodoList, TodayTodos } from './TodoList';
 import { takeTodoNavigation } from './noteNavigation';
@@ -69,7 +70,7 @@ export function NotesPage({
 }: {
   tabs?: IApp[];
   initialScope?: string;
-  scopeRequest?: { scope: string; token: number };
+  scopeRequest?: NotesScopeRequest;
   initialView?: 'last' | 'library';
 }) {
   const panelDocument = useAssistantPanelDocument();
@@ -371,6 +372,21 @@ export function NotesPage({
       setFocusTask(undefined);
       revealEditor();
     });
+  const handledCreation = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !scopeRequest?.action ||
+      !loaded ||
+      busy ||
+      !panelVisible ||
+      scope !== scopeRequest.scope ||
+      handledCreation.current === scopeRequest.token
+    )
+      return;
+    handledCreation.current = scopeRequest.token;
+    if (scopeRequest.action === 'today') void openToday();
+    else void createTyped(scopeRequest.action === 'todo');
+  }, [scopeRequest, loaded, busy, panelVisible, scope, openToday, createTyped]);
   const select = (note: VaultSummary) =>
     run(async () => {
       restoredView.current = true;

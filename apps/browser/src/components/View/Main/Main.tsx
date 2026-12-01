@@ -1,3 +1,9 @@
+import { useRapidDoubleClick } from '../../../utils/hooks/useRapidDoubleClick';
+import type { SidebarMenuRequest } from '../../../browser/sidebarActions';
+import { useGroupExpansion } from '../../../utils/hooks/useGroupExpansion';
+import { useSpaceScope } from '../../../utils/hooks/useSpaceScope';
+import { SpaceScopePicker } from '../../UI/SpaceScopePicker';
+import { EMPTY_SPACE_SCOPE, type SpaceScope } from '../../../utils/spaceScope';
 import {HookVisuals} from '../../UI/HookVisuals';
 import { fittedSidebarPageWidth } from '../../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageAreaResizeHandle } from '../../UI/SidebarPageAreaResizeHandle';
@@ -19,7 +25,10 @@ import { TabIcon } from '../../UI/TabIcon';
 import { TabThumbnail } from '../../UI/TabThumbnail';
 import { TabHoverPreview } from '../../UI/TabHoverPreview';
 import { useTabThumbnails } from '../../../utils/hooks/useTabThumbnails';
-import type { BrowserPreferences } from '../../../browser/preferences';
+import {
+  defaultPreferences,
+  type BrowserPreferences,
+} from '../../../browser/preferences';
 import { activeCollectionId } from '../../../utils/collectionGroups';
 import { duplicateGroup } from '../../../utils/tabMoves';
 import { resolveAppTheme, appThemeStyle } from '../../../utils/appTheme';
@@ -62,8 +71,6 @@ import {
   StickyNote,
   Bell,
   Mail,
-  Brush,
-  ArrowDownToLine,
   ChevronDown,
   MoreHorizontal,
   PanelLeftClose,
@@ -81,10 +88,12 @@ import { useSidebarPanels } from '../../../utils/useSidebarPanels';
 import { useArchiveRetention } from '../../../utils/hooks/useArchiveRetention';
 import { Archive } from '../Settings/tabs/Archive';
 import { spaceFooterMenu } from '../../../browser/spaceFooterMenu';
+import { SpaceQuickAccess } from '../../UI/SpaceQuickAccess';
 import { StorageRecoveryBanner } from '../../UI/StorageRecoveryBanner';
 import { AppUpdateBanner } from '../../UI/AppUpdateBanner';
 import { SpaceSettingsForm } from '../../UI/SpaceSettingsForm';
 import { EmptySpaceWelcome } from '../../UI/EmptySpaceWelcome';
+import { EmptyState } from '../../UI/EmptyState';
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
 import { AccountSyncPublisher } from '../../UI/AccountSyncPublisher';
 import { ActionSuggestions } from '../../UI/ActionSuggestions';
@@ -259,6 +268,7 @@ export function Main() {
   const aiOpen = rightPages.pages.length > 0;
   const aiPane = rightPages.activePage;
   const setAIPane = useCallback((pane: SidebarPage) => {
+    if (focusAssistantPanel(pane)) return;
     rightPages.openPage(pane);
     if (!pane.startsWith('native-')) setSavedAIPane(pane as import('../../../utils/hooks/useSidebarPages').BuiltinSidebarPage);
     setSavedAIOpen(true);
@@ -281,7 +291,9 @@ export function Main() {
       lastPanelRequest.current = sidebarPanels.openRequest;
       setAIMounted(true);
       const info = sidebarPanels.panels.find(panel => panel.id === sidebarPanels.activeId);
-      if (info) rightPages.openPage(nativeSidebarPage(info));
+      const opened = sidebarPanels.openedPanels?.find(panel => panel.id === info?.id);
+      if (info && !(opened?.floating ?? sidebarPanels.floating))
+        rightPages.openPage(nativeSidebarPage(info));
     }
   }, [sidebarPanels.activeId, sidebarPanels.openRequest]);
   const restoredNativePanels = useRef(new Set<string>());
@@ -293,20 +305,25 @@ export function Main() {
       void browser.sidebarPanels({ action: 'activate', id: info.id, reveal: false }).catch(() => restoredNativePanels.current.delete(info.id));
     }
   }, [sidebarPanels.panels, rightPages.pages, sidebarPanels.openedPanels]);
-  const previouslyOpenNativePanels = useRef(new Map<string, SidebarPage>());
+  const previouslyOpenNativePanels = useRef(new Map<string, { page: SidebarPage; floating: boolean }>());
   useEffect(() => {
     if (!sidebarPanels.openedPanels) return;
-    const next = new Map<string, SidebarPage>();
+    const next = new Map<string, { page: SidebarPage; floating: boolean }>();
     for (const opened of sidebarPanels.openedPanels) {
       const info = sidebarPanels.panels.find(info => info.id === opened.id);
-      if (info) next.set(info.id, nativeSidebarPage(info));
+      if (!info) continue;
+      const page = nativeSidebarPage(info);
+      next.set(info.id, { page, floating: !!opened.floating });
+      if (opened.floating) rightPages.closePage(page);
+      else if (previouslyOpenNativePanels.current.get(info.id)?.floating)
+        rightPages.openPage(page);
     }
-    for (const page of previouslyOpenNativePanels.current.values()) {
-      if (![...next.values()].includes(page) && sidebarPanels.panels.some(info => nativeSidebarPage(info) === page))
-        rightPages.closePage(page);
+    for (const [id, previous] of previouslyOpenNativePanels.current) {
+      if (!next.has(id) && sidebarPanels.panels.some(info => info.id === id))
+        rightPages.closePage(previous.page);
     }
     previouslyOpenNativePanels.current = next;
-  }, [sidebarPanels.openedPanels, sidebarPanels.panels, rightPages.closePage]);
+  }, [sidebarPanels.openedPanels, sidebarPanels.panels, rightPages.closePage, rightPages.openPage]);
   const [unreadNotes, setUnreadNotes] = useState(0);
   const [unreadActivity, setUnreadActivity] = useState(0);
   useEffect(() => {
@@ -376,11 +393,7 @@ export function Main() {
   }, []);
   const [developerRequest, setDeveloperRequest] = useState(0);
   const [terminalOpenRequest, setTerminalOpenRequest] = useState(0);
-  const [menuPaneRequest, setMenuPaneRequest] = useState<{
-    pane: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email';
-    notesScope?: string;
-    token: number;
-  }>();
+  const [menuPaneRequest, setMenuPaneRequest] = useState<SidebarMenuRequest>();
   const toggleSidebarPane = (pane: SidebarPage) => {
     if (focusAssistantPanel(pane)) return;
     setAIMounted(true);
@@ -463,6 +476,9 @@ export function Main() {
     (tab) => !tab.archived && aiWorkingTabIds.includes(tab.id)
   );
   const { spaces, active } = useSpaces();
+  const [scopePickerOpen, setScopePickerOpen] = useState(false);
+  const scopeList = useRef<HTMLElement | null>(null);
+  const scopeScroll = useRef(new Map<string, number>());
   const [groupSearch, setGroupSearch] = useState<{
     spaceId: string;
     value: string | null;
@@ -473,8 +489,11 @@ export function Main() {
   const filteringGroups = !!groupSearchValue?.trim();
   useEffect(() => {
     setGroupSearch({ spaceId: active.id, value: null });
+    setScopePickerOpen(false);
   }, [active.id]);
-  const [spaceFontSize, setSpaceFontSize] = useState(13);
+  const [spaceFontSize, setSpaceFontSize] = useState(
+    defaultPreferences.spaceFontSize
+  );
   const [spaceBackground, setSpaceBackground] = useState(true);
   const [showSpaceSuggestions, setShowSpaceSuggestions] = useState(true);
   const spaceDrag = useRef<string | undefined>(undefined);
@@ -684,6 +703,7 @@ export function Main() {
   const [groupPersonalData, setGroupPersonalData] = useState(false);
   useEffect(() => setGroupPersonalData(false), [editingGroup?.id]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [quickAccessOpen, setQuickAccessOpen] = useState(false);
   const [sidebarBoundary, setSidebarBoundary] = useState<HTMLElement | null>(
     null
   );
@@ -974,61 +994,117 @@ export function Main() {
     () => getTabGroups(appList, active.id),
     [appList, active.id]
   );
+  const { resolved: resolvedScope, setScope } = useSpaceScope(active.id, tabGroups, active.folders);
+  const scopeActive = resolvedScope.active;
+  const scopedGroups = resolvedScope.groups;
+  const scopedCollections = resolvedScope.collections;
+  const scopeSummary = useMemo(() => {
+    const collectionNames = new Map(
+      active.folders.map((folder) => [folder.id, folder.name]),
+    );
+    const groupNames = new Map(
+      tabGroups.map((group) => [
+        groupKey(group),
+        group.sessionName || group.name,
+      ]),
+    );
+    const names = [
+      ...resolvedScope.scope.collectionIds.map((id) => collectionNames.get(id)),
+      ...resolvedScope.scope.groupIds.map((id) => groupNames.get(id)),
+    ].filter(Boolean);
+    return names.length
+      ? `${names[0]}${names.length > 1 ? ` + ${names.length - 1}` : ''}`
+      : '';
+  }, [resolvedScope, active.folders, tabGroups]);
+  const changeScope = (next: SpaceScope) => {
+    closePreview();
+    const entering =
+      !scopeActive && !!(next.groupIds.length + next.collectionIds.length);
+    if (entering)
+      scopeScroll.current.set(active.id, scopeList.current?.scrollTop || 0);
+    setScope(next);
+  };
+  const focusGroup = (item: IApp) => {
+    if (
+      (item.spaceId || 'default') !== active.id ||
+      item.archived ||
+      item.favorite
+    )
+      return;
+    setGroupSearch({ spaceId: active.id, value: null });
+    changeScope({ groupIds: [groupKey(item)], collectionIds: [] });
+  };
+  const focusCollection = (id: string) => {
+    if (!active.folders.some((folder) => folder.id === id)) return;
+    setGroupSearch({ spaceId: active.id, value: null });
+    changeScope({ groupIds: [], collectionIds: [id] });
+  };
+  useLayoutEffect(() => {
+    if (!scopeActive && scopeScroll.current.has(active.id)) {
+      if (scopeList.current) scopeList.current.scrollTop = scopeScroll.current.get(active.id) || 0;
+      scopeScroll.current.delete(active.id);
+    } else if (scopeActive && scopeList.current) scopeList.current.scrollTop = 0;
+  }, [scopeActive, active.id]);
+  const scopedSearchTabs = useMemo(
+    () =>
+      appList
+        .filter(
+          (tab) =>
+            !tab.archived &&
+            !lockedGroup(tab) &&
+            (tab.spaceId || 'default') === active.id &&
+            (!scopeActive || resolvedScope.included.has(groupKey(tab))),
+        )
+        .map((tab) => ({
+          ...tab,
+          name: states[tab.id]?.title || tab.name,
+          url: states[tab.id]?.url || tab.url,
+        })),
+    [appList, active.id, scopeActive, resolvedScope, states, groupAccess],
+  );
   const filteredGroups = useMemo(
     () =>
       filterSpaceGroups(
         filteringGroups
           ? [
-              ...tabGroups,
-              ...favorites.filter(
+              ...scopedGroups,
+              ...(!scopeActive ? favorites : []).filter(
                 (item) => (item.spaceId || 'default') === active.id
               ),
             ]
-          : tabGroups,
+          : scopedGroups,
         active.folders,
         groupSearchValue || '',
-        appList
-          .filter(
-            (tab) =>
-              !tab.archived &&
-              !lockedGroup(tab) &&
-              (tab.spaceId || 'default') === active.id
-          )
-          .map((tab) => ({
-            ...tab,
-            name: states[tab.id]?.title || tab.name,
-            url: states[tab.id]?.url || tab.url,
-          }))
+        scopedSearchTabs
       ),
     [
-      tabGroups,
+      scopedGroups,
+      scopeActive,
       active.folders,
       active.id,
       groupSearchValue,
       filteringGroups,
       favorites,
-      appList,
-      states,
+      scopedSearchTabs,
       groupAccess,
     ]
   );
+  const filteredGroupsByCollection = useMemo(() => {
+    const index = new Map<string, IApp[]>();
+    for (const group of filteredGroups) {
+      if (!group.folderId) continue;
+      const members = index.get(group.folderId) || [];
+      members.push(group);
+      index.set(group.folderId, members);
+    }
+    return index;
+  }, [filteredGroups]);
   const searchResults = useMemo(() => {
     if (!filteringGroups) return [];
     const byGroup = new Map(
       filteredGroups.map((group) => [groupKey(group), group])
     );
-    return appList
-      .filter(
-        (tab) =>
-          !tab.archived &&
-          !lockedGroup(tab) &&
-          (tab.spaceId || 'default') === active.id
-      )
-      .map((tab) => ({
-        ...tab,
-        name: states[tab.id]?.title || tab.name,
-        url: states[tab.id]?.url || tab.url,
-      }))
+    return scopedSearchTabs
       .filter((tab) => {
         const group = byGroup.get(groupKey(tab));
         return (
@@ -1044,7 +1120,7 @@ export function Main() {
   }, [
     filteringGroups,
     filteredGroups,
-    appList,
+    scopedSearchTabs,
     active.id,
     active.folders,
     states,
@@ -1078,14 +1154,14 @@ export function Main() {
     const target = previewTarget;
     if (!target) return [];
     if (target.kind === 'folder')
-      return previewIndex.folders.get(target.id) || [];
+      return (previewIndex.folders.get(target.id) || []).filter(item => !scopeActive || resolvedScope.included.has(groupKey(item)));
     const item = previewIndex.byId.get(target.id);
     return item
       ? previewIndex.tabs.get(
           `${item.spaceId || 'default'}:${groupKey(item)}`
         ) || []
       : [];
-  }, [previewTarget, previewIndex]);
+  }, [previewTarget, previewIndex, scopeActive, resolvedScope]);
   const previewEntries = useMemo(
     () =>
       previewItems
@@ -1239,7 +1315,76 @@ export function Main() {
       select(selected);
     }
   }, [appList, selected, selectedId, select]);
+  const archiveUnpinnedGroups = async (spaceId: string) => {
+    const unpinned = new Set(
+      getTabGroups(AppManager.getAll(), spaceId)
+        .filter((item) => item.pinned === false && !lockedGroup(item))
+        .map(groupKey),
+    );
+    if (!unpinned.size) return;
+    const approved = await browser.confirm({
+      message: 'Clear unpinned groups?',
+      detail: `Archive ${unpinned.size} group${unpinned.size === 1 ? '' : 's'} in this space. You can restore them from Archive.`,
+      confirm: 'Clear groups',
+    });
+    if (!approved) return;
+    AppManager.set(
+      AppManager.getAll().map((item) =>
+        !item.archived &&
+        !item.favorite &&
+        item.pinned === false &&
+        !lockedGroup(item) &&
+        (item.spaceId || 'default') === spaceId &&
+        unpinned.has(groupKey(item))
+          ? { ...item, archived: true }
+          : item,
+      ),
+    );
+  };
   const applySpaceMenuChoice = async (choice: string, target = active) => {
+    const creation =
+      choice === 'new-note'
+        ? 'note'
+        : choice === 'new-todo'
+          ? 'todo'
+          : choice === 'today-todos'
+            ? 'today'
+            : choice === 'new-chat'
+              ? 'chat'
+              : undefined;
+    if (creation) {
+      const liveGroups = getTabGroups(AppManager.getAll(), target.id);
+      const includedGroups = new Set(resolvedScope.scope.groupIds);
+      const includedCollections = new Set(resolvedScope.scope.collectionIds);
+      const candidates =
+        target.id === active.id && scopeActive
+          ? liveGroups.filter(
+              (item) =>
+                includedGroups.has(groupKey(item)) ||
+                (item.folderId && includedCollections.has(item.folderId)),
+            )
+          : liveGroups;
+      const group =
+        candidates.find(
+          (item) =>
+            selected &&
+            groupKey(item) === groupKey(selected) &&
+            !lockedGroup(item),
+        ) || candidates.find((item) => !lockedGroup(item));
+      const pane = creation === 'chat' ? 'assistant' : 'notes';
+      setAIMounted(true);
+      setAIPane(pane);
+      setMenuPaneRequest((previous) => ({
+        pane,
+        creation,
+        ...(creation !== 'chat'
+          ? { notesScope: group ? personalDataScope(group) : 'all' }
+          : {}),
+        token: (previous?.token || 0) + 1,
+      }));
+      return;
+    }
+
     if (choice && ['icon', 'rename', 'color', 'manage'].includes(choice)) {
       setEditingSpace(target.id);
       setSpaceName(target.name);
@@ -1255,7 +1400,7 @@ export function Main() {
     if (choice === 'import-group') {
       const imported = await window.electron.siteDeveloper.transfer(
         'import',
-        target.id
+        target.id,
       );
       if (imported) {
         AppManager.set([...AppManager.getAll(), ...imported.tabs]);
@@ -1266,7 +1411,7 @@ export function Main() {
           window.dispatchEvent(
             new CustomEvent('kudiumbrowser-open-group-developer', {
               detail: first.id,
-            })
+            }),
           );
       }
     }
@@ -1280,28 +1425,22 @@ export function Main() {
             : [...previous, target.id]
           : previous.includes(target.id)
             ? previous.filter((id) => id !== target.id)
-            : [...previous, target.id]
+            : [...previous, target.id],
       );
     }
     if (choice === 'unload-space') unloadSpaceGroups(target.id);
     if (choice === 'new-group') openNewGroup(target.id);
-    if (choice === 'new-tab') setPaletteOpen(true);
+    if (choice === 'new-tab') {
+      if (target.id === active.id && scopeActive) addTabInFocus();
+      else setPaletteOpen(true);
+    }
     if (choice === 'sort')
       AppManager.set(
-        [...appList].sort((a, b) =>
-          (a.sessionName || a.name).localeCompare(b.sessionName || b.name)
-        )
+        [...AppManager.getAll()].sort((a, b) =>
+          (a.sessionName || a.name).localeCompare(b.sessionName || b.name),
+        ),
       );
-    if (choice === 'archive')
-      AppManager.set(
-        appList.map((item) =>
-          !item.favorite &&
-          item.pinned === false &&
-          (item.spaceId || 'default') === target.id
-            ? { ...item, archived: true }
-            : item
-        )
-      );
+    if (choice === 'archive') await archiveUnpinnedGroups(target.id);
     if (choice === 'folder') {
       setEditingFolder(undefined);
       setFolderName('');
@@ -1320,6 +1459,26 @@ export function Main() {
       )
         SpaceManager.remove(target.id);
     }
+  };
+  const showGroupListTools = async () => {
+    const target = active;
+    const choice = await browser.nativeMenu([
+      {
+        id: 'sort',
+        label: 'Tidy - sort groups by name',
+        enabled: !!tabGroups.length,
+      },
+      {
+        id: 'archive',
+        label: 'Clear unpinned groups…',
+        enabled:
+          (showUnpinnedGroups || windowWorkspace.state()?.kind === 'temporary') &&
+          tabGroups.some(
+            (group) => group.pinned === false && !lockedGroup(group),
+          ),
+      },
+    ]);
+    if (choice) await applySpaceMenuChoice(choice, target);
   };
   const showSpaceMenu = async () => {
     const choice = await browser.nativeMenu([
@@ -1358,6 +1517,12 @@ export function Main() {
     ]);
     if (choice) await applySpaceMenuChoice(choice);
   };
+  const createFromQuickAccess = async (choice: string) => {
+    const target = active;
+    setQuickAccessOpen(false);
+    activateSidebarPage(target.id);
+    await applySpaceMenuChoice(choice, target);
+  };
   const showFooterMenu = async (spaceId?: string) => {
     const target = spaces.find((space) => space.id === spaceId) || active;
     const choice = await browser.nativeMenu(
@@ -1378,7 +1543,7 @@ export function Main() {
     else if (choice === 'sidebar-hide') setSidebarHidden(true);
     else if (choice === 'settings') await browser.preferences('open');
     else {
-      if (['new-tab', 'new-group', 'folder', 'import-group'].includes(choice))
+      if (['new-tab', 'new-group', 'folder', 'import-group', 'new-note', 'new-todo', 'today-todos', 'new-chat'].includes(choice))
         activateSidebarPage(target.id);
       await applySpaceMenuChoice(choice, target);
     }
@@ -1417,6 +1582,18 @@ export function Main() {
     preview.close();
     setPaletteOpen(true);
   };
+  const addTabInFocus = () => {
+    const target =
+      scopedGroups.find(
+        (group) =>
+          !lockedGroup(group) &&
+          selected &&
+          groupKey(group) === groupKey(selected),
+      ) || scopedGroups.find((group) => !lockedGroup(group));
+    if (target) openGroupTab(target);
+    else
+      openNewGroup(active.id, { folderId: resolvedScope.scope.collectionIds[0] });
+  };
   const switchableTabs = availableTabs.filter(
     (tab) =>
       !tab.archived &&
@@ -1429,6 +1606,19 @@ export function Main() {
     select,
     active.id
   );
+  const selectRecentTab = (id: string) => {
+    setQuickAccessOpen(false);
+    const tab = AppManager.getBy('id', id);
+    if (
+      !tab || tab.archived || lockedGroup(tab) ||
+      !availableTabs.some(item => item.id === id) ||
+      ((tab.spaceId || 'default') !== active.id && !tab.favorite) ||
+      (scopeActive && (tab.favorite || !resolvedScope.included.has(groupKey(tab))))
+    ) return;
+    activateSidebarPage(active.id);
+    select(tab);
+  };
+  useEffect(() => setQuickAccessOpen(false), [active.id, sidebarPage]);
   const tabSwitcherRef = useRef(tabSwitcher);
   tabSwitcherRef.current = tabSwitcher;
   const unloadPageTab = (item: IApp) => {
@@ -1542,7 +1732,7 @@ export function Main() {
     folderDialog ||
     !!favoriteRename ||
     !!dragged || !!collectionDrag;
-  const sidebarOverlay = useSidebarHoverOverlay(sidebarHidden, sidebarBoundary, menuOpen || overlayOpen || nativeOverlayOpen || sidebarResizing || fileDragging, browser.onSidebarOverlayReady, browser.onSidebarHoverEdge);
+  const sidebarOverlay = useSidebarHoverOverlay(sidebarHidden, sidebarBoundary, menuOpen || quickAccessOpen || overlayOpen || nativeOverlayOpen || sidebarResizing || fileDragging, browser.onSidebarOverlayReady, browser.onSidebarHoverEdge);
   const pageSuspended = overlayOpen || nativeOverlayOpen || sidebarOverlay.open;
   // Website dialogs and resize/drag state must not blanket-hide an unrelated
   // native sidebar. Only an overlay actually covering its slot suspends it.
@@ -1614,7 +1804,9 @@ export function Main() {
         preferences.addressBarExtensionsExpanded !== false
       );
       setExtensionToolbarOrder(preferences.extensionToolbarOrder ?? null);
-      setSpaceFontSize(preferences.spaceFontSize || 13);
+      setSpaceFontSize(
+        preferences.spaceFontSize ?? defaultPreferences.spaceFontSize
+      );
       setSpaceBackground(preferences.spaceBackground !== false);
       setShowSpaceSuggestions(preferences.showSpaceSuggestions !== false);
       setTranslucentChrome(preferences.translucentChrome !== false);
@@ -2674,6 +2866,7 @@ export function Main() {
     return (
       <ContextMenu.Content>
         <ContextMenu.Label>{item.sessionName || item.name}</ContextMenu.Label>
+        {!item.favorite && (item.spaceId || 'default') === active.id && <ContextMenu.Item onSelect={() => focusGroup(item)}>Focus group</ContextMenu.Item>}
         {!locked && (
           <ContextMenu.Item
             onSelect={() =>
@@ -2896,19 +3089,14 @@ export function Main() {
       </ContextMenu.Content>
     );
   };
-  const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+  const rapidRename = useRapidDoubleClick();
+  const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)));
   const renderApp = (item: IApp) => {
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
     );
     const folderView = item.groupDisplay === 'folder' && !item.favorite;
-    const expansionKey = JSON.stringify([
-      item.spaceId || 'default',
-      groupKey(item),
-    ]);
-    const expanded = !compact && (item.sessionChromeCollapsed === undefined
-      ? expandedGroups.includes(expansionKey)
-      : !item.sessionChromeCollapsed);
+    const expanded = !compact && groupExpansion.isExpanded(item);
     const renaming =
       renameTarget?.id === item.id && renameTarget.axis === 'vertical';
     const Row = renaming ? 'div' : 'button';
@@ -2946,7 +3134,7 @@ export function Main() {
               data-tab-motion={`sidebar-${item.id}`}
               data-dragging={dragged?.id === item.id || undefined}
               onMouseEnter={(event) => {
-                if (hasPreview && !(hoverTabPreviews && singlePreviewTab) && !renaming && !dragged && !menuOpen)
+                if (hasPreview && !(folderView && expanded) && !(hoverTabPreviews && singlePreviewTab) && !renaming && !dragged && !menuOpen && !quickAccessOpen)
                   preview.open({
                     kind: 'session',
                     id: item.id,
@@ -2972,6 +3160,12 @@ export function Main() {
                 aria-expanded={ariaExpanded}
                 aria-controls={folderView && !compact ? `group-tabs-${item.id}` : undefined}
                 onKeyDown={(event) => {
+                  if (folderView && !compact && !locked && !renaming && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                    event.preventDefault();
+                    closePreview();
+                    groupExpansion.setExpanded(item, event.key === 'ArrowRight');
+                    return;
+                  }
                   if (hasPreview && event.key === 'ArrowRight') {
                     event.preventDefault();
                     preview.open({
@@ -2986,6 +3180,7 @@ export function Main() {
                 aria-current={isActive ? 'page' : undefined}
                 onClick={(event) => {
                   if (renaming) return;
+                  rapidRename.record(`group:${item.id}`, event);
                   if (folderView && compact && hasPreview) {
                     if (preview.target?.kind === 'session' && preview.target.id === item.id && preview.target.interaction === 'click') preview.close();
                     else preview.open({kind:'session',id:item.id,anchor:event.currentTarget.parentElement!,interaction:'click'});
@@ -2993,14 +3188,7 @@ export function Main() {
                   }
                   if (folderView && !compact && !locked) {
                     closePreview();
-                    if (item.sessionChromeCollapsed !== undefined) {
-                      AppManager.set(AppManager.getAll().map((app) => groupKey(app) === groupKey(item) ? { ...app, sessionChromeCollapsed: expanded } : app));
-                    }
-                    setExpandedGroups((previous) =>
-                      expanded
-                        ? previous.filter((id) => id !== expansionKey)
-                        : [...previous, expansionKey]
-                    );
+                    groupExpansion.setExpanded(item, !expanded);
                     return;
                   }
                   selectGroup(item);
@@ -3039,13 +3227,14 @@ export function Main() {
                 }}
                 onDrop={(event) => dropTab(event, item)}
                 data-drop-target={dropTarget === item.id || undefined}
-                onDoubleClick={() => {
-                  if (!locked) rename(item);
+                onDoubleClick={(event) => {
+                  if (rapidRename.consume(`group:${item.id}`, event) && !locked)
+                    rename(item);
                 }}
               >
                 <GroupIcon
                   item={item}
-                  tabs={appList}
+                  tabs={groupPreviewTabs}
                   compact={compact || !!item.favorite}
                   expanded={expanded}
                 />
@@ -3142,6 +3331,8 @@ export function Main() {
               className="sidebar-group-content"
               data-expanded={expanded || undefined}
               aria-hidden={!expanded}
+              // eslint-disable-next-line react/jsx-props-no-spreading
+              {...(!expanded ? { inert: true } : {})}
               aria-label={`Tabs in ${item.sessionName || item.name}`}
             >
               <div className="sidebar-group-content-inner">
@@ -3204,16 +3395,20 @@ export function Main() {
                         aria-current={
                           selected?.id === tab.id ? 'page' : undefined
                         }
-                        onClick={() => {
+                        onClick={(event) => {
                           if (
                             renameTarget?.id === tab.id &&
                             renameTarget.axis === 'folder'
                           )
                             return;
+                          rapidRename.record(`folder-tab:${tab.id}`, event);
                           closePreview();
                           select(tab);
                         }}
-                        onDoubleClick={() => rename(tab, 'folder')}
+                        onDoubleClick={(event) => {
+                          if (rapidRename.consume(`folder-tab:${tab.id}`, event))
+                            rename(tab, 'folder');
+                        }}
                         onKeyDown={(event) => {
                           if (event.target !== event.currentTarget) return;
                           if (event.key === 'Enter' || event.key === ' ') {
@@ -4029,10 +4224,16 @@ export function Main() {
                           : states[item.id]?.title || item.name
                       }
                       className="horizontal-tab-select"
-                      onClick={() => {
-                        if (!renaming) select(item, side);
+                      onClick={(event) => {
+                        if (!renaming) {
+                          rapidRename.record(`horizontal:${item.id}`, event);
+                          select(item, side);
+                        }
                       }}
-                      onDoubleClick={() => rename(item, 'horizontal')}
+                      onDoubleClick={(event) => {
+                        if (rapidRename.consume(`horizontal:${item.id}`, event))
+                          rename(item, 'horizontal');
+                      }}
                     >
                       {horizontalTabPreviews && <TabThumbnail tab={item} url={tabState?.url || item.url} thumbnail={tabThumbnails[item.id]} />}
                       {aiActivityTab === item.id ? (
@@ -4380,15 +4581,16 @@ export function Main() {
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
               <nav
                 className="favorites-grid"
+                data-focus-hidden={scopeActive || undefined}
                 aria-label="Favorite groups"
-                hidden={favorites.length === 0}
+                hidden={scopeActive || favorites.length === 0}
                 data-drop-target={
                   dropTarget === 'section-favorites' || undefined
                 }
                 onDragOver={sectionDropProps('favorites').onDragOver}
                 onDrop={sectionDropProps('favorites').onDrop}
               >
-                {favorites.map(renderApp)}
+                {!scopeActive && favorites.map(renderApp)}
               </nav>
               <div
                 className="space-heading"
@@ -4413,12 +4615,27 @@ export function Main() {
                 <SpaceGroupSearch
                   key={active.id}
                   name={active.name}
+                  scopeLabel={scopeActive ? scopeSummary : undefined}
                   value={groupSearchValue}
                   onChange={(value) => {
                     closePreview();
                     setGroupSearch({ spaceId: active.id, value });
                   }}
                 />
+                <SpaceScopePicker
+                  key={`scope:${active.id}`}
+                  open={scopePickerOpen}
+                  onOpenChange={setScopePickerOpen}
+                  groups={tabGroups}
+                  collections={active.folders}
+                  scope={resolvedScope.scope}
+                  onChange={changeScope}
+                  onCreate={() => {
+                    closePreview();
+                    openNewGroup(active.id);
+                  }}
+                />
+                {!scopeActive && <>
                 <Tooltip
                   collisionBoundary={sidebarBoundary}
                   collisionPadding={8}
@@ -4431,7 +4648,8 @@ export function Main() {
                     variant="ghost"
                     aria-label="Add tab"
                     onClick={() => {
-                      if (selected) openGroupTab(selected);
+                      if (scopeActive) addTabInFocus();
+                      else if (selected) openGroupTab(selected);
                       else {
                         closePreview();
                         setPaletteOpen(true);
@@ -4454,12 +4672,14 @@ export function Main() {
                     aria-label="Add group"
                     onClick={() => {
                       closePreview();
-                      openNewGroup(active.id);
+                      if (scopeActive) setScopePickerOpen(true);
+                      else openNewGroup(active.id);
                     }}
                   >
                     <FolderPlus size={15} />
                   </IconButton>
                 </Tooltip>
+                </>}
                 <Tooltip
                   collisionBoundary={sidebarBoundary}
                   collisionPadding={8}
@@ -4483,9 +4703,11 @@ export function Main() {
               </div>
               <nav
                 id="space-group-list"
+                ref={scopeList}
+                data-focus={scopeActive || undefined}
                 aria-label={`Groups in ${active.name}`}
                 className="sidebar-apps"
-                hidden={!searchingGroups && collapsedSpaces.includes(active.id)}
+                hidden={!scopeActive && !searchingGroups && collapsedSpaces.includes(active.id)}
               >
                 {filteringGroups ? (
                   <SpaceSearchResults
@@ -4501,7 +4723,8 @@ export function Main() {
                   />
                 ) : (
                   <>
-                    {tabGroups.length === 0 && !compact && (
+                    {scopeActive && !scopedGroups.length && !compact && <EmptyState title="No groups in this focus" description="Create a group or add existing groups below." className="space-focus-empty" />}
+                    {!scopeActive && tabGroups.length === 0 && !compact && (
                       <EmptySpaceWelcome
                         onAction={(action) => {
                           applySpaceMenuChoice(action).catch((error) =>
@@ -4522,7 +4745,7 @@ export function Main() {
                       {filteredGroups
                         .filter(
                           (item) =>
-                            (filteringGroups ||
+                            (filteringGroups || scopeActive ||
                               !showUnpinnedGroups ||
                               item.pinned !== false) &&
                             !item.folderId
@@ -4539,13 +4762,11 @@ export function Main() {
                           </span>
                         )}
                     </div>
-                    {active.folders
+                    {scopedCollections
                       .filter(
                         (folder) =>
                           !filteringGroups ||
-                          filteredGroups.some(
-                            (item) => item.folderId === folder.id
-                          )
+                          filteredGroupsByCollection.has(folder.id)
                       )
                       .map((folder) => (
                         <div
@@ -4610,6 +4831,7 @@ export function Main() {
                         >
                           <ContextMenu.Root menu={() => (
                             <ContextMenu.Content>
+                              <ContextMenu.Item onSelect={() => focusCollection(folder.id)}>Focus collection</ContextMenu.Item>
                               {[
                                 'Copy all links',
                                 'Copy all links as Markdown',
@@ -4731,7 +4953,7 @@ export function Main() {
                                     (previewIndex.folders.get(folder.id)
                                       ?.length || 0) > 0 &&
                                     !dragged && !collectionDrag &&
-                                    !menuOpen
+                                    !menuOpen && !quickAccessOpen
                                   )
                                     preview.open({
                                       kind: 'folder',
@@ -4754,11 +4976,11 @@ export function Main() {
                                   }
                                   aria-label={folder.name}
                                   title={compact ? folder.name : undefined}
-                                  aria-haspopup={compact ? 'dialog' : undefined}
-                                  aria-expanded={compact ? preview.target?.kind === 'folder' && preview.target.id === folder.id : filteringGroups || !collapsedFolders.includes(folder.id)}
+                                  aria-haspopup={compact || scopeActive ? 'dialog' : undefined}
+                                  aria-expanded={compact ? preview.target?.kind === 'folder' && preview.target.id === folder.id : filteringGroups || scopeActive || !collapsedFolders.includes(folder.id)}
                                   aria-controls={compact ? undefined : `folder-content-${folder.id}`}
                                   onKeyDown={(event) => {
-                                    if (compact) {
+                                    if (compact || scopeActive) {
                                       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
                                         event.preventDefault();
                                         preview.open({kind:'folder',id:folder.id,anchor:event.currentTarget.parentElement!,interaction:'keyboard'});
@@ -4810,7 +5032,7 @@ export function Main() {
                                     }
                                   }}
                                   onClick={(event) => {
-                                    if (compact) {
+                                    if (compact || scopeActive) {
                                       if (preview.target?.kind === 'folder' && preview.target.id === folder.id && preview.target.interaction === 'click') preview.close();
                                       else preview.open({kind:'folder',id:folder.id,anchor:event.currentTarget.parentElement!,interaction:'click'});
                                       return;
@@ -4869,141 +5091,24 @@ export function Main() {
                           <div
                             id={`folder-content-${folder.id}`}
                             className="folder-content"
-                            data-collapsed={compact || (!filteringGroups && collapsedFolders.includes(folder.id))}
-                            aria-hidden={compact || (!filteringGroups && collapsedFolders.includes(folder.id))}
+                            data-collapsed={compact || (!filteringGroups && !scopeActive && collapsedFolders.includes(folder.id))}
+                            aria-hidden={compact || (!filteringGroups && !scopeActive && collapsedFolders.includes(folder.id))}
                             // React 18 types do not yet expose the native inert attribute.
                             // eslint-disable-next-line react/jsx-props-no-spreading
-                            {...((compact || (!filteringGroups &&
+                            {...((compact || (!filteringGroups && !scopeActive &&
                             collapsedFolders.includes(folder.id)))
                               ? { inert: true }
                               : {})}
                           >
                             <div className="folder-content-inner">
-                              {!compact && (filteringGroups ||
+                              {!compact && (filteringGroups || scopeActive ||
                                 !collapsedFolders.includes(folder.id)) &&
-                                filteredGroups
-                                  .filter((item) => item.folderId === folder.id)
-                                  .map(renderApp)}
+                                (filteredGroupsByCollection.get(folder.id) || []).map(renderApp)}
                             </div>
                           </div>
                         </div>
                       ))}
-                    {!filteringGroups &&
-                      (showUnpinnedGroups ||
-                        windowWorkspace.state()?.kind === 'temporary') && (
-                        <div className="session-list-tools">
-                          <span className="list-divider" />
-                          {!!tabGroups.length && (
-                            <>
-                              <Tooltip
-                                collisionBoundary={sidebarBoundary}
-                                collisionPadding={8}
-                                className="sidebar-tooltip"
-                                content="Sort groups by name"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    AppManager.set(
-                                      [...appList].sort((a, b) =>
-                                        (a.sessionName || a.name).localeCompare(
-                                          b.sessionName || b.name
-                                        )
-                                      )
-                                    )
-                                  }
-                                >
-                                  <Brush size={13} />
-                                  Tidy
-                                </button>
-                              </Tooltip>
-                              {(showUnpinnedGroups ||
-                                windowWorkspace.state()?.kind ===
-                                  'temporary') && (
-                                <Tooltip
-                                  collisionBoundary={sidebarBoundary}
-                                  collisionPadding={8}
-                                  className="sidebar-tooltip"
-                                  content="Archive unpinned groups in this space"
-                                >
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      !tabGroups.some(
-                                        (item) => item.pinned === false
-                                      )
-                                    }
-                                    onClick={async () => {
-                                      const unpinned = new Set(
-                                        tabGroups
-                                          .filter(
-                                            (item) => item.pinned === false
-                                          )
-                                          .map(groupKey)
-                                      );
-                                      if (!unpinned.size) return;
-                                      const approved = await browser.confirm({
-                                        message: 'Clear unpinned groups?',
-                                        detail: `Archive ${unpinned.size} group${
-                                          unpinned.size === 1 ? '' : 's'
-                                        } in this space. You can restore them from Archive.`,
-                                        confirm: 'Clear groups',
-                                      });
-                                      if (!approved) return;
-                                      AppManager.set(
-                                        AppManager.getAll().map((item) =>
-                                          (item.spaceId || 'default') ===
-                                            active.id &&
-                                          unpinned.has(groupKey(item))
-                                            ? { ...item, archived: true }
-                                            : item
-                                        )
-                                      );
-                                    }}
-                                  >
-                                    <ArrowDownToLine size={13} />
-                                    Clear
-                                  </button>
-                                </Tooltip>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-                    <div className="sidebar-create-actions">
-                      {compact ? <ChromeIconButton icon={Plus} className="compact-create-button" label={`Add to ${active.name}`} aria-haspopup="menu" onClick={async () => {
-                        closePreview();
-                        try {
-                          const choice = await browser.nativeMenu([{id:'new-tab',label:'New tab…'},{id:'new-group',label:'New group…'},{id:'folder',label:'New collection…'}]);
-                          if (choice) await applySpaceMenuChoice(choice);
-                        } catch (error) {setMoveMessage(String(error));}
-                      }} /> : <>
-                      <button
-                        type="button"
-                        className="new-tab-button"
-                        aria-label="Add tab"
-                        title="Add tab"
-                        onClick={() => setPaletteOpen(true)}
-                      >
-                        <Plus size={16} />
-                        <span>Add tab</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="new-tab-button"
-                        aria-label="Add group"
-                        title="Add group"
-                        onClick={() => {
-                          closePreview();
-                          openNewGroup(active.id);
-                        }}
-                      >
-                        <FolderPlus size={16} />
-                        <span>Add group</span>
-                      </button>
-                      </>}
-                    </div>
-                    {!filteringGroups &&
+                    {!scopeActive && !filteringGroups &&
                       (showUnpinnedGroups ||
                         windowWorkspace.state()?.kind === 'temporary') && (
                         <div
@@ -5032,6 +5137,100 @@ export function Main() {
                       )}
                   </>
                 )}
+                <div className="sidebar-create-actions" data-focus={scopeActive || undefined}>
+                  {scopeActive ? (
+                    <>
+                      <ChromeIconButton
+                        icon={Plus}
+                        label="Add tab"
+                        className="space-footer-action"
+                        onClick={addTabInFocus}
+                      />
+                      <SpaceScopePicker
+                        key={`scope-bottom:${active.id}`}
+                        bottom
+                        groups={tabGroups}
+                        collections={active.folders}
+                        scope={resolvedScope.scope}
+                        onChange={changeScope}
+                        onCreate={() => {
+                          closePreview();
+                          openNewGroup(active.id);
+                        }}
+                      />
+                      <ChromeIconButton
+                        icon={X}
+                        label="Exit focus"
+                        className="space-footer-action"
+                        onClick={() => changeScope(EMPTY_SPACE_SCOPE)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {compact ? (
+                        <ChromeIconButton
+                          icon={Plus}
+                          className="compact-create-button"
+                          label={`Add to ${active.name}`}
+                          aria-haspopup="menu"
+                          onClick={async () => {
+                            closePreview();
+                            try {
+                              const choice = await browser.nativeMenu([
+                                { id: 'new-tab', label: 'New tab…' },
+                                { id: 'new-group', label: 'New group…' },
+                                { id: 'folder', label: 'New collection…' },
+                              ]);
+                              if (choice) await applySpaceMenuChoice(choice);
+                            } catch (error) {
+                              setMoveMessage(String(error));
+                            }
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="new-tab-button"
+                            aria-label="Add tab"
+                            title="Add tab"
+                            onClick={() => setPaletteOpen(true)}
+                          >
+                            <Plus size={16} />
+                            <span>Add tab</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="new-tab-button"
+                            aria-label="Add group"
+                            title="Add group"
+                            onClick={() => {
+                              closePreview();
+                              openNewGroup(active.id);
+                            }}
+                          >
+                            <FolderPlus size={16} />
+                            <span>Add group</span>
+                          </button>
+                          {!!tabGroups.length && (
+                            <ChromeIconButton
+                              icon={MoreHorizontal}
+                              className="space-footer-more"
+                              label="Group list options"
+                              aria-haspopup="menu"
+                              onClick={() => {
+                                closePreview();
+                                showGroupListTools().catch((error) =>
+                                  setMoveMessage(String(error)),
+                                );
+                              }}
+                            />
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
               </nav>
             </>
           )}
@@ -5144,21 +5343,25 @@ export function Main() {
               </Tooltip>
             ))}
           </div>
-          <Tooltip
-            collisionBoundary={sidebarBoundary}
-            collisionPadding={8}
-            className="sidebar-tooltip"
-            content="Create space"
-          >
-            <IconButton
-              className="footer-create-space"
-              variant="ghost"
-              aria-label="Create space"
-              onClick={openCreateSpace}
-            >
-              <Plus size={17} />
-            </IconButton>
-          </Tooltip>
+          <SpaceQuickAccess
+            open={quickAccessOpen}
+            onOpenChange={(open) => {
+              if (open) closePreview();
+              setQuickAccessOpen(open);
+            }}
+            boundary={sidebarBoundary}
+            selectedId={selected?.id}
+            getRecentTabs={() => tabSwitcher.getRecentTabs(10, tab =>
+              !scopeActive || (!tab.favorite && resolvedScope.included.has(groupKey(tab)))
+            ).map(tab => ({
+              ...tab,
+              name: tab.customName || states[tab.id]?.title || tab.name,
+            }))}
+            onCreate={(choice) => {
+              createFromQuickAccess(choice).catch(error => setMoveMessage(String(error)));
+            }}
+            onSelectTab={selectRecentTab}
+          />
         </div>
         {(!compact || sidebarOverlay.open) && (
           <SidebarResizeHandle
@@ -5720,6 +5923,8 @@ export function Main() {
               creating={!!groupDialog?.creating}
               droppedProject={groupDialog?.project}
               onCreated={(tab) => {
+                if (scopeActive && (tab.spaceId || 'default') === active.id)
+                  changeScope({ ...resolvedScope.scope, groupIds: [...new Set([...resolvedScope.scope.groupIds, groupKey(tab)])] });
                 setEditingGroup(undefined);
                 select(tab);
               }}
@@ -5798,7 +6003,7 @@ export function Main() {
           />
         </Dialog.Content>
       </Dialog.Root>
-      <TabHoverPreview enabled={hoverTabPreviews} blocked={menuOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />
+      <TabHoverPreview enabled={hoverTabPreviews} blocked={menuOpen || quickAccessOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />
       {tabSwitcher.shown && (
         <TabSwitcher
           tabs={tabSwitcher.shown.tabs.filter((tab) =>
@@ -6025,6 +6230,7 @@ export function Main() {
             onSubmit={(event) => {
               event.preventDefault();
               if (folderName.trim()) {
+                const createdId = editingFolder || crypto.randomUUID();
                 SpaceManager.update(active.id, {
                   folders: editingFolder
                     ? active.folders.map((folder) =>
@@ -6041,7 +6247,7 @@ export function Main() {
                     : [
                         ...active.folders,
                         {
-                          id: crypto.randomUUID(),
+                          id: createdId,
                           name: folderName.trim(),
                           iconEmoji: folderIcon.emoji || undefined,
                           iconImage: folderIcon.image || undefined,
@@ -6049,6 +6255,7 @@ export function Main() {
                         },
                       ],
                 });
+                if (!editingFolder && scopeActive) changeScope({ ...resolvedScope.scope, collectionIds: [...resolvedScope.scope.collectionIds, createdId] });
                 setFolderName('');
                 setFolderDialog(false);
               }

@@ -2,7 +2,6 @@ import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
 import { PanelDockButton } from './PanelDockButton';
 import { useLayoutEffect, useRef, useEffect, useState } from 'react';
 import {
-  X,
   ChevronLeft,
   ChevronRight,
   SquareStack,
@@ -234,7 +233,7 @@ export function SidebarPanels({
       hidden={!active}
       aria-label="Sidebar panels"
     >
-      <AssistantPageHeader edgeToEdge>
+      <AssistantPageHeader edgeToEdge closeAction={{ label: 'Close sidebar panel', onClick: onClose }}>
         {(state.canGoBack || state.canGoForward) && (
           <>
         <ChromeIconButton
@@ -393,12 +392,6 @@ export function SidebarPanels({
               .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
               .catch(() => {});
           }}
-        />
-        <ChromeIconButton
-          icon={X}
-          label="Close sidebar panel"
-          data-header-essential
-          onClick={onClose}
         />
       </AssistantPageHeader>
       {state.error ? (

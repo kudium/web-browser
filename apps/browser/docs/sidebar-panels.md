@@ -539,6 +539,13 @@ remote email or AI operations.
 
 ## Responsive panel headers
 
+The shared header keeps More and Close in a nonshrinking controls section, outside
+its flexible picker/action area. Feature panels supply `closeAction` to reuse this
+slot instead of putting a second close button beside percentage-width pickers.
+Picker labels share the remaining width with zero flex basis and truncate before
+reaching the controls; compact headers reduce their minimum width. Header overflow
+continues to retain popup anchors and route secondary actions through More.
+
 AssistantPageHeader measures only its own controls with resize and mutation
 observers. Secondary buttons and the dock selector collapse into More panel
 options when controls overlap or the row overflows, and return when it widens. Keep titles, Close,
@@ -555,3 +562,17 @@ bounds and independent docking from More. It uses local disposable data.
 ## Left-space HTML widgets
 
 Space decoration HTML reuses `HookPanelContent`, `validateHookPanel`, `hookHTMLPresentation` and the shared native `clipSidebarPanelBounds` primitive. Its owning visual registry and existing source authorization govern lifetime; it does not create a second workspace, group model or saved settings path. Interactive space widgets use `HookDecorationView` in their owner's content view, while passive visual decorations remain mouse-transparent child windows. The widget receives only local scene APIs; panel app actions, remote-image access and navigation are not exposed. Browser-owned restoration controls stay outside its viewport. See `hook-appearance.md` for the public API and fixture.
+
+## Undocked panels free their column
+
+Undocking app panels removes only their page from the docked layout through
+`SidebarPanelHost.onUndock`. The stable portal container, drafts and active work
+remain in the floating window. No Show window/Dock back placeholder occupies the
+sidebar. Opening a floating app panel focuses its window; Dock back reopens its
+column with its saved width and dock side, beside any other open pages. Closing
+the floating window closes that panel instead of briefly reopening its column.
+
+Native extension/hook panels retain their main-process view and lane while floating.
+Their state closes only the corresponding renderer column; a floating-to-docked
+transition reopens it. Reopening an already-floating panel focuses its window.
+Explicit Dock back restores its column, while closing its window hides the panel.

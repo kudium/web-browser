@@ -309,6 +309,9 @@ test('main-window overlays do not blank an undocked panel, including on resize',
   expect(host.state().snapshot?.image).toBe('data:image/png;base64,fixture');
   expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
   host.undock();
+  host.activate('extension');
+  expect(child.focus).toHaveBeenCalled();
+  expect(host.state().floating).toBe(true);
   expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
   host.setSuspended(true);
   child.emit('resize');
@@ -319,6 +322,13 @@ test('main-window overlays do not blank an undocked panel, including on resize',
   expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
   host.setSuspended(false);
   expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+  host.undock();
+  const closing = { preventDefault: jest.fn() };
+  child.emit('close', closing);
+  expect(closing.preventDefault).toHaveBeenCalled();
+  expect(host.state().activeId).toBeUndefined();
+  expect(host.state().floating).toBe(false);
+  expect(createView).toHaveBeenCalledTimes(1);
   host.dispose();
 });
 

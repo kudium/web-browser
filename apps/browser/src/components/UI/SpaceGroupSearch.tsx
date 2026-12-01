@@ -5,8 +5,10 @@ export function SpaceGroupSearch({
   name,
   value,
   onChange,
+  scopeLabel,
 }: {
   name: string;
+  scopeLabel?: string;
   value: string | null;
   onChange: (value: string | null) => void;
 }) {
@@ -33,7 +35,7 @@ export function SpaceGroupSearch({
         <span className="space-search-icon" aria-hidden="true">
           <Search size={16} />
         </span>
-        <span className="space-title-name">Search {name}</span>
+        <span className="space-title-name">{scopeLabel ? `Focus · ${scopeLabel}` : `Search ${name}`}</span>
       </button>
     );
   return (

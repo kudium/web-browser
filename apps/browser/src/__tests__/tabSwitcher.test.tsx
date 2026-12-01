@@ -124,3 +124,26 @@ test('Escape and space changes cancel pending navigation', () => {
   expect(result.current.shown).toBeUndefined();
   expect(select).not.toHaveBeenCalled();
 });
+
+test('footer recent tabs share shortcut MRU ordering and filter before applying the ten-tab limit', () => {
+  const items = Array.from({length:15}, (_,index) => ({ ...tabs[0], id:`tab-${index}` }));
+  const { result, rerender } = renderHook(
+    ({id, available}) => useTabSwitcher(available, id, jest.fn(), 'default'),
+    { initialProps: { id:items[0].id, available:items } },
+  );
+  for (const item of items) rerender({id:item.id, available:items});
+  expect(result.current.getRecentTabs().map(tab => tab.id)).toEqual(
+    items.slice(5).reverse().map(tab => tab.id),
+  );
+  expect(result.current.getRecentTabs(10, tab => Number(tab.id.slice(4)) % 2 === 0).map(tab => tab.id))
+    .toEqual(items.filter((_,i) => i % 2 === 0).reverse().map(tab => tab.id));
+  act(() => {
+    result.current.handle('tab-switcher-next');
+    result.current.handle('tab-switcher-commit');
+  });
+  expect(result.current.getRecentTabs()[0].id).toBe('tab-13');
+  rerender({id:'tab-13', available:items.filter(tab => tab.id !== 'tab-14')});
+  expect(result.current.getRecentTabs().some(tab => tab.id === 'tab-14')).toBe(false);
+  act(() => result.current.remove(['tab-13']));
+  expect(result.current.getRecentTabs().some(tab => tab.id === 'tab-13')).toBe(false);
+});
