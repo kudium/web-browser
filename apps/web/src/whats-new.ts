@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.33', date: '2026-12-03', title: 'Developer Git tools, concurrent AI and persistent appearances',
+    highlights: [
+      ['Review and commit changes', 'Stage and unstage files, review resizable unified or side-by-side diffs, amend commits, generate a commit message with your selected AI, and commit or push from Developer. File context menus connect source previews, patches and Git actions.'],
+      ['A compact Developer workspace', 'Files opens first for linked projects. The compact tool rail keeps Pages, Git and project links close, opens the built-in terminal directly, and supports duplicated terminal tabs.'],
+      ['Work with AI across tabs', 'Independent internal conversations and external AI sessions can work on multiple tabs. The Chat activity list reuses cached previews and focuses the matching tab and internal conversation. Permitted file tools support AI downloads and uploads.'],
+      ['Continue on another computer', 'Account sync restores spaces, groups, collections and open tabs. Credentials, local website sessions and machine-specific project paths remain protected. Stable tab and group references help people and MCP clients locate their saved targets.'],
+      ['Keep your workspace appearance', 'Browser and space backgrounds persist across navigation and restart. Compact controls support gradients and images, and the shared Hook Editor includes a reviewed, sandboxed Workspace stage that runs independently of webpage loads.'],
+      ['Quieter everyday interactions', 'Website permission choices are remembered per origin and profile, duplicate requests share one prompt, and ordinary email links open in the browser. Cleaner tab menus, collection-prefixed AI aliases and header dragging improve everyday controls.'],
+    ],
+  },
+  {
     version: '1.0.32', date: '2026-12-01', title: 'Focus, a guided start and Today reminders',
     highlights: [
       ['Focus your workspace', 'Focus selected groups or collections to hide unrelated groups and favorites. Add more groups to Focus or return to the full workspace without closing tabs. Footer Quick access brings creation actions and recent open tabs together.'],

@@ -1,6 +1,6 @@
 # Persistent workspace appearance
 
-Status: implemented in the working tree; not yet released.
+Status: released in stable 1.0.33.
 
 ## Controls
 
