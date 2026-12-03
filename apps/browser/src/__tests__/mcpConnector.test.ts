@@ -180,7 +180,10 @@ it('keeps one MCP session per client, ends it on DELETE and still serves session
     );
     expect(called.status).toBe(200);
     expect((await called.json()).result.content[0].text).toBe('{"tabs":[]}');
-    expect(execute).toHaveBeenCalledWith('list_tabs', {}, expect.any(AbortSignal));
+    expect(execute).toHaveBeenCalledWith('list_tabs', {}, expect.any(AbortSignal), {
+      sessionId: session,
+      sessionName: 'test',
+    });
     // An unknown or foreign session is refused rather than silently recreated.
     expect((await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'nope')).status).toBe(404);
     // Older bridges without a session header are still served one request at a time.
@@ -365,7 +368,9 @@ it('pairs a named client with its own token, hands its identity and ceiling to t
     });
     // The in-app token keeps working and carries no client identity.
     expect((await call(shared, 2)).status).toBe(200);
-    expect(execute).toHaveBeenLastCalledWith('list_tabs', {}, expect.any(AbortSignal));
+    expect(execute).toHaveBeenLastCalledWith('list_tabs', {}, expect.any(AbortSignal), {
+      sessionName: undefined,
+    });
     const initialize = await drained(
       fetch(`http://127.0.0.1:${port}/mcp`, {
         method: 'POST',

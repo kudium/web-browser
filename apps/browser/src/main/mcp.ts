@@ -751,8 +751,8 @@ export function createMCPController(options: {
             current?.client?.id === MCP_DEFAULT_CLIENT_ID && clientInfo
               ? { ...current, client: { ...current.client, name: mcpClientName(clientInfo, current.client.name) } }
               : current;
-          // Plain local calls keep the three-argument shape; relayed and named
-          // clients carry their context as the fourth argument.
+          // Session metadata identifies concurrent activity independently of
+          // client/connector authority, which remains scoped in this context.
           const result = await options.execute(
             checked.name,
             args,

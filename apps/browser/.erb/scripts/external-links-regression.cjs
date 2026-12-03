@@ -43,6 +43,8 @@ const context = vm.createContext({
   focusMCPApproval: () => {},
   queueHookInstallLink: () => {},
   deliverHookInstallLinks: () => {},
+  // This fixture exercises HTTP links; tab-reference routing has its own acceptance suite.
+  parseTabReference: () => null,
   MAIN_WINDOW: {},
   createNewWindow: async () => {},
 });

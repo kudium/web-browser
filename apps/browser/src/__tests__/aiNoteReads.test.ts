@@ -179,6 +179,8 @@ it('routes MCP saved-data reads by group metadata without waking or selecting a 
     tabs,
     groupId: null,
     workingTabId: undefined,
+    executionState: () => ({ groupId: null, workingTabId: undefined }),
+    controllers: { claim: jest.fn() },
     access: { contents, focused: () => undefined },
     aiGroupId,
     personalDataScope,

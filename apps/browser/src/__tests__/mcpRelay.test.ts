@@ -423,7 +423,11 @@ it('routes a relayed request through the real MCP server with the connector reac
     const call = socket.frames().find((frame) => frame.id === 'c1');
     expect(call).toMatchObject({ status: 200 });
     expect(JSON.parse(call.body).result.content[0].text).toBe('{"tabs":[]}');
-    expect(contexts).toEqual([{ connector: { id: 'c9', name: 'Claude', ceiling: 'standard', projectTools: false, remote: true } }]);
+    expect(contexts).toEqual([{
+      connector: { id: 'c9', name: 'Claude', ceiling: 'standard', projectTools: false, remote: true },
+      sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      sessionName: 'claude',
+    }]);
     // Dropping the socket ends the relayed MCP session on the server.
     socket.drop();
     await new Promise((resolve) => setTimeout(resolve, 200));

@@ -462,8 +462,9 @@ it('manages the current group and restores exclusive views independently across 
     view.rerender(panel('second'));
     await screen.findByRole('button', { name: 'Files' });
     expect(
-      screen.getByRole('button', { name: 'Pages' }).getAttribute('aria-pressed')
+      screen.getByRole('button', { name: 'Files' }).getAttribute('aria-pressed')
     ).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Pages' }));
     view.rerender(panel('home'));
     await screen.findByRole('button', { name: 'Files' });
     expect(
@@ -478,18 +479,18 @@ it('manages the current group and restores exclusive views independently across 
     const filesTab = screen.getByRole('button', { name: 'Files' });
     fireEvent.click(filesTab);
     expect(filesTab.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.keyDown(filesTab, { key: 'ArrowLeft' });
+    fireEvent.keyDown(filesTab, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(
       screen.getByRole('button', { name: 'Pages' })
     );
     await screen.findByRole('button', { name: 'Focus tab Home' });
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
     expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Files' })
+      screen.getByRole('button', { name: 'Git changes' })
     );
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Pages' })
+      screen.getByRole('button', { name: 'Files' })
     );
   } finally {
     mockTabs.pop();
