@@ -21,7 +21,8 @@ import {
 import type { SiteHook } from '../browser/siteDeveloper';
 import { getBrowserPreferences, showBrowserPreferences } from './preferences';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
-import { getGlobalHooks, globalHookHash, saveGlobalHooks } from './globalHooks';
+import { getGlobalHooks, globalHookHash, saveGlobalHooks, validGlobalHooks } from './globalHooks';
+import { prepareConfiguredWorkspaceHooks } from './workspaceAppearance';
 import { CURRENT_HOOK_PAGE } from '../browser/hookMarketplace';
 import {
   fetchHookPackage,
@@ -149,17 +150,20 @@ function openGlobalHookEditor(
   hookId: string | undefined,
   allGroups: boolean,
   owner?: BrowserWindow,
+  workspace = false,
 ) {
+  if (workspace && !allGroups) throw new Error('Workspace hooks use the browser-wide hook scope.');
   const hookScope = allGroups ? ALL_GROUPS_HOOK_SCOPE : target.profile;
   const global = getGlobalHooks(hookScope);
   const hook = hookId
     ? global.hooks.find((item) => item.id === hookId)
     : {
         id: randomUUID(),
-        name: 'New global hook',
+        name: workspace ? 'Workspace hook' : 'New global hook',
         testUrl: 'https://example.com',
         path: '/*',
-        enabled: false,
+        enabled: workspace,
+        ...(workspace ? { workspace: '' } : {}),
         before: '',
         after: '',
         css: '',
@@ -437,6 +441,10 @@ export function registerHookMarketplace(
         return null;
       }
 
+      if (input.action === 'global-editor-open' && input.workspace !== undefined) {
+        if (typeof input.workspace !== 'boolean') throw new Error('Invalid workspace editor request.');
+        if (input.workspace && !input.allGroups) throw new Error('Workspace hooks use the browser-wide hook scope.');
+      }
       const available = hosts.get(event.sender)?.destinations() || [];
       const globalOnly =
         input.allGroups === true &&
@@ -531,6 +539,7 @@ export function registerHookMarketplace(
           input.hookId,
           input.allGroups === true,
           BrowserWindow.fromWebContents(event.sender) || undefined,
+          input.workspace === true,
         );
       if (input.action === 'global-run') {
         const handler = hosts.get(event.sender)?.runHook;
@@ -557,6 +566,10 @@ export function registerHookMarketplace(
           )
             throw new Error('Editor can only change its selected hook.');
         }
+        if (!validGlobalHooks(input.config)) throw new Error('Invalid global hook settings.');
+        if (globalHookHash(getGlobalHooks(hookScope)) !== input.expectedHash) throw new Error('Global hooks changed. Reload before saving.');
+        input.config.hooks.forEach(hook => hookSourceValidator.assert(hook));
+        if (hookScope === ALL_GROUPS_HOOK_SCOPE) await prepareConfiguredWorkspaceHooks(BrowserWindow.fromWebContents(event.sender)!, input.config);
         saveGlobalHooks(hookScope, input.config, input.expectedHash);
         return state();
       }
@@ -573,6 +586,7 @@ export function registerHookMarketplace(
           throw new Error('This preview expired. Load the package again.');
         const item = stored.preview;
         const pkg = item.package;
+        if (pkg.lifecycle.workspace?.trim() && (!input.global || !input.allGroups)) throw new Error('Install workspace stages as browser-wide hooks.');
         if (!input.global && !packageMatchesSite(pkg, target.url))
           throw new Error('This hook does not support the selected website.');
         const hook: SiteHook = {
@@ -582,6 +596,7 @@ export function registerHookMarketplace(
           actions: pkg.actions,
           sites: pkg.sites,
           path: pkg.path,
+          ...(pkg.lifecycle.workspace !== undefined ? { workspace: pkg.lifecycle.workspace } : {}),
           before: pkg.lifecycle.before,
           after: pkg.lifecycle.after,
           css: pkg.lifecycle.css,
@@ -620,6 +635,7 @@ export function registerHookMarketplace(
             exclusions: global.hooks.find((old) => old.id === h.id)?.exclusions || [],
             ...(input.replaceId ? {} : h.id === hook.id && input.autoMode ? { autoMode: true, enabledSites: [] } : {}),
           }));
+          if (hookScope === ALL_GROUPS_HOOK_SCOPE) await prepareConfiguredWorkspaceHooks(BrowserWindow.fromWebContents(event.sender)!, { ...global, hooks });
           saveGlobalHooks(
             hookScope,
             { ...global, hooks },
@@ -696,13 +712,14 @@ export function registerHookMarketplace(
             name: entry.hook.name,
             path: entry.hook.path,
             actions: entry.hook.actions,
-            schemaVersion: entry.hook.actions?.length
+            schemaVersion: entry.hook.actions?.length || entry.hook.workspace !== undefined
               ? 2
               : current.package.schemaVersion,
             lifecycle: {
               before: entry.hook.before,
               after: entry.hook.after,
               css: entry.hook.css,
+              ...(entry.hook.workspace !== undefined ? { workspace: entry.hook.workspace } : {}),
             },
           };
           const item: HookUpdate = {
@@ -766,7 +783,7 @@ export function registerHookMarketplace(
         )
           throw new Error('Add code and save your hook before publishing.');
         const pkg = parseHookPackage({
-          schemaVersion: hook.actions?.length ? 2 : 1,
+          schemaVersion: hook.actions?.length || hook.workspace !== undefined ? 2 : 1,
           ...(hook.actions?.length ? { actions: hook.actions } : {}),
           minimumBrowserVersion: '1.0.0',
           ...((input.testUrl ?? hook.testUrl)
@@ -791,7 +808,7 @@ export function registerHookMarketplace(
                   },
                 ],
           path: hook.path,
-          lifecycle: { before: hook.before, after: hook.after, css: hook.css },
+          lifecycle: { before: hook.before, after: hook.after, css: hook.css, ...(hook.workspace !== undefined ? { workspace: hook.workspace } : {}) },
         });
         hookSourceValidator.assert({ ...pkg.lifecycle, actions: pkg.actions });
         const published = await publish({

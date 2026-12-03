@@ -24,9 +24,10 @@ export function HookEditor({
   children,
   examples,
   maxLength = 100000,
+  workspaceEnabled = false,
 }: {
-  code: Record<HookStage, string> & { actions?: HookAction[] };
-  onChange: (patch: Partial<Record<HookStage, string>> & { actions?: HookAction[] }) => void;
+  code: Record<HookStage, string> & { actions?: HookAction[]; workspace?: string };
+  onChange: (patch: Partial<Record<HookStage, string>> & { actions?: HookAction[]; workspace?: string }) => void;
   disabled: boolean;
   stage?: HookStage;
   selectionKey?: string;
@@ -35,7 +36,9 @@ export function HookEditor({
   children?: ReactNode;
   examples?: ReactNode;
   maxLength?: number;
+  workspaceEnabled?: boolean;
 }) {
+  const [showWorkspace, setShowWorkspace] = useState(workspaceEnabled && code.workspace !== undefined && ![code.before, code.after, code.css].some(source => source.trim()));
   const [showActions, setShowActions] = useState(() => preferredStage(code) === 'actions');
   const [localStage, setLocalStage] = useState<HookStage>(() => {
     const preferred = preferredStage(code);
@@ -47,6 +50,7 @@ export function HookEditor({
     selection.current = { key: selectionKey };
     const preferred = preferredStage(code);
     setShowActions(preferred === 'actions');
+    setShowWorkspace(workspaceEnabled && code.workspace !== undefined && ![code.before, code.after, code.css].some(source => source.trim()));
     const phase = preferred === 'actions' ? 'after' : preferred;
     setLocalStage(phase);
     onStageChange?.(phase);
@@ -71,10 +75,11 @@ export function HookEditor({
   };
   return (
     <Tabs.Root
-      value={showActions ? 'actions' : editor}
+      value={showWorkspace ? 'workspace' : showActions ? 'actions' : editor}
       onValueChange={(value) => {
         setShowActions(value === 'actions');
-        if (value === 'actions') return;
+        setShowWorkspace(value === 'workspace');
+        if (value === 'actions' || value === 'workspace') return;
         setLocalStage(value as HookStage);
         onStageChange?.(value as HookStage);
       }}
@@ -90,6 +95,7 @@ export function HookEditor({
               </PreferenceHint>
             </div>
           ))}
+          {workspaceEnabled && <Tabs.Trigger value="workspace">Workspace</Tabs.Trigger>}
           <Tabs.Trigger value="actions">Actions{code.actions?.length ? ` (${code.actions.length})` : ''}</Tabs.Trigger>
         </Tabs.List>
       </div>
@@ -130,10 +136,10 @@ export function HookEditor({
           {importError}
         </p>
       )}
-      <Tabs.Content value={editor} className="site-hook-editor-body" hidden={showActions}>
+      <Tabs.Content value={editor} className="site-hook-editor-body" hidden={showActions || showWorkspace}>
         {children}
         <div className="hook-editor-canvas">
-      <div className="hook-editor-file-actions" role="group" aria-label="Hook code tools" hidden={showActions}>
+      <div className="hook-editor-file-actions" role="group" aria-label="Hook code tools" hidden={showActions || showWorkspace}>
           {examples || (
             <HookPresets
               disabled={disabled}
@@ -193,6 +199,18 @@ ${source}
         />
         </div>
       </Tabs.Content>
+      {workspaceEnabled && <Tabs.Content value="workspace" className="site-hook-editor-body">
+        <div className="hook-editor-canvas">
+          <div className="hook-editor-file-actions" role="group" aria-label="Workspace code tools">
+            <HookPresets disabled={disabled} stage="after" source={code.workspace || ''} canRun={false} workspaceOnly onInsert={source => {
+              const combined = code.workspace?.trim() ? `${code.workspace}\n;\n{\n${source}\n}` : source;
+              if (combined.length > maxLength) { setImportError(`Maximum ${maxLength.toLocaleString()} characters.`); return; }
+              onChange({ workspace: combined });
+            }} />
+          </div>
+          <CodeEditor key={`${selectionKey || 'default'}:workspace`} label="Workspace code" language="javascript" mode="workspace" value={code.workspace || ''} disabled={disabled} maxLength={maxLength} onChange={workspace => onChange({ workspace })} />
+        </div>
+      </Tabs.Content>}
       <Tabs.Content value="actions" className="site-hook-editor-body hook-actions-body">
         <HookActionsEditor actions={code.actions || []} disabled={disabled} onChange={(actions) => onChange({ actions })} />
       </Tabs.Content>

@@ -657,11 +657,6 @@ app
       "(()=>{const el=document.querySelector('[aria-label=\"Terminal\"]');el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));el.click();})()"
     );
     await wait(1000);
-    await evaluate(
-      main,
-      "[...document.querySelectorAll('[role=menuitem]')].find(el=>el.innerText==='Open here').click()"
-    );
-    await wait(1000);
     const groupId = JSON.stringify(['development', 'default']);
     const integrated = await evaluate(
       main,

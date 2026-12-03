@@ -94,6 +94,7 @@ const noPickerIcon = () => null;
 
 export function AISidebar({
   workingTabs = [],
+  onFocusWorkingTab,
   activeTabId,
   contextRequest,
   developerRequest = 0,
@@ -146,6 +147,7 @@ export function AISidebar({
   visible?: boolean;
   promptRequest?: { text: string; token: number; append?: boolean };
   workingTabs?: AIWorkingTab[];
+  onFocusWorkingTab?: (id: string) => void;
   activeTabId?: string;
   focusedTabId?: string;
   developerRequest?: number;
@@ -278,7 +280,9 @@ export function AISidebar({
   const [dragging, setDragging] = useState(false);
   const attachmentRef = useRef<AIComposerAttachment[]>([]);
   attachmentRef.current = attachments;
+  const selectedChatId = useRef<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [externalBusy, setExternalBusy] = useState(false);
   const [chatReady, setChatReady] = useState(false);
   const submitting = useRef(false);
   const [queue, setQueue] = useState<AIQueueState>({
@@ -584,6 +588,7 @@ export function AISidebar({
     let mounted = true;
     let received = false;
     const off = window.electron.ai.onQueue?.((state) => {
+      if (state.conversationId && state.conversationId !== selectedChatId.current) return;
       received = true;
       setQueue(state);
       if (state.started) setEvents((previous) => [...previous, state.started!]);
@@ -591,7 +596,7 @@ export function AISidebar({
     window.electron.ai
       .queue()
       .then((state) => {
-        if (mounted && !received) setQueue(state);
+        if (mounted && !received && (!state.conversationId || state.conversationId === selectedChatId.current)) setQueue(state);
       })
       .catch(showError);
     return () => {
@@ -639,7 +644,7 @@ export function AISidebar({
       }
       return;
     }
-    if (busy || attaching || queue.messages.length) return;
+    if (attaching || (request.action !== 'select' && request.action !== 'create' && (busy || queue.messages.length))) return;
     chatDrafts.current[chatState.selectedId] = {
       prompt,
       attachments,
@@ -652,7 +657,12 @@ export function AISidebar({
         ...request,
         draft: prompt,
       } as AIConversationRequest);
+      selectedChatId.current = next.selectedId;
       setChatState(next);
+      setBusy(!!next.busy);
+      setFeedbackId(next.feedbackId);
+      setStreamingText(visibleAIStreamText(next.streamingText || ''));
+      setQueue(next.queue || {messages:[],paused:false});
       followLog.current = true;
       setEvents(next.history);
       const cached = chatDrafts.current[next.selectedId];
@@ -672,6 +682,23 @@ export function AISidebar({
       setChangingChat(false);
     }
   };
+  const handledFocusChat = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const id = menuPaneRequest?.conversationId;
+    if (!id || !chatState || handledFocusChat.current === menuPaneRequest.token) return;
+    if (changingChat || attaching) return;
+    handledFocusChat.current = menuPaneRequest.token;
+    if (!chatState.conversations.some(chat => chat.id === id)) {
+      setNotice('This conversation is no longer available.');
+      return;
+    }
+    setHistoryOpen(false);
+    if (chatState.selectedId !== id) {
+      void changeChat({action:'select', id});
+    }
+    followLog.current = true;
+    requestAnimationFrame(() => log.current?.scrollTo({top:log.current.scrollHeight}));
+  }, [menuPaneRequest, chatState, changingChat, attaching, busy, queue.messages.length, setHistoryOpen]);
   const handledCreateChat = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -682,8 +709,8 @@ export function AISidebar({
     )
       return;
     handledCreateChat.current = menuPaneRequest.token;
-    if (changingChat || busy || attaching || queue.messages.length) {
-      setNotice('Finish or stop the current chat before starting a new one.');
+    if (changingChat || attaching) {
+      setNotice('Finish attaching files before starting a new chat.');
       return;
     }
     void changeChat({ action: 'create' });
@@ -723,24 +750,45 @@ export function AISidebar({
       .conversations?.({ action: 'list' })
       .then((value) => {
         if (!mounted) return undefined;
+        selectedChatId.current = value.selectedId;
         setChatState(value);
+        if (value.busy !== undefined) setBusy(value.busy);
+        if (value.streamingText !== undefined) setStreamingText(visibleAIStreamText(value.streamingText));
+        if (value.queue) setQueue(value.queue);
+        if (value.feedbackId) setFeedbackId(value.feedbackId);
         if (!receivedEvent) setEvents(value.history);
         setPrompt((current) => current || value.draft);
         return undefined;
       })
       .catch(showError);
     const chatsCleanup = window.electron.ai.onConversations?.(setChatState);
+    const feedbackByAgent = new Map<string, string>();
+    const currentFeedback = () => feedbackByAgent.get(`chat:${selectedChatId.current}`) || feedbackByAgent.get('builtin') || [...feedbackByAgent].find(([owner]) => !owner.startsWith('chat:') && owner !== 'builtin')?.[1];
+    const activeExternalAgents = new Set<string>();
     const eventsCleanup = window.electron.ai.onEvent((event) => {
+      if (event.source === 'external' && ['status', 'done', 'handoff'].includes(event.type)) {
+        const owner = event.agentId || 'external';
+        if (event.type === 'status') activeExternalAgents.add(owner);
+        else activeExternalAgents.delete(owner);
+        setExternalBusy(activeExternalAgents.size > 0);
+      }
       if (event.type === 'activity') return;
+      if (event.source !== 'external' && event.conversationId && event.conversationId !== selectedChatId.current) return;
+      // External controllers own their own status and completion. Their
+      // requests must not clear the built-in model's stream or busy state.
+      if (event.source === 'external' && ['status', 'done', 'partial'].includes(event.type)) return;
       if (event.type === 'feedback') {
-        setFeedbackId(event.feedbackId);
+        const owner = event.agentId || 'builtin';
+        if (event.feedbackId) feedbackByAgent.set(owner, event.feedbackId);
+        else feedbackByAgent.delete(owner);
+        setFeedbackId(currentFeedback());
         return;
       }
       if (event.type === 'partial') {
         setStreamingText(visibleAIStreamText(event.text));
         return;
       }
-      if (['message', 'error', 'handoff', 'done'].includes(event.type))
+      if (event.source !== 'external' && ['message', 'error', 'handoff', 'done'].includes(event.type))
         setStreamingText('');
       receivedEvent = true;
       if (event.type === 'status') { setChatReady(true); setBusy(true); }
@@ -766,9 +814,14 @@ export function AISidebar({
       .then((status) => {
         if (!mounted) return undefined;
         setChatReady(true);
-        if (receivedEvent) return undefined;
+        if (receivedEvent || (status.conversationId && status.conversationId !== selectedChatId.current)) return undefined;
         setBusy(status.busy);
-        setFeedbackId(status.feedbackId);
+        setExternalBusy(!!status.externalBusy);
+        for (const activity of status.activities || []) {
+          if (activity.feedbackId) feedbackByAgent.set(activity.agentId, activity.feedbackId);
+        }
+        if (status.feedbackId) feedbackByAgent.set('builtin', status.feedbackId);
+        setFeedbackId(currentFeedback());
         setResumable(status.resumable);
         if (status.history?.length) setEvents(status.history);
         const { reason } = status;
@@ -1279,8 +1332,9 @@ export function AISidebar({
     const sentContexts = contexts;
     try {
       const accepted = await window.electron.ai.run(
-        sentAttachments.length || sentContexts.length
+        !!chatState?.selectedId || sentAttachments.length || sentContexts.length
           ? {
+              conversationId:chatState?.selectedId,
               prompt: task,
               attachmentIds: sentAttachments.map((file) => file.id),
               ...(sentContexts.length
@@ -1294,6 +1348,7 @@ export function AISidebar({
             }
           : task
       );
+      if (chatState?.selectedId && chatState.selectedId !== selectedChatId.current) return;
       if (accepted !== false)
         setEvents((previous) => [
           ...previous,
@@ -1344,6 +1399,7 @@ export function AISidebar({
       submitting.current = false;
     }
   };
+  const otherInternalBusy = workingTabs.some(tab => tab.conversationId && tab.conversationId !== chatState?.selectedId);
   const assistantActions = (tasks = false) => (
     <div className="ai-compact-actions">
       <button
@@ -1355,23 +1411,23 @@ export function AISidebar({
       >
         {tasks ? <Sparkles size={15} /> : <ListTodo size={15} />}
       </button>
-      {(busy || (external?.running && external?.paused)) && (
+      {(busy || externalBusy || otherInternalBusy || (external?.running && external?.paused)) && (
         <button
           type="button"
           aria-label={
-            external?.paused && !busy ? 'Resume external AI' : 'Take control'
+            external?.paused && !busy && !externalBusy && !otherInternalBusy ? 'Resume external AI' : 'Take control'
           }
           title={
-            external?.paused && !busy ? 'Resume external AI' : 'Take control'
+            external?.paused && !busy && !externalBusy && !otherInternalBusy ? 'Resume external AI' : 'Take control'
           }
           onClick={() =>
-            (external?.paused && !busy
+            (external?.paused && !busy && !externalBusy && !otherInternalBusy
               ? window.electron.ai.resumeExternal()
               : window.electron.ai.takeOver()
             ).catch(showError)
           }
         >
-          {external?.paused && !busy ? <Play size={17} /> : <Hand size={17} />}
+          {external?.paused && !busy && !externalBusy && !otherInternalBusy ? <Play size={17} /> : <Hand size={17} />}
         </button>
       )}
       <button
@@ -1585,7 +1641,7 @@ export function AISidebar({
                 label="Chat history"
                 panelId="ai-chat-history-panel"
                 busy={
-                  busy || attaching || changingChat || !!queue.messages.length
+                  attaching || changingChat
                 }
                 onOpen={() => {
                   setHistoryOpen(true);
@@ -1601,7 +1657,7 @@ export function AISidebar({
             <div id="ai-chat-history-panel" className="ai-chat-history-panel">
               <AIChatSwitcher
                 state={chatState}
-                busy={busy || attaching || !!queue.messages.length}
+                busy={attaching}
                 changing={changingChat}
                 onChange={changeChat}
                 pinned={historyPinned}
@@ -1956,7 +2012,7 @@ export function AISidebar({
               tabs={workingTabs}
               activeTabId={activeTabId}
               waitingForReply={!!feedbackId}
-              onSelect={(id) => onFocusTab?.(id)}
+              onSelect={(id) => (onFocusWorkingTab || onFocusTab)?.(id)}
             />
             {feedbackId && (
               <div className="ai-feedback-attention" role="alert">
@@ -2477,7 +2533,7 @@ export function AISidebar({
                   title="Stop AI task"
                   onClick={() =>
                     window.electron.ai
-                      .stop()
+                      .stop(chatState?.selectedId)
                       .catch((reason) => setError(reason.message))
                   }
                 >

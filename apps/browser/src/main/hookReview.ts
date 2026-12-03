@@ -42,6 +42,7 @@ export function hookConfigDiff(
         'before',
         'after',
         'css',
+        'workspace',
         'actions',
       ] as const
     ).forEach((field) => {

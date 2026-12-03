@@ -85,7 +85,8 @@ function GroupEditorContent({
       item.sessionMode ||
       (creating && item.folderId ? 'collection' : 'separate'),
     name: item.sessionName || item.name,
-    slug:
+    slug: creating ? groupSlug(item.sessionName || item.name,
+      spaces.find((entry) => entry.id === (item.spaceId || 'default'))?.folders.find((folder) => folder.id === item.folderId)?.name) :
       aiGroups(AppManager.getAll()).find(
         (group) => group.id === aiGroupId(item)
       )?.slug || item.sessionSlug,
@@ -113,7 +114,14 @@ function GroupEditorContent({
   }, [error]);
   const space = spaces.find((entry) => entry.id === draft.spaceId);
   const change = (patch: Partial<GroupSettings>) =>
-    setDraft((previous) => ({ ...previous, ...patch }));
+    setDraft((previous) => {
+      const next = { ...previous, ...patch };
+      if (creating && !slugEdited.current && ('name' in patch || 'spaceId' in patch || 'folderId' in patch)) {
+        const collection = spaces.find((entry) => entry.id === next.spaceId)?.folders.find((folder) => folder.id === next.folderId);
+        next.slug = groupSlug(next.name, collection?.name);
+      }
+      return next;
+    });
   if (showPersonalData)
     return (
       <div className="group-personal-data">
@@ -378,9 +386,6 @@ function GroupEditorContent({
                 onChange={(event) =>
                   change({
                     name: event.target.value,
-                    ...(creating && !slugEdited.current
-                      ? { slug: groupSlug(event.target.value) }
-                      : {}),
                   })
                 }
               />

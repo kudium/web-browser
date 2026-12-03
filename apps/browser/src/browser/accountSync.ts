@@ -11,6 +11,8 @@ export type AccountSyncAction =
   | 'disconnect'
   | 'sync'
   | 'snapshot'
+  | 'workspace-applied'
+  | 'workspace-apply-failed'
   | 'network-restored'
   | 'restore'
   | 'delete-data'
@@ -47,6 +49,7 @@ export interface AccountSyncStatus {
   passwordDevices?: { recordId: string; deviceId: string }[];
 }
 export interface AccountSyncInput {
+  syncToken?: string;
   authMode?: 'sign-in' | 'sign-up';
   recoveryKey?: string;
   savedRecoveryKey?: boolean;
@@ -56,6 +59,7 @@ export interface AccountSyncInput {
   currentUrls?: Record<string, string>;
 }
 export interface RestoredWorkspace {
+  syncToken?: string;
   apps: IApp[];
   spaces: Space[];
 }

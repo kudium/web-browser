@@ -3,6 +3,7 @@ import { aiProjectGroups, aiProjectReference } from '../main/aiGroupProjects';
 import { linkedProjectFolder } from '../main/developerProject';
 import { isGroupLocked } from '../main/groupLocks';
 import { aiGroupId } from '../browser/aiGroups';
+import { tabDeepLink } from '../browser/tabReferences';
 import type { IApp } from '../types';
 
 jest.mock('../main/developerProject', () => ({
@@ -41,6 +42,13 @@ beforeEach(() => {
   (linkedProjectFolder as jest.Mock).mockImplementation((id) =>
     id === aiGroupId(tabs[0]) ? '/path/to/user/project' : undefined
   );
+});
+it('resolves deep links through the shared scope and project path, while rejecting locked or moved tabs', () => {
+  const link = tabDeepLink(tabs[0]);
+  expect(aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toMatchObject({tabId:'work-page',project:{path:'/path/to/user/project'}});
+  expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[1]))).toThrow('outside AI scope');
+  (isGroupLocked as jest.Mock).mockReturnValue(true);
+  expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toThrow('unavailable');
 });
 
 it('includes the linked folder in scoped group metadata without exposing other groups', () => {

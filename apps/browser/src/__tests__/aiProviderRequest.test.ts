@@ -21,6 +21,13 @@ afterEach(() => {
   global.fetch = originalFetch;
   jest.useRealTimers();
 });
+it('bounds feature JSON and stream responses without changing the default chat limit', async () => {
+  global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ text: 'x'.repeat(1000) }), { headers: { 'content-type': 'application/json' } }));
+  await expect(requestAIProvider('https://provider.test', {}, new AbortController().signal, jest.fn(), 60000, { maxResponseBytes: 100 })).rejects.toThrow('feature limit');
+  global.fetch = jest.fn().mockResolvedValue(new Response(`data: ${'x'.repeat(1000)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }));
+  await expect(requestAIProvider('https://provider.test', {}, new AbortController().signal, jest.fn(), 60000, { maxResponseBytes: 100 })).rejects.toThrow('size limit');
+  expect(jest.getTimerCount()).toBe(0);
+});
 
 it('retries a transient status with the identical conversation and honors Retry-After', async () => {
   const retry = jest.fn();

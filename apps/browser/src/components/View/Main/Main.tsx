@@ -1,3 +1,4 @@
+import { parseTabReference, resolveTabReference, tabDeepLink } from '../../../browser/tabReferences';
 import {
   shouldShowOnboarding,
   type OnboardingAction,
@@ -37,6 +38,7 @@ import {
 import { activeCollectionId } from '../../../utils/collectionGroups';
 import { duplicateGroup } from '../../../utils/tabMoves';
 import { resolveAppTheme, appThemeStyle } from '../../../utils/appTheme';
+import { safeWorkspaceAppearance, type WorkspaceAppearance } from '../../../browser/workspaceAppearance';
 import { SpaceThemeContext } from '../../../utils/spaceTheme';
 import { websiteThemeStyle } from '../../../utils/websiteTheme';
 import { sidebarLabel } from '../../../utils/sidebarLabel';
@@ -144,6 +146,8 @@ import { AISidebar } from '../../UI/AISidebar';
 import { focusAssistantPanel } from '../../UI/AssistantPanelHost';
 import { hasFloatingAssistantPanels } from '../../../utils/assistantPanelPlacement';
 import { ChromeIconButton } from '../../UI/ChromeIconButton';
+import { AIWorkingTabsBadge } from '../../UI/AIWorkingTabsBadge';
+import { updateAIActivities, type AIActivity } from '../../../browser/aiActivities';
 import { PictureInPictureButton } from '../../UI/PictureInPictureButton';
 import { useCollapsedItems } from '../../../utils/useCollapsedItems';
 import { CollectionIcon, CollectionIconPicker } from '../../UI/CollectionIcon';
@@ -241,18 +245,18 @@ const BrowserOnboarding = lazy(() =>
 export function Main() {
   const groupAccess = useGroupAccess();
   useArchiveRetention();
-  const [aiNeedsReply, setAINeedsReply] = useState(false);
-  const [aiActivityTab, setAIActivityTab] = useState<string>();
-  const [aiWorkingTabIds, setAIWorkingTabIds] = useState<string[]>([]);
+  const [aiActivities, setAIActivities] = useState<Record<string, AIActivity>>({});
+  const aiNeedsReply = Object.values(aiActivities).some(activity => activity.feedbackId);
+  const aiActivityTab = Object.values(aiActivities).find(activity => activity.activeTabId)?.activeTabId;
+  const aiWorkingTabIds = new Set(Object.values(aiActivities).flatMap(activity => activity.workingTabIds));
   useEffect(() => {
     let activityReceived = false;
     window.electron.ai
       .taskStatus()
       .then((status) => {
         if (!activityReceived) {
-          setAIActivityTab(status.activeTabId);
-          setAINeedsReply(!!status.feedbackId);
-          setAIWorkingTabIds(status.workingTabIds || []);
+          const activities = status.activities || [{agentId:'builtin', agentName:'Kudium AI', activeTabId:status.activeTabId, feedbackId:status.feedbackId, workingTabIds:status.workingTabIds || []}];
+          setAIActivities(Object.fromEntries(activities.map(activity => [activity.agentId, activity])));
         }
         return undefined;
       })
@@ -260,12 +264,11 @@ export function Main() {
     return window.electron.ai.onEvent((event) => {
       if (event.type === 'feedback') {
         activityReceived = true;
-        setAINeedsReply(!!event.feedbackId);
+        setAIActivities(previous => updateAIActivities(previous, event));
       }
       if (event.type === 'activity') {
         activityReceived = true;
-        setAIActivityTab(event.active ? event.tabId : undefined);
-        setAIWorkingTabIds(event.workingTabIds || []);
+        setAIActivities(previous => updateAIActivities(previous, event));
       }
     });
   }, []);
@@ -485,7 +488,7 @@ export function Main() {
   }, []);
   const { appList, lastIndex } = useAppList();
   const aiWorkingTabs = appList.filter(
-    (tab) => !tab.archived && aiWorkingTabIds.includes(tab.id)
+    (tab) => !tab.archived && !lockedGroup(tab) && aiWorkingTabIds.has(tab.id)
   );
   const { spaces, active } = useSpaces();
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
@@ -561,6 +564,8 @@ export function Main() {
   const [spaceEmoji, setSpaceEmoji] = useState('');
   const [spaceCustomColor, setSpaceCustomColor] = useState('');
   const [spaceFrameTint, setSpaceFrameTint] = useState('');
+  const [spaceAppearance, setSpaceAppearance] = useState<WorkspaceAppearance>();
+  const [browserAppearance, setBrowserAppearance] = useState<WorkspaceAppearance | undefined>(() => window.electron?.appTheme?.initialAppearance);
   const [spaceUseWebsiteColors, setSpaceUseWebsiteColors] = useState(false);
   const [spaceColor, setSpaceColor] = useState<SpaceColor>('iris');
   const openCreateSpace = () => {
@@ -572,6 +577,7 @@ export function Main() {
     setSpaceColor('iris');
     setSpaceCustomColor('');
     setSpaceFrameTint('');
+    setSpaceAppearance(undefined);
     setSpaceUseWebsiteColors(false);
     setSpaceDialog(true);
   };
@@ -654,6 +660,28 @@ export function Main() {
     | undefined
   >(undefined);
   const [states, setStates] = useState<Record<string, BrowserState>>({});
+  const aiWorkingTabDetails = aiWorkingTabs.map(tab => {
+    const owners = Object.values(aiActivities).filter(activity => activity.workingTabIds.includes(tab.id));
+    return {id:tab.id, name:tab.customName || states[tab.id]?.title || tab.name,
+      icon:tab.icon, tab, url:states[tab.id]?.url || tab.url, thumbnail:tabThumbnails[tab.id],
+      agentName:owners.map(activity => activity.agentName).join(', '),
+      conversationId:owners.find(activity => activity.conversationId)?.conversationId,
+      active:owners.some(activity => activity.activeTabId === tab.id),
+      waitingForReply:owners.some(activity => !!activity.feedbackId),
+    };
+  });
+  const focusAIWorkingTab = (id: string) => {
+    const tab = AppManager.getAll().find(item => item.id === id);
+    if (!tab || tab.archived || lockedGroup(tab)) return;
+    setDownloadsOpen(false);
+    select(tab);
+    const conversationId = aiWorkingTabDetails.find(item => item.id === id)?.conversationId;
+    if (conversationId) {
+      setAIMounted(true);
+      setAIPane('assistant');
+      setMenuPaneRequest(previous => ({pane:'assistant', conversationId, token:(previous?.token || 0) + 1}));
+    }
+  };
   useEffect(() => {
     setStates((previous) =>
       Object.fromEntries(
@@ -1320,6 +1348,15 @@ export function Main() {
     [active.id]
   );
   useEffect(() => {
+    const open = (event: Event) => {
+      const value = (event as CustomEvent<unknown>).detail;
+      if (typeof value !== 'string' || !parseTabReference(value)) return;
+      browser.command({ id: '', action: 'open-reference', url: value });
+    };
+    window.addEventListener('kudiumbrowser-open-tab-reference', open);
+    return () => window.removeEventListener('kudiumbrowser-open-tab-reference', open);
+  }, [select]);
+  useEffect(() => {
     if (
       selected &&
       selected.id !== selectedId &&
@@ -1411,6 +1448,7 @@ export function Main() {
       setSpaceColor(target.color);
       setSpaceCustomColor(target.customColor || '');
       setSpaceFrameTint(target.frameColor || '');
+      setSpaceAppearance(target.appearance);
       setSpaceDialog(true);
     }
     if (choice === 'import-group') {
@@ -1802,7 +1840,7 @@ export function Main() {
     setSpaceTheme({ spaceId: active.id, color: spaceThemeColor });
     return () => setSpaceTheme(undefined);
   }, [setSpaceTheme, active.id, spaceThemeColor]);
-  const theme = resolveAppTheme(active, spaceThemeColor);
+  const theme = resolveAppTheme(active, spaceThemeColor, browserAppearance);
 
   useEffect(() => {
     if (state?.pictureInPicture?.error)
@@ -1814,6 +1852,7 @@ export function Main() {
   }, [selectedId, state?.siteSettings?.origin]);
   useEffect(() => {
     const save = (preferences: {
+      workspaceAppearance?: WorkspaceAppearance;
       setupCompleted: boolean;
       searchEngine: string;
       searchEngines: unknown;
@@ -1839,6 +1878,7 @@ export function Main() {
     }) => {
       onboardingCompleted.current = preferences.setupCompleted;
       setShowExtensionIcons(preferences.showExtensionIcons !== false);
+      setBrowserAppearance(safeWorkspaceAppearance(preferences.workspaceAppearance));
       setTabOverflowMode(preferences.tabOverflowMode || 'scroll');
       setHorizontalTabPreviews(preferences.horizontalTabPreviews === true);
       setHoverTabPreviews(preferences.hoverTabPreviews === true);
@@ -2248,6 +2288,12 @@ export function Main() {
   useEffect(
     () =>
       browser.onTabRequest(async (request) => {
+        if (request.action === 'open-reference' && request.url) {
+          const item = resolveTabReference(request.url, AppManager.getAll());
+          if (item) select(item);
+          else setMoveMessage('This tab reference is unavailable. The tab may have moved, been removed, or belong to another browser profile.');
+          return;
+        }
         if (request.action === 'extension-group-update') {
           let error: string | undefined;
           try {
@@ -2946,11 +2992,13 @@ export function Main() {
           </ContextMenu.Item>
         ) : (
           <>
-            <ContextMenu.Item
-              onSelect={() => addToAI({ kind: 'group', id: aiGroupId(item) })}
-            >
-              Add to AI
-            </ContextMenu.Item>
+            <ContextMenu.Sub>
+              <ContextMenu.SubTrigger>Add to AI</ContextMenu.SubTrigger>
+              <ContextMenu.SubContent>
+                <ContextMenu.Item onSelect={() => addToAI({ kind: 'group', id: aiGroupId(item) })}>Add to internal chat</ContextMenu.Item>
+                <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item, true)).catch(error => setMoveMessage(String(error))); }}>Copy group link for external AI</ContextMenu.Item>
+              </ContextMenu.SubContent>
+            </ContextMenu.Sub>
             <ContextMenu.Item
               onSelect={() => {
                 openGroupTab(item);
@@ -3162,7 +3210,7 @@ export function Main() {
     const protectedGroup = groupAccess.protected.includes(groupKey(item));
     const slug = item.sessionSlug || '';
     const tooltip = `${item.sessionName || item.name}${
-      slug ? `\n@${slug.length > 36 ? `${slug.slice(0, 35)}…` : slug}` : ''
+      slug ? `\nAI alias: @${slug}` : ''
     }${locked ? '\nLocked group' : ''}`;
     const groupPreviewTabs = tabsForPreview(item);
     const singlePreviewTab = groupPreviewTabs.length === 1 ? groupPreviewTabs[0] : undefined;
@@ -3209,9 +3257,7 @@ export function Main() {
                   ...focusColorStyle(itemFocusColor(item)),
                 }}
                 data-background-color={!!itemFocusColor(item) || undefined}
-                title={
-                  (hoverTabPreviews && singlePreviewTab) || (hasPreview && tabDisplayMode !== 'click') ? undefined : tooltip
-                }
+                title={tooltip}
                 aria-haspopup={hasPreview ? 'dialog' : undefined}
                 aria-expanded={ariaExpanded}
                 aria-controls={folderView && !compact ? `group-tabs-${item.id}` : undefined}
@@ -3612,7 +3658,12 @@ export function Main() {
         aria-expanded={rightPages.pages.includes('notes')}
         onClick={() => toggleSidebarPane('notes')}
       />
-      <ChromeIconButton
+      <AIWorkingTabsBadge
+        tabs={aiWorkingTabDetails}
+        activeTabId={aiActivityTab}
+        waitingForReply={aiNeedsReply}
+        onSelect={focusAIWorkingTab}
+      ><ChromeIconButton
         icon={MessageCircle}
         text={aiNeedsReply ? 'Reply needed' : 'Chat'}
         className="ai-toolbar-toggle chat-toolbar-button"
@@ -3621,16 +3672,19 @@ export function Main() {
             ? `Toggle Chat sidebar — ${aiWorkingTabs.length} active AI tabs`
             : 'Toggle Chat sidebar'
         }
-        badgeCount={aiNeedsReply ? Math.max(1, aiWorkingTabs.length) : aiWorkingTabs.length}
+        badgeCount={aiWorkingTabs.length}
+        tooltip={!aiWorkingTabs.length && !aiNeedsReply}
         aria-expanded={rightPages.pages.includes('assistant')}
         onClick={() => toggleSidebarPane('assistant')}
-      />
+      /></AIWorkingTabsBadge>
     </>
   );
   const navigateAddress = (value: string) => {
     try {
         const url = resolveAddress(value);
-        if (new URL(url).protocol === 'kudium:') {
+        if (parseTabReference(url)) {
+          browser.command({ id: '', action: 'open-reference', url });
+        } else if (new URL(url).protocol === 'kudium:') {
           window.electron.hookMarketplace
             .request({ action: 'open-install', url })
             .catch((error) => setMoveMessage(String(error)));
@@ -3757,6 +3811,9 @@ export function Main() {
       onCopy={() => {
         if (selected) navigator.clipboard.writeText(state?.url || selected.url);
       }}
+      onCopyReference={windowWorkspace.state()?.private ? undefined : () => {
+        if (selected) void navigator.clipboard.writeText(tabDeepLink(selected)).catch(error => setMoveMessage(String(error)));
+      }}
       onSiteSettings={() => setSiteSettingsOpen(true)}
       onSubmit={(event) => {
         event.preventDefault();
@@ -3865,9 +3922,13 @@ export function Main() {
           <ContextMenu.Separator />
         </>
       )}
-      <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>
-        Add to AI
-      </ContextMenu.Item>
+      <ContextMenu.Sub>
+        <ContextMenu.SubTrigger>Add to AI</ContextMenu.SubTrigger>
+        <ContextMenu.SubContent>
+          <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>Add to internal chat</ContextMenu.Item>
+          <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy tab link for external AI</ContextMenu.Item>
+        </ContextMenu.SubContent>
+      </ContextMenu.Sub>
       <ContextMenu.Item
         disabled={!/^https?:\/\//i.test(item.url)}
         onSelect={() =>
@@ -3892,7 +3953,7 @@ export function Main() {
           })
         }
       >
-        {item.tabPinned ? 'Unpin tab' : 'Pin tab'}
+        {item.tabPinned ? 'Unpin' : 'Pin'}
       </ContextMenu.Item>
       <ContextMenu.Item
         disabled={
@@ -3945,7 +4006,7 @@ export function Main() {
         {nativeMenuLabels.moveTabToANewGroup}
       </ContextMenu.Item>
       <ContextMenu.Label>
-        Reloads this tab with separate cookies and login state
+        Uses a separate login session
       </ContextMenu.Label>
       <ContextMenu.Item
         onSelect={() =>
@@ -3954,7 +4015,7 @@ export function Main() {
             .catch((error) => setMoveMessage(String(error)))
         }
       >
-        Open tab in new window
+        Open in New Window
       </ContextMenu.Item>
       <ContextMenu.Item
         onSelect={() => {
@@ -3988,7 +4049,7 @@ export function Main() {
         {nativeMenuLabels.duplicateTab}
       </ContextMenu.Item>
       <ContextMenu.Item onSelect={() => duplicate(item, false)}>
-        {nativeMenuLabels.openInANewGroup}
+        {nativeMenuLabels.duplicateInNewGroup}
       </ContextMenu.Item>
       <ContextMenu.Item color="red" onSelect={() => closePageTab(item)}>
         {nativeMenuLabels.closeTab}
@@ -4091,14 +4152,14 @@ export function Main() {
                 enabled: !!closedTab,
               },
               { id: 'reload', label: 'Reload Tab' },
-              { id: 'duplicate', label: 'Duplicate Tab' },
+              { id: 'duplicate', label: nativeMenuLabels.duplicateTab },
               { type: 'separator' },
               {
                 id: 'close-others',
                 label: 'Close Other Tabs',
                 enabled: paneTabs.length > 1,
               },
-              { id: 'close', label: 'Close Tab' },
+              { id: 'close', label: nativeMenuLabels.closeTab },
             ])
             .then((choice) => {
               if (choice === 'new') {
@@ -5796,11 +5857,8 @@ export function Main() {
                 onResetLayout={() => { resetWidths(); pageDock.resetDocks(); rightPages.resetOrder(); setDefaultPanelDock('right'); setPanelHeight(320); }}
                 onPageWidthsChange={changePageWidths}
                 onPageResizingChange={setAIResizing}
-                workingTabs={aiWorkingTabs.map((tab) => ({
-                  id: tab.id,
-                  name: tab.customName || states[tab.id]?.title || tab.name,
-                  icon: tab.icon,
-                }))}
+                workingTabs={aiWorkingTabDetails}
+                onFocusWorkingTab={focusAIWorkingTab}
                 activeTabId={aiActivityTab}
                 developerRequest={developerRequest}
                 terminalOpenRequest={terminalOpenRequest}
@@ -6021,9 +6079,11 @@ export function Main() {
               iconEmoji: spaceEmoji,
               customColor: spaceCustomColor,
               frameColor: spaceFrameTint,
+              appearance: spaceAppearance,
               useWebsiteColors: spaceUseWebsiteColors,
             }}
             onChange={(patch) => {
+              if ('appearance' in patch) setSpaceAppearance(patch.appearance);
               if (patch.useWebsiteColors !== undefined)
                 setSpaceUseWebsiteColors(patch.useWebsiteColors);
               if (patch.name !== undefined) setSpaceName(patch.name);
@@ -6051,6 +6111,7 @@ export function Main() {
                   iconEmoji: spaceEmoji || undefined,
                   customColor: spaceCustomColor || undefined,
                   frameColor: spaceFrameTint || undefined,
+                  appearance: spaceAppearance,
                   useWebsiteColors: spaceUseWebsiteColors,
                 });
                 setSpaceName('');

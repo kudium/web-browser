@@ -15,7 +15,8 @@ import {
   SlidersHorizontal,
   LockOpen,
 } from 'lucide-react';
-import { Popover } from '@radix-ui/themes';
+import { DropdownMenu, Popover } from '@radix-ui/themes';
+import { PanelDropdownContent } from './PanelDialog';
 import { browser } from '../../browser/client';
 import { historySuggestions } from '../../utils/historySuggestions';
 import type { HistoryRecord } from '../../browser/history';
@@ -30,6 +31,7 @@ export function AddressBar({
   inputProps,
   onSubmit,
   onCopy,
+  onCopyReference,
   onSiteSettings,
   toolsDisabled,
   developer,
@@ -67,6 +69,7 @@ export function AddressBar({
   inputProps: InputHTMLAttributes<HTMLInputElement>;
   onSubmit: FormEventHandler<HTMLFormElement>;
   onCopy: () => void;
+  onCopyReference?: () => void;
   onSiteSettings: () => void;
   toolsDisabled: boolean;
   developer?: SiteDeveloperState;
@@ -199,12 +202,13 @@ export function AddressBar({
         />
         {onTranslationAction && <PageTranslationButton state={translation} action={onTranslationAction} />}
         {mediaControl}
-        <ChromeIconButton
-          icon={Link}
-          label="Copy current URL"
-          onClick={onCopy}
-          disabled={toolsDisabled}
-        />
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger><ChromeIconButton icon={Link} label="Copy link" disabled={toolsDisabled} /></DropdownMenu.Trigger>
+          <PanelDropdownContent size="1">
+            <DropdownMenu.Item onSelect={onCopy}>Copy page URL</DropdownMenu.Item>
+            <DropdownMenu.Item disabled={!onCopyReference} onSelect={onCopyReference}>Copy tab link for AI</DropdownMenu.Item>
+          </PanelDropdownContent>
+        </DropdownMenu.Root>
         <div
           className="address-bar-settings"
           role="group"

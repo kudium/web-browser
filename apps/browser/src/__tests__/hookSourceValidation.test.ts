@@ -14,3 +14,9 @@ test('preserves action identity and reports the original source line', () => {
   const [error] = hookSourceValidator.errors({ ...empty, actions: [{ id: 'bad-action', name: 'Explain', source: 'await Promise.resolve();\nconst x = ;' }] });
   expect(error).toMatchObject({ stage: 'action', actionId: 'bad-action', actionIndex: 0, line: 2, label: 'Action “Explain”' });
 });
+
+
+test('validates the workspace lifecycle using the same parser without evaluating source', () => {
+  expect(hookSourceValidator.errors({ ...empty, workspace: "await context.appearance.set({target:'frame',background:{color:'#243b38'}});" })).toEqual([]);
+  expect(() => hookSourceValidator.assert({ ...empty, workspace: 'const x = ;' })).toThrow('Workspace, line 1');
+});

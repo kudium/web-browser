@@ -22,6 +22,7 @@ import { appThemeStyle } from '../utils/appTheme';
 import { installFocusModality } from '../utils/focusModality';
 import { browser } from '../browser/client';
 import { defaultPreferences } from '../browser/preferences';
+import { appearanceStyleRule } from '../components/UI/HookVisuals';
 
 export function AppSelectedView() {
   const view = new URL(window.location.href).searchParams.get('view') as View;
@@ -124,6 +125,7 @@ export default function App() {
     window.electron?.platform || 'unknown';
   return (
     <SpaceThemeContext.Provider value={setPageTheme}>
+      <style data-workspace-appearance>{theme.appearance?.appearances.map(value => appearanceStyleRule(value, theme)).join('\n')}</style>
       <Theme
         style={appThemeStyle(theme) as CSSProperties}
         appearance={appearance}

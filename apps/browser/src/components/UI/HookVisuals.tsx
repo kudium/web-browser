@@ -25,7 +25,7 @@ import {
 } from '../../utils/decorationOverlay';
 import type { AppTheme } from '../../utils/appTheme';
 
-function styleRule(value: HookAppearance, theme: AppTheme) {
+export function appearanceStyleRule(value: HookAppearance, theme: AppTheme) {
   const selector =
     value.target === 'frame'
       ? '.workspace'
@@ -195,7 +195,10 @@ export function HookVisuals({
       ) || null,
     );
   }, []);
-  const [state, setState] = useState<HookVisualState>(emptyHookVisualState);
+  const [rawState, setState] = useState<HookVisualState>(emptyHookVisualState);
+  const locked = !!(theme.appearance?.appearances.length || theme.appearance?.hooks.some(hook => hook.enabled) || rawState.appearances.some(entry => entry.scope === 'workspace') || rawState.decorations.some(entry => entry.scope === 'workspace')) && !theme.appearance?.allowPageOverrides;
+  const visible = (entry: {scope?: string; groupId: string}) => entry.scope === 'workspace' || (!locked && entry.groupId === groupId);
+  const state = {...rawState, appearances: rawState.appearances.filter(visible), decorations: rawState.decorations.filter(visible)};
   const suspended = paused || state.active === false;
   const [reduced, setReduced] = useState(
     () => matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -229,7 +232,7 @@ export function HookVisuals({
   // Appearance-only updates must not blank or refocus retained native widgets.
   const nativeLayoutKey = JSON.stringify(
     state.decorations
-      .filter((e) => e.groupId === groupId && e.url)
+      .filter((e) => (e.scope === 'workspace' || e.groupId === groupId) && e.url)
       .map((e) => ({
         key: e.key,
         url: e.url,
@@ -242,7 +245,7 @@ export function HookVisuals({
   );
   useEffect(() => {
     if (
-      !state.decorations.some((entry) => entry.groupId === groupId && entry.url)
+      !state.decorations.some((entry) => (entry.scope === 'workspace' || entry.groupId === groupId) && entry.url)
     )
       return undefined;
     const root = stage.current,
@@ -439,12 +442,12 @@ export function HookVisuals({
     };
   }, [groupId, suspended, hidden, reduced, nativeLayoutKey]);
   const appearances = state.appearances.filter(
-    (entry) => entry.groupId === groupId,
+    (entry) => (entry.scope === 'workspace' || entry.groupId === groupId),
   );
-  const css = appearances
-    .map((entry) => styleRule(entry.value, theme))
+  const css = [...(theme.appearance?.appearances || []), ...appearances.map(entry => entry.value)]
+    .map(value => appearanceStyleRule(value, theme))
     .join('\n');
-  const frame = appearances.some((entry) => entry.value.target === 'frame');
+  const frame = appearances.some((entry) => entry.value.target === 'frame') || theme.appearance?.appearances.some(value => value.target === 'frame');
   useEffect(() => {
     const workspace = document.querySelector('.workspace');
     if (frame) workspace?.setAttribute('data-hook-frame', '');
@@ -452,7 +455,7 @@ export function HookVisuals({
     return () => workspace?.removeAttribute('data-hook-frame');
   }, [frame]);
   const widget = state.decorations.find(
-    (e) => e.groupId === groupId && e.value.surface?.interactive,
+    (e) => (e.scope === 'workspace' || e.groupId === groupId) && e.value.surface?.interactive,
   );
   const widgetAccess = (attention: boolean) => {
     if (widget)
@@ -493,7 +496,7 @@ export function HookVisuals({
         data-content-overlay={
           state.decorations.some(
             (e) =>
-              e.groupId === groupId &&
+              (e.scope === 'workspace' || e.groupId === groupId) &&
               (e.value.overlay ||
                 e.value.effect ||
                 e.value.layer === 'foreground'),
@@ -503,7 +506,7 @@ export function HookVisuals({
         hidden={suspended}
       >
         {state.decorations
-          .filter((entry) => entry.groupId === groupId)
+          .filter((entry) => (entry.scope === 'workspace' || entry.groupId === groupId))
           .map((entry) => (
             <Decoration
               key={entry.key + (entry.url || '')}

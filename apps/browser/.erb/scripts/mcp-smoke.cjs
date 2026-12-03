@@ -11,6 +11,8 @@ const http = require('http');
 const net = require('net');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-mcp-smoke-'));
 app.setPath('userData', root);
+// Pin the fixture's initial state rather than relying on production defaults.
+fs.writeFileSync(path.join(root, 'mcp-settings.json'), JSON.stringify({enabled:false, privateDataDisclosed:false}));
 if(process.argv.includes('--oop-frames')) app.commandLine.appendSwitch('site-per-process');
 // Reproduce the pre-adaptive algorithm in a disposable module, not product files.
 let drawingBuildInput={entryPoints:['src/main/ai.ts']};
@@ -52,7 +54,10 @@ if(process.env.KUDIUMBROWSER_FRAME_POINTER_VARIANT==='uncached') {
   const importPath="from './aiFrames'";assert(mainSource.includes(importPath));
   drawingBuildInput={stdin:{contents:mainSource.replace(importPath,'from '+JSON.stringify(baselineFile)),resolveDir:path.resolve('src/main'),sourcefile:'ai.ts',loader:'ts'}};
 }
-require('esbuild').buildSync({...drawingBuildInput,bundle:true,minify:true,platform:'node',external:['electron'],outfile:path.join(root,'ai.cjs')});
+// Include the shared Developer host used by upload and project authority checks.
+const fixtureMain = drawingBuildInput.stdin?.contents || fs.readFileSync('src/main/ai.ts','utf8');
+drawingBuildInput = {stdin:{contents:fixtureMain + `\nexport {registerSiteDeveloperLibrary} from './siteDeveloperLibrary';`,resolveDir:path.resolve('src/main'),sourcefile:'ai.ts',loader:'ts'}};
+require('esbuild').buildSync({...drawingBuildInput,bundle:true,minify:true,platform:'node',external:['electron','./downloads'],outfile:path.join(root,'ai.cjs')});
 fs.writeFileSync(path.join(root,'preload.cjs'), `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),settings:()=>ipcRenderer.invoke('ai-settings'),stop:()=>ipcRenderer.invoke('ai-stop'),takeOver:()=>ipcRenderer.invoke('ai-takeover'),resume:()=>ipcRenderer.invoke('ai-resume-external')});ipcRenderer.on('browser-tab-request',(_,r)=>ipcRenderer.send('test-tab',r));`);
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve,ms));
 const content = (result) => JSON.parse(result.content.find(item=>item.type==='text').text);
@@ -71,18 +76,20 @@ let host;
 const views = new Map();
 (async () => {
   await app.whenReady();
-  site=http.createServer((_req,res)=>{if(_req.url==='/ai-wait-download'){waitDownloadRequests+=1;waitDownloadResponse=res;res.setHeader('Content-Disposition','attachment; filename=wait-artifact.bin');res.setHeader('Content-Length','4096');res.write(Buffer.alloc(1024,7));return;}if(_req.url==='/ai-slow-download'){slowDownloadResponse=res;res.setHeader('Content-Disposition','attachment; filename=slow-artifact.bin');res.setHeader('Content-Length','1000000');res.write(Buffer.alloc(4096));return;}if(_req.url==='/ai-download'){res.setHeader('Content-Disposition','attachment; filename=agent-download.txt');res.end('Downloaded agent artifact');return;}if(_req.url==='/ai-reload'&&stallReload){reloadStarted=true;reloadResponse=res;return;}if(_req.url==='/ai-redirect'){res.writeHead(302,{Location:'/recovered'});res.end();return;}if(_req.url==='/ai-stalled-navigation'){stalledNavigationResponse=res;stalledNavigationStarted=true;return;}res.setHeader('Content-Type','text/html');res.end(`<input aria-label="Name"><button onclick="document.querySelector('p').textContent='Done '+document.querySelector('input').value">Apply</button><input type="password"><p>Ready</p>`);});
+  site=http.createServer((_req,res)=>{if(_req.url==='/ai-wait-download'){waitDownloadRequests+=1;waitDownloadResponse=res;res.setHeader('Content-Disposition','attachment; filename=wait-artifact.bin');res.setHeader('Content-Length','4096');res.write(Buffer.alloc(1024,7));return;}if(_req.url==='/ai-slow-download'){slowDownloadResponse=res;res.setHeader('Content-Disposition','attachment; filename=slow-artifact.bin');res.setHeader('Content-Length','1000000');res.write(Buffer.alloc(4096));return;}if(_req.url==='/ai-download-delayed'){setTimeout(()=>{res.setHeader('Content-Disposition','attachment; filename=delayed.txt');res.end('Delayed agent artifact');},400);return;}if(_req.url==='/ai-download'){res.setHeader('Content-Disposition','attachment; filename=agent-download.txt');res.end('Downloaded agent artifact');return;}if(_req.url==='/ai-reload'&&stallReload){reloadStarted=true;reloadResponse=res;return;}if(_req.url==='/ai-redirect'){res.writeHead(302,{Location:'/recovered'});res.end();return;}if(_req.url==='/ai-stalled-navigation'){stalledNavigationResponse=res;stalledNavigationStarted=true;return;}res.setHeader('Content-Type','text/html');res.end(`<input aria-label="Name"><button onclick="document.querySelector('p').textContent='Done '+document.querySelector('input').value">Apply</button><input type="password"><p>Ready</p>`);});
   await new Promise(resolve=>site.listen(0,'127.0.0.1',resolve));
   const url=`http://127.0.0.1:${site.address().port}/`;
   const reserve=net.createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
   host=new BrowserWindow({show:true,webPreferences:{preload:path.join(root,'preload.cjs'),contextIsolation:true}});
   const tabs=[{id:'first',name:'Local page',url,icon:'',sessionId:'mcp-test'}];let focused='first';
   const first=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set('first',first);host.contentView.addChildView(first);first.setBounds({x:0,y:0,width:600,height:400});await first.webContents.loadURL(url);
-  fs.writeFileSync(path.join(root,'preferences.js'),`exports.getBrowserPreferences=()=>({askDownloadLocation:false,downloadDirectory:${JSON.stringify(root)}});`);
+  fs.writeFileSync(path.join(root,'preferences.js'),`exports.getBrowserPreferences=()=>({askDownloadLocation:process.argv.includes('--ai-downloads-only'),downloadDirectory:${JSON.stringify(root)}});`);
   require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences'],outfile:path.join(root,'downloads.js')});
   const downloadManager=require(path.join(root,'downloads.js'));downloadManager.bindDownloadSource(first.webContents,'["mcp-test","first"]');downloadManager.trackDownloads(first.webContents.session);
   await require(path.join(root,'ai.cjs')).initializeLocalStorage();
-  dispose=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload});
+  const releaseDeveloper=require(path.join(root,'ai.cjs')).registerSiteDeveloperLibrary(host,()=>tabs,id=>views.get(id)?.webContents);
+  const releaseAI=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload});
+  dispose=()=>{releaseAI();releaseDeveloper();};
   ipcMain.on('test-tab',async(_,request)=>{
     if(request.action==='create') { tabs.push(request.app);focused=request.app.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(focused,view);await view.webContents.loadURL(request.app.url); }
     if(request.action==='select') focused=request.id;
@@ -109,6 +116,41 @@ const views = new Map();
   assert.equal(listed.tools.find(tool=>tool.name==='drag_at').inputSchema.properties.path.maxItems,128);
   const guide=await client.readResource({uri:'kudiumbrowser://guide'});assert(guide.contents[0].text.includes('untrusted'));
   assert.equal(content(await client.callTool({name:'list_tabs',arguments:{}})).length,1);
+  if(process.argv.includes('--tab-references-only')) {
+    const link = content(await client.callTool({name:'list_tabs',arguments:{}}))[0].deepLink;
+    assert.equal(link,'kudium://tab/first?group=mcp-test&space=default');
+    const resolved = content(await client.callTool({name:'resolve_reference',arguments:{reference:link}}));
+    assert.equal(resolved.tabId,'first');
+    const groups = content(await client.callTool({name:'list_groups',arguments:{}})).groups;
+    assert.equal(groups[0].deepLink,'kudium://group/mcp-test?space=default');
+    assert(guide.contents[0].text.includes('kudium://tab/'));
+    await client.callTool({name:'set_scope',arguments:{groupId:resolved.groupId}});
+    tabs.push({id:'foreign',name:'Foreign',url,icon:'',sessionId:'foreign'});
+    assert((await client.callTool({name:'resolve_reference',arguments:{reference:'kudium://tab/foreign?group=foreign&space=default'}})).isError);
+    assert((await client.callTool({name:'resolve_reference',arguments:{reference:link+'&run=delete'}})).isError);
+    tabs[0].sessionId='moved';
+    assert((await client.callTool({name:'resolve_reference',arguments:{reference:link}})).isError);
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+    console.log('PASS: real MCP tab/group links, scoped resolution, moved-tab and executable-field rejection, guide discovery; no model calls.');app.exit(0);return;
+  }
+
+  if(process.argv.includes('--internal-chats-only')) {
+    await require('./ai-internal-concurrent-acceptance.cjs')({host,tabs,views,url,sleep});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
+  if(process.argv.includes('--ai-downloads-only')) {
+    await require('./ai-download-acceptance.cjs')({client,host,first,url,root,content,downloadManager});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
+
+  if(process.argv.includes('--concurrent-only')) {
+    await require('./mcp-concurrent-acceptance.cjs')({client,connection,tabs,views,host,url,content,sleep});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
 
   if(process.argv.includes('--action-approval-only')) {
     const started=performance.now();const results=[];
@@ -175,7 +217,7 @@ const views = new Map();
     const crypto=require('crypto');const report={measuredAt:new Date().toISOString(),electron:process.versions.electron,platform:process.platform,arch:process.arch,durationMs:performance.now()-started,sourceSHA256:Object.fromEntries(['src/main/ai.ts','src/main/aiActionApproval.ts','src/browser/aiPermissions.ts'].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')])),method:'Real Electron websites, actual registerAI, official MCP HTTP client, synthetic page effects and locally intercepted native reviews; no external AI provider or accounts.',results,limitations:['Provider prompt-injection/data-release paths remain independent requirements.','Scope/owner binding applies to the updated navigation and generic DOM action paths; complete privileged IPC inventory remains open.']};
     const evidenceFile='docs/benchmarks/ai-action-runtime.json';
     if(fs.existsSync(evidenceFile)){const original=JSON.parse(fs.readFileSync(evidenceFile,'utf8'));original.confirmations=[...(original.confirmations||[]),report];fs.writeFileSync(evidenceFile,JSON.stringify(original,null,2)+'\n');}else fs.writeFileSync(evidenceFile,JSON.stringify(report,null,2)+'\n');
-    await client.close();await dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite.close();fs.rmSync(root,{recursive:true,force:true});console.log('PASS: action review policy, approval revocation and consolidated navigation review',JSON.stringify(report));app.exit(0);return;
+    await client.close();await dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});console.log('PASS: action review policy, approval revocation and consolidated navigation review',JSON.stringify(report));app.exit(0);return;
   }
   if(process.argv.includes('--takeover-only') || process.argv.includes('--escape-only') || process.argv.includes('--resume-only')) {
     const escapeOnly=process.argv.includes('--escape-only');
@@ -214,7 +256,7 @@ const views = new Map();
     assert((await client.callTool({name:'click',arguments:staleArgs})).isError,'Extraction must not unlock resumed page actions');assert.equal(approvals,beforeApprovals);assert.equal(await first.webContents.executeJavaScript('window.clicks'),beforeClicks);
     const fresh=content(await client.callTool({name:'read_page',arguments:{tabId:'first'}}));const freshSource=fresh.elements.find(e=>e.label==='Drag source');const completed=await client.callTool({name:'click',arguments:{tabId:'first',elementId:freshSource.id,snapshotId:fresh.snapshotId}});assert(!completed.isError,JSON.stringify(completed));assert.equal(await first.webContents.executeJavaScript('window.clicks'),beforeClicks+1);
 
-    await client.close();await dispose();assert.equal(first.webContents.listenerCount('before-input-event'),0,'Disposed controller must remove native input hooks');views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite?.close();fs.rmSync(root,{recursive:true,force:true});console.log((process.argv.includes('--resume-only')?'Agent-requested resume and fresh observations: ':escapeOnly?'Escape interrupt and CDP-key isolation: ':'')+'PASS: native held-pointer takeover waits for cleanup, trusted release, debugger detach, external pause and explicit resume');app.exit(0);return;
+    await client.close();await dispose();assert.equal(first.webContents.listenerCount('before-input-event'),0,'Disposed controller must remove native input hooks');views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite?.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});console.log((process.argv.includes('--resume-only')?'Agent-requested resume and fresh observations: ':escapeOnly?'Escape interrupt and CDP-key isolation: ':'')+'PASS: native held-pointer takeover waits for cleanup, trusted release, debugger detach, external pause and explicit resume');app.exit(0);return;
   }
   const testExtraction=async(frameId,native)=>{
     await native.executeJavaScript(`(()=>{const section=document.createElement('section');section.id='ai-extraction';section.innerHTML=Array.from({length:225},(_,i)=>'<article><h2>Item '+i+'<span hidden>hidden secret</span><textarea>form secret</textarea></h2><a href="/item/'+i+'">Visit</a></article>').join('');document.body.appendChild(section);})()`);
@@ -238,7 +280,7 @@ const views = new Map();
 
   if(process.argv.includes('--extraction-only')) {
     await testExtraction(undefined,first.webContents);
-    await client.close();await dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite?.close();fs.rmSync(root,{recursive:true,force:true});console.log('PASS: native structured extraction, nested shadows/slots and shared 50000-node limit');app.exit(0);return;
+    await client.close();await dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite?.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});console.log('PASS: native structured extraction, nested shadows/slots and shared 50000-node limit');app.exit(0);return;
   }
   const testSelectOptions=async(frameId,native)=>{
     await testExtraction(frameId,native);
@@ -977,7 +1019,7 @@ const views = new Map();
     console.log('PASS: real MCP isolated-world targets, stale snapshots, approval-time changes shadow-root input, native hover/double click, keyboard chords and navigation');app.quit();return;
   }
   await sleep(150);
-  const screenshot=await client.callTool({name:'screenshot',arguments:{tabId:'first'}});assert.equal(screenshot.content[0].type,'image',JSON.stringify(screenshot.content));assert(screenshot.content[0].data.startsWith('iVBOR'));
+  const screenshot=await client.callTool({name:'screenshot',arguments:{tabId:'first',imageFormat:'png'}});assert.equal(screenshot.content[0].type,'image',JSON.stringify(screenshot.content));assert(screenshot.content[0].data.startsWith('iVBOR'));
   const originalCapture=first.webContents.capturePage;
   const originalSend=first.webContents.debugger.sendCommand;
   let captureStarted=false;
@@ -1010,7 +1052,7 @@ const views = new Map();
   await client.callTool({name:'read_page',arguments:{tabId:'first'}});
   const pending=client.callTool({name:'type',arguments:{tabId:'first',elementId:0,text:'must not happen'}});
   for(let attempt=0;attempt<30&&!pendingApproval;attempt+=1) await sleep(50);
-  assert(pendingApproval);assert((await client.callTool({name:'list_tabs',arguments:{}})).isError,'Another controller must not interrupt');
+  assert(pendingApproval);assert((await client.callTool({name:'list_tabs',arguments:{}})).isError,'The same session must not overlap requests');
   await evaluate(`test.stop()`);assert((await pending).isError);
   assert.equal(await first.webContents.executeJavaScript(`document.querySelector('input').value`),'MCP worked');
   const stdio=await evaluate(`test.mcp('stdio')`);const stored=stdio.mcpServers.kudiumbrowser.args[1];assert(fs.existsSync(stored));
@@ -1024,6 +1066,6 @@ const views = new Map();
   await evaluate(`test.mcp('update',{enabled:false,port:${port}})`);assert(!(await evaluate(`test.mcp('status')`)).running);
   assert(!(await evaluate(`test.settings()`)).hasKey,'External control must never require an AI API key');
   dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();frameSite?.close();
-  fs.writeSync(1, 'PASS: MCP handshake/tools/resource, no model API key, real page actions/approvals, PNG screenshot, shared-session tab, stdio bridge, single-controller lock, Stop, local auth/origin/host limits, size limit and token revocation.\n');
-  fs.rmSync(root,{recursive:true,force:true});app.exit(0);
+  fs.writeSync(1, 'PASS: MCP handshake/tools/resource, no model API key, real page actions/approvals, PNG screenshot, shared-session tab, stdio bridge, per-session request lock, Stop, local auth/origin/host limits, size limit and token revocation.\n');
+  fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);
 })().catch(error=>{console.error(error);dispose?.();host?.destroy();site?.close();frameSite?.close();app.exit(1);});

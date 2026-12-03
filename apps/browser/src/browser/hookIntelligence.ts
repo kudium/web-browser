@@ -1,5 +1,5 @@
 import { Facet } from '@codemirror/state';
-export const hookLanguageMode = Facet.define<'lifecycle' | 'action', 'lifecycle' | 'action'>({ combine: values => values[0] || 'lifecycle' });
+export const hookLanguageMode = Facet.define<'lifecycle' | 'action' | 'workspace', 'lifecycle' | 'action' | 'workspace'>({ combine: values => values[0] || 'lifecycle' });
 import { Completion, CompletionContext } from '@codemirror/autocomplete';
 import { hoverTooltip } from '@codemirror/view';
 import { linter } from '@codemirror/lint';
@@ -8,7 +8,7 @@ import { hookCompletions } from './hookCompletions';
 
 export async function intelligentHookCompletions(context: CompletionContext) {
   const mode = context.state.facet(hookLanguageMode);
-  const hook = mode === 'action' ? null : hookCompletions(context);
+  const hook = mode === 'lifecycle' ? hookCompletions(context) : null;
   const local = localCompletionSource(context);
   const token = context.matchBefore(/[\w$]*/);
   if (

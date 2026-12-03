@@ -8,7 +8,9 @@ import {
   ipcMain,
   WebContents,
   IpcMainInvokeEvent,
+  dialog,
 } from 'electron';
+import { showBrowserDialog } from './dialogs';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import path from 'path';
@@ -40,6 +42,8 @@ import {
   validTerminalRequest,
 } from './projectTerminal';
 import { projectFiles, validFilesRequest } from './projectFiles';
+import { projectGit, validGitRequest, watchProjectGit, gitError } from './projectGit';
+import { requestAIText } from './aiTextRequests';
 import {
   projectScripts,
   importProjectScripts,
@@ -142,6 +146,9 @@ const transfers = new Map<
     filePath?: string
   ) => ReturnType<typeof transferGroup>
 >();
+const gitSubscriptions = new Map<string, { close?: () => void; cancelled: boolean; validate?: () => void }>();
+const gitGenerations = new Map<string, { requestId: string; controller: AbortController; validate: () => void }>();
+
 const projectHosts = new Map<
   number,
   {
@@ -185,6 +192,66 @@ export function registerSiteDeveloperLibrary(
         throw new Error('Untrusted project request.');
       return owner;
     };
+    ipcMain.handle('site-developer-git', async (event, id: unknown, request: unknown) => {
+      const owner = trusted(event);
+      if (typeof id !== 'string' || !id || id.length > 1024 || !validGitRequest(request))
+        throw new Error('Invalid Git request.');
+      const key = `${event.sender.id}:${id}`;
+      if (request.action === 'cancel-generation') {
+        const running = gitGenerations.get(key);
+        if (running?.requestId === request.requestId) running.controller.abort();
+        return {};
+      }
+      if (request.action === 'watch') {
+        const previous = gitSubscriptions.get(key);
+        if (previous) { previous.cancelled = true; previous.close?.(); gitSubscriptions.delete(key); }
+        if (!request.enabled) return {};
+      }
+      const group = owner.groupForSource(id);
+      const folder = owner.validateGroup(group);
+      const ensureAccess = () => {
+        if (owner.host.isDestroyed() || event.sender.isDestroyed() || owner.groupForSource(id) !== group || owner.validateGroup(group) !== folder)
+          throw new Error('This project changed. Reopen Git.');
+      };
+      try {
+        if (request.action === 'discard') {
+          const choice = await showBrowserDialog(owner.host,{type:'warning',message:'Discard unstaged changes?',detail:`The working-tree changes in ${request.paths.length} selected file(s) will be replaced by their staged versions. This cannot be undone by Git.`,buttons:['Cancel','Discard changes'],defaultId:0,cancelId:0});
+          ensureAccess();
+          if (choice.response !== 1) return {};
+        }
+        if (request.action === 'save-patch') {
+          const patch = await projectGit(folder,{...request,action:'diff'},ensureAccess);
+          if (!patch.diff || patch.notice) throw new Error(patch.notice || 'No patch to save.');
+          const destination = await dialog.showSaveDialog(owner.host,{title:'Save patch',defaultPath:`${path.basename(request.path)}.patch`,filters:[{name:'Patch',extensions:['patch','diff']}]});
+          ensureAccess();
+          if (destination.canceled || !destination.filePath) return {};
+          await fs.promises.writeFile(destination.filePath,patch.diff,{mode:0o600});
+          return { notice:'Patch saved.' };
+        }
+        if (request.action === 'watch') {
+          const subscription = { cancelled: false, close: undefined as (() => void) | undefined, validate: ensureAccess };
+          gitSubscriptions.set(key, subscription);
+          subscription.close = await watchProjectGit(folder, () => {
+            try { ensureAccess(); event.sender.send('site-developer-git-changed', id); }
+            catch { subscription.cancelled = true; subscription.close?.(); if (gitSubscriptions.get(key) === subscription) gitSubscriptions.delete(key); }
+          }, ensureAccess);
+          if (subscription.cancelled) subscription.close();
+          return {};
+        }
+        if (request.action === 'generate-message') {
+          if (gitGenerations.has(key)) throw new Error('A commit message is already being generated.');
+          const running = { requestId: request.requestId, controller: new AbortController(), validate: ensureAccess };
+          gitGenerations.set(key, running);
+          try {
+            return await projectGit(folder, request, ensureAccess, {
+              signal: running.controller.signal,
+              requestText: (system, input) => requestAIText(event.sender, { system, input, signal: running.controller.signal }),
+            });
+          } finally { if (gitGenerations.get(key) === running) gitGenerations.delete(key); }
+        }
+        return await projectGit(folder, request, ensureAccess);
+      } catch (reason) { throw new Error(gitError(reason)); }
+    });
     ipcMain.handle('site-developer-file-drop', (event, file: unknown) => {
       const owner = trusted(event);
       const prepared = preparedFileDrags.get(event.sender.id);
@@ -367,6 +434,7 @@ export function registerSiteDeveloperLibrary(
             'terminal',
             'editor',
             'repository',
+            'open-link',
             'folder',
           ].includes(action)
         )
@@ -430,7 +498,17 @@ export function registerSiteDeveloperLibrary(
     });
     terminals.prune(new Set(tabs().map(aiGroupId)));
   };
-  const offLocks = getGroupLocks().subscribe(audit);
+  const offLocks = getGroupLocks().subscribe(() => {
+    audit();
+    gitSubscriptions.forEach((subscription, key) => {
+      if (!key.startsWith(`${hostId}:`)) return;
+      try { subscription.validate?.(); } catch { subscription.cancelled = true; subscription.close?.(); gitSubscriptions.delete(key); }
+    });
+    gitGenerations.forEach((running, key) => {
+      if (!key.startsWith(`${hostId}:`)) return;
+      try { running.validate(); } catch { running.controller.abort(); }
+    });
+  });
   const offProjectDrop = registerProjectFolderDrop(host, tabs, () => terminals.prune(), workspace ? async (id, folder) => {
     chosenFolder = folder;
     approvedAILink = false;
@@ -556,6 +634,8 @@ export function registerSiteDeveloperLibrary(
     projects.delete(hostId);
     projectLinkers.delete(hostId);
     projectHosts.delete(hostId);
+    gitGenerations.forEach((running, key) => { if (key.startsWith(`${hostId}:`)) { running.controller.abort(); gitGenerations.delete(key); } });
+    gitSubscriptions.forEach((subscription, key) => { if (key.startsWith(`${hostId}:`)) { subscription.cancelled = true; subscription.close?.(); gitSubscriptions.delete(key); } });
     preparedFileDrags.delete(hostId);
     offLocks();
     clearInterval(terminalAudit);
@@ -568,6 +648,7 @@ export function registerSiteDeveloperLibrary(
         'site-developer-terminal',
         'site-developer-scripts',
         'site-developer-files',
+        'site-developer-git',
         'site-developer-file-drop',
       ].forEach((channel) => ipcMain.removeHandler(channel));
     if (!libraries.size) ipcMain.removeHandler('site-developer-pages');

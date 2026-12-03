@@ -35,7 +35,7 @@ export const syncCategories = [
     id: 'openTabs',
     title: 'Open tabs',
     description:
-      'Find tabs from your other devices and choose where to continue.',
+      'Continue with the same tabs on your other computers.',
   },
   {
     id: 'preferences',

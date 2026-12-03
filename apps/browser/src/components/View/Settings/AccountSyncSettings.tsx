@@ -88,7 +88,8 @@ export function AccountSyncSettings({
   };
   let stateLabel = 'Sync is off';
   if (status?.connected) stateLabel = enabled ? 'Connected' : 'Sync is off';
-  if (enabled && status?.phase === 'ready') stateLabel = 'Synced';
+  if (enabled && status?.phase === 'ready') stateLabel = status.lastSyncedAt ? 'Synced' : 'Connected';
+  if (status?.message.startsWith('Workspace downloaded.')) stateLabel = 'Action required';
   if (status?.phase === 'syncing') stateLabel = 'Syncing…';
   return (
     <div className="account-sync-settings">
@@ -154,6 +155,7 @@ export function AccountSyncSettings({
       {(error ||
         status?.phase === 'error' ||
         status?.phase === 'syncing' ||
+        status?.message.startsWith('Workspace downloaded.') ||
         (passwordsEnabled && status?.message.includes('saved logins'))) && (
         <p role="status" className="sync-status-line">
           {error ? <CircleAlert size={15} /> : <CheckCircle2 size={15} />}
@@ -401,7 +403,7 @@ export function AccountSyncSettings({
             {Boolean(status?.remote.length) && (
               <details className="sync-details">
                 <summary>
-                  <Laptop size={16} /> Other devices · {status?.remote.length}
+                  <Laptop size={16} /> Device backups · {status?.remote.length}
                 </summary>
                 {status?.remote.map((item) => (
                   <div className="preference-row" key={item.recordId}>
@@ -422,7 +424,7 @@ export function AccountSyncSettings({
                         action('restore', { recordId: item.recordId })
                       }
                     >
-                      Restore as new groups
+                      Restore a copy
                     </Button>
                     <Button
                       variant="soft"

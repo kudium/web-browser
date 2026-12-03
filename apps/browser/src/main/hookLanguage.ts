@@ -75,7 +75,7 @@ export function registerHookLanguage(
       throw new Error('Unauthorized editor request.');
     if (
       !input ||
-      (input.mode !== undefined && !['lifecycle', 'action'].includes(input.mode)) ||
+      (input.mode !== undefined && !['lifecycle', 'action', 'workspace'].includes(input.mode)) ||
       !['completions', 'diagnostics', 'hover'].includes(input.action) ||
       typeof input.source !== 'string' ||
       input.source.length > 100000 ||

@@ -126,6 +126,7 @@ const commands = new Set<BrowserCommand['action']>([
   'reload-menu',
   'stop',
   'navigate',
+  'open-reference',
   'settings',
   'extensions',
   'menu',

@@ -3,6 +3,10 @@
 Status: included in stable version 1.0.32 and later. Website deployment is separate.
 These APIs are lifecycle-hook APIs, not worker Hook Actions.
 
+For browser-wide and per-space visuals that persist independently of page
+navigation, see [Persistent workspace appearance](specs/workspace-appearance.md).
+Its setup API reuses the visual declarations below.
+
 ## Appearance
 
 ```js

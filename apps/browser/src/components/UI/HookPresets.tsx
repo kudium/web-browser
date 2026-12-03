@@ -65,6 +65,7 @@ export function HookPresets({
   onInsert,
   onEnable,
   onAsk,
+  workspaceOnly = false,
 }: {
   disabled: boolean;
   stage: HookStage;
@@ -73,6 +74,7 @@ export function HookPresets({
   onInsert: (exampleSource: string, targetStage?: HookStage) => void;
   onEnable?: (example: HookExample) => void;
   onAsk?: (outcome: string) => void;
+  workspaceOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('dark-mode');
@@ -80,7 +82,7 @@ export function HookPresets({
   const [accent, setAccent] = useState('#5aaca8');
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const visible = searchableExamples.filter((item) =>
-    terms.every((term) =>
+    (!workspaceOnly || /^(appearance|decoration)-/.test(item.id)) && terms.every((term) =>
       `${item.name} ${item.description} ${item.stage}`
         .toLowerCase()
         .includes(term),
@@ -103,7 +105,7 @@ export function HookPresets({
       <Dialog.Content className="hook-presets-dialog" maxWidth="440px" size="2">
         <Dialog.Title size="3">Hook examples</Dialog.Title>
         <Dialog.Description size="2">
-          Choose a page, panel or sidebar design.
+          {workspaceOnly ? 'Choose a browser or space design.' : 'Choose a page, panel or sidebar design.'}
         </Dialog.Description>
         <TextField.Root
           size="2"

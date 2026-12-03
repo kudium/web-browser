@@ -7,6 +7,7 @@ import type { AIGroup } from '../../browser/aiGroups';
 import type { AIContextReference } from '../../browser/aiContext';
 import { AIReferencePicker } from './AIReferencePicker';
 import { browser } from '../../browser/client';
+import { parseTabReference } from '../../browser/tabReferences';
 import { parseAISuggestions } from '../../browser/aiSuggestions';
 
 /** Markdown remains presentation data: no raw HTML, active embeds or scripts. */
@@ -29,6 +30,7 @@ export function renderAIMessage(text: string, groups: AIGroup[] = []) {
     async: false,
   });
   const clean = DOMPurify.sanitize(parsed, {
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|kudium):|#)/i,
     ALLOWED_TAGS: [
       'p',
       'br',
@@ -72,6 +74,7 @@ export function renderAIMessage(text: string, groups: AIGroup[] = []) {
   document.querySelectorAll('a').forEach((link) => {
     try {
       const href = link.getAttribute('href') || '';
+      if (parseTabReference(href)) { link.classList.add('ai-tab-deep-link'); return; }
       if (/^#kudiumbrowser-(?:note|activity)-[a-zA-Z0-9_-]{1,100}$/.test(href))
         return;
       const url = new URL(href);
@@ -158,6 +161,12 @@ export function AIMessage({
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const click = (event: MouseEvent) => {
+      const deepLink = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.ai-tab-deep-link');
+      if (deepLink && parseTabReference(deepLink.getAttribute('href') || '')) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent('kudiumbrowser-open-tab-reference', { detail: deepLink.getAttribute('href') }));
+        return;
+      }
       const activity = (event.target as HTMLElement).closest(
         'a[href^="#kudiumbrowser-activity-"]'
       );

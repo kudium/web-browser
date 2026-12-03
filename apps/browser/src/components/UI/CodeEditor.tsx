@@ -33,7 +33,7 @@ export function CodeEditor({
   disabled: boolean;
   jumpLine?: { line: number; token: number };
   maxLength?: number;
-  mode?: 'lifecycle' | 'action';
+  mode?: 'lifecycle' | 'action' | 'workspace';
 }) {
   const [copyStatus, setCopyStatus] = useState('Copy');
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -71,7 +71,7 @@ export function CodeEditor({
       hookLanguageMode.of(mode),
       linter(current => {
         const source = current.state.doc.toString();
-        const errors = hookSourceValidator.errors({ before: language === 'javascript' && mode === 'lifecycle' ? source : '', after: '', css: language === 'css' ? source : '', ...(mode === 'action' ? { actions: [{ name: label, source }] } : {}) });
+        const errors = hookSourceValidator.errors({ before: language === 'javascript' && mode === 'lifecycle' ? source : '', after: '', css: language === 'css' ? source : '', ...(mode === 'action' ? { actions: [{ name: label, source }] } : {}), ...(mode === 'workspace' ? { workspace: source } : {}) });
         return errors.map(error => {
           const line = current.state.doc.line(Math.min(error.line, current.state.doc.lines));
           const from = Math.min(line.to, line.from + error.column - 1);

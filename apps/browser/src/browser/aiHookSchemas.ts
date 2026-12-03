@@ -65,6 +65,7 @@ export const authoringHookSchema = {
       maxLength: 500,
       description: 'Pathname glob; /* matches all paths. Query/hash ignored.',
     },
+    workspace: { type: 'string', maxLength: 20000, description: 'Browser hook scope only: persistent visual setup, independent of webpages.' },
     before: { type: 'string', maxLength: 20000 },
     after: { type: 'string', maxLength: 20000 },
     css: { type: 'string', maxLength: 20000 },
@@ -82,7 +83,7 @@ export const authoringHookSchema = {
     },
   },
 };
-const { exclusions: _globalExclusions, ...siteHookProperties } =
+const { exclusions: _globalExclusions, workspace: _workspace, ...siteHookProperties } =
   authoringHookSchema.properties;
 export const siteHookSchema = {
   ...authoringHookSchema,

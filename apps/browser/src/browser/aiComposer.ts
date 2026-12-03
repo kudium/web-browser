@@ -8,6 +8,7 @@ export interface AIComposerAttachment {
   preview?: string;
 }
 export interface AIComposerTask {
+  conversationId?: string;
   prompt: string;
   attachmentIds: string[];
   contextReferences?: AIContextReference[];
@@ -18,6 +19,7 @@ export const AI_ATTACHMENT_ACCEPT =
   '.png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.txt,.md';
 
 export interface AIQueueState {
+  conversationId?: string;
   messages: Array<{ id: string; prompt: string }>;
   paused: boolean;
   started?: Extract<

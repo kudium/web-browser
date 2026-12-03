@@ -403,6 +403,25 @@ it('hides takeover for an idle external server and restores it only during activ
   ).not.toBeInTheDocument();
 });
 
+it('retains built-in work and other external activity when one external agent finishes', async () => {
+  const mock = mockAI();
+  render(<AISidebar />);
+  await screen.findByText('test');
+  act(() => {
+    mock.event({type:'status',text:'Working'});
+    mock.event({type:'partial',text:'Built-in answer'});
+    mock.event({type:'status',source:'external',agentId:'one',text:'Reading'});
+    mock.event({type:'status',source:'external',agentId:'two',text:'Reading'});
+    mock.event({type:'done',source:'external',agentId:'one',text:''});
+  });
+  expect(screen.getByLabelText('AI reply in progress')).toHaveTextContent('Built-in answer');
+  expect(screen.getByRole('button', {name:'Stop AI task'})).toBeInTheDocument();
+  act(() => mock.event({type:'done',text:''}));
+  expect(screen.getByRole('button', {name:'Take control'})).toBeInTheDocument();
+  act(() => mock.event({type:'done',source:'external',agentId:'two',text:''}));
+  expect(screen.queryByRole('button', {name:'Take control'})).not.toBeInTheDocument();
+});
+
 it.each([false, true])(
   'native webpage focus dismisses only unpinned chat history (pinned=%s)',
   async (pinned) => {
@@ -1135,26 +1154,72 @@ it('footer new-chat requests wait for restored status and create once while pres
   ).toHaveLength(1);
 });
 
-it('footer new-chat requests preserve a running chat and explain why creation is unavailable', async () => {
-  const mock = mockAI(Promise.resolve({ busy: true, resumable: false }));
-  const conversations = jest
-    .fn()
-    .mockResolvedValue({
-      selectedId: 'old',
-      conversations: [],
-      history: [],
-      draft: 'Existing draft',
-    });
-  Object.assign(mock.ai, { conversations });
-  render(
-    <AISidebar
-      menuPaneRequest={{ pane: 'assistant', creation: 'chat', token: 1 }}
-    />,
-  );
-  await screen.findByText(
-    'Finish or stop the current chat before starting a new one.',
-  );
-  expect(
-    conversations.mock.calls.some(([request]) => request.action === 'create'),
-  ).toBe(false);
+it('footer new-chat requests start a blank conversation while the previous chat runs', async () => {
+  const mock = mockAI(Promise.resolve({busy:true,resumable:false}));
+  const old = {selectedId:'old',conversations:[],history:[],draft:'Existing draft'};
+  const conversations = jest.fn().mockImplementation(request => Promise.resolve(request.action === 'list' ? old : {...old,selectedId:'new',busy:false,draft:''}));
+  Object.assign(mock.ai,{conversations});
+  render(<AISidebar menuPaneRequest={{pane:'assistant',creation:'chat',token:1}} />);
+  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',draft:'Existing draft'}));
+  expect(mock.ai.takeOver).not.toHaveBeenCalled();
+});
+
+it('focuses the requested history through the existing selection path and preserves the draft', async () => {
+  const mock = mockAI();
+  const chats = {selectedId:'old', conversations:[{id:'old',title:'Old chat',updatedAt:1,paused:false},{id:'working',title:'Working chat',updatedAt:2,paused:false}],history:[{type:'message',text:'Old conversation'}],draft:'Keep this draft'};
+  const conversations = jest.fn().mockImplementation(request => Promise.resolve(request.action === 'list' ? chats : {...chats,selectedId:'working',history:[{type:'message',text:'Correct working conversation'}],draft:''}));
+  Object.assign(mock.ai,{conversations});
+  const {rerender} = render(<AISidebar />);
+  await screen.findByText('Old conversation');
+  rerender(<AISidebar menuPaneRequest={{pane:'assistant',conversationId:'working',token:1}} />);
+  await screen.findByText('Correct working conversation');
+  expect(conversations).toHaveBeenCalledWith({action:'select',id:'working',draft:'Keep this draft'});
+  expect(mock.ai.run).not.toHaveBeenCalled();
+});
+
+it('focuses an already selected running history without stopping or switching the task', async () => {
+  const mock = mockAI();
+  const conversations = jest.fn().mockResolvedValue({selectedId:'working',conversations:[{id:'working',title:'Working chat',updatedAt:1,paused:false}],history:[{type:'message',text:'Live working conversation'}],draft:''});
+  Object.assign(mock.ai,{conversations});
+  const {rerender} = render(<AISidebar />);
+  await screen.findByText('Live working conversation');
+  act(()=>mock.event({type:'status',text:'Working on another tab'}));
+  rerender(<AISidebar menuPaneRequest={{pane:'assistant',conversationId:'working',token:1}} />);
+  await waitFor(()=>expect(screen.getByText('Live working conversation')).toBeInTheDocument());
+  expect(conversations.mock.calls.every(([request])=>request.action==='list')).toBe(true);
+  expect(mock.ai.takeOver).not.toHaveBeenCalled();
+  expect(mock.ai.run).not.toHaveBeenCalled();
+});
+
+it('switches histories during work and ignores the previous conversation stream and completion', async () => {
+  const mock = mockAI();
+  const summaries=[{id:'one',title:'Chat one',updatedAt:1,paused:false,running:true},{id:'two',title:'Chat two',updatedAt:2,paused:false,running:true}];
+  const conversations=jest.fn().mockImplementation(request=>Promise.resolve({selectedId:request.action==='list'?'one':request.id,conversations:summaries,history:[{type:'message',text:request.id==='two'?'Second history':'First history'}],busy:true,draft:'',streamingText:request.id==='two'?'Live second stream':'Live first stream'}));
+  Object.assign(mock.ai,{conversations});
+  const {rerender}=render(<AISidebar />);
+  await screen.findByText('First history');
+  rerender(<AISidebar menuPaneRequest={{pane:'assistant',conversationId:'two',token:1}} />);
+  await screen.findByText('Second history');
+  act(()=>{
+    mock.event({type:'partial',conversationId:'one',text:'Wrong background stream'});
+    mock.event({type:'message',conversationId:'one',text:'Wrong background answer'});
+    mock.event({type:'done',conversationId:'one',text:''});
+  });
+  expect(screen.queryByText('Wrong background stream')).not.toBeInTheDocument();
+  expect(screen.queryByText('Wrong background answer')).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Stop AI task'})).toBeInTheDocument();
+  expect(mock.ai.takeOver).not.toHaveBeenCalled();
+});
+
+it('keeps the New Chat toolbar button enabled while another conversation runs', async () => {
+  const mock=mockAI(Promise.resolve({busy:true,resumable:false}));
+  const old={selectedId:'old',conversations:[{id:'old',title:'Running chat',updatedAt:1,paused:false,running:true}],history:[],busy:true,draft:'Draft in the running chat'};
+  const conversations=jest.fn().mockImplementation(request=>Promise.resolve(request.action==='list'?old:{...old,selectedId:'new',busy:false,draft:''}));
+  Object.assign(mock.ai,{conversations});
+  render(<AISidebar />);
+  const button=await screen.findByRole('button',{name:'Start new chat'});
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',draft:'Draft in the running chat'}));
+  expect(mock.ai.takeOver).not.toHaveBeenCalled();
 });

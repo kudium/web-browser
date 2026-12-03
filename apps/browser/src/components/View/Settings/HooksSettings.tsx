@@ -14,13 +14,14 @@ import type {
 } from '../../../browser/hookMarketplace';
 import { ALL_GROUPS_HOOK_SCOPE } from '../../../browser/hookMarketplace';
 
-export function HooksSettings() {
+export function HooksSettings({ workspaceOnly = false }: { workspaceOnly?: boolean }) {
   const [state, setState] = useState<HookMarketplaceState>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   useEffect(() => {
     let live = true;
+    if (!window.electron?.hookMarketplace) return undefined;
     const refresh = () =>
       window.electron.hookMarketplace
         .request({
@@ -50,7 +51,7 @@ export function HooksSettings() {
         action: 'global-editor-open',
         id: ALL_GROUPS_HOOK_SCOPE,
         allGroups: true,
-        ...(hookId ? { hookId } : {}),
+        ...(hookId ? { hookId } : workspaceOnly ? { workspace: true } : {}),
       });
     } catch (reason) {
       setError(String(reason).replace(/^Error: /, ''));
@@ -86,6 +87,11 @@ export function HooksSettings() {
         ...hook.exclusions,
       ].some((value) => value.toLocaleLowerCase().includes(search))
     ) || [];
+  if (workspaceOnly) return <div className="workspace-theme-hooks">
+    <div className="workspace-theme-row"><strong>Workspace hooks</strong><Button type="button" size="1" variant="ghost" color="gray" disabled={busy} onClick={() => { void window.electron.hookMarketplace.request({ action: 'global-preferences' }); }}>Manage</Button><button type="button" aria-label="Create workspace hook" disabled={busy || (state?.global.hooks.length || 0) >= 20} onClick={() => { void openEditor(); }}><Plus size={14} /></button></div>
+    {state?.global.hooks.filter(hook => hook.workspace?.trim()).map(hook => <div className="workspace-theme-row" key={hook.id}><button type="button" className="workspace-hook-name" disabled={busy} onClick={() => { void openEditor(hook.id); }}>{hook.name}</button><Switch size="1" aria-label={`Enable ${hook.name}`} disabled={busy || !state.global.enabled} checked={state.global.enabled && hook.enabled} onCheckedChange={enabled => { void save({ ...state.global, hooks: state.global.hooks.map(item => item.id === hook.id ? { ...item, enabled } : item) }); }} /></div>)}
+    {error && <p role="alert" className="workspace-theme-error">{error}</p>}
+  </div>;
   return (
     <div className="hooks-settings">
       {error && <p role="alert">{error}</p>}

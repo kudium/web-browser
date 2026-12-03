@@ -84,6 +84,7 @@ export function GlobalHookEditorPage() {
     !!draft &&
     JSON.stringify(draft) !==
       JSON.stringify(state?.global.hooks.find((hook) => hook.id === draft.id));
+  const workspaceOnly = draft?.workspace !== undefined && ![draft.before, draft.after, draft.css].some(source => source.trim()) && !draft.actions?.length;
   const save = async (settings?: Partial<GlobalHook>) => {
     if (!state || !draft) return;
     setBusy(true);
@@ -152,7 +153,7 @@ export function GlobalHookEditorPage() {
       >
         {draft && <div className="global-hook-editor-controls">
           <label title="Disable this hook on every website"><Switch aria-label="Enabled globally" checked={draft.enabled !== false} disabled={busy} onCheckedChange={enabled => { void save({ enabled }); }} /> Enabled</label>
-          <label title="Off by default; enable separately in each website’s hook settings"><Switch aria-label="Auto" checked={!!draft.autoMode} disabled={busy} onCheckedChange={autoMode => { void save({ autoMode, enabledSites: draft.enabledSites || [] }); }} /> Auto</label>
+          {!workspaceOnly && <label title="Off by default; enable separately in each website’s hook settings"><Switch aria-label="Auto" checked={!!draft.autoMode} disabled={busy} onCheckedChange={autoMode => { void save({ autoMode, enabledSites: draft.enabledSites || [] }); }} /> Auto</label>}
         </div>}
         <IconButton
           variant="ghost"
@@ -186,7 +187,7 @@ export function GlobalHookEditorPage() {
               }
             />
           </div>
-          <FormDisclosure
+          {!workspaceOnly && <FormDisclosure
             title="Where it runs"
             summary={[
               draft.sites
@@ -234,9 +235,10 @@ export function GlobalHookEditorPage() {
                 }
               />
             </div>
-          </FormDisclosure>
+          </FormDisclosure>}
           {codeReady ? (
             <HookEditor
+              workspaceEnabled={state?.scopeAllGroups === true}
               selectionKey={draft.id}
               code={draft}
               disabled={busy}
@@ -248,7 +250,7 @@ export function GlobalHookEditorPage() {
               Loading editor…
             </div>
           )}
-          <FormDisclosure title="Test hook">
+          {!workspaceOnly && <FormDisclosure title="Test hook">
             {!!draft.actions?.length && (
               <p className="hook-actions-hint">Open the test website, then right-click a matching selection or field to try an action. Notes and activity are previewed.</p>
             )}
@@ -314,7 +316,7 @@ export function GlobalHookEditorPage() {
                 </div>
               </section>
             )}
-          </FormDisclosure>
+          </FormDisclosure>}
         </div>
       )}
       <EditorWindowFooter status={dirty ? 'Unsaved changes' : 'Saved'}>
@@ -333,7 +335,7 @@ export function GlobalHookEditorPage() {
             !dirty ||
             !draft.name.trim() ||
             !draft.path.startsWith('/') ||
-            [draft.before, draft.after, draft.css].some(
+            [draft.before, draft.after, draft.css, draft.workspace || ''].some(
               (source) => source.length > 20000,
             )
           }
@@ -350,7 +352,7 @@ export function GlobalHookEditorPage() {
             busy ||
             !draft ||
             dirty ||
-            (![draft.before, draft.after, draft.css].some((source) =>
+            (![draft.before, draft.after, draft.css, draft.workspace || ''].some((source) =>
               source.trim(),
             ) && !draft.actions?.some((action) => action.source.trim()))
           }

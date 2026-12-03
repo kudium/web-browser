@@ -41,14 +41,23 @@ beforeAll(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   project.mockReset();
-  Object.assign(window, { electron: { siteDeveloper: { project, editors, files: jest.fn().mockResolvedValue({ path: '', entries: [] }) } } });
+  Object.assign(window, {
+    electron: {
+      siteDeveloper: {
+        project,
+        editors,
+        scripts: jest.fn().mockResolvedValue({ scripts: [] }),
+        files: jest.fn().mockResolvedValue({ path: '', entries: [] }),
+      },
+    },
+  });
 });
 it('links on demand, opens the project terminal and displays actionable errors', async () => {
   project.mockResolvedValue(null);
   render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active />
-    </Theme>
+    </Theme>,
   );
   await screen.findByRole('button', { name: 'Link Folder' });
   project.mockResolvedValue(linked);
@@ -57,20 +66,20 @@ it('links on demand, opens the project terminal and displays actionable errors',
   expect(project).toHaveBeenCalledWith('one', 'link', undefined);
   project.mockRejectedValueOnce(
     new Error(
-      "Error invoking remote method 'site-developer-project': Error: Terminal is unavailable."
-    )
+      "Error invoking remote method 'site-developer-project': Error: Terminal is unavailable.",
+    ),
   );
-  fireEvent.pointerDown(screen.getByRole('button', { name: 'Terminal' }), {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Project options' }), {
     button: 0,
     ctrlKey: false,
   });
   fireEvent.click(
-    await screen.findByRole('menuitem', { name: 'Open system terminal' })
+    await screen.findByRole('menuitem', { name: 'Open system terminal' }),
   );
   await screen.findByRole('alert');
   expect(project).toHaveBeenCalledWith('one', 'terminal', undefined);
   expect(screen.getByRole('alert').textContent).toBe(
-    'Terminal is unavailable.'
+    'Terminal is unavailable.',
   );
 });
 it('does not reveal a previous group when a request finishes after switching groups', async () => {
@@ -80,18 +89,18 @@ it('does not reveal a previous group when a request finishes after switching gro
       () =>
         new Promise((resolve) => {
           finish = resolve;
-        })
+        }),
     )
     .mockResolvedValue(null);
   const view = render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active />
-    </Theme>
+    </Theme>,
   );
   view.rerender(
     <Theme>
       <DeveloperProjectSection sourceId="two" active />
-    </Theme>
+    </Theme>,
   );
   await screen.findByRole('button', { name: 'Link Folder' });
   await act(async () => finish(linked));
@@ -102,19 +111,24 @@ it('lists installed editors and opens the chosen editor instead of assuming VS C
   render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active />
-    </Theme>
+    </Theme>,
   );
   const button = await screen.findByRole('button', { name: 'Editor' });
   fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  expect(editors).not.toHaveBeenCalled();
   fireEvent.click(
-    await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' })
+    await screen.findByRole('menuitem', { name: 'Find installed editors' }),
+  );
+  fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  fireEvent.click(
+    await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' }),
   );
   await waitFor(() =>
     expect(project).toHaveBeenCalledWith(
       'one',
       'editor',
-      '/Applications/WebStorm.app'
-    )
+      '/Applications/WebStorm.app',
+    ),
   );
 });
 it('offers an embedded terminal without launching an external app', async () => {
@@ -123,13 +137,42 @@ it('offers an embedded terminal without launching an external app', async () => 
   render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active onOpenTerminal={open} />
-    </Theme>
+    </Theme>,
   );
   const button = await screen.findByRole('button', { name: 'Terminal' });
-  fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Open here' }));
+  fireEvent.click(button);
+  expect(screen.queryByRole('menu')).toBeNull();
   expect(open).toHaveBeenCalledTimes(1);
   expect(project).not.toHaveBeenCalledWith('one', 'terminal', undefined);
+});
+it('shows and copies the current group AI alias beneath the project name', async () => {
+  project.mockResolvedValue(linked);
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  render(
+    <Theme>
+      <DeveloperProjectSection
+        sourceId="alias-group"
+        active
+        aiAlias="example-project"
+      />
+    </Theme>,
+  );
+  const copy = await screen.findByRole('button', {
+    name: 'Copy AI alias @example-project',
+  });
+  expect(
+    screen.getByText('@example-project').closest('.developer-project-copy')
+      ?.textContent,
+  ).toContain('Example');
+  fireEvent.click(copy);
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith('@example-project'),
+  );
+  await waitFor(() => expect(copy.getAttribute('title')).toBe('Copied'));
 });
 it('opens Files on demand, toggles through the Files tab and resets browsing after changing groups', async () => {
   project.mockResolvedValue(linked);
@@ -138,7 +181,7 @@ it('opens Files on demand, toggles through the Files tab and resets browsing aft
   const rendered = render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active />
-    </Theme>
+    </Theme>,
   );
   const action = await screen.findByRole('button', { name: 'Files' });
   expect(files).not.toHaveBeenCalled();
@@ -157,10 +200,10 @@ it('opens Files on demand, toggles through the Files tab and resets browsing aft
   rendered.rerender(
     <Theme>
       <DeveloperProjectSection sourceId="two" active />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() =>
-    expect(screen.queryByRole('region', { name: 'Project files' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Project files' })).toBeNull(),
   );
 });
 
@@ -178,11 +221,11 @@ it('shows the already-linked folder in group settings and opens Developer withou
           onOpenDeveloper={open}
         />
       </form>
-    </Theme>
+    </Theme>,
   );
   await screen.findByText('Example');
   expect(
-    screen.getByRole('navigation', { name: 'Project directory' }).title
+    screen.getByRole('navigation', { name: 'Project directory' }).title,
   ).toBe(linked.path);
   expect(screen.queryByRole('button', { name: 'Files' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Terminal' })).toBeNull();
@@ -199,7 +242,7 @@ it('links a project directly from group settings and displays the resulting fold
       <form onSubmit={submitted}>
         <DeveloperProjectSection sourceId="one" active settingsOnly />
       </form>
-    </Theme>
+    </Theme>,
   );
   await screen.findByRole('button', { name: 'Link Folder' });
   project.mockResolvedValue(linked);
@@ -221,7 +264,7 @@ it('picks up a project linked elsewhere without waiting for window focus', async
   render(
     <Theme>
       <DeveloperProjectSection sourceId="one" active />
-    </Theme>
+    </Theme>,
   );
   await screen.findByRole('button', { name: 'Link Folder' });
   project.mockResolvedValue(linked);
@@ -242,7 +285,7 @@ it('isolates a file-view crash, retries it and lets the user return to pages', a
     render(
       <Theme>
         <DeveloperProjectSection sourceId="one" active />
-      </Theme>
+      </Theme>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Files' }));
     await screen.findByText('Project files could not be displayed');
@@ -257,13 +300,13 @@ it('isolates a file-view crash, retries it and lets the user return to pages', a
     });
     fireEvent.click(screen.getByRole('button', { name: 'Files' }));
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Return to pages' })
+      await screen.findByRole('button', { name: 'Return to pages' }),
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(
       screen
         .getByRole('button', { name: 'Files' })
-        .getAttribute('aria-expanded')
+        .getAttribute('aria-expanded'),
     ).toBe('false');
   } finally {
     failedView.mockRestore();
@@ -272,17 +315,28 @@ it('isolates a file-view crash, retries it and lets the user return to pages', a
 });
 
 it('keeps project warnings compact and offers the existing folder review action', async () => {
-  const notice = 'The configuration changed outside Kudium. Link the folder again to review it.';
+  const notice =
+    'The configuration changed outside Kudium. Link the folder again to review it.';
   project.mockResolvedValue({ ...linked, instructionsNotice: notice });
-  render(<Theme><DeveloperProjectSection sourceId="one" active view="files" /></Theme>);
-  const warning = await screen.findByRole('button', { name: 'Project needs attention' });
+  render(
+    <Theme>
+      <DeveloperProjectSection sourceId="one" active view="files" />
+    </Theme>,
+  );
+  const warning = await screen.findByRole('button', {
+    name: 'Project needs attention',
+  });
   expect(screen.queryByText(notice)).toBeNull();
-  expect(screen.queryByRole('navigation', { name: 'Project directory' })).toBeNull();
+  expect(
+    screen.queryByRole('navigation', { name: 'Project directory' }),
+  ).toBeNull();
   const calls = project.mock.calls.length;
   fireEvent.click(warning);
   await screen.findByText(notice);
   expect(project).toHaveBeenCalledTimes(calls);
   fireEvent.click(screen.getByRole('button', { name: 'Review folder…' }));
-  await waitFor(() => expect(project).toHaveBeenLastCalledWith('one', 'link', undefined));
+  await waitFor(() =>
+    expect(project).toHaveBeenLastCalledWith('one', 'link', undefined),
+  );
   expect(screen.getByRole('region', { name: 'Project files' })).toBeTruthy();
 });

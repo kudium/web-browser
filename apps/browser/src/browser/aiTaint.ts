@@ -9,6 +9,7 @@ export const AI_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']
 
 /** Tools whose output is page-authored text: reading them taints the controller. */
 export const AI_TAINTING_READS = [
+  'read_download',
   'read_page',
   'wait_until',
   'find_element',

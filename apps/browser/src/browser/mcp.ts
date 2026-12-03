@@ -49,6 +49,8 @@ export const MCP_GUIDE = `${PERSONAL_DATA_GUIDE}
 
 Kudium Browser browser control
 
+Stable tab links use kudium://tab/<tabId>?group=<groupKey>&space=<spaceId>; group links use kudium://group/<groupKey>?space=<spaceId>. list_tabs and list_groups return deepLink. Resolve them with resolve_reference before acting, then pass the returned tabId to tools. Links do not expand access, unlock groups, run tools, or change AI history. If unavailable or outside scope, ask the human to restore the tab or approve the intended scope; never silently substitute a tab with the same URL.
+
 ${hookAuthoringGuide}
 
 Connection authentication uses a local Bearer token supplied by Kudium Browser, not OAuth. Do not use an OAuth authorize flow to repair this connection. Once connected, call get_access to inspect browser permissions; when the user requests a permission change, call request_access to open Kudium's local approval dialog. HTTP 401 means the connection credential was rejected before any tool ran, so request_access cannot repair it. Reconnect from Kudium Preferences → AI assistant → External AI to refresh the agent configuration. Missing tool names after reconnect indicate that the agent must refresh its MCP tool registry; they do not indicate a browser permission denial.

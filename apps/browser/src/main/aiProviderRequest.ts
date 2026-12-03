@@ -8,6 +8,31 @@ import {
   UnsupportedAIStreamError,
 } from './aiProviderStream';
 
+async function boundedJSON(response: Response, limit: number, signal: AbortSignal) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('AI returned an empty response.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const abort = () => { void reader.cancel(signal.reason).catch(() => {}); };
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw new Error('AI response exceeds the feature limit.');
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 /** Never forward private provider requests through an endpoint redirect. */
 export async function fetchAIProvider(url: string, request: RequestInit) {
   const response =
@@ -36,6 +61,7 @@ export async function requestAIProvider(
     onText?: (text: string) => void;
     onAttempt?: () => void;
     onFallback?: () => void;
+    maxResponseBytes?: number;
   } = {}
 ): Promise<any> {
   const endpoint = aiProviderURL(url);
@@ -103,9 +129,12 @@ export async function requestAIProvider(
                 endpoint,
                 response,
                 controller.signal,
-                options.onText ?? (() => {})
+                options.onText ?? (() => {}),
+                options.maxResponseBytes
               )
-            : await response.json();
+            : options.maxResponseBytes
+              ? await boundedJSON(response, options.maxResponseBytes, controller.signal)
+              : await response.json();
           check();
           const finish =
             payload?.choices?.[0]?.finish_reason ?? payload?.stop_reason;

@@ -89,11 +89,12 @@ const { registerBrowser } = require(path.join(runtimeDir, 'browser.js'));
 const { eventBus } = require(path.join(runtimeDir, 'EventBus.js'));
 app.setPath('userData', path.join(runtimeDir, 'user-data'));
 app.on('window-all-closed', () => {});
+if (process.argv.includes('--workspace-continuity-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
 if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
 }
-if (process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
+if (process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
 let notesFixture, notesSaves = [];
 if (process.argv.includes('--notes-editor-only')) {
   notesFixture = {id:'production-note',kind:'note',title:'Production editor fixture: Property Detail — 12 Units of Uncompleted Two Bedroom Apartments with Parking and Amenities',notes:'# Fixture heading\n\nOriginal **bold** text.\n\n```js\nconst fixture = true;\n```',fields:[],origin:'',username:'',password:'',allowAI:false};
@@ -541,6 +542,22 @@ app
       server.close(); app.exit(0); return;
     }
     const main = await create('main', 1160, 850);
+    if (process.argv.includes('--workspace-continuity-only')) {
+      await require('./workspace-continuity-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--tab-references-only')) {
+      await require('./tab-reference-acceptance.cjs')({main,evaluate,url});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--project-git-only')) {
+      await require('./project-git-acceptance.cjs')({main,evaluate,runtimeDir,out,url,getMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--ai-activity-only')) {
+      await require('./ai-activity-ui-acceptance.cjs')({main,evaluate,url,out});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
     if (process.argv.includes('--blank-start-page-only')) {
       await require('./blank-start-page-acceptance.cjs')({main,evaluate,url,out,create,getMenu:()=>nativeContextMenu});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
@@ -1374,10 +1391,10 @@ app
       };
       const choose=async(menu,label)=>{const item=menu.items.find(entry=>entry.label===label);assert(item&&item.enabled,label+' must be enabled');item.click();menu.closePopup(main);await wait(150);};
       let pageMenu=await openPageMenu(false);
-      for(const label of ['Open tab','Manage hooks…','Add to AI','Pin tab','Duplicate Tab','Close Tab'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
+      for(const label of ['Open tab','Manage hooks…','Add to AI','Pin','Duplicate','Close'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
       assert(!pageMenu.items.some(item=>item.label==='Inspect Element'),'element-specific menu replaces generic Inspect');
       assert.equal(pageViews().length,live,'opening menu does not load dormant page');
-      await choose(pageMenu,'Pin tab');
+      await choose(pageMenu,'Pin');
       pageMenu=await openPageMenu(true);assert(pageMenu.items.some(item=>item.label==='Unpin tab'),'keyboard menu sees updated pin state');await choose(pageMenu,'Unpin tab');
       nativeContextMenu=undefined;
       await evaluate(main,`document.querySelector('[aria-label="Developer group"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
@@ -2361,7 +2378,7 @@ app
       for(const label of ['Change Space Icon…','New Tab…','New Folder','Sort Sessions by Name','Archive Unpinned Sessions','Manage Spaces…']) assert(nativeContextMenu.items.some(item=>item.label===label));
       assert(live.getVisible()); nativeContextMenu.closePopup(main);await wait(100);
       await evaluate(main,"document.querySelector('.horizontal-tabs').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined");await wait(150);
-      for(const label of ['New Tab in This Session…','Reload Tab','Duplicate Tab','Close Other Tabs','Close Tab']) assert(nativeContextMenu.items.some(item=>item.label===label));
+      for(const label of ['New Tab in This Group…','Reload Tab','Duplicate','Close Other Tabs','Close']) assert(nativeContextMenu.items.some(item=>item.label===label));
       assert(live.getVisible());
       nativeContextMenu.items.find(item=>item.label==='Close Other Tabs').click();nativeContextMenu.closePopup(main);await wait(200);
       const tabs=await evaluate(main,"JSON.parse(localStorage.getItem('user_apps'))");

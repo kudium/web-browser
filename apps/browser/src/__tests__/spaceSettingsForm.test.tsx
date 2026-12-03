@@ -24,6 +24,7 @@ it('offers an optional website colors setting', () => {
       />
     </Theme>
   );
+  fireEvent.click(screen.getByText('Customize'));
   const toggle = screen.getByRole('switch', { name: 'Match website color' });
   expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
@@ -44,6 +45,7 @@ it('labels the saved color as a fallback and keeps details in the hint', () => {
   );
   expect(screen.getByText('Fallback color')).toBeInTheDocument();
   expect(screen.queryByText('Primary color')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Customize'));
   expect(
     screen.getByRole('switch', { name: 'Use primary color for frame' })
   ).toBeChecked();

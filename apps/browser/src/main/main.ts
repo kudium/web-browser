@@ -1,9 +1,11 @@
 import { MCP_APPROVAL_LINK, focusMCPApproval } from './mcpApproval';
+import { openTabReference } from './tabReferences';
+import { parseTabReference } from '../browser/tabReferences';
 import {registerHookVisualWindow} from './hookVisuals';
 import { saveBrowserEnergy } from './energySaver';
 import { showAppToast, dismissAppToast } from './appToast';
 import { startLowBatteryNotifications } from './lowBattery';
-import { registerAppThemeWindow, refreshAppThemes } from './appTheme';
+import { registerAppThemeWindow, refreshAppThemes, whenAppThemeReady } from './appTheme';
 /* eslint global-require: off, no-console: off, promise/always-return: off */
 
 /**
@@ -125,6 +127,7 @@ registerAdvancedLifecycle();
 
 const activeWindows: Partial<Record<string, BrowserWindow | null>> = {};
 const externalLinks: { url: string; activeGroup: boolean }[] = [];
+const referenceLinks: string[] = [];
 let tabRequestsReady = false;
 let quitting = false;
 app.on('before-quit', () => {
@@ -174,6 +177,7 @@ ipcMain.handle('browser-storage-ready', async (event) => {
 const deliverExternalLinks = () => {
   const host = activeWindows.main;
   if (!tabRequestsReady || !host || host.isDestroyed()) return;
+  while (referenceLinks.length) openTabReference(referenceLinks.shift()!, host);
   while (externalLinks.length) {
     const { url, activeGroup } = externalLinks.shift()!;
     if (activeGroup) {
@@ -428,7 +432,12 @@ export const createNewWindow = async ({
     },
     view === 'main'
   );
-  newWindow.once('ready-to-show', () => {
+  newWindow.once('ready-to-show', async () => {
+    if (view === 'main') {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([whenAppThemeReady(newWindow), new Promise<void>(resolve => { timer = setTimeout(resolve, 500); })]);
+      if (timer) clearTimeout(timer);
+    }
     if (newWindow.isDestroyed() || activeWindows[windowKey] !== newWindow) return;
     if (savedSize?.maximized) newWindow.maximize();
     if (process.env.START_MINIMIZED) {
@@ -490,7 +499,9 @@ const openExternalLink = (value: string) => {
       if (host && !host.isDestroyed()) focusMCPApproval(host);
       return;
     }
-    if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
+    if (parseTabReference(value)) {
+      if (referenceLinks.length < 100) referenceLinks.push(value);
+    } else if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
       queueHookInstallLink(value);
     else if (['http:', 'https:'].includes(url.protocol))
       externalLinks.push({ url: value, activeGroup: true });
@@ -532,7 +543,7 @@ if (!hasInstanceLock) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
     argv
-      .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval))/i.test(value))
+      .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
       .forEach(openExternalLink);
     const host = activeWindows.main;
     if (host?.isMinimized()) host.restore();
@@ -540,7 +551,7 @@ else {
     host?.focus();
   });
   process.argv
-    .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval))/i.test(value))
+    .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
     .forEach(openExternalLink);
 }
 

@@ -14,6 +14,10 @@ import type { IApp } from '../../types';
 import type { Space } from '../../utils/SpaceManager';
 import { buildSyncSnapshot, validateIncomingSnapshot } from './snapshot';
 import {
+  mergeWorkspaceEntries, updateWorkspaceContinuity, validateWorkspaceDocument,
+  workspaceEntries, workspaceKindEnabled, workspaceSnapshot, type WorkspaceContinuity,
+} from './workspace';
+import {
   encryptSyncRecord,
   decryptSyncRecord,
   SyncEnvelope,
@@ -39,6 +43,9 @@ interface Stored {
   cursor?: string;
   revision?: number;
   lastSyncedAt?: number;
+  continuity?: WorkspaceContinuity;
+  continuityDigest?: string;
+  continuityDevices?: string[];
 }
 export { syncRequest, SyncHTTPError, SYNC_ORIGIN } from './transport';
 export class AccountSyncClient {
@@ -82,6 +89,7 @@ export class AccountSyncClient {
   private failures = 0;
 
   private retryAt = 0;
+  private workspaceProposal?: { token: string; input: NonNullable<AccountSyncClient['input']>; preferences?: Partial<BrowserPreferences> };
 
   constructor(
     private options: {
@@ -91,10 +99,18 @@ export class AccountSyncClient {
       enable: () => void;
       open: (url: string) => Promise<void>;
       request?: typeof syncRequest;
+      workspaceChanged?: () => void;
+      applyPreferences?: (patch: Partial<BrowserPreferences>) => void;
     },
   ) {
     this.saved = options.load();
     this.saved.cursor = undefined;
+    if (this.saved.continuity && this.saved.credential) {
+      validateWorkspaceDocument({ kind: 'kudium-workspace', version: 1,
+        deviceId: this.saved.credential.deviceId, entries: this.saved.continuity.entries });
+      validateWorkspaceDocument({ kind: 'kudium-workspace', version: 1,
+        deviceId: this.saved.credential.deviceId, entries: this.saved.continuity.baseline });
+    }
     if (this.saved.credential) {
       this.phase = 'recovery-required';
       if (this.saved.credential.key) this.phase = 'key-required';
@@ -240,7 +256,9 @@ export class AccountSyncClient {
         .update(`better-auth\0${session.user.id}`)
         .digest('hex');
       const previous = this.saved.credential;
+      const previousState = this.saved;
       this.saved = {
+        ...(previous?.accountId === accountId ? previousState : {}),
         credential: {
           token,
           email: session.user.email,
@@ -255,6 +273,7 @@ export class AccountSyncClient {
         },
       };
       this.remote.clear();
+      this.workspaceProposal = undefined;
       this.noteRecords.clear();
       this.passwordRecords.clear();
       this.lastDigest = undefined;
@@ -543,12 +562,105 @@ export class AccountSyncClient {
         Object.keys(input.currentUrls).length > 5000)
     )
       throw new Error('Invalid current tabs');
+    const previousApps = new Map(this.input?.apps.map((tab) => [tab.id, tab]) || []);
     this.input = {
-      apps: input.apps,
-      spaces: input.spaces,
-      currentUrls: input.currentUrls,
+      apps: input.apps.map((tab) => ({ ...tab })),
+      spaces: JSON.parse(JSON.stringify(input.spaces)),
+      currentUrls: Object.fromEntries(input.apps.map((tab) => [tab.id,
+        input.currentUrls?.[tab.id] ?? (previousApps.get(tab.id)?.url === tab.url
+          ? this.input?.currentUrls?.[tab.id] : undefined) ?? tab.url])),
     };
+    this.captureWorkspace();
     return this.workspaceChanged();
+  }
+
+  private captureWorkspace() {
+    const preferences = this.options.preferences();
+    if (!this.input || !this.saved.credential?.enrolled || !preferences.cloudSync.enabled ||
+        preferences.cloudSync.provider !== 'kudiumbrowser') return;
+    const snapshot = validateIncomingSnapshot(buildSyncSnapshot({ continuity: true, settings: preferences.cloudSync,
+      deviceId: this.saved.credential.deviceId, ...this.input, preferences, now: 0 }));
+    const prior = this.saved.continuity;
+    const next = updateWorkspaceContinuity(prior, snapshot, preferences.cloudSync.categories);
+    // Upgrading an already-synced device must preserve edits made since its last backup.
+    if (!prior && this.saved.lastSyncedAt) next.entries = next.entries.map((entry) => ({ ...entry, clock: Date.now() }));
+    if (JSON.stringify(next) !== JSON.stringify(prior)) {
+      this.saved.continuity = next;
+      this.persist();
+    }
+  }
+
+  /** Main-window pull after a change signal; use the current local snapshot so
+   * remote work never replaces edits made while the network was in flight. */
+  continuedWorkspace(): RestoredWorkspace | undefined {
+    const preferences = this.options.preferences();
+    const credential = this.saved.credential;
+    if (!this.input || !credential?.enrolled || !this.saved.continuity ||
+        !preferences.cloudSync.enabled || preferences.cloudSync.provider !== 'kudiumbrowser') return undefined;
+    const snapshot = workspaceSnapshot(this.saved.continuity.entries, credential.deviceId, preferences.cloudSync.categories);
+    const local = new Map(this.input.apps.map((tab) => [tab.id, tab]));
+    const open = new Map(snapshot.openTabs?.map((tab) => [tab.id, tab]));
+    const baseline = new Set(this.saved.continuity.baseline.filter((entry) => entry.kind === 'tab' || entry.kind === 'open').map((entry) => entry.id));
+    const apps = this.input.apps.filter((tab) => !baseline.has(tab.id));
+    const remote: NonNullable<typeof snapshot.workspace>['apps'] = snapshot.workspace?.apps || snapshot.openTabs?.map((tab) => ({ ...tab,
+      name: tab.title, homeUrl: tab.url, folderId: undefined, sessionName: undefined,
+      favorite: false, pinned: false, archived: false })) || [];
+    const profiles = new Map<string, string>();
+    const folders = new Set(snapshot.workspace?.spaces.flatMap((space) => space.folders.map((folder) => `${space.id}/${folder.id}`)) || []);
+    remote.forEach((tab, index) => {
+      const previous = local.get(tab.id);
+      const profileKey = `${tab.spaceId}/${tab.sessionId}`;
+      if (!profiles.has(profileKey)) profiles.set(profileKey,
+        this.input!.apps.find((app) => (app.spaceId || 'default') === tab.spaceId && (app.sessionId || 'legacy') === tab.sessionId)?.sessionProfileId || randomUUID());
+      apps.push({ ...previous, id: tab.id, sessionId: tab.sessionId, spaceId: tab.spaceId,
+        position: index + 1,
+        folderId: tab.folderId && folders.has(`${tab.spaceId}/${tab.folderId}`) ? tab.folderId : undefined,
+        name: tab.name, sessionName: tab.sessionName,
+        url: open.get(tab.id)?.url || tab.homeUrl, tabDefaultURL: tab.tabDefaultURL || tab.homeUrl,
+        sessionHomeURL: tab.sessionHomeURL, sessionSlug: tab.sessionSlug, customName: tab.customName,
+        groupDisplay: tab.groupDisplay, sessionMode: tab.sessionMode, tabPinned: tab.tabPinned,
+        icon: previous?.icon || '', favorite: tab.favorite, pinned: tab.pinned, archived: tab.archived,
+        // Shared identity is independent of device-local login storage.
+        sessionProfileId: previous?.sessionProfileId || profiles.get(profileKey),
+      });
+    });
+    const spaces = snapshot.workspace?.spaces.map((space) => ({
+      ...this.input!.spaces.find((localSpace) => localSpace.id === space.id), ...space,
+    })) || this.input.spaces;
+    const currentUrls = Object.fromEntries(apps.map((tab) => [tab.id, tab.url]));
+    const projected = validateIncomingSnapshot(buildSyncSnapshot({ continuity: true, settings: preferences.cloudSync,
+      deviceId: credential.deviceId, apps, spaces, currentUrls, preferences: { ...preferences, ...snapshot.preferences }, now: 0 }));
+    const current = validateIncomingSnapshot(buildSyncSnapshot({ continuity: true, settings: preferences.cloudSync,
+      deviceId: credential.deviceId, ...this.input, preferences, now: 0 }));
+    if (JSON.stringify(workspaceEntries(projected)) === JSON.stringify(workspaceEntries(current))) return undefined;
+    const token = JSON.stringify(this.workspaceProposal?.input) === JSON.stringify({ apps, spaces, currentUrls }) &&
+      JSON.stringify(this.workspaceProposal?.preferences) === JSON.stringify(snapshot.preferences)
+      ? this.workspaceProposal!.token : randomUUID();
+    this.workspaceProposal = { token, input: { apps, spaces, currentUrls }, preferences: snapshot.preferences };
+    return { apps, spaces, syncToken: token };
+  }
+
+  workspaceApplied(token: string) {
+    const proposal = this.workspaceProposal;
+    if (!proposal || proposal.token !== token) throw new Error('Workspace sync changed. Retry.');
+    const preferences = this.options.preferences();
+    if (!this.saved.continuity || !this.saved.credential?.enrolled || !preferences.cloudSync.enabled ||
+        preferences.cloudSync.provider !== 'kudiumbrowser')
+      throw new Error('Workspace sync is paused.');
+    const snapshot = validateIncomingSnapshot(buildSyncSnapshot({ continuity: true, settings: preferences.cloudSync,
+      deviceId: this.saved.credential.deviceId, ...proposal.input, preferences: { ...preferences, ...proposal.preferences }, now: 0 }));
+    if (proposal.preferences && JSON.stringify(proposal.preferences) !== JSON.stringify(Object.fromEntries(
+      Object.keys(proposal.preferences).map((key) => [key, (preferences as any)[key]]))))
+      this.options.applyPreferences?.(proposal.preferences);
+    this.input = proposal.input as NonNullable<typeof this.input>;
+    this.saved.continuity.baseline = workspaceEntries(snapshot);
+    this.workspaceProposal = undefined;
+    this.persist();
+  }
+
+  workspaceApplyFailed(token: string) {
+    if (this.workspaceProposal?.token !== token) return;
+    this.message = 'Workspace downloaded. Unlock protected groups or resolve local storage errors to apply it; your local data was kept.';
   }
 
   workspaceChanged() {
@@ -560,6 +672,7 @@ export class AccountSyncClient {
     )
       return false;
     const snapshot = buildSyncSnapshot({
+      continuity: true,
       settings: preferences.cloudSync,
       deviceId: this.saved.credential?.deviceId || 'local',
       ...this.input,
@@ -593,6 +706,7 @@ export class AccountSyncClient {
       !this.input
     )
       return false;
+    this.captureWorkspace();
     const { generation } = this;
     this.busy = true;
     this.phase = 'syncing';
@@ -612,6 +726,7 @@ export class AccountSyncClient {
       )
         throw new Error('Sync key mismatch');
       let { cursor } = this.saved;
+      const continuityDevices = new Set(this.saved.continuityDevices || []);
       for (let page = 0; page < 5000; page += 1) {
         const { body } = await this.request(
           `/v1/sync/changes?limit=20${
@@ -629,6 +744,19 @@ export class AccountSyncClient {
           throw new Error('Invalid change feed');
         for (const item of body.changes) {
           if (item.recordId === keyRecord) continue;
+          if (typeof item.recordId === 'string' && /^workspace_[a-zA-Z0-9_-]{1,100}$/.test(item.recordId)) {
+            if (!Number.isSafeInteger(item.revision) || item.revision < 1) throw new Error('Invalid workspace revision');
+            if (item.recordId === `workspace_${credential.deviceId}` && this.saved.continuity)
+              this.saved.continuity.revision = item.revision;
+            continuityDevices.add(item.recordId.slice('workspace_'.length));
+            if (item.deleted) continue;
+            if (item.envelope?.recordId !== item.recordId) throw new Error('Workspace record mismatch');
+            const document = validateWorkspaceDocument(decryptSyncRecord(item.envelope, key));
+            if (item.recordId !== `workspace_${document.deviceId}`) throw new Error('Invalid workspace device');
+            continuityDevices.add(document.deviceId);
+            if (this.saved.continuity) this.saved.continuity.entries = mergeWorkspaceEntries(this.saved.continuity.entries, document.entries);
+            continue;
+          }
           if (
             typeof item.recordId === 'string' &&
             /^notes_[a-zA-Z0-9_-]{1,128}$/.test(item.recordId)
@@ -677,6 +805,33 @@ export class AccountSyncClient {
         if (page === 4999) throw new Error('Sync history is too large.');
       }
       if (!active()) return false;
+      this.saved.continuityDevices = [...continuityDevices];
+      this.captureWorkspace();
+      if (this.saved.continuity) {
+        // Existing encrypted device snapshots seed continuity once. Registers
+        // and tombstones from newer clients take precedence over old backups.
+        for (const { snapshot: legacy } of this.remote.values()) {
+          if (!continuityDevices.has(legacy.deviceId)) this.saved.continuity.entries = mergeWorkspaceEntries(
+            this.saved.continuity.entries, workspaceEntries(legacy));
+        }
+        this.saved.continuity.entries = this.saved.continuity.entries.map((entry) => entry.clock === 0
+          ? { ...entry, clock: 1, orderClock: entry.orderClock || 1,
+              fields: entry.fields && Object.fromEntries(Object.entries(entry.fields).map(([field, version]) =>
+                [field, version.clock === 0 ? { ...version, clock: 1 } : version])) } : entry);
+        const document = { kind: 'kudium-workspace', version: 1, deviceId: credential.deviceId,
+          entries: this.saved.continuity.entries.filter((entry) => workspaceKindEnabled(entry.kind, preferences.cloudSync.categories)) };
+        const digest = createHash('sha256').update(JSON.stringify(document)).digest('hex');
+        if (digest !== this.saved.continuityDigest) {
+          const recordId = `workspace_${credential.deviceId}`;
+          const revision = this.saved.continuity.revision || 0;
+          const { body } = await this.request(`/v1/sync/records/${recordId}`, credential.token,
+            encryptSyncRecord(document, key, recordId), revision ? { 'If-Match': `"${revision}"` } : { 'If-None-Match': '*' }, 'PUT');
+          if (!active()) return false;
+          if (!Number.isSafeInteger(body.revision) || body.revision < 1) throw new Error('Invalid workspace revision');
+          this.saved.continuity.revision = body.revision;
+          this.saved.continuityDigest = digest;
+        }
+      }
       const snapshot = buildSyncSnapshot({
         settings: preferences.cloudSync,
         deviceId: credential.deviceId,
@@ -710,7 +865,8 @@ export class AccountSyncClient {
       this.saved.lastSyncedAt = Date.now();
       this.persist();
       this.phase = 'ready';
-      this.message = 'Your selected browsing data is synced.';
+      this.message = 'Your workspace changes are synced across devices.';
+      this.options.workspaceChanged?.();
       return true;
     } catch (error) {
       if (generation !== this.generation) return false;
@@ -1097,6 +1253,7 @@ export class AccountSyncClient {
     if (this.pending) return;
     this.generation += 1;
     this.lastDigest = undefined;
+    this.workspaceProposal = undefined;
     this.phase = this.saved.credential?.enrolled ? 'ready' : 'off';
     this.message = 'Sync is paused.';
   }
@@ -1105,6 +1262,7 @@ export class AccountSyncClient {
     this.cancel();
     const { credential } = this.saved;
     this.saved = {};
+    this.workspaceProposal = undefined;
     this.remote.clear();
     this.noteRecords.clear();
     this.passwordRecords.clear();
@@ -1193,6 +1351,9 @@ export class AccountSyncClient {
     credential.key = undefined;
     this.saved.cursor = undefined;
     this.saved.revision = undefined;
+    this.saved.continuity = undefined;
+    this.saved.continuityDigest = undefined;
+    this.saved.continuityDevices = undefined;
     this.lastDigest = undefined;
     this.remote.clear();
     this.noteRecords.clear();

@@ -55,6 +55,13 @@ it('edits a scoped group without deleting the rest of the workspace', () => {
   expect(next.map((item) => item.id)).toEqual(['other', 'one']);
   expect(next[1].name).toBe('Renamed');
 });
+it('applies full synced changes from a group window, including removal of a reserved tab', () => {
+  localStorage.setItem(STORAGE_KEY.USER_APPS, JSON.stringify(saved));
+  windowWorkspace.update(state({ kind: 'groups', groupIds: ['parent'], reservedIds: ['one'] }));
+  AppManager.set([{ ...tab('two', 'parent'), name: 'Synced' }, tab('remote', 'remote')], { shared: true });
+  expect(AppManager.getStored().map((item) => item.id)).toEqual(['two', 'remote']);
+  expect(AppManager.getStored()[0].name).toBe('Synced');
+});
 it('never persists temporary tabs and sends edits to their window owner', () => {
   const detached = {
     ...tab('one', 'detached'),

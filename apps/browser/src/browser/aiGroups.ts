@@ -1,5 +1,6 @@
 import { IApp } from '../types';
 import { groupKey } from '../utils/groups';
+import { parseTabReference, resolveTabReference, tabDeepLink } from './tabReferences';
 
 export interface AIGroup {
   id: string;
@@ -9,8 +10,8 @@ export interface AIGroup {
 }
 export const aiGroupId = (tab: IApp) =>
   JSON.stringify([groupKey(tab), tab.spaceId || 'default']);
-export const groupSlug = (name: string) =>
-  name
+export const groupSlug = (name: string, collectionName?: string) =>
+  (collectionName ? `${collectionName}-${name}` : name)
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -92,6 +93,15 @@ export function resolveAIReference(
   reference: string,
   groupId: string | null
 ) {
+  const deep = parseTabReference(reference);
+  if (deep) {
+    const tab = resolveTabReference(reference, scopedAITabs(tabs, groupId));
+    if (!tab) throw new Error('Reference is unavailable or outside AI scope.');
+    const group = aiGroups(tabs).find((entry) => entry.id === aiGroupId(tab))!;
+    return { groupId: group.id, groupName: group.name, tabCount: group.tabs.length,
+      reference: `@${group.slug}`, deepLink: tabDeepLink(tab, !deep.tab),
+      ...(deep.tab ? { tabId: tab.id, title: tab.name, url: tab.url } : {}) };
+  }
   const match = /^@?([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/.exec(reference);
   if (!match) throw new Error('Use @group or @group/page.');
   const group = aiGroups(tabs).find((entry) => entry.slug === match[1]);
@@ -118,10 +128,11 @@ export function promptAIReferences(prompt: string): string[] {
   return [
     ...new Set(
       [
+        ...[...prose.matchAll(/kudium:\/\/(?:tab|group)\/[^\s<>"`\])]+/g)].map((match) => match[0]).filter((value) => !!parseTabReference(value)),
         ...prose.matchAll(
           /(?:^|[\s(*_["'])@([a-z0-9-]+(?:\/[a-z0-9-]+)?)(?=$|[\s.,!?;:*_)\]"'])/g
         ),
-      ].map((match) => match[1])
+      ].map((match) => typeof match === 'string' ? match : match[1])
     ),
   ];
 }

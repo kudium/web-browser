@@ -342,6 +342,11 @@ names, selection, visibility, size, output and working directories in the privat
 `developer-terminals.json` file. Restoring a tab starts a fresh shell without
 replaying previously executed commands.
 
+Duplicate tab in the terminal tab or surface context menu creates a fresh shell
+beside its source and selects it. It reuses the remembered project directory,
+checks that the directory still resolves inside the linked project, and retains
+the eight-terminal limit. Output, commands and running processes are not copied.
+
 On macOS and Linux, shell directory changes are read from the owning process,
 not from terminal text. Submitted input triggers a check; output checks wait for
 a quiet interval. Checks coalesce and run at most once per second per shell;
@@ -576,3 +581,25 @@ Native extension/hook panels retain their main-process view and lane while float
 Their state closes only the corresponding renderer column; a floating-to-docked
 transition reopens it. Reopening an already-floating panel focuses its window.
 Explicit Dock back restores its column, while closing its window hides the panel.
+
+## Developer Git and project links
+
+The existing Developer project header owns Pages, Files, and Git selection.
+Links opens the main-process project's cached named-link catalog. Git reuses
+the same linked-folder authorization and retained panel rather than adding a
+second repository or picker. See [Developer Git changes](specs/developer-git.md)
+for staging, diffs, commit/push behavior, limits, and verification.
+# Developer tool navigation
+
+Developer's project actions are rendered once into the panel's vertical tool
+rail using a React portal. Keep the shared group picker in `AssistantPageHeader`.
+The rail changes the existing saved Developer view; it does not create another
+workspace, file store, terminal or Git controller. Settings-only project cards
+retain their inline controls. Git Jump to Source passes a selection request to
+`DeveloperFiles`, which reuses its preview, draft and editor paths.
+
+The Terminal rail button opens the built-in terminal immediately. Project options
+owns Open system terminal; opening that menu performs no process or filesystem
+work. New-group forms prefix generated AI aliases with the selected collection
+name, separated by a hyphen. Editing an existing or explicitly entered alias does
+not regenerate it when the group/collection name changes.

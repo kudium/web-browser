@@ -8,6 +8,16 @@ jest.mock('../browser/client', () => ({browser:{history:jest.fn(),onHistory:jest
 Object.assign(global,{ResizeObserver:jest.fn(()=>({observe:jest.fn(),unobserve:jest.fn(),disconnect:jest.fn()}))});
 const props={placement:'header' as const,inputProps:{onChange:jest.fn()},onSubmit:jest.fn(),onCopy:jest.fn(),onSiteSettings:jest.fn(),toolsDisabled:false,expanded:false,onToggleExtensions:jest.fn(),extensions:null,tools:null};
 const record={id:'history',profile:'public',url:'https://example.com/visited',title:'Example visited',visitedAt:Date.now()};
+it('asks which link to copy without loading history or invoking copy on menu open', async () => {
+ const copy=jest.fn(),reference=jest.fn();
+ render(<Theme><AddressBar {...props} onCopy={copy} onCopyReference={reference}/></Theme>);
+ fireEvent.keyDown(screen.getByRole('button',{name:'Copy link'}),{key:'ArrowDown'});
+ await screen.findByRole('menuitem',{name:'Copy tab link for AI'});
+ expect(copy).not.toHaveBeenCalled();expect(reference).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('menuitem',{name:'Copy tab link for AI'}));
+ expect(reference).toHaveBeenCalledTimes(1);
+ expect(copy).not.toHaveBeenCalled();
+});
 it('keeps input focus and supports typing, keyboard selection and click navigation',async()=>{
  (browser.history as jest.Mock).mockResolvedValue([record]);
  const navigate=jest.fn(), select=jest.fn();

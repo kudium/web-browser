@@ -1,5 +1,11 @@
 # Kudium Browser encrypted sync API
 
+Workspace continuity now uses encrypted `workspace_<deviceId>` change registers
+alongside recovery backups. See [Workspace continuity](workspace-continuity.md)
+for stable identities, automatic application, deletion/conflict handling,
+migration and verification. The earlier per-device restore description below
+describes recovery copies, not the current automatic workspace flow.
+
 Owner: Kudium. November 4, 2026.
 Status: backend foundation implemented November 7, 2026 in `apps/web`.
 See [service setup and limitations](../../../web/README.md). Desktop account connection, recovery-key enrollment and per-device snapshot transport are implemented November 8, 2026. Deployment and signed distribution remain release steps.

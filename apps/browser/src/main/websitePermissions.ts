@@ -1,4 +1,5 @@
 import type { BrowserWindow, Session } from 'electron';
+import { externalAppProtocol } from '../browser/websitePermissions';
 import { showBrowserDialog, websitePermissionDialog } from './dialogs';
 import { getBrowserPreferences } from './preferences';
 import {
@@ -31,22 +32,50 @@ const choiceFor = (permissions: Record<string, string>, key: string) =>
   permissions[key] ??
   (['camera', 'microphone'].includes(key) ? permissions.media : undefined);
 
+// One-time access belongs to the current document, not another page or window.
+const documentGrants = new WeakMap<object, Set<string>>();
+type PendingPermission = {
+  callbacks: ((allowed: boolean) => void)[];
+  done: Promise<void>;
+  resolve: () => void;
+};
+const pendingRequests = new WeakMap<object, Map<string, PendingPermission>>();
+const grantKey = (profile: string, origin: string, key: string) => JSON.stringify([profile, origin, key]);
+function rememberForDocument(requester: Parameters<RequestHandler>[0], profile: string, origin: string, keys: string[]) {
+  let grants = documentGrants.get(requester);
+  if (!grants) {
+    grants = new Set();
+    documentGrants.set(requester, grants);
+    const clear = () => {
+      documentGrants.delete(requester);
+      requester.removeListener('did-start-navigation', navigating);
+      requester.removeListener('destroyed', clear);
+    };
+    const navigating = (_event: unknown, _url: string, inPlace: boolean) => { if (!inPlace) clear(); };
+    requester.on('did-start-navigation', navigating);
+    requester.once('destroyed', clear);
+  }
+  keys.forEach((key) => grants!.add(grantKey(profile, origin, key)));
+}
+
 export function websitePermissionCheckHandler(profile: string): CheckHandler {
-  return (_requester, permission, requestingOrigin, details) => {
+  return (requester, permission, requestingOrigin, details) => {
     const origin = siteOrigin(details?.securityOrigin ?? requestingOrigin);
     if (!origin || getBrowserPreferences().permissions === 'block')
       return false;
     const permissions = getSiteSettings(profile, origin).permissions;
+    const allowed = (key: string) => choiceFor(permissions, key) === 'allow' ||
+      (choiceFor(permissions, key) !== 'block' && !!requester && documentGrants.get(requester)?.has(grantKey(profile, origin, key)) === true);
     if (permission === 'media') {
       const keys = mediaKeys(
         details?.mediaType ? [details.mediaType] : undefined,
       );
-      return keys.every((key) => choiceFor(permissions, key) === 'allow');
+      return keys.every(allowed);
     }
     const choice = permissions[permission];
     // Website storage access is granted silently unless explicitly blocked.
     return (
-      choice === 'allow' ||
+      allowed(permission) ||
       (storagePermissions.has(permission) && choice !== 'block')
     );
   };
@@ -72,17 +101,22 @@ export function websitePermissionHandler(
       callback(false);
       return;
     }
+    const externalURL = 'externalURL' in details ? details.externalURL : undefined;
+    const protocol = permission === 'openExternal' && externalURL ? externalAppProtocol(externalURL) : undefined;
+    if (permission === 'openExternal' && externalURL && !protocol) { callback(false); return; }
     const keys =
       permission === 'media'
         ? mediaKeys('mediaTypes' in details ? details.mediaTypes : undefined)
-        : [permission];
+        : [protocol ? `openExternal:${protocol}` : permission];
     const permissions = getSiteSettings(profile, origin).permissions;
-    if (keys.some((key) => choiceFor(permissions, key) === 'block')) {
+    if ((permission === 'openExternal' && permissions.openExternal === 'block') ||
+        keys.some((key) => choiceFor(permissions, key) === 'block')) {
       callback(false);
       return;
     }
     const pendingKeys = keys.filter(
-      (key) => choiceFor(permissions, key) !== 'allow',
+      (key) => (key === 'openExternal' || choiceFor(permissions, key) !== 'allow') &&
+        !documentGrants.get(requester)?.has(grantKey(profile, origin, key)),
     );
     if (!pendingKeys.length) {
       callback(true);
@@ -92,13 +126,41 @@ export function websitePermissionHandler(
       callback(true);
       return;
     }
+    // Repeated requests from the same document share one review. External
+    // one-time requests must also match the exact target, not just its scheme.
+    const requestKey = JSON.stringify([profile, origin, [...pendingKeys].sort(),
+      permission === 'openExternal' ? externalURL || '' : '']);
+    let requests = pendingRequests.get(requester);
+    const existing = requests?.get(requestKey);
+    if (existing) {
+      if (existing.callbacks.length >= 256) { callback(false); return; }
+      existing.callbacks.push(callback);
+      await existing.done;
+      return;
+    }
+    if (!requests) {
+      requests = new Map();
+      pendingRequests.set(requester, requests);
+    }
+    let resolve = () => {};
+    const done = new Promise<void>((complete) => { resolve = complete; });
+    const pending: PendingPermission = { callbacks: [callback], done, resolve };
+    requests.set(requestKey, pending);
     let settled = false;
+    const controller = new AbortController();
     let cleanup = () => {};
     const finish = (allowed: boolean) => {
       if (settled) return;
       settled = true;
       cleanup();
-      callback(allowed);
+      controller.abort();
+      requests!.delete(requestKey);
+      if (!requests!.size) pendingRequests.delete(requester);
+      for (const answer of pending.callbacks) {
+        try { answer(allowed); } catch { /* A closed native consumer must not strand other requests. */ }
+      }
+      pending.callbacks.length = 0;
+      pending.resolve();
     };
     const closed = () => finish(false);
     // Cancel for document navigation, including subframes. In-page changes
@@ -115,10 +177,10 @@ export function websitePermissionHandler(
     try {
       const answer = await showBrowserDialog(
         window,
-        websitePermissionDialog(
+        { ...websitePermissionDialog(
           origin,
           pendingKeys.length === 1 ? pendingKeys[0] : permission,
-        ),
+        ), signal: controller.signal },
       );
       if (settled) return;
       if (
@@ -129,19 +191,20 @@ export function websitePermissionHandler(
         return;
       }
       const latest = getSiteSettings(profile, origin);
-      if (keys.some((key) => choiceFor(latest.permissions, key) === 'block')) {
+      if ((permission === 'openExternal' && latest.permissions.openExternal === 'block') ||
+          keys.some((key) => choiceFor(latest.permissions, key) === 'block')) {
         finish(false);
         return;
       }
       const unresolved = pendingKeys.filter(
-        (key) => choiceFor(latest.permissions, key) !== 'allow',
+        (key) => key === 'openExternal' || choiceFor(latest.permissions, key) !== 'allow',
       );
       if (!unresolved.length) {
         finish(true);
         return;
       }
       const allowed = answer.response === 1;
-      updateSiteSettings(profile, origin, {
+      if (answer.checkboxChecked === true && keys[0] !== 'openExternal') updateSiteSettings(profile, origin, {
         permissions: {
           ...latest.permissions,
           ...Object.fromEntries(
@@ -149,6 +212,7 @@ export function websitePermissionHandler(
           ),
         },
       });
+      else if (allowed && permission !== 'openExternal') rememberForDocument(requester, profile, origin, unresolved);
       finish(allowed);
     } catch {
       finish(false);

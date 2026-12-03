@@ -1,4 +1,6 @@
 import { marketplaceStore } from './hook-marketplace';
+import { browserReferencePage } from './browser-reference';
+import { parseTabReference } from '../../../packages/browser-reference';
 import { HookSourceValidationError } from "../../../packages/hooks/source-validation";
 import { hookRoutes } from './hook-routes';
 import { releasePublishing, type PublishingConfig } from './release-publishing';
@@ -83,6 +85,13 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/whats-new', c => c.html(whatsNewPage()));
   app.get('/assets/privacy.css', async c => { c.header('Content-Type', 'text/css; charset=utf-8'); c.header('Cache-Control', 'public, max-age=300'); return c.body(await Bun.file(new URL('../public/privacy.css', import.meta.url)).text()); });
   app.get('/docs', c => c.html(documentation()));
+  app.get('/open', c => {
+    const links = c.req.queries('link') || [];
+    const link = links.length === 1 ? links[0] : '';
+    c.header('Cache-Control', 'no-store');
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.html(browserReferencePage(link), parseTabReference(link) ? 200 : 400);
+  });
   app.get('/docs/notes-and-activity', c => c.html(notesAndActivityDocumentation()));
   app.get('/tutorials', c => c.html(tutorialIndex()));
   app.get('/tutorials/:slug', c => { const tutorial = tutorials.find(t => t.slug === c.req.param('slug')); return tutorial ? c.html(tutorialPage(tutorial)) : c.notFound(); });

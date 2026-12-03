@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 function pendingRequest() {
-  let answer!: (value: { response: number }) => void;
+  let answer!: (value: { response: number; checkboxChecked?: boolean }) => void;
   (showBrowserDialog as jest.Mock).mockReturnValue(
     new Promise((resolve) => {
       answer = resolve;
@@ -155,7 +155,7 @@ it('keeps in-page navigation valid and preserves a changed site decision', async
 
 it('saves approval for the original origin and releases prompt listeners', async () => {
   const request = pendingRequest();
-  request.answer({ response: 1 });
+  request.answer({ response: 1, checkboxChecked: true });
   await request.pending;
   expect(request.callback).toHaveBeenCalledWith(true);
   expect(updateSiteSettings).toHaveBeenCalledWith(
@@ -255,7 +255,7 @@ it('a microphone approval does not grant camera access', async () => {
   const requester = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
   });
-  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1 });
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1, checkboxChecked: true });
   const callback = jest.fn();
   await websitePermissionHandler({} as any, 'profile')(
     requester as any,
@@ -276,4 +276,144 @@ it('a microphone approval does not grant camera access', async () => {
       permissions: expect.objectContaining({ camera: 'allow' }),
     }),
   );
+});
+
+it('allows once without saving and expires document access after navigation', async () => {
+  const request = pendingRequest();
+  request.answer({ response: 1, checkboxChecked: false });
+  await request.pending;
+  expect(request.callback).toHaveBeenCalledWith(true);
+  expect(updateSiteSettings).not.toHaveBeenCalled();
+  const check = websitePermissionCheckHandler('profile');
+  expect(check(request.requester as any, 'geolocation', 'https://example.com', {} as any)).toBe(true);
+  expect(check(request.requester as any, 'geolocation', 'https://other.example', {} as any)).toBe(false);
+  request.requester.emit('did-start-navigation', {}, 'https://example.com/next', false);
+  expect(check(request.requester as any, 'geolocation', 'https://example.com', {} as any)).toBe(false);
+  expect(request.requester.listenerCount('destroyed')).toBe(0);
+});
+
+it.each([false, true])('only remembers Deny when the checkbox is %s', async (remember) => {
+  const request = pendingRequest();
+  request.answer({ response: 0, checkboxChecked: remember });
+  await request.pending;
+  expect(request.callback).toHaveBeenCalledWith(false);
+  if (remember) expect(updateSiteSettings).toHaveBeenCalledWith('profile', 'https://example.com', { permissions: { geolocation: 'block' } });
+  else expect(updateSiteSettings).not.toHaveBeenCalled();
+});
+
+async function externalRequest(url = 'hocasa://callback?code=secret') {
+  const requester = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  const callback = jest.fn();
+  await websitePermissionHandler({} as any, 'profile')(requester as any, 'openExternal', callback,
+    { requestingUrl: 'https://backend.hocasa.app/callback', externalURL: url } as any);
+  return callback;
+}
+
+it('remembers external links for the requesting site and exact protocol', async () => {
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1, checkboxChecked: true });
+  const callback = await externalRequest();
+  expect(callback).toHaveBeenCalledWith(true);
+  expect(updateSiteSettings).toHaveBeenCalledWith('profile', 'https://backend.hocasa.app', { permissions: { 'openExternal:hocasa': 'allow' } });
+  expect(JSON.stringify((showBrowserDialog as jest.Mock).mock.calls)).not.toContain('secret');
+  (getSiteSettings as jest.Mock).mockReturnValue({ permissions: { 'openExternal:hocasa': 'allow' } });
+  (showBrowserDialog as jest.Mock).mockClear();
+  expect(await externalRequest()).toHaveBeenCalledWith(true);
+  expect(showBrowserDialog).not.toHaveBeenCalled();
+  await externalRequest('mailto:hello@example.com');
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+});
+
+it('ignores legacy blanket external approvals but respects existing blocks', async () => {
+  (getSiteSettings as jest.Mock).mockReturnValue({ permissions: { openExternal: 'allow' } });
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1, checkboxChecked: false });
+  expect(await externalRequest()).toHaveBeenCalledWith(true);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  expect(updateSiteSettings).not.toHaveBeenCalled();
+  (getSiteSettings as jest.Mock).mockReturnValue({ permissions: { openExternal: 'block' } });
+  expect(await externalRequest()).toHaveBeenCalledWith(false);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+});
+
+it.each(['file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,bad', 'invalid URL'])('does not launch unsafe or invalid external URL %s', async (url) => {
+  expect(await externalRequest(url)).toHaveBeenCalledWith(false);
+  expect(showBrowserDialog).not.toHaveBeenCalled();
+});
+
+it('aborts the dialog when its requesting document is replaced', async () => {
+  const request = pendingRequest();
+  const signal = (showBrowserDialog as jest.Mock).mock.calls[0][1].signal;
+  expect(signal.aborted).toBe(false);
+  request.requester.emit('did-start-navigation', {}, 'https://other.example', false);
+  expect(signal.aborted).toBe(true);
+  request.answer({ response: 1, checkboxChecked: true });
+  await request.pending;
+  expect(updateSiteSettings).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('coalesces identical pending permissions into one prompt and one saved decision (allow=%s)', async (allow) => {
+  const first = pendingRequest();
+  const callback = jest.fn();
+  const second = websitePermissionHandler({} as any, 'profile')(first.requester as any, 'geolocation', callback,
+    { requestingUrl: 'https://example.com/another-path' } as any);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  expect(first.requester.listenerCount('did-start-navigation')).toBe(1);
+  first.answer({ response: allow ? 1 : 0, checkboxChecked: true });
+  await Promise.all([first.pending, second]);
+  expect(first.callback).toHaveBeenCalledTimes(1);
+  expect(callback).toHaveBeenCalledTimes(1);
+  expect(callback).toHaveBeenCalledWith(allow);
+  expect(updateSiteSettings).toHaveBeenCalledTimes(1);
+});
+
+it('cancels every duplicate waiter once and clears the review before a new document requests access', async () => {
+  const first = pendingRequest();
+  const callback = jest.fn();
+  const handler = websitePermissionHandler({} as any, 'profile');
+  const second = handler(first.requester as any, 'geolocation', callback,
+    { requestingUrl: 'https://example.com/path' } as any);
+  first.requester.emit('did-start-navigation', {}, 'https://next.example', false);
+  expect(callback).toHaveBeenCalledWith(false);
+  first.answer({ response: 1, checkboxChecked: true });
+  await Promise.all([first.pending, second]);
+  expect(first.callback).toHaveBeenCalledTimes(1);
+  expect(callback).toHaveBeenCalledTimes(1);
+  expect(updateSiteSettings).not.toHaveBeenCalled();
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
+  await handler(first.requester as any, 'geolocation', jest.fn(), { requestingUrl: 'https://next.example' } as any);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(2);
+});
+
+it('keeps distinct protocols, external targets, origins and browser profiles separate', async () => {
+  (showBrowserDialog as jest.Mock).mockReturnValue(new Promise(() => {}));
+  const requester = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  const requests = [];
+  const enqueue = (profile: string, origin: string, target: string) => requests.push(websitePermissionHandler({} as any, profile)(
+    requester as any, 'openExternal', jest.fn(), { requestingUrl: origin, externalURL: target } as any));
+  enqueue('profile', 'https://example.com', 'hocasa://first');
+  enqueue('profile', 'https://example.com', 'hocasa://first');
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  enqueue('profile', 'https://example.com', 'hocasa://second');
+  enqueue('profile', 'https://example.com', 'mailto:person@example.com');
+  enqueue('other-profile', 'https://example.com', 'hocasa://first');
+  enqueue('profile', 'https://other.example', 'hocasa://first');
+  expect(showBrowserDialog).toHaveBeenCalledTimes(5);
+  requester.emit('destroyed');
+  // The mocked dialogs deliberately never resolve; cancellation still removes all listeners.
+  expect(requester.listenerCount('destroyed')).toBe(0);
+});
+
+it('shares dialog failure with all duplicate requests without keeping a pending review', async () => {
+  let reject!: (reason: Error) => void;
+  (showBrowserDialog as jest.Mock).mockReturnValue(new Promise((_resolve, fail) => { reject = fail; }));
+  const requester = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  const callbacks = [jest.fn(), jest.fn()];
+  const handler = websitePermissionHandler({} as any, 'profile');
+  const requests = callbacks.map(callback => handler(requester as any, 'geolocation', callback, { requestingUrl: 'https://example.com' } as any));
+  reject(new Error('Dialog closed'));
+  await Promise.all(requests);
+  expect(callbacks.every(callback => callback.mock.calls.length === 1 && callback.mock.calls[0][0] === false)).toBe(true);
+  expect(requester.listenerCount('destroyed')).toBe(0);
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
+  await handler(requester as any, 'geolocation', jest.fn(), { requestingUrl: 'https://example.com' } as any);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(2);
 });

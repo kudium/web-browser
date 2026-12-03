@@ -66,6 +66,50 @@ it('retains duplicate terminal names across imports and restores edited director
     expect(spawn).not.toHaveBeenCalled();
   } finally { terminals.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+it('duplicates a terminal into a fresh adjacent shell without copying output or replaying input', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'duplicate-terminal-')));
+  fs.mkdirSync(path.join(root, 'web'));
+  const terminals = new ProjectTerminals(host, () => root);
+  try {
+    const initial = terminals.request('group', { action: 'create', cwd: 'web' });
+    const source = initial.selected;
+    terminals.request('group', { action: 'rename', tab: source, name: 'Web' });
+    data('original output');
+    const copy = terminals.request('group', { action: 'duplicate', tab: source });
+    expect(copy.tabs.map((tab) => tab.name)).toEqual(['Web', 'Web copy']);
+    expect(copy.selected).not.toBe(source);
+    expect(copy.running).toBe(true);
+    expect(spawn).toHaveBeenLastCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({ cwd: path.join(root, 'web') }));
+    expect(terminals.request('group', { action: 'read', tab: copy.selected }).data).toBe('');
+    expect(terminals.request('group', { action: 'read', tab: source }).data).toBe('original output');
+    expect(pty.write).not.toHaveBeenCalled();
+    expect(pty.kill).not.toHaveBeenCalled();
+    const second = terminals.request('group', { action: 'duplicate', tab: source });
+    expect(second.tabs.map((tab) => tab.name)).toEqual(['Web', 'Web copy 2', 'Web copy']);
+    expect(() => terminals.request('group', { action: 'duplicate', tab: 'missing' })).toThrow('Choose a terminal tab');
+    while (terminals.request('group', { action: 'list' }).tabs.length < 8)
+      terminals.request('group', { action: 'duplicate', tab: source });
+    expect(() => terminals.request('group', { action: 'duplicate', tab: source })).toThrow('eight terminals');
+    expect(validTerminalRequest({ action: 'duplicate', tab: source })).toBe(true);
+    expect(validTerminalRequest({ action: 'duplicate' })).toBe(false);
+  } finally { terminals.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+it('rejects duplication when the remembered directory now points outside the project', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'duplicate-terminal-scope-')));
+  fs.mkdirSync(path.join(root, 'web'));
+  const terminals = new ProjectTerminals(host, () => root);
+  try {
+    terminals.restoreDefinitions('group', [{ name: 'Web', cwd: 'web' }]);
+    const source = terminals.request('group', { action: 'list' }).tabs[0].id;
+    fs.rmdirSync(path.join(root, 'web'));
+    fs.symlinkSync(os.tmpdir(), path.join(root, 'web'));
+    expect(() => terminals.request('group', { action: 'duplicate', tab: source })).toThrow('inside the linked project');
+    expect(spawn).not.toHaveBeenCalled();
+    expect(terminals.request('group', { action: 'list' }).tabs).toHaveLength(1);
+  } finally { terminals.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 it('starts in the linked folder, keeps a group session, streams bounded output and forwards input and size', () => {
   const folder = process.cwd();
   const terminals = new ProjectTerminals(host, () => folder);

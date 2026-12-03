@@ -12,6 +12,7 @@ import {
   globalHookHash,
   saveGlobalHooks,
 } from '../main/globalHooks';
+import { prepareConfiguredWorkspaceHooks } from '../main/workspaceAppearance';
 import { runActionSandbox } from '../main/hookActionSandbox';
 import { createHookTestWindow } from '../main/hookTestWindow';
 import { requestHookLanguage } from '../main/hookLanguage';
@@ -22,6 +23,7 @@ import {
 } from '../browser/siteDeveloper';
 
 jest.mock('electron', () => ({}));
+jest.mock('../main/workspaceAppearance', () => ({ prepareConfiguredWorkspaceHooks: jest.fn(async () => {}), workspaceSourceReviewed: jest.fn(() => false) }));
 jest.mock('../main/globalHooks', () => ({
   getGlobalHooks: jest.fn(),
   saveGlobalHooks: jest.fn(),
@@ -493,4 +495,28 @@ it('rejects malformed authored code before review and checks CSS in validation',
   expect(output.valid).toBe(false);
   expect(output.cssChecked).toBe(true);
   expect(output.syntaxErrors).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'css' })]));
+});
+
+
+it('reviews workspace source once and sends exactly that reviewed source to preparation', async () => {
+  const { execute, review } = fixture({ enabled: true, hooks: [hook] });
+  const state = await execute('read_global_hooks', { hookScope: 'browser' }, null);
+  const source = "await context.appearance.set({target:'frame',background:{color:'#243b38'}});";
+  await execute('save_global_hook', { hookScope: 'browser', hook: { ...hook, enabled: true, workspace: source }, expectedHash: state.expectedHash, reason: 'Style the browser workspace' }, null);
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(review.mock.calls[0][2]).toContain('workspace');
+  expect(review.mock.calls[0][2]).toContain(source);
+  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ enabled: true }), source);
+  const latest = await execute('read_global_hooks', {});
+  await expect(execute('save_global_hook', { hook: { ...hook, workspace: source }, expectedHash: latest.expectedHash, reason: 'Group workspace' })).rejects.toThrow('browser hook scope');
+});
+
+
+it('keeps full source review for workspace code whose previous source was not approved locally', async () => {
+  const oldSource = "await context.appearance.reset();";
+  const existing = { ...hook, enabled: true, workspace: oldSource };
+  const { execute } = fixture({ enabled: true, hooks: [existing] });
+  const state = await execute('read_global_hooks', { hookScope: 'browser' }, null);
+  await execute('save_global_hook', { hookScope: 'browser', hook: { ...existing, workspace: oldSource + '\n// changed' }, expectedHash: state.expectedHash, reason: 'Update an imported workspace hook' }, null);
+  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined);
 });

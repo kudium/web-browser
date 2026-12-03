@@ -1,4 +1,5 @@
 import type { Space } from './SpaceManager';
+import { resolveWorkspaceAppearance, safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
 
 export const spaceColorValues = {
   iris: '#5aaca8',
@@ -9,6 +10,7 @@ export const spaceColorValues = {
   pink: '#df6ca4',
 };
 export interface AppTheme {
+  appearance?: WorkspaceAppearance;
   spaceId: string;
   primary: string;
   frame: string;
@@ -16,7 +18,7 @@ export interface AppTheme {
 }
 type ThemeSpace = Pick<
   Space,
-  'color' | 'customColor' | 'frameColor' | 'useWebsiteColors'
+  'color' | 'customColor' | 'frameColor' | 'useWebsiteColors' | 'appearance'
 > & { id?: string };
 const validColor = (value: unknown): value is string =>
   typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
@@ -33,7 +35,8 @@ export function primaryContrast(color: string) {
 /** One decision for the active space, website fallback, linked frame and readable controls. */
 export function resolveAppTheme(
   space: ThemeSpace,
-  websiteColor?: string
+  websiteColor?: string,
+  browserAppearance?: WorkspaceAppearance
 ): AppTheme {
   const fallback = validColor(space.customColor)
     ? space.customColor
@@ -47,6 +50,7 @@ export function resolveAppTheme(
     primary,
     frame: validColor(space.frameColor) ? space.frameColor : primary,
     contrast: primaryContrast(primary),
+    ...(space.appearance || browserAppearance ? { appearance: resolveWorkspaceAppearance(browserAppearance, space.appearance) } : {}),
   };
 }
 export function validAppTheme(value: unknown): value is AppTheme {
@@ -58,6 +62,7 @@ export function validAppTheme(value: unknown): value is AppTheme {
     validColor(theme.primary) &&
     validColor(theme.frame) &&
     theme.contrast === primaryContrast(theme.primary)
+    && (theme.appearance === undefined || !!safeWorkspaceAppearance(theme.appearance))
   );
 }
 export function appThemeStyle(theme: AppTheme) {

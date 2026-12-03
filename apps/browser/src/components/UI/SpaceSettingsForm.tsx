@@ -10,6 +10,7 @@ import {
 import { SpaceIconPicker } from './SpaceIcon';
 import { PreferenceHint } from './PreferenceHint';
 import { SpaceColorPicker } from './SpaceColorPicker';
+import { WorkspaceAppearanceEditor } from './WorkspaceAppearanceEditor';
 
 type SpaceDraft = Pick<
   Space,
@@ -21,6 +22,7 @@ type SpaceDraft = Pick<
   | 'customColor'
   | 'frameColor'
   | 'useWebsiteColors'
+  | 'appearance'
 >;
 export function SpaceSettingsForm({
   value,
@@ -67,25 +69,6 @@ export function SpaceSettingsForm({
         />
       </div>
       <div className="space-settings-appearance">
-        <div className="space-settings-toggle-row">
-          <div className="space-settings-toggle-label">
-            <Text as="label" htmlFor={websiteColorsId}>
-              Match website color
-            </Text>
-            <PreferenceHint label="Match website color">
-              Uses the active site’s color, or your fallback. In split view,
-              follows the focused pane.
-            </PreferenceHint>
-          </div>
-          <Switch
-            id={websiteColorsId}
-            size="1"
-            checked={value.useWebsiteColors === true}
-            onCheckedChange={(checked) =>
-              onChange({ useWebsiteColors: checked })
-            }
-          />
-        </div>
         <div className="space-settings-color">
           <div>
             <strong>
@@ -108,12 +91,34 @@ export function SpaceSettingsForm({
             onChange={onChange}
           />
         </div>
+        <WorkspaceAppearanceEditor value={value.appearance} inherited onChange={appearance => onChange({ appearance })}>
         <div className="space-settings-toggle-row">
+          <div className="space-settings-toggle-label">
+            <Text as="label" htmlFor={websiteColorsId}>
+              Website color
+            </Text>
+            <PreferenceHint label="Match website color">
+              Uses the active site’s color, or your fallback. In split view,
+              follows the focused pane.
+            </PreferenceHint>
+          </div>
+          <Switch
+            id={websiteColorsId}
+            aria-label="Match website color"
+            size="1"
+            checked={value.useWebsiteColors === true}
+            onCheckedChange={(checked) =>
+              onChange({ useWebsiteColors: checked })
+            }
+          />
+        </div>
+        {!value.appearance?.appearances.some(item => item.target === 'frame' && item.background) && <div className="space-settings-toggle-row">
           <Text as="label" htmlFor={frameLinkId}>
-            Use primary color for frame
+            Match primary color
           </Text>
           <Switch
             id={frameLinkId}
+            aria-label="Use primary color for frame"
             size="1"
             checked={!value.frameColor}
             onCheckedChange={(checked) =>
@@ -122,8 +127,8 @@ export function SpaceSettingsForm({
               })
             }
           />
-        </div>
-        {value.frameColor && (
+        </div>}
+        {value.frameColor && !value.appearance?.appearances.some(item => item.target === 'frame' && item.background) && (
           <div className="space-settings-color space-settings-frame-color">
             <strong>Frame color</strong>
             <SpaceColorPicker
@@ -140,6 +145,7 @@ export function SpaceSettingsForm({
             />
           </div>
         )}
+        </WorkspaceAppearanceEditor>
       </div>
       <div className="space-settings-footer">
         {onPreferences && (

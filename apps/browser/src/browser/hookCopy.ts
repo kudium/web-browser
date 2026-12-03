@@ -5,6 +5,7 @@ import type { GlobalHook } from './hookMarketplace';
 export function copySiteHook(hook: SiteHook, newId: () => string = () => crypto.randomUUID()): SiteHook {
   return {
     id: newId(), name: `${(hook.name || 'Untitled hook').slice(0, 115)} copy`, enabled: true,
+    ...(hook.workspace !== undefined ? { workspace: hook.workspace } : {}),
     path: hook.path, before: hook.before, after: hook.after, css: hook.css,
     ...(hook.testUrl ? { testUrl: hook.testUrl } : {}),
     ...(hook.sites ? { sites: hook.sites.map(site => ({ ...site })) } : {}),

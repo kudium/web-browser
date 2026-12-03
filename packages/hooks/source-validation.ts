@@ -1,6 +1,7 @@
 import { pageHookBody } from './runtime';
 /** Parser-only validation: source is never evaluated or executed. */
 export interface HookSources {
+  workspace?: string;
   name?: string;
   before: string;
   after: string;
@@ -8,7 +9,7 @@ export interface HookSources {
   actions?: Array<{ id?: string; name: string; source: string }>;
 }
 export interface HookSourceError {
-  stage: 'before' | 'after' | 'css' | 'action';
+  stage: 'before' | 'after' | 'css' | 'action' | 'workspace';
   actionId?: string;
   actionIndex?: number;
   label: string;
@@ -30,7 +31,7 @@ export function createHookSourceValidator(parsers: { javascript: (source: string
     const result: HookSourceError[] = [];
     const check = (source: string, stage: HookSourceError['stage'], label: string, actionIndex?: number) => {
       if (!source.trim()) return;
-      const prelude = stage === 'action'
+      const prelude = (stage === 'action' || stage === 'workspace')
         ? 'async function __hook(context, api) {\n"use strict";\n'
         : 'async function __hook(context) {\n' + pageHookBody('');
       try {
@@ -54,6 +55,7 @@ export function createHookSourceValidator(parsers: { javascript: (source: string
     check(sources.before, 'before', 'Before load');
     check(sources.after, 'after', 'After load');
     check(sources.css, 'css', 'CSS');
+    if (sources.workspace) check(sources.workspace, 'workspace', 'Workspace');
     sources.actions?.forEach((action, index) => check(action.source, 'action', `Action “${action.name}”`, index));
     return result;
   }

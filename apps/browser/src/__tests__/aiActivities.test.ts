@@ -1,0 +1,102 @@
+import { updateAIActivities } from '../browser/aiActivities';
+
+it('finishing one controller preserves other external and built-in tabs', () => {
+  let activities = updateAIActivities(
+    {},
+    {
+      type: 'activity',
+      text: '',
+      agentId: 'one',
+      agentName: 'Agent One',
+      workingTabIds: ['a', 'b'],
+      tabId: 'b',
+      active: true,
+    },
+  );
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'two',
+    workingTabIds: ['c'],
+    tabId: 'c',
+    active: true,
+  });
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    workingTabIds: ['d'],
+    tabId: 'd',
+    active: true,
+  });
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'one',
+    workingTabIds: [],
+    active: false,
+  });
+  expect(Object.keys(activities)).toEqual(['two', 'builtin']);
+  expect(activities.two.workingTabIds).toEqual(['c']);
+  expect(activities.builtin.activeTabId).toBe('d');
+});
+
+it('tracks questions independently and removes only the answered empty controller', () => {
+  let activities = updateAIActivities(
+    {},
+    { type: 'feedback', text: '', agentId: 'one', feedbackId: 'question-one' },
+  );
+  activities = updateAIActivities(activities, {
+    type: 'feedback',
+    text: '',
+    agentId: 'two',
+    feedbackId: 'question-two',
+  });
+  activities = updateAIActivities(activities, {
+    type: 'feedback',
+    text: '',
+    agentId: 'one',
+  });
+  expect(Object.keys(activities)).toEqual(['two']);
+  expect(activities.two.feedbackId).toBe('question-two');
+});
+
+it('clears a reply indicator when its owner finishes or resumes work', () => {
+  let activities = updateAIActivities(
+    {},
+    { type: 'feedback', text: '', agentId: 'one', feedbackId: 'question' },
+  );
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'one',
+    workingTabIds: ['a'],
+    active: false,
+    feedbackId: 'question',
+  });
+  expect(activities.one.feedbackId).toBe('question');
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'one',
+    workingTabIds: ['a'],
+    active: true,
+    tabId: 'a',
+  });
+  expect(activities.one.feedbackId).toBeUndefined();
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'one',
+    workingTabIds: [],
+    active: false,
+  });
+  expect(activities).toEqual({});
+});
+
+it('retains the internal conversation identity and excludes external identities', () => {
+  let activities = updateAIActivities({}, {type:'activity', text:'', conversationId:'chat-one', workingTabIds:['a','b'], active:true, tabId:'a'});
+  activities = updateAIActivities(activities, {type:'activity', text:'', workingTabIds:['a','b'], active:true, tabId:'b'});
+  expect(activities.builtin.conversationId).toBe('chat-one');
+  activities = updateAIActivities(activities, {type:'activity', text:'', agentId:'external-one', conversationId:'wrong-chat', workingTabIds:['c']});
+  expect(activities['external-one'].conversationId).toBeUndefined();
+});

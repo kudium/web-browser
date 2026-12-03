@@ -43,6 +43,7 @@ import {
 } from './websiteCertificates';
 import { effectiveHookConfig, enableGlobalHookForRun } from './globalHooks';
 import { registerHookMarketplace, openHookInstallLink } from './hookMarketplace';
+import { registerTabReferences, openTabReference } from './tabReferences';
 import { aiGroupId } from '../browser/aiGroups';
 import { projectFileNavigation } from './projectFileNavigation';
 import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
@@ -121,6 +122,7 @@ import type { BrowserTask } from '../browser/taskManager';
 import { newPageTab } from '../utils/tabMetadata';
 import { showBrowserContextMenu, fillFormMenu } from './browserContextMenu';
 import { showBrowserDialog, permissionSummary } from './dialogs';
+import { websitePermissionLabel } from '../browser/websitePermissions';
 import {
   applyBrowserPreferences,
   enablePagePinchZoom,
@@ -237,6 +239,7 @@ export function registerElectronBrowser(
   >();
   const websiteTabRecovery = new WebsiteTabRecovery();
   const configurations = new Map<string, IApp>();
+  if (!privateMode) registerTabReferences(window, () => [...configurations.values()], hostFor);
   const pageDevTools = new PageDevTools(contents => {
     const found = [...views].find(([, view]) => view.webContents === contents);
     if (found && !contents.isDestroyed()) publish(found[0], found[1]);
@@ -1034,6 +1037,7 @@ export function registerElectronBrowser(
             );
         contents.setWindowOpenHandler(({ url, disposition }) => {
           const window = hostFor(item.id);
+          if (!privateMode && openTabReference(url, window)) return { action: 'deny' };
           if (openHookInstallLink(url, window)) return { action: 'deny' };
           const behavior = siteRule(
             getBrowserPreferences().advanced,
@@ -1177,9 +1181,11 @@ export function registerElectronBrowser(
           };
         });
         contents.on('will-redirect', (navigation, url) => {
+          if (!privateMode && openTabReference(url, hostFor(item.id))) { navigation.preventDefault(); return; }
           if (openHookInstallLink(url, hostFor(item.id))) navigation.preventDefault();
         });
         contents.on('will-navigate', (navigation, url) => {
+          if (!privateMode && openTabReference(url, hostFor(item.id))) { navigation.preventDefault(); return; }
           if (openHookInstallLink(url, hostFor(item.id))) {
             navigation.preventDefault();
             return;
@@ -1786,6 +1792,10 @@ export function registerElectronBrowser(
     )
       return;
     const window = requestWindow;
+    if (request.action === 'open-reference') {
+      if (!privateMode && request.url) openTabReference(request.url, window);
+      return;
+    }
     if (request.action === 'extension-group-result') {
       const pending = groupMutations.get(request.mutationId || '');
       if (!pending || pending.window !== window) return;
@@ -2292,7 +2302,7 @@ export function registerElectronBrowser(
         const permissions = new Map<string, string>(sitePermissions);
         Object.keys(settings.permissions).forEach((permission) => {
           if (permission !== 'media' && !permissions.has(permission))
-            permissions.set(permission, permission.replace(/-/g, ' '));
+            permissions.set(permission, websitePermissionLabel(permission));
         });
         Menu.buildFromTemplate([
           { label: new URL(origin).host, enabled: false },
@@ -2486,6 +2496,7 @@ export function registerElectronBrowser(
         break;
       }
       case 'navigate':
+        if (!privateMode && request.url && openTabReference(request.url, window)) break;
         if (request.url && openHookInstallLink(request.url, window)) break;
         if (request.url && (validURL(request.url) || request.url === 'about:blank'))
           contents.loadURL(request.url).catch(() => {});

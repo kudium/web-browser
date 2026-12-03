@@ -189,3 +189,17 @@ it('creates and saves an actions-only hook using the shared editor', async () =>
   fireEvent.keyDown(screen.getByRole('button',{name:'Hook footer options'}),{key:'ArrowDown'});
   expect(await screen.findByRole('menuitem',{name:'Publish'})).toBeEnabled();
 });
+
+
+it('saves workspace source as part of the existing hook without requiring an appearance form', async () => {
+  const workspaceHook = { ...hook, enabled: true, workspace: '' };
+  const workspaceState = { ...state, scopeAllGroups: true, editorHook: workspaceHook, global: { enabled: true, hooks: [workspaceHook] } };
+  const request = jest.fn(async input => input.action === 'state' ? workspaceState : { ...workspaceState, global: input.config, editorHook: input.config.hooks[0] });
+  (window as any).electron = { hookMarketplace: { request, onTestState: () => () => {} }, siteDeveloper: { command: jest.fn() } };
+  render(<Theme><GlobalHookEditorPage /></Theme>);
+  const editor = await screen.findByLabelText('Workspace code');
+  const source = "await context.appearance.set({target:'frame',background:{color:'#243b38'}});";
+  fireEvent.change(editor, { target: { value: source } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save hook' }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'global-save', config: { enabled: true, hooks: [{ ...workspaceHook, workspace: source }] } })));
+});

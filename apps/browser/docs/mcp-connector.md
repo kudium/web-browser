@@ -79,3 +79,95 @@ After installing an app update, reconnect/reload the configured `kudiumbrowser`
 MCP server (or restart the AI client session) to refresh its tool list. A client
 that cached an old tool list cannot see newly added tools. Do not automatically
 spawn a second direct server as a workaround for that client lifecycle problem.
+
+AI downloads can use `download_file`, `get_download`, `read_download` and
+`control_download` to save and manage their own outputs without a native Save
+picker. This uses the selected tab's login session, existing action reviews and
+a dedicated file workspace. See [AI-managed downloads](specs/download-library.md#ai-managed-downloads)
+for supported formats and boundaries.
+
+## Concurrent agents and page activity
+
+Internal conversations and distinct authenticated MCP sessions can work on
+different tabs concurrently. Each controller keeps its own selected group, permission
+ceiling, consent, page observations, private-input bindings and pending questions.
+Changing an external session's scope does not change the built-in Chat picker.
+Use `list_groups` / `list_tabs` and explicit `tabId` arguments to target work.
+Group hover details and the Developer project's copyable subtitle expose the
+same stable `@group` alias used by the tools.
+
+One request runs at a time within a session. A tab belongs to one active
+controller at a time; another agent targeting it receives an error and can
+choose another tab or retry after completion. Pending website dialogs retain
+ownership until answered or stopped. These rules preserve the existing scope,
+authentication and sensitive-action reviews. Browser-wide color-scheme emulation
+still affects all tabs; resetting one controller restores the remaining
+controller's setting before restoring the original theme.
+
+Chat displays the number of distinct pages currently used by AI. Hover it, or
+press Down while it has keyboard focus, to see agent names and navigate to a
+page. Images reuse the existing profile-scoped page thumbnail cache; opening the
+popup does not capture pages or make network requests. Locked and archived tabs
+are omitted. Clicking Chat retains its normal sidebar action.
+
+An internal activity carries its conversation ID. Selecting its page also opens
+Chat and focuses that history through the existing conversation selector, keeping
+drafts and attachments intact. Pages used by one internal run share its history.
+Separate internal conversations have independent runs, streams, recovery and
+message queues: New Chat opens a blank composer while earlier chats keep working,
+and switching history does not restart or stop them. External
+activities navigate to their pages without selecting an internal conversation.
+
+The Chat composer’s Stop button stops its selected conversation. Human takeover
+and external/global Stop cancel all active controllers. Explicit MCP session
+termination (`DELETE`, or the SDK transport's `terminateSession()`), credential
+revocation and window disposal release the affected work. A disconnected client
+that never terminates its session remains subject to the existing request and
+session deadlines. The engine retains at most 32 internal/external execution contexts in total and
+evicts only idle contexts, never an active run, queued follow-up or pending UI
+operation. Saved internal histories survive eviction; external sessions may need
+to reselect scope after eviction.
+
+Regression commands (from `apps/browser`):
+
+```sh
+env -u ELECTRON_RUN_AS_NODE electron .erb/scripts/mcp-smoke.cjs --concurrent-only
+env -u ELECTRON_RUN_AS_NODE electron .erb/scripts/mcp-smoke.cjs --internal-chats-only
+env -u ELECTRON_RUN_AS_NODE electron .erb/scripts/mcp-smoke.cjs --action-approval-only
+node .erb/scripts/run-browser-ui-smoke.cjs --ai-activity-only
+```
+
+The UI fixture requires a current renderer build. These checks use disposable
+profiles, local pages and synthetic agents; they do not contact an AI provider.
+
+## Tab and group links
+
+Copy a **Tab link for AI** from the address bar, or choose **Copy tab/group link
+for external AI** in the tab/group **Add to AI** menu. These links identify saved
+tabs by their stable tab ID, group key and space, rather than their website URL
+or editable alias:
+
+```text
+kudium://tab/TAB_ID?group=GROUP_KEY&space=SPACE_ID
+kudium://group/GROUP_KEY?space=SPACE_ID
+```
+
+`list_tabs` and `list_groups` include `deepLink`. Call `resolve_reference` with
+the link, then pass its returned `tabId` or `groupId` to existing tools. A link
+does not select MCP scope, grant access, unlock a group or start an AI action.
+Moved, archived and out-of-scope targets are rejected; private tabs are excluded.
+Internal AI prompts recognize the same links. A human opening a link navigates
+to the existing tab through the normal group-unlock flow.
+
+Websites can link directly to the custom URI, or use the explicit launch page
+`https://browser.kudium.com/open?link=<URL-encoded Kudium URI>`. The latter offers
+an Open in Kudium button and a download fallback without automatic navigation.
+References resolve within the receiving browser profile; they do not transfer
+tabs, cookies or sessions to another user.
+
+See [the v1 specification](specs/tab-references.md). Regression commands:
+
+```sh
+env -u ELECTRON_RUN_AS_NODE electron .erb/scripts/mcp-smoke.cjs --tab-references-only
+node .erb/scripts/run-browser-ui-smoke.cjs --tab-references-only
+```

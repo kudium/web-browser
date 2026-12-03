@@ -96,10 +96,11 @@ export function decorationFits(
 }
 export interface HookVisualState {
   active?: boolean;
-  appearances: Array<{ key: string; groupId: string; value: HookAppearance }>;
+  appearances: Array<{ key: string; groupId: string; scope?: 'workspace'; value: HookAppearance }>;
   decorations: Array<{
     key: string;
     groupId: string;
+    scope?: 'workspace';
     value: HookDecoration;
     url?: string;
   }>;

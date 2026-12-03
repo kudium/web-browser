@@ -42,6 +42,7 @@ export interface BrowserTabRequest {
     | 'store'
     | 'task-ended'
     | 'open-external'
+    | 'open-reference'
     | 'open-sidebar'
     | 'extension-group-update';
   groupAdditions?: IApp[];
@@ -134,6 +135,7 @@ export interface BrowserCommand {
     | 'reload-menu'
     | 'stop'
     | 'navigate'
+    | 'open-reference'
     | 'settings'
     | 'extensions'
     | 'menu'
@@ -276,6 +278,7 @@ export interface BrowserClient {
     action: AccountSyncAction,
     input?: AccountSyncInput
   ): Promise<AccountSyncStatus | RestoredWorkspace>;
+  onAccountSyncWorkspace(callback: () => void): () => void;
   nativeAppearance?: (appearance: 'system' | 'light' | 'dark') => Promise<void>;
   preferences(
     action: 'get' | 'open' | 'update',

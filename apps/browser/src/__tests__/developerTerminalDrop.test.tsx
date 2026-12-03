@@ -2,6 +2,11 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { DeveloperTerminal } from '../components/UI/DeveloperTerminal';
+import { showDeveloperContextMenu } from '../components/UI/developerContextMenu';
+jest.mock('../components/UI/developerContextMenu', () => ({
+  showDeveloperContextMenu: jest.fn(),
+  menuSeparator: { separator: true },
+}));
 const mockPaste = jest.fn();
 const mockFocus = jest.fn();
 let mockInput: (data: string) => void;
@@ -66,6 +71,18 @@ beforeEach(() => {
     },
   });
 });
+test('constructs Duplicate only on request and duplicates the clicked terminal tab', async () => {
+  render(<Theme><DeveloperTerminal group="work" active /></Theme>);
+  const tab = await screen.findByRole('tab', { name: 'Terminal' });
+  expect(showDeveloperContextMenu).not.toHaveBeenCalled();
+  fireEvent.contextMenu(tab);
+  const [items] = (showDeveloperContextMenu as jest.Mock).mock.calls[0];
+  const duplicate = items.find((item: any) => item.label === 'Duplicate tab');
+  expect(duplicate.disabled).toBe(false);
+  await duplicate.run();
+  expect(window.electron.siteDeveloper.terminal).toHaveBeenCalledWith('work', { action: 'duplicate', tab: 'one' });
+});
+
 test('dropping a folder anywhere in the terminal inserts its path without relinking or executing it', async () => {
   render(
     <Theme>

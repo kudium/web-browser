@@ -1,4 +1,8 @@
-import { readDeveloperViews, setDeveloperView, watchDeveloperViews } from '../../browser/developerViews';
+import {
+  readDeveloperViews,
+  setDeveloperView,
+  watchDeveloperViews,
+} from '../../browser/developerViews';
 import { useAssistantPanelVisible } from './AssistantPanelContext';
 /* Optional interaction callbacks use parameter defaults. */
 /* eslint-disable react/require-default-props */
@@ -61,7 +65,7 @@ export function DeveloperSidebar({
   const access = useGroupAccess();
   const tabsById = useMemo(
     () => new Map(appList.map((tab) => [tab.id, tab])),
-    [appList]
+    [appList],
   );
   const options = useMemo(() => {
     const seen = new Set<string>();
@@ -82,27 +86,31 @@ export function DeveloperSidebar({
   }, [appList, access]);
   const [selected, setSelected] = useState(() => {
     const focused = appList.find(
-      (tab) => tab.id === ScreenManager.getLastAppId()
+      (tab) => tab.id === ScreenManager.getLastAppId(),
     );
     return focused ? aiGroupId(focused) : '';
   });
   const focused = appList.find(
-    (tab) => tab.id === (focusedTabId ?? ScreenManager.getLastAppId())
+    (tab) => tab.id === (focusedTabId ?? ScreenManager.getLastAppId()),
   );
   const selectedGroup = focused ? aiGroupId(focused) : selected;
   const source = options.find((option) => option.id === selectedGroup)?.group;
   const [views, setViews] = useState(readDeveloperViews);
+  const [railHost, setRailHost] = useState<HTMLElement | null>(null);
   useEffect(() => watchDeveloperViews(setViews), []);
-  const view = views[selectedGroup] || 'pages';
-  const selectView = useCallback((next: 'pages' | 'files') => setDeveloperView(selectedGroup, next), [selectedGroup]);
+  const view = views[selectedGroup] || 'files';
+  const selectView = useCallback(
+    (next: 'pages' | 'files' | 'git') => setDeveloperView(selectedGroup, next),
+    [selectedGroup],
+  );
   const pageSourceId = source?.id || '';
   const pageSnapshot = useSyncExternalStore(
     useMemo(
       () => (listener: () => void) =>
         developerPagesStore.subscribe(pageSourceId, listener),
-      [pageSourceId]
+      [pageSourceId],
     ),
-    () => developerPagesStore.getSnapshot(pageSourceId)
+    () => developerPagesStore.getSnapshot(pageSourceId),
   );
   const { pages, loading } = pageSnapshot;
   const error = pageSnapshot.error
@@ -131,16 +139,16 @@ export function DeveloperSidebar({
                   .reverse()
                   .find(
                     (log) =>
-                      log.level === 'error' && log.hookId === pending.hookId
+                      log.level === 'error' && log.hookId === pending.hookId,
                   )?.message
               : undefined;
           setHookFeedback(
-            `${pending.name}: ${status === 'success' ? 'Completed successfully' : detail || 'Failed'}`
+            `${pending.name}: ${status === 'success' ? 'Completed successfully' : detail || 'Failed'}`,
           );
           pendingHook.current = undefined;
         }
       }),
-    []
+    [],
   );
   useEffect(() => {
     const pending = pendingHook.current;
@@ -149,7 +157,7 @@ export function DeveloperSidebar({
       if (pendingHook.current !== pending || pending.acknowledged) return;
       pendingHook.current = undefined;
       setHookFeedback(
-        `${pending.name}: No response from the hook runtime. Reopen this tab to load the updated runtime.`
+        `${pending.name}: No response from the hook runtime. Reopen this tab to load the updated runtime.`,
       );
     }, 5000);
     return () => clearTimeout(timer);
@@ -164,7 +172,7 @@ export function DeveloperSidebar({
     () => () => {
       dropTarget.current = { sourceId: undefined, active: false };
     },
-    []
+    [],
   );
   const dropProjectFolder = async (files: FileList) => {
     if (folderDropBusy.current) return;
@@ -183,7 +191,7 @@ export function DeveloperSidebar({
     try {
       const project = await window.electron.siteDeveloper.linkDroppedProject(
         sourceId,
-        files[0]
+        files[0],
       );
       if (!project) return;
       developerProjectStore.set(sourceId, project);
@@ -247,7 +255,7 @@ export function DeveloperSidebar({
     const pagesInGroup = new Set(
       appList
         .filter((tab) => aiGroupId(tab) === aiGroupId(source))
-        .map((tab) => tab.id)
+        .map((tab) => tab.id),
     );
     const offState = browser.onState((state) => {
       if (pagesInGroup.has(state.id)) schedule();
@@ -271,7 +279,7 @@ export function DeveloperSidebar({
       .map((hook) => `${hook.name} ${hook.path}`)
       .join(' ')}`
       .toLocaleLowerCase()
-      .includes(showSearch ? query.toLocaleLowerCase() : '')
+      .includes(showSearch ? query.toLocaleLowerCase() : ''),
   );
   return (
     <section
@@ -280,7 +288,10 @@ export function DeveloperSidebar({
       id="ai-developer-panel"
       aria-label="Developer"
       onDragOverCapture={(event) => {
-        if ((event.target as Element).closest('.developer-terminal')) { setFolderDragging(false); return; }
+        if ((event.target as Element).closest('.developer-terminal')) {
+          setFolderDragging(false);
+          return;
+        }
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         event.stopPropagation();
@@ -292,7 +303,10 @@ export function DeveloperSidebar({
           setFolderDragging(false);
       }}
       onDropCapture={(event) => {
-        if ((event.target as Element).closest('.developer-terminal')) { setFolderDragging(false); return; }
+        if ((event.target as Element).closest('.developer-terminal')) {
+          setFolderDragging(false);
+          return;
+        }
         if (!event.dataTransfer.files.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -334,7 +348,7 @@ export function DeveloperSidebar({
             browser
               .preferences('open', { section: 'hooks' })
               .catch((reason) =>
-                setShortcutError(String(reason).replace(/^Error: /, ''))
+                setShortcutError(String(reason).replace(/^Error: /, '')),
               );
           }}
         />
@@ -345,317 +359,341 @@ export function DeveloperSidebar({
           Linking project folder…
         </p>
       )}
-      <div className="developer-sidebar-pages assistant-page-body-wide" aria-busy={loading && !!source}>
-        {!source ? (
-          <EmptyState icon={<HookIcon size={24} />} title="Manage site hooks"
-            description={options.length
-                ? 'Choose a group to see its pages and scripts.'
-                : 'Create or unlock a group to manage its scripts.'} />
-        ) : (
-          <>
-            <DeveloperProjectSection
-              key={source.id}
-              sourceId={source.id}
-              active={active}
-              view={view}
-              onViewChange={selectView}
-              onOpenTerminal={() =>
-                setTerminalRequest((value) => ({
-                  group: selectedGroup,
-                  count: value.count + 1,
-                }))
+      <div className="developer-workbench">
+        <nav
+          className="developer-tool-rail"
+          aria-label="Developer tools"
+          ref={setRailHost}
+        />
+        <div
+          className="developer-sidebar-pages assistant-page-body-wide"
+          aria-busy={loading && !!source}
+        >
+          {!source ? (
+            <EmptyState
+              icon={<HookIcon size={24} />}
+              title="Manage site hooks"
+              description={
+                options.length
+                  ? 'Choose a group to see its pages and scripts.'
+                  : 'Create or unlock a group to manage its scripts.'
               }
-              onProjectChange={hideTerminal}
             />
-            <div
-              hidden={view !== 'pages'}
-              className="developer-pages-view"
-              aria-label="Group pages"
-            >
-              {showSearch && (
-                <TextField.Root
-                  placeholder="Search pages…"
-                  aria-label="Search developer pages"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                >
-                  <TextField.Slot>
-                    <Search size={14} />
-                  </TextField.Slot>
-                </TextField.Root>
-              )}
-              {error && <p role="alert">{error}</p>}
-              {loading && (
-                <p className="developer-sidebar-feedback">Loading pages…</p>
-              )}
-              {!loading && !error && (
-                <p className="developer-sidebar-count">
-                  {pages.length} {pages.length === 1 ? 'page' : 'pages'} ·{' '}
-                  {pages.filter((page) => page.hasHooks && page.enabled).length}{' '}
-                  with active hooks
-                </p>
-              )}
-              {matches.slice(0, 100).map((page) => {
-                const tab = tabsById.get(page.id);
-                let domain = page.url;
-                try {
-                  domain = new URL(page.url).hostname || page.url;
-                } catch {
-                  /* Keep labels for internal pages. */
+          ) : (
+            <>
+              <DeveloperProjectSection
+                key={source.id}
+                sourceId={source.id}
+                railHost={railHost}
+                aiAlias={source.sessionSlug}
+                active={active}
+                view={view}
+                onViewChange={selectView}
+                onOpenTerminal={() =>
+                  setTerminalRequest((value) => ({
+                    group: selectedGroup,
+                    count: value.count + 1,
+                  }))
                 }
-                const hasHookItems = !!page.hooks?.length;
-                const open = expanded[page.id] ?? false;
-                const editHook = (hookId: string) =>
-                  browser.command({
-                    id: page.id,
-                    action: 'open-site-developer',
-                    url: page.origin,
-                    hookId,
-                  });
-                return (
-                  <div
-                    key={page.id}
-                    className="developer-page-card"
-                    data-active={page.id === focused?.id ? 'true' : undefined}
+                onProjectChange={hideTerminal}
+              />
+              <div
+                hidden={view !== 'pages'}
+                className="developer-pages-view"
+                aria-label="Group pages"
+              >
+                {showSearch && (
+                  <TextField.Root
+                    placeholder="Search pages…"
+                    aria-label="Search developer pages"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
                   >
-                    <div className="developer-page-heading">
-                      <button
-                        type="button"
-                        className="developer-sidebar-page"
-                        onContextMenu={(event) => {
-                          if (!tab || !onTabContextMenu) return;
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onTabContextMenu(tab.id);
-                        }}
-                        onKeyDown={(event) => {
-                          if (
-                            tab &&
-                            onTabContextMenu &&
-                            (event.key === 'ContextMenu' ||
-                              (event.shiftKey && event.key === 'F10'))
-                          ) {
+                    <TextField.Slot>
+                      <Search size={14} />
+                    </TextField.Slot>
+                  </TextField.Root>
+                )}
+                {error && <p role="alert">{error}</p>}
+                {loading && (
+                  <p className="developer-sidebar-feedback">Loading pages…</p>
+                )}
+                {!loading && !error && (
+                  <p className="developer-sidebar-count">
+                    {pages.length} {pages.length === 1 ? 'page' : 'pages'} ·{' '}
+                    {
+                      pages.filter((page) => page.hasHooks && page.enabled)
+                        .length
+                    }{' '}
+                    with active hooks
+                  </p>
+                )}
+                {matches.slice(0, 100).map((page) => {
+                  const tab = tabsById.get(page.id);
+                  let domain = page.url;
+                  try {
+                    domain = new URL(page.url).hostname || page.url;
+                  } catch {
+                    /* Keep labels for internal pages. */
+                  }
+                  const hasHookItems = !!page.hooks?.length;
+                  const open = expanded[page.id] ?? false;
+                  const editHook = (hookId: string) =>
+                    browser.command({
+                      id: page.id,
+                      action: 'open-site-developer',
+                      url: page.origin,
+                      hookId,
+                    });
+                  return (
+                    <div
+                      key={page.id}
+                      className="developer-page-card"
+                      data-active={page.id === focused?.id ? 'true' : undefined}
+                    >
+                      <div className="developer-page-heading">
+                        <button
+                          type="button"
+                          className="developer-sidebar-page"
+                          onContextMenu={(event) => {
+                            if (!tab || !onTabContextMenu) return;
                             event.preventDefault();
                             event.stopPropagation();
                             onTabContextMenu(tab.id);
+                          }}
+                          onKeyDown={(event) => {
+                            if (
+                              tab &&
+                              onTabContextMenu &&
+                              (event.key === 'ContextMenu' ||
+                                (event.shiftKey && event.key === 'F10'))
+                            ) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onTabContextMenu(tab.id);
+                            }
+                          }}
+                          disabled={!onFocusTab && !page.origin}
+                          aria-label={`Focus tab ${page.name}`}
+                          aria-current={
+                            page.id === focused?.id ? 'page' : undefined
                           }
-                        }}
-                        disabled={!onFocusTab && !page.origin}
-                        aria-label={`Focus tab ${page.name}`}
-                        aria-current={
-                          page.id === focused?.id ? 'page' : undefined
-                        }
-                        title={`Focus ${page.name}`}
-                        onClick={() => onFocusTab?.(page.id)}
-                      >
-                        <span
-                          className="developer-page-icon"
-                          aria-hidden="true"
+                          title={`Focus ${page.name}`}
+                          onClick={() => onFocusTab?.(page.id)}
                         >
-                          <AppIcon icon={tab?.icon || ''} title="" />
-                        </span>
-                        <span className="developer-sidebar-page-copy">
-                          <strong>{page.name}</strong>
-                          <span className="developer-page-details">
-                            <span
-                              className="developer-page-hook-count"
-                              data-state={hasHookItems ? 'success' : 'empty'}
-                              title={
-                                page.status === 'error'
-                                  ? 'Hook error: open the editor for details'
-                                  : 'Saved hooks'
-                              }
-                            >
-                              <HookIcon size={10} aria-hidden="true" />
-                              {page.hooks?.length || 0}{' '}
-                              {page.hooks?.length === 1 ? 'hook' : 'hooks'}
-                              {page.status === 'error' ? ' · Error' : ''}
-                            </span>
-                            <small title={page.url}>{domain}</small>
+                          <span
+                            className="developer-page-icon"
+                            aria-hidden="true"
+                          >
+                            <AppIcon icon={tab?.icon || ''} title="" />
                           </span>
-                        </span>
-                      </button>
-                      {hasHookItems && (
+                          <span className="developer-sidebar-page-copy">
+                            <strong>{page.name}</strong>
+                            <span className="developer-page-details">
+                              <span
+                                className="developer-page-hook-count"
+                                data-state={hasHookItems ? 'success' : 'empty'}
+                                title={
+                                  page.status === 'error'
+                                    ? 'Hook error: open the editor for details'
+                                    : 'Saved hooks'
+                                }
+                              >
+                                <HookIcon size={10} aria-hidden="true" />
+                                {page.hooks?.length || 0}{' '}
+                                {page.hooks?.length === 1 ? 'hook' : 'hooks'}
+                                {page.status === 'error' ? ' · Error' : ''}
+                              </span>
+                              <small title={page.url}>{domain}</small>
+                            </span>
+                          </span>
+                        </button>
+                        {hasHookItems && (
+                          <button
+                            type="button"
+                            className="developer-page-expand"
+                            aria-label={`${open ? 'Collapse' : 'Expand'} hooks for ${page.name}`}
+                            aria-expanded={open}
+                            onClick={() =>
+                              setExpanded((previous) => ({
+                                ...previous,
+                                [page.id]: !open,
+                              }))
+                            }
+                          >
+                            {open ? (
+                              <ChevronDown size={13} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={13} aria-hidden="true" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="developer-page-expand"
-                          aria-label={`${open ? 'Collapse' : 'Expand'} hooks for ${page.name}`}
-                          aria-expanded={open}
+                          className="developer-page-add-hook"
+                          title="Add hook"
+                          disabled={
+                            !page.origin ||
+                            (page.hooks?.filter((hook) => hook.id).length ||
+                              0) >= 20
+                          }
+                          onClick={() => editHook('__new__')}
+                          aria-label={`Add hook for ${page.name}`}
+                        >
+                          <Plus size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="developer-page-manage"
+                          disabled={!page.origin}
+                          aria-label={`Open hook developer for ${page.name}`}
+                          title="Manage site hooks"
                           onClick={() =>
-                            setExpanded((previous) => ({
-                              ...previous,
-                              [page.id]: !open,
-                            }))
+                            browser.command({
+                              id: page.id,
+                              action: 'open-site-developer',
+                              url: page.origin,
+                            })
                           }
                         >
-                          {open ? (
-                            <ChevronDown size={13} aria-hidden="true" />
-                          ) : (
-                            <ChevronRight size={13} aria-hidden="true" />
-                          )}
+                          <Settings2 size={13} aria-hidden="true" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="developer-page-add-hook"
-                        title="Add hook"
-                        disabled={
-                          !page.origin ||
-                          (page.hooks?.filter((hook) => hook.id).length || 0) >=
-                            20
-                        }
-                        onClick={() => editHook('__new__')}
-                        aria-label={`Add hook for ${page.name}`}
-                      >
-                        <Plus size={13} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="developer-page-manage"
-                        disabled={!page.origin}
-                        aria-label={`Open hook developer for ${page.name}`}
-                        title="Manage site hooks"
-                        onClick={() =>
-                          browser.command({
-                            id: page.id,
-                            action: 'open-site-developer',
-                            url: page.origin,
-                          })
-                        }
-                      >
-                        <Settings2 size={13} aria-hidden="true" />
-                      </button>
-                    </div>
-                    {open && hasHookItems && page.origin && (
-                      <ul
-                        className="developer-page-hooks"
-                        aria-label={`Hooks for ${page.name}`}
-                      >
-                        {(page.hooks || []).map((hook) => {
-                          const status =
-                            pendingHook.current?.pageId === page.id &&
-                            pendingHook.current?.hookId === hook.id
-                              ? 'running'
-                              : hook.status;
-                          return (
-                            <li
-                              key={hook.id}
-                              className="developer-page-hook-row"
-                            >
-                              <button
-                                type="button"
-                                className="developer-page-hook-link"
-                                title={`${hook.name} · ${hook.path}`}
-                                aria-label={`Edit ${hook.name} for ${page.name}`}
-                                onClick={() => editHook(hook.id)}
+                      </div>
+                      {open && hasHookItems && page.origin && (
+                        <ul
+                          className="developer-page-hooks"
+                          aria-label={`Hooks for ${page.name}`}
+                        >
+                          {(page.hooks || []).map((hook) => {
+                            const status =
+                              pendingHook.current?.pageId === page.id &&
+                              pendingHook.current?.hookId === hook.id
+                                ? 'running'
+                                : hook.status;
+                            return (
+                              <li
+                                key={hook.id}
+                                className="developer-page-hook-row"
                               >
-                                <HookIcon size={12} aria-hidden="true" />
-                                <span className="developer-page-hook-name">
-                                  {hook.name.trim() || 'Untitled hook'}
-                                </span>
-                              </button>
-                              <span
-                                className="developer-hook-status"
-                                data-status={
-                                  hook.enabled
-                                    ? status || 'waiting'
-                                    : 'disabled'
-                                }
-                                role="status"
-                                aria-label={`${hook.name}: ${!hook.enabled ? 'Disabled' : status === 'running' ? 'Running' : status === 'success' ? 'Success' : status === 'error' ? 'Failed' : 'Waiting'}`}
-                                title={
-                                  !hook.enabled
-                                    ? 'Disabled'
-                                    : status === 'running'
-                                      ? 'Running'
-                                      : status === 'success'
-                                        ? 'Success'
-                                        : status === 'error'
-                                          ? 'Failed'
-                                          : 'Waiting'
-                                }
-                              >
+                                <button
+                                  type="button"
+                                  className="developer-page-hook-link"
+                                  title={`${hook.name} · ${hook.path}`}
+                                  aria-label={`Edit ${hook.name} for ${page.name}`}
+                                  onClick={() => editHook(hook.id)}
+                                >
+                                  <HookIcon size={12} aria-hidden="true" />
+                                  <span className="developer-page-hook-name">
+                                    {hook.name.trim() || 'Untitled hook'}
+                                  </span>
+                                </button>
                                 <span
-                                  className="developer-hook-status-dot"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {!hook.enabled
-                                    ? 'Disabled'
-                                    : status === 'running'
-                                      ? 'Running'
-                                      : status === 'success'
-                                        ? 'Success'
-                                        : status === 'error'
-                                          ? 'Failed'
-                                          : 'Waiting'}
+                                  className="developer-hook-status"
+                                  data-status={
+                                    hook.enabled
+                                      ? status || 'waiting'
+                                      : 'disabled'
+                                  }
+                                  role="status"
+                                  aria-label={`${hook.name}: ${!hook.enabled ? 'Disabled' : status === 'running' ? 'Running' : status === 'success' ? 'Success' : status === 'error' ? 'Failed' : 'Waiting'}`}
+                                  title={
+                                    !hook.enabled
+                                      ? 'Disabled'
+                                      : status === 'running'
+                                        ? 'Running'
+                                        : status === 'success'
+                                          ? 'Success'
+                                          : status === 'error'
+                                            ? 'Failed'
+                                            : 'Waiting'
+                                  }
+                                >
+                                  <span
+                                    className="developer-hook-status-dot"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {!hook.enabled
+                                      ? 'Disabled'
+                                      : status === 'running'
+                                        ? 'Running'
+                                        : status === 'success'
+                                          ? 'Success'
+                                          : status === 'error'
+                                            ? 'Failed'
+                                            : 'Waiting'}
+                                  </span>
                                 </span>
-                              </span>
-                              <Switch
-                                size="1"
-                                checked={hook.enabled}
-                                aria-label={`Enable ${hook.name} for ${page.name}`}
-                                onCheckedChange={() =>
-                                  browser.command({
-                                    id: page.id,
-                                    action: 'toggle-site-hook',
-                                    url: page.origin,
-                                    hookId: hook.id,
-                                  })
-                                }
-                              />
-                              <IconButton
-                                size="1"
-                                variant="ghost"
-                                color="gray"
-                                disabled={!hook.enabled || status === 'running'}
-                                aria-label={`Run ${hook.name} for ${page.name}`}
-                                title="Run hook again without reloading"
-                                onClick={() => {
-                                  pendingHook.current = {
-                                    pageId: page.id,
-                                    hookId: hook.id,
-                                    name: hook.name,
-                                  };
-                                  setHookFeedback(`${hook.name}: Running…`);
-                                  browser.command({
-                                    id: page.id,
-                                    action: 'run-site-hook',
-                                    url: page.origin,
-                                    hookId: hook.id,
-                                  });
-                                }}
-                              >
-                                <Play size={12} />
-                              </IconButton>
-                              <IconButton
-                                size="1"
-                                variant="ghost"
-                                color="gray"
-                                aria-label={`Open editor for ${hook.name}`}
-                                onClick={() => editHook(hook.id)}
-                              >
-                                <Pencil size={12} />
-                              </IconButton>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })}
-              {!loading && !error && !matches.length && (
-                <p className="developer-sidebar-feedback">No matching pages.</p>
-              )}
-              {matches.length > 100 && (
-                <p className="developer-sidebar-feedback">
-                  Showing 100 of {matches.length}. Refine your search.
-                </p>
-              )}
-            </div>
-          </>
-        )}
+                                <Switch
+                                  size="1"
+                                  checked={hook.enabled}
+                                  aria-label={`Enable ${hook.name} for ${page.name}`}
+                                  onCheckedChange={() =>
+                                    browser.command({
+                                      id: page.id,
+                                      action: 'toggle-site-hook',
+                                      url: page.origin,
+                                      hookId: hook.id,
+                                    })
+                                  }
+                                />
+                                <IconButton
+                                  size="1"
+                                  variant="ghost"
+                                  color="gray"
+                                  disabled={
+                                    !hook.enabled || status === 'running'
+                                  }
+                                  aria-label={`Run ${hook.name} for ${page.name}`}
+                                  title="Run hook again without reloading"
+                                  onClick={() => {
+                                    pendingHook.current = {
+                                      pageId: page.id,
+                                      hookId: hook.id,
+                                      name: hook.name,
+                                    };
+                                    setHookFeedback(`${hook.name}: Running…`);
+                                    browser.command({
+                                      id: page.id,
+                                      action: 'run-site-hook',
+                                      url: page.origin,
+                                      hookId: hook.id,
+                                    });
+                                  }}
+                                >
+                                  <Play size={12} />
+                                </IconButton>
+                                <IconButton
+                                  size="1"
+                                  variant="ghost"
+                                  color="gray"
+                                  aria-label={`Open editor for ${hook.name}`}
+                                  onClick={() => editHook(hook.id)}
+                                >
+                                  <Pencil size={12} />
+                                </IconButton>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+                {!loading && !error && !matches.length && (
+                  <p className="developer-sidebar-feedback">
+                    No matching pages.
+                  </p>
+                )}
+                {matches.length > 100 && (
+                  <p className="developer-sidebar-feedback">
+                    Showing 100 of {matches.length}. Refine your search.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
       {source && (
         <DeveloperTerminal

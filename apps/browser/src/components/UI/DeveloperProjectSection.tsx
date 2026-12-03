@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, DropdownMenu, IconButton, Popover } from '@radix-ui/themes';
 import {
   Folder,
@@ -16,10 +17,13 @@ import {
   Terminal,
   Code2,
   GitBranch,
+  Link as LinkIcon,
   ArrowUpRight,
   MoreHorizontal,
   ChevronDown,
   AlertTriangle,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { developerProjectStore } from '../../browser/developerProjectStore';
 import { PanelDropdownContent, PanelPopoverContent } from './PanelDialog';
@@ -27,6 +31,7 @@ import type {
   ProjectAction,
   ProjectEditors,
 } from '../../browser/developerProject';
+import { DeveloperGit } from './DeveloperGit';
 import { DeveloperFiles } from './DeveloperFiles';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { DeveloperScripts } from './DeveloperScripts';
@@ -42,32 +47,53 @@ export function DeveloperProjectSection({
   onViewChange,
   settingsOnly = false,
   onOpenDeveloper = () => {},
+  aiAlias,
+  railHost,
 }: {
   sourceId: string;
   active: boolean;
   onOpenTerminal?: () => void;
   onProjectChange?: () => void;
   onProjectLinked?: () => void;
-  view?: 'pages' | 'files';
-  onViewChange?: (next: 'pages' | 'files') => void;
+  view?: 'pages' | 'files' | 'git';
+  onViewChange?: (next: 'pages' | 'files' | 'git') => void;
   settingsOnly?: boolean;
   onOpenDeveloper?: () => void;
+  aiAlias?: string;
+  railHost?: HTMLElement | null;
 }) {
   const pagesButton = useRef<HTMLButtonElement>(null);
   const filesButton = useRef<HTMLButtonElement>(null);
-  const [localFilesOpen, setLocalFilesOpen] = useState(false);
-  const filesOpen = view === undefined ? localFilesOpen : view === 'files';
+  const gitButton = useRef<HTMLButtonElement>(null);
+  const [localView, setLocalView] = useState<'pages' | 'files' | 'git'>(
+    'pages',
+  );
+  const currentView = view ?? localView;
+  const filesOpen = currentView === 'files';
+  const gitOpen = currentView === 'git';
+  const [gitVisited, setGitVisited] = useState(false);
+  const [sourceRequest, setSourceRequest] = useState<{
+    path: string;
+    token: number;
+  }>();
+  useEffect(() => {
+    if (gitOpen) setGitVisited(true);
+  }, [gitOpen]);
+  const selectView = (next: 'pages' | 'files' | 'git') => {
+    if (onViewChange) onViewChange(next);
+    else setLocalView(next);
+  };
   const setFilesOpen = (open: boolean) => {
     if (onViewChange) onViewChange(open ? 'files' : 'pages');
-    else setLocalFilesOpen(open);
+    else setLocalView(open ? 'files' : 'pages');
   };
   const subscribe = useCallback(
     (listener: () => void) =>
       active ? developerProjectStore.subscribe(sourceId, listener) : () => {},
-    [sourceId, active]
+    [sourceId, active],
   );
   const snapshot = useSyncExternalStore(subscribe, () =>
-    developerProjectStore.getSnapshot(sourceId)
+    developerProjectStore.getSnapshot(sourceId),
   );
   const { project, loading } = snapshot;
   const [busy, setBusy] = useState(false);
@@ -78,9 +104,10 @@ export function DeveloperProjectSection({
   const [editorLoading, setEditorLoading] = useState(false);
   const revision = useRef(0);
   const acting = useRef(false);
+  const [copiedAlias, setCopiedAlias] = useState<string>();
   useEffect(() => {
     revision.current += 1;
-    setLocalFilesOpen(false);
+    setLocalView('pages');
     setError('');
     setBusy(false);
     acting.current = false;
@@ -89,20 +116,36 @@ export function DeveloperProjectSection({
     };
   }, [sourceId, active]);
   useEffect(() => {
-    if (!loading && !project && view === 'files') onViewChange?.('pages');
+    if (!loading && !project && (view === 'files' || view === 'git'))
+      onViewChange?.('pages');
   }, [loading, project, view, onViewChange]);
   const navigateViews = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (
       !onViewChange ||
-      !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      ![
+        'ArrowLeft',
+        'ArrowRight',
+        'ArrowUp',
+        'ArrowDown',
+        'Home',
+        'End',
+      ].includes(event.key)
     )
       return;
     event.preventDefault();
-    const nextFiles =
-      event.key === 'End' || (event.key !== 'Home' && !filesOpen);
-    if (nextFiles && (busy || !project?.available)) return;
-    setFilesOpen(nextFiles);
-    (nextFiles ? filesButton : pagesButton).current?.focus();
+    const choices = ['files', 'pages', 'git'] as const;
+    const index = choices.indexOf(currentView);
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? 2
+          : (index + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? 2 : 1)) %
+            3;
+    const next = choices[nextIndex];
+    if (next !== 'pages' && (busy || !project?.available)) return;
+    selectView(next);
+    [filesButton, pagesButton, gitButton][nextIndex].current?.focus();
   };
   const refreshEditors = async (choose?: true) => {
     setEditorLoading(true);
@@ -117,7 +160,7 @@ export function DeveloperProjectSection({
   const perform = async (
     action: ProjectAction,
     editorId?: string,
-    folderPath?: string
+    folderPath?: string,
   ) => {
     if (acting.current) return;
     const request = revision.current;
@@ -129,7 +172,7 @@ export function DeveloperProjectSection({
         sourceId,
         action,
         editorId,
-        ...(folderPath === undefined ? [] : [folderPath])
+        ...(folderPath === undefined ? [] : [folderPath]),
       );
       if (request === revision.current) {
         developerProjectStore.set(sourceId, value);
@@ -218,6 +261,9 @@ export function DeveloperProjectSection({
           >
             Show folder
           </DropdownMenu.Item>
+          <DropdownMenu.Item disabled={busy || !project.available} onSelect={() => perform('terminal')}>
+            Open system terminal
+          </DropdownMenu.Item>
           <DropdownMenu.Item disabled={busy} onSelect={() => perform('link')}>
             Change folder…
           </DropdownMenu.Item>
@@ -231,9 +277,31 @@ export function DeveloperProjectSection({
   );
   const projectHeading = project && (
     <div className="developer-project-heading">
-      <Folder size={18} aria-hidden="true" />
+      {!railHost && <Folder size={18} aria-hidden="true" />}
       <div className="developer-project-copy">
         <strong title={project.path}>{project.name}</strong>
+        {aiAlias && !settingsOnly && (
+          <div className="developer-project-alias">
+            <span title={`AI alias: @${aiAlias}`}>@{aiAlias}</span>
+            <button
+              type="button"
+              aria-label={`Copy AI alias @${aiAlias}`}
+              title={copiedAlias === aiAlias ? 'Copied' : 'Copy AI alias'}
+              onClick={() => {
+                navigator.clipboard
+                  .writeText(`@${aiAlias}`)
+                  .then(() => setCopiedAlias(aiAlias))
+                  .catch(() => setError('Could not copy the AI alias.'));
+              }}
+            >
+              {copiedAlias === aiAlias ? (
+                <Check size={12} />
+              ) : (
+                <Copy size={12} />
+              )}
+            </button>
+          </div>
+        )}
         {settingsOnly && (
           <nav
             className="developer-project-breadcrumbs"
@@ -270,11 +338,195 @@ export function DeveloperProjectSection({
       {settingsOnly && projectControls}
     </div>
   );
+  const navigation = project && (
+    <>
+      <div
+        className={onViewChange ? 'developer-project-views' : undefined}
+        role={onViewChange ? 'group' : undefined}
+        aria-label={onViewChange ? 'Developer view' : undefined}
+      >
+        <Button
+          type="button"
+          size="1"
+          variant="ghost"
+          color="gray"
+          disabled={busy || !project.available}
+          ref={filesButton}
+          aria-expanded={filesOpen}
+          onKeyDown={navigateViews}
+          aria-pressed={view === undefined ? undefined : filesOpen}
+          aria-controls="developer-project-files"
+          aria-label="Files"
+          title="Files"
+          onClick={() => setFilesOpen(onViewChange ? true : !filesOpen)}
+        >
+          <Files size={16} />
+          <span className="developer-project-view-label">Files</span>
+        </Button>
+        {onViewChange && (
+          <Button
+            type="button"
+            size="1"
+            variant="ghost"
+            ref={pagesButton}
+            color="gray"
+            aria-pressed={currentView === 'pages'}
+            aria-label="Pages"
+            title="Pages and hooks"
+            onKeyDown={navigateViews}
+            onClick={() => setFilesOpen(false)}
+          >
+            <PanelTop size={16} />
+            <span className="developer-project-view-label">Pages</span>
+          </Button>
+        )}
+
+        <Button
+          type="button"
+          size="1"
+          variant={gitOpen ? 'soft' : 'ghost'}
+          color="gray"
+          disabled={busy || !project.available}
+          ref={gitButton}
+          onKeyDown={navigateViews}
+          onClick={() => selectView(gitOpen ? 'pages' : 'git')}
+          title="Git changes"
+          aria-label="Git changes"
+          aria-pressed={gitOpen}
+        >
+          <GitBranch size={14} aria-hidden="true" />
+          <span className="developer-project-action-label">Git</span>
+        </Button>
+      </div>
+      <div className="developer-project-launchers">
+            <Button
+              type="button"
+              size="1"
+              variant="ghost"
+              color="gray"
+              disabled={busy || !project.available}
+              aria-label="Terminal"
+              title="Terminal"
+              onClick={onOpenTerminal}
+            >
+              <Terminal size={14} />
+              <span className="developer-project-action-label">Terminal</span>
+            </Button>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button
+              type="button"
+              size="1"
+              variant="ghost"
+              color="gray"
+              disabled={busy || !project.available}
+              title="Choose an editor"
+              aria-label="Editor"
+            >
+              <Code2 size={14} />
+              <span className="developer-project-action-label">Editor</span>
+              <ChevronDown size={12} />
+            </Button>
+          </DropdownMenu.Trigger>
+          <PanelDropdownContent size="1">
+            <DropdownMenu.Label>Open in</DropdownMenu.Label>
+            <DropdownMenu.Item
+              disabled={editorLoading}
+              onSelect={() => refreshEditors()}
+            >
+              Find installed editors
+            </DropdownMenu.Item>
+            {editorLoading && (
+              <DropdownMenu.Item disabled>Finding editors…</DropdownMenu.Item>
+            )}
+            {!editorLoading &&
+              editors.editors.map((editor) => (
+                <DropdownMenu.CheckboxItem
+                  key={editor.id}
+                  checked={editor.id === editors.preferred}
+                  onSelect={() => perform('editor', editor.id)}
+                >
+                  {editor.icon ? (
+                    <img
+                      className="developer-editor-icon"
+                      src={editor.icon}
+                      alt=""
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Code2 size={16} aria-hidden="true" />
+                  )}
+                  {editor.name}
+                </DropdownMenu.CheckboxItem>
+              ))}
+            {!editorLoading && !editors.editors.length && (
+              <DropdownMenu.Item disabled>No editors found</DropdownMenu.Item>
+            )}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item
+              disabled={editorLoading}
+              onSelect={() => refreshEditors(true)}
+            >
+              <FolderPlus size={16} aria-hidden="true" />
+              Choose application…
+            </DropdownMenu.Item>
+          </PanelDropdownContent>
+        </DropdownMenu.Root>
+        <DeveloperScripts
+          sourceId={sourceId}
+          disabled={busy || !project.available}
+          onRun={onOpenTerminal}
+        />
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button
+              type="button"
+              size="1"
+              variant="ghost"
+              color="gray"
+              disabled={busy || !project.available}
+              title="Project links"
+              aria-label="Project links"
+            >
+              <LinkIcon size={14} aria-hidden="true" />
+              <span className="developer-project-action-label">Links</span>
+            </Button>
+          </DropdownMenu.Trigger>
+          <PanelDropdownContent size="1">
+            {(
+              project.links ||
+              (project.repository
+                ? [
+                    {
+                      id: 'repository',
+                      label: 'Repository',
+                      url: project.repository,
+                    },
+                  ]
+                : [])
+            ).map((link) => (
+              <DropdownMenu.Item
+                key={link.id}
+                onSelect={() => perform('open-link', link.id)}
+              >
+                {link.label}
+              </DropdownMenu.Item>
+            ))}
+            {!project.links?.length && !project.repository && (
+              <DropdownMenu.Item disabled>No project links</DropdownMenu.Item>
+            )}
+          </PanelDropdownContent>
+        </DropdownMenu.Root>
+
+        {projectControls}
+      </div>
+    </>
+  );
   return (
     <section
       className={`developer-project${
         settingsOnly ? ' group-project-folder' : ''
-      }${filesOpen ? ' developer-project-files-open' : ''}`}
+      }${filesOpen ? ' developer-project-files-open' : ''}${gitOpen ? ' developer-project-git-open' : ''}`}
       aria-label="Linked project"
       aria-busy={busy || loading}
     >
@@ -305,173 +557,32 @@ export function DeveloperProjectSection({
             {settingsOnly && projectHeading}
             {!settingsOnly && (
               <div className="developer-project-actions">
-                <div
-                  className={
-                    onViewChange ? 'developer-project-views' : undefined
-                  }
-                  role={onViewChange ? 'group' : undefined}
-                  aria-label={onViewChange ? 'Developer view' : undefined}
-                >
-                  {onViewChange && (
-                    <Button
-                      type="button"
-                      size="1"
-                      variant="ghost"
-                      ref={pagesButton}
-                      color="gray"
-                      aria-pressed={!filesOpen}
-                      aria-label="Pages"
-                      title="Pages"
-                      onKeyDown={navigateViews}
-                      onClick={() => setFilesOpen(false)}
-                    >
-                      <PanelTop size={16} />
-                      <span className="developer-project-view-label">
-                        Pages
-                      </span>
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="1"
-                    variant="ghost"
-                    color="gray"
-                    disabled={busy || !project.available}
-                    ref={filesButton}
-                    aria-expanded={filesOpen}
-                    onKeyDown={navigateViews}
-                    aria-pressed={view === undefined ? undefined : filesOpen}
-                    aria-controls="developer-project-files"
-                    aria-label="Files"
-                    title="Files"
-                    onClick={() =>
-                      setFilesOpen(onViewChange ? true : !filesOpen)
-                    }
-                  >
-                    <Files size={16} />
-                    <span className="developer-project-view-label">Files</span>
-                  </Button>
-                </div>
                 {projectHeading}
-                <div className="developer-project-launchers">
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger>
-                      <Button
-                        type="button"
-                        size="1"
-                        variant="ghost"
-                        color="gray"
-                        disabled={busy || !project.available}
-                        aria-label="Terminal"
-                        title="Terminal"
-                      >
-                        <Terminal size={14} />
-                        <span className="developer-project-action-label">
-                          Terminal
-                        </span>
-                        <ChevronDown size={12} />
-                      </Button>
-                    </DropdownMenu.Trigger>
-                    <PanelDropdownContent size="1">
-                      <DropdownMenu.Item onSelect={onOpenTerminal}>
-                        Open here
-                      </DropdownMenu.Item>
-                      <DropdownMenu.Item onSelect={() => perform('terminal')}>
-                        Open system terminal
-                      </DropdownMenu.Item>
-                    </PanelDropdownContent>
-                  </DropdownMenu.Root>
-                  <DropdownMenu.Root
-                    onOpenChange={(open) => {
-                      if (open) refreshEditors();
-                    }}
-                  >
-                    <DropdownMenu.Trigger>
-                      <Button
-                        type="button"
-                        size="1"
-                        variant="ghost"
-                        color="gray"
-                        disabled={busy || !project.available}
-                        title="Choose an editor"
-                        aria-label="Editor"
-                      >
-                        <Code2 size={14} />
-                        <span className="developer-project-action-label">
-                          Editor
-                        </span>
-                        <ChevronDown size={12} />
-                      </Button>
-                    </DropdownMenu.Trigger>
-                    <PanelDropdownContent size="1">
-                      <DropdownMenu.Label>Open in</DropdownMenu.Label>
-                      {editorLoading && (
-                        <DropdownMenu.Item disabled>
-                          Finding editors…
-                        </DropdownMenu.Item>
-                      )}
-                      {!editorLoading &&
-                        editors.editors.map((editor) => (
-                          <DropdownMenu.CheckboxItem
-                            key={editor.id}
-                            checked={editor.id === editors.preferred}
-                            onSelect={() => perform('editor', editor.id)}
-                          >
-                            {editor.icon ? (
-                              <img
-                                className="developer-editor-icon"
-                                src={editor.icon}
-                                alt=""
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Code2 size={16} aria-hidden="true" />
-                            )}
-                            {editor.name}
-                          </DropdownMenu.CheckboxItem>
-                        ))}
-                      {!editorLoading && !editors.editors.length && (
-                        <DropdownMenu.Item disabled>
-                          No editors found
-                        </DropdownMenu.Item>
-                      )}
-                      <DropdownMenu.Separator />
-                      <DropdownMenu.Item
-                        disabled={editorLoading}
-                        onSelect={() => refreshEditors(true)}
-                      >
-                        <FolderPlus size={16} aria-hidden="true" />
-                        Choose application…
-                      </DropdownMenu.Item>
-                    </PanelDropdownContent>
-                  </DropdownMenu.Root>
-                  <DeveloperScripts
-                    sourceId={sourceId}
-                    disabled={busy || !project.available}
-                    onRun={onOpenTerminal}
-                  />
-                  {project.repository && (
-                    <Button
-                      type="button"
-                      size="1"
-                      variant="ghost"
-                      color="gray"
-                      disabled={busy || !project.available}
-                      onClick={() => perform('repository')}
-                      title={project.repository}
-                      aria-label="Repository"
-                    >
-                      <GitBranch size={14} aria-hidden="true" />
-                      <span className="developer-project-action-label">
-                        Repository
-                      </span>
-                    </Button>
-                  )}
-                  {projectControls}
-                </div>
+                {railHost ? createPortal(navigation, railHost) : navigation}
               </div>
             )}
           </div>
+          {!settingsOnly && (gitVisited || gitOpen) && (
+            <div id="developer-project-git" hidden={!gitOpen}>
+              <RenderErrorBoundary
+                key={`git:${sourceId}:${project.path}`}
+                label="Git changes"
+              >
+                <DeveloperGit
+                  sourceId={sourceId}
+                  projectPath={project.path}
+                  active={active && gitOpen}
+                  onSource={(path) => {
+                    setSourceRequest((previous) => ({
+                      path,
+                      token: (previous?.token || 0) + 1,
+                    }));
+                    selectView('files');
+                  }}
+                />
+              </RenderErrorBoundary>
+            </div>
+          )}
           {!settingsOnly && filesOpen && (
             <div id="developer-project-files">
               <RenderErrorBoundary
@@ -488,6 +599,7 @@ export function DeveloperProjectSection({
                   compactHeader
                   projectName={project.name}
                   projectPath={project.path}
+                  openFileRequest={sourceRequest}
                   onOpenTerminal={onOpenTerminal}
                 />
               </RenderErrorBoundary>

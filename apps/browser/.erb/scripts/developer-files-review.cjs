@@ -107,7 +107,7 @@ for(const width of [420,240])for(const theme of ['light','dark'])for(const state
  if(state==='link'){await row('src-link');await wait("!![...document.querySelectorAll('.developer-file-row')].find(b=>b.title==='app.ts')");}
  if(state==='busy'){await js(`document.querySelector('.developer-file-preview-actions button').click()`);await wait("document.querySelector('.developer-file-preview-actions button').disabled")};
  if(state==='selected-error'){await row('readme0.md');await wait("!!document.querySelector('[role=alert]')")};
- if(state==='terminal'){await menu('Terminal');await choose('Open here');await wait("!!document.querySelector('.developer-terminal')")};
+ if(state==='terminal'){await js("document.querySelector('[aria-label=\"Terminal\"]').click()");await wait("!!document.querySelector('.developer-terminal')")};
  if(['menu','hidden','preview-menu','checked-menu'].includes(state)){
   await js(`(()=>{const b=document.querySelector('[aria-label="File options"]');b.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,button:0}));b.click()})()`);await wait("!!document.querySelector('[role=menu]')");
   if(['hidden','checked-menu'].includes(state)){await js("document.querySelector('[role=menuitemcheckbox]').click()");await wait("!![...document.querySelectorAll('.developer-file-row')].find(b=>b.title==='.env.example')");if(state==='checked-menu'){await js(`(()=>{const b=document.querySelector('[aria-label="File options"]');b.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,button:0}));b.click()})()`);await wait("!!document.querySelector('[role=menuitemcheckbox][data-state=checked]')")}}

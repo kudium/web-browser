@@ -35,6 +35,7 @@ export const browser: BrowserClient = {
   command: (command) => window.electron.browser.command(command),
   accountSync: (action, input) =>
     window.electron.browser.accountSync(action, input),
+  onAccountSyncWorkspace: (callback) => window.electron.browser.onAccountSyncWorkspace(callback),
   preferences: (action, patch) =>
     window.electron.browser.preferences(action, patch),
   appUpdates: (action) => window.electron.browser.appUpdates(action),

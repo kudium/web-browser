@@ -7,6 +7,7 @@ import {
 } from '../main/appTheme';
 import { resolveAppTheme } from '../utils/appTheme';
 jest.mock('electron', () => ({ ipcMain: { handle: jest.fn() } }));
+jest.mock('../main/workspaceAppearance', () => ({ applyWorkspaceHooks: jest.fn(), compileWorkspaceHook: jest.fn() }));
 const space = {
   id: 'work',
   color: 'iris' as const,
@@ -14,7 +15,7 @@ const space = {
   customColor: '#123456',
 };
 const createWindow = () => ({
-  webContents: { mainFrame: {}, send: jest.fn() },
+  webContents: { mainFrame: {}, send: jest.fn(), isDestroyed: () => false },
   once: jest.fn(),
   isDestroyed: () => false,
 });

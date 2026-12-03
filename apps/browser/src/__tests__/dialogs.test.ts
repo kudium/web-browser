@@ -221,3 +221,18 @@ it('keeps Personal Data beside grouped inputs when saved matches are unavailable
     document.querySelector('[data-input]')?.getAttribute('aria-describedby')
   ).toBe('error-0');
 });
+
+it('offers an unchecked remember choice and explains the external protocol without callback secrets', () => {
+  const options = websitePermissionDialog('https://backend.hocasa.app', 'openExternal:hocasa');
+  const document = new DOMParser().parseFromString(dialogDocument(options), 'text/html');
+  expect(document.querySelector('h1')?.textContent).toBe('Open another app?');
+  expect(document.querySelector('details')?.textContent).toContain('hocasa protocol');
+  const checkbox = document.querySelector<HTMLInputElement>('#dialog-checkbox');
+  expect(checkbox?.checked).toBe(false);
+  expect(checkbox?.closest('label')?.textContent).toContain('Remember my choice for hocasa links on this website');
+  expect(document.querySelector('script')?.textContent).toContain("checkboxChecked: document.getElementById('dialog-checkbox').checked");
+});
+
+it('does not offer a blanket remembered app grant without a known protocol', () => {
+  expect(websitePermissionDialog('https://example.com', 'openExternal').checkboxLabel).toBeUndefined();
+});

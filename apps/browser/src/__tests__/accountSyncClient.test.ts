@@ -67,6 +67,7 @@ test('opting out while downloading changes prevents the subsequent upload', asyn
     ],
     spaces: [],
   });
+  save.mockClear(); // Local offline continuity is persisted before the network starts.
   const work = client.sync();
   await waiting;
   preferences.cloudSync.categories.workspace = false;

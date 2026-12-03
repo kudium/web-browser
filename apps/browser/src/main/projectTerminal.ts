@@ -553,13 +553,20 @@ export class ProjectTerminals {
       workspace.open = true;
       if (!workspace.tabs.length) create();
     }
-    if (request.action === 'create') {
+    if (request.action === 'create' || request.action === 'duplicate') {
+      const source = request.action === 'duplicate'
+        ? workspace.tabs.find((tab) => tab.id === request.tab)
+        : undefined;
+      if (request.action === 'duplicate' && !source)
+        throw new Error('Choose a terminal tab.');
+      const directory = request.action === 'create' ? request.cwd
+        : path.relative(fs.realpathSync(folder), source!.cwd || fs.realpathSync(folder)) || '.';
       let cwd: string | undefined;
-      if (request.cwd !== undefined) {
-        if (path.isAbsolute(request.cwd))
+      if (directory !== undefined) {
+        if (path.isAbsolute(directory))
           throw new Error('Choose a folder inside the linked project.');
         const root = fs.realpathSync(folder);
-        cwd = fs.realpathSync(path.resolve(root, request.cwd));
+        cwd = fs.realpathSync(path.resolve(root, directory));
         const relative = path.relative(root, cwd);
         if (
           relative === '..' ||
@@ -571,7 +578,16 @@ export class ProjectTerminals {
       }
       const session = create();
       session.cwd = cwd;
-      if (cwd && path.basename(cwd))
+      if (source) {
+        const names = new Set(workspace.tabs.map((tab) => tab.name));
+        let suffix = ' copy';
+        let number = 2;
+        while (names.has(`${source.name.slice(0, 60 - suffix.length)}${suffix}`))
+          suffix = ` copy ${number++}`;
+        session.name = `${source.name.slice(0, 60 - suffix.length)}${suffix}`;
+        workspace.tabs.pop();
+        workspace.tabs.splice(workspace.tabs.indexOf(source) + 1, 0, session);
+      } else if (cwd && path.basename(cwd))
         session.name =
           Array.from(path.basename(cwd))
             .map((char) =>
@@ -590,7 +606,7 @@ export class ProjectTerminals {
     let session = workspace.tabs.find(
       (tab) =>
         tab.id ===
-        ('tab' in request
+        ('tab' in request && request.action !== 'duplicate'
           ? request.tab || workspace!.selected
           : workspace!.selected)
     );
@@ -660,7 +676,7 @@ export class ProjectTerminals {
     if (!['write', 'resize', 'list', 'attach'].includes(request.action))
       this.save();
     if (
-      ['preferences', 'rename', 'select', 'remove', 'show', 'create'].includes(
+      ['preferences', 'rename', 'select', 'remove', 'show', 'create', 'duplicate'].includes(
         request.action
       )
     ) {
@@ -775,7 +791,7 @@ export function validTerminalRequest(
     )
   )
     return true;
-  if (request.action === 'select' || request.action === 'read')
+  if (request.action === 'select' || request.action === 'read' || request.action === 'duplicate')
     return typeof request.tab === 'string';
   if (request.action === 'rename')
     return (

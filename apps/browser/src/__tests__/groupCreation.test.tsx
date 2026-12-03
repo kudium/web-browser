@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { GroupEditor } from '../components/UI/GroupEditor';
 import { AppManager } from '../utils/AppManager';
+import { SpaceManager } from '../utils/SpaceManager';
 
 jest.mock('../components/UI/GroupAccessGate', () => ({
   GroupAccessGate: ({ children }: any) => children,
@@ -28,6 +29,36 @@ const item = {
   icon: '',
   spaceId: 'default',
 };
+it('prefixes a new collection group alias and saves the same reference', () => {
+  const read = jest.spyOn(AppManager, 'getAll').mockReturnValue([]);
+  const save = jest.spyOn(AppManager, 'set').mockImplementation(() => {});
+  const spaces = jest.spyOn(SpaceManager, 'getAll').mockReturnValue([
+    { id: 'default', name: 'Personal', color: 'iris', folders: [{ id: 'research', name: 'Customer Research' }] },
+  ] as any);
+  try {
+    render(<Theme><GroupEditor item={{ ...item, name: 'Notes', folderId: 'research' }} creating close={jest.fn()} /></Theme>);
+    expect(screen.getByLabelText('Group slug')).toHaveValue('customer-research-notes');
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Interviews' } });
+    expect(screen.getByLabelText('Group slug')).toHaveValue('customer-research-interviews');
+    fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
+    expect(save).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ folderId: 'research', sessionSlug: 'customer-research-interviews' }),
+    ]));
+  } finally { read.mockRestore(); save.mockRestore(); spaces.mockRestore(); }
+});
+
+it('keeps an explicit alias when a new collection group name changes', () => {
+  const read = jest.spyOn(AppManager, 'getAll').mockReturnValue([]);
+  const spaces = jest.spyOn(SpaceManager, 'getAll').mockReturnValue([
+    { id: 'default', name: 'Personal', color: 'iris', folders: [{ id: 'research', name: 'Research' }] },
+  ] as any);
+  try {
+    render(<Theme><GroupEditor item={{ ...item, name: 'Notes', folderId: 'research' }} creating close={jest.fn()} /></Theme>);
+    fireEvent.change(screen.getByLabelText('Group slug'), { target: { value: 'my-reference' } });
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Interviews' } });
+    expect(screen.getByLabelText('Group slug')).toHaveValue('my-reference');
+  } finally { read.mockRestore(); spaces.mockRestore(); }
+});
 it('creates through the settings form and preserves a manually edited reference', async () => {
   const read = jest.spyOn(AppManager, 'getAll').mockReturnValue([]);
   const save = jest.spyOn(AppManager, 'set').mockImplementation(() => {});

@@ -12,6 +12,8 @@ import {
   performDownloadAction,
   registerDownloadLibrary,
   clearPrivateDownloads,
+  authorizeAIDownloads,
+  releaseAIDownloads,
 } from '../main/downloads';
 
 jest.mock('electron', () => ({
@@ -150,6 +152,16 @@ it('isolates private lists, broadcasts and controls without writing history or d
     expect(getDownloadHistory(first)).toEqual([]);
     expect(getDownloadHistory(second)).toHaveLength(1);
     expect(fs.readFileSync(record.path, 'utf8')).toBe('download');
+    authorizeAIDownloads(contents as any,'private-agent',new AbortController().signal,()=>true);
+    const managed=download(first,'ai-owned.txt',contents);
+    expect(managed.item.setSaveDialogOptions).not.toHaveBeenCalled();
+    managed.complete();
+    const managedPath=managed.item.getSavePath();
+    expect(managedPath).toContain('kudium-private-ai-downloads');
+    releaseAIDownloads('private-agent',true);
+    clearPrivateDownloads(first);
+    expect(fs.existsSync(managedPath)).toBe(false);
+    expect(fs.readFileSync(record.path,'utf8')).toBe('download');
   } finally {
     clearPrivateDownloads(first);
     clearPrivateDownloads(second);

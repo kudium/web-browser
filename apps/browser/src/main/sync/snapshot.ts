@@ -1,4 +1,6 @@
-import type { BrowserPreferences } from '../../browser/preferences';
+import { preferenceControls, type BrowserPreferences } from '../../browser/preferences';
+import { validateSearchEngines } from '../../browser/searchEngines';
+import { validateShortcuts } from '../../browser/shortcuts';
 import type { IApp } from '../../types';
 import type { Space } from '../../utils/SpaceManager';
 import { SyncSettings, validateSyncSettings } from '../../browser/cloudSync';
@@ -48,6 +50,7 @@ export function buildSyncSnapshot(input: {
   preferences: BrowserPreferences;
   currentUrls?: Record<string, string>;
   now?: number;
+  continuity?: boolean;
 }) {
   const settings = validateSyncSettings(input.settings);
   if (!settings.enabled) throw new Error('Sync is disabled');
@@ -83,6 +86,15 @@ export function buildSyncSnapshot(input: {
           folderId: app.folderId ? id(app.folderId) : undefined,
           name: label(app.name),
           sessionName: app.sessionName ? label(app.sessionName) : undefined,
+          ...(input.continuity ? {
+            sessionSlug: app.sessionSlug ? label(app.sessionSlug) : undefined,
+            customName: app.customName ? label(app.customName) : undefined,
+            tabPinned: app.tabPinned === true,
+            groupDisplay: app.groupDisplay,
+            sessionMode: app.sessionMode,
+            tabDefaultURL: webUrl(app.tabDefaultURL || ''),
+            sessionHomeURL: webUrl(app.sessionHomeURL || ''),
+          } : {}),
           homeUrl: webUrl(app.url),
           favorite: Boolean(app.favorite),
           pinned: app.pinned !== false,
@@ -145,6 +157,9 @@ export interface IncomingSnapshot {
       name: string;
       color: Space['color'];
       useWebsiteColors?: boolean;
+      icon?: Space['icon'];
+      iconEmoji?: string;
+      customColor?: string;
       folders: { id: string; name: string }[];
     }[];
     apps: {
@@ -154,6 +169,13 @@ export interface IncomingSnapshot {
       folderId?: string;
       name: string;
       sessionName?: string;
+      sessionSlug?: string;
+      customName?: string;
+      tabPinned?: boolean;
+      groupDisplay?: IApp['groupDisplay'];
+      sessionMode?: IApp['sessionMode'];
+      tabDefaultURL?: string;
+      sessionHomeURL?: string;
       homeUrl: string;
       favorite: boolean;
       pinned: boolean;
@@ -247,6 +269,7 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         'folderId',
         'name',
         'sessionName',
+        'sessionSlug', 'customName', 'tabPinned', 'groupDisplay', 'sessionMode', 'tabDefaultURL', 'sessionHomeURL',
         'homeUrl',
         'favorite',
         'pinned',
@@ -258,6 +281,14 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
       if (app.folderId) id(app.folderId);
       label(app.name);
       if (app.sessionName) label(app.sessionName);
+      if (app.sessionSlug !== undefined) label(app.sessionSlug);
+      if (app.customName !== undefined) label(app.customName);
+      if ((app.tabPinned !== undefined && typeof app.tabPinned !== 'boolean') ||
+          (app.groupDisplay !== undefined && !['stack', 'folder'].includes(app.groupDisplay)) ||
+          (app.sessionMode !== undefined && !['separate', 'collection'].includes(app.sessionMode)) ||
+          (app.tabDefaultURL !== undefined && !webUrl(app.tabDefaultURL)) ||
+          (app.sessionHomeURL !== undefined && !webUrl(app.sessionHomeURL)))
+        throw new Error('Invalid synced tab settings');
       if (
         !webUrl(app.homeUrl) ||
         ['favorite', 'pinned', 'archived'].some(
@@ -279,7 +310,25 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
       if (!webUrl(tab.url)) throw new Error('Invalid synced tab');
     });
   }
-  if (snapshot.preferences)
+  if (snapshot.preferences) {
     only(snapshot.preferences, [...portablePreferenceKeys]);
+    for (const [key, setting] of Object.entries(snapshot.preferences)) {
+      if (key === 'searchEngines') validateSearchEngines(setting);
+      else if (key === 'shortcuts') validateShortcuts(setting, false);
+      else if (key === 'searchEngine') {
+        if (typeof setting !== 'string' || !/^[\w-]{1,80}$/.test(setting)) throw new Error('Invalid synced search engine');
+      } else if (key === 'spellcheckLanguage') {
+        if (typeof setting !== 'string' || setting.length > 40 || (setting && !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(setting)))
+          throw new Error('Invalid synced spelling language');
+      } else {
+        const control = preferenceControls.find((entry) => entry.key === key);
+        if (!(control?.kind === 'toggle' && typeof setting === 'boolean') &&
+            !control?.options?.some((option) => option.value === setting)) throw new Error('Invalid synced preference');
+      }
+    }
+    if (snapshot.preferences.searchEngine && snapshot.preferences.searchEngines &&
+        !snapshot.preferences.searchEngines.some((engine) => engine.id === snapshot.preferences!.searchEngine))
+      throw new Error('Synced default search engine is missing');
+  }
   return snapshot;
 }

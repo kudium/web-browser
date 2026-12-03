@@ -34,6 +34,7 @@ import {
 import type { BrowserState, BrowserCommand } from '../../browser/contracts';
 
 import type { PageCaptureMode } from '../../browser/pageCapture';
+import { websitePermissionLabel } from '../../browser/websitePermissions';
 
 const permissions = [
   ['geolocation', 'Location', MapPin],
@@ -105,7 +106,7 @@ export function SiteSettingsDialog({
   );
   const rows = [
     ...permissions,
-    ...extra.map((key) => [key, key.replace(/-/g, ' '), Settings2] as const),
+    ...extra.map((key) => [key, websitePermissionLabel(key), Settings2] as const),
   ];
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange} modal={false}>

@@ -1,3 +1,4 @@
+import type { ProjectGitRequest, ProjectGitResult } from '../browser/projectGit';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 import type {
   TaskManagerRequest,
@@ -517,8 +518,8 @@ const electronHandler = {
     resumeExternal(): Promise<void> {
       return invokeWhenReady('ai-resume-external');
     },
-    stop(): Promise<void> {
-      return invokeWhenReady('ai-stop');
+    stop(conversationId?: string): Promise<void> {
+      return invokeWhenReady('ai-stop', conversationId);
     },
     onEvent(callback: (event: AIEvent) => void) {
       const listener = (_event: IpcRendererEvent, value: AIEvent) =>
@@ -552,13 +553,17 @@ const electronHandler = {
     },
   },
   appTheme: {
+    initialAppearance: undefined as import('../browser/workspaceAppearance').WorkspaceAppearance | undefined,
+    compileHook(source: string): Promise<import('../browser/workspaceAppearance').WorkspaceVisuals> {
+      return invokeWhenReady('workspace-appearance-compile', source);
+    },
     get(): Promise<import('../utils/appTheme').AppTheme | undefined> {
-      return invokeWhenReady('app-theme', { action: 'get' });
+      return ipcRenderer.invoke('app-theme', { action: 'get' });
     },
     publish(
       theme: import('../utils/appTheme').AppTheme
     ): Promise<import('../utils/appTheme').AppTheme> {
-      return invokeWhenReady('app-theme', { action: 'publish', theme });
+      return ipcRenderer.invoke('app-theme', { action: 'publish', theme });
     },
     onChanged(
       callback: (
@@ -700,6 +705,14 @@ const electronHandler = {
       const filePath = webUtils.getPathForFile(file);
       if (!filePath) return Promise.resolve(null);
       return ipcRenderer.invoke('site-developer-file-drop', filePath);
+    },
+    git(id: string, request: ProjectGitRequest): Promise<ProjectGitResult> {
+      return ipcRenderer.invoke('site-developer-git', id, request);
+    },
+    onGitChanged(listener: (id: string) => void) {
+      const changed = (_event: IpcRendererEvent, id: string) => listener(id);
+      ipcRenderer.on('site-developer-git-changed', changed);
+      return () => ipcRenderer.removeListener('site-developer-git-changed', changed);
     },
     files(
       id: string,
@@ -948,6 +961,11 @@ const electronHandler = {
       input?: AccountSyncInput
     ): Promise<AccountSyncStatus | RestoredWorkspace> {
       return invokeWhenReady('account-sync', action, input);
+    },
+    onAccountSyncWorkspace(callback: () => void) {
+      const listener = () => callback();
+      ipcRenderer.on('account-sync-workspace-changed', listener);
+      return () => ipcRenderer.removeListener('account-sync-workspace-changed', listener);
     },
     nativeAppearance(appearance: 'system' | 'light' | 'dark'): Promise<void> {
       return ipcRenderer.invoke('browser-native-appearance', appearance);

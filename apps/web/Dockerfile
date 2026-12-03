@@ -8,6 +8,7 @@ COPY --chown=bun:bun apps/web/public ./public
 COPY --chown=bun:bun apps/web/scripts ./scripts
 COPY --chown=bun:bun apps/web/drizzle ./drizzle
 COPY --chown=bun:bun packages/hooks /app/packages/hooks
+COPY --chown=bun:bun packages/browser-reference /app/packages/browser-reference
 ENV NODE_ENV=production PORT=3000
 RUN mkdir -p /app/release-assets /app/hook-images && chown bun:bun /app/release-assets /app/hook-images
 ENV HOOK_IMAGE_DIR=/app/hook-images

@@ -53,6 +53,7 @@ export function validGlobalHooks(value: unknown): value is GlobalHookConfig {
       hooks: config.hooks,
     }) &&
     Array.isArray(config.hooks) &&
+    config.hooks.filter(hook => hook.enabled && hook.workspace?.trim()).length <= 4 &&
     config.hooks.every(
       (h) =>
         (h.autoMode === undefined || typeof h.autoMode === 'boolean') &&
@@ -134,6 +135,7 @@ export function saveGlobalHooks(
   config: GlobalHookConfig,
   expectedHash: string
 ) {
+  if (profile !== ALL_GROUPS_HOOK_SCOPE && config?.hooks?.some(hook => hook.workspace?.trim())) throw new Error('Workspace stages require browser-wide hook scope.');
   if (!validGlobalHooks(config))
     throw new Error('Invalid global hook settings (maximum 20 hooks).');
   if (globalHookHash(getGlobalHooks(profile)) !== expectedHash)

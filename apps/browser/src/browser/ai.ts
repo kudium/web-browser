@@ -47,6 +47,9 @@ export interface AIEvent {
   execution?: AIExecution;
   usage?: AIUsage;
   workingTabIds?: string[];
+  agentId?: string;
+  agentName?: string;
+  conversationId?: string;
   source?: 'external';
   tabId?: string;
   active?: boolean;
@@ -65,6 +68,9 @@ export interface AIEvent {
 }
 
 export interface AITaskStatus {
+  conversationId?: string;
+  externalBusy?: boolean;
+  activities?: Array<{ agentId: string; agentName: string; conversationId?: string; workingTabIds: string[]; activeTabId?: string; feedbackId?: string }>;
   workingTabIds?: string[];
   activeTabId?: string;
   feedbackId?: string;
@@ -156,6 +162,8 @@ export const AI_TOOLS = [
   'type',
   'select_options',
   'upload_files',
+  'download_file',
+  'read_download',
   'list_downloads',
   'get_download',
   'control_download',

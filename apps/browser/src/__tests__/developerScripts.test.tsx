@@ -52,15 +52,27 @@ const openMenu = () =>
     button: 0,
     ctrlKey: false,
   });
+it('opens the menu from cached scripts without initiating another value load', async () => {
+  render(
+    <Theme>
+      <DeveloperScripts sourceId="cached-menu" disabled={false} />
+    </Theme>,
+  );
+  await waitFor(() => expect(scripts).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  openMenu();
+  await screen.findByRole('menuitem', { name: 'Dev server' });
+  expect(scripts).toHaveBeenCalledTimes(1);
+});
 async function add() {
   render(
     <Theme>
       <DeveloperScripts sourceId="tab" disabled={false} onRun={show} />
-    </Theme>
+    </Theme>,
   );
   openMenu();
   fireEvent.click(
-    await screen.findByRole('menuitem', { name: 'Manage scripts…' })
+    await screen.findByRole('menuitem', { name: 'Manage scripts…' }),
   );
   const button = await screen.findByRole('button', { name: 'Add script' });
   await waitFor(() => expect(button.getAttribute('disabled')).toBeNull());
@@ -76,7 +88,7 @@ it('runs a selected saved command by identity and reveals the terminal', async (
   render(
     <Theme>
       <DeveloperScripts sourceId="tab" disabled={false} onRun={show} />
-    </Theme>
+    </Theme>,
   );
   openMenu();
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Dev server' }));
@@ -118,12 +130,12 @@ it('retains an unsaved command and reports save failure without executing it', a
       screen.getByRole('textbox', {
         name: 'Script command',
       }) as HTMLInputElement
-    ).value
+    ).value,
   ).toBe('npm test');
   expect(show).not.toHaveBeenCalled();
   expect(scripts).not.toHaveBeenCalledWith(
     'tab',
-    expect.objectContaining({ action: 'run' })
+    expect.objectContaining({ action: 'run' }),
   );
 });
 
@@ -144,11 +156,11 @@ it('keeps Manage Scripts and its scope picker in the panel portal', async () => 
   render(
     <ScopedPanel>
       <DeveloperScripts sourceId="tab" disabled={false} />
-    </ScopedPanel>
+    </ScopedPanel>,
   );
   openMenu();
   fireEvent.click(
-    await screen.findByRole('menuitem', { name: 'Manage scripts…' })
+    await screen.findByRole('menuitem', { name: 'Manage scripts…' }),
   );
   const dialog = await screen.findByRole('dialog');
   const layer = screen.getByTestId('panel-layer');
@@ -162,7 +174,7 @@ it('keeps Manage Scripts and its scope picker in the panel portal', async () => 
   expect(layer.contains(await screen.findByRole('listbox'))).toBe(true);
   fireEvent.click(await screen.findByRole('option', { name: 'All projects' }));
   expect(
-    screen.getByRole('combobox', { name: 'Script scope' }).textContent
+    screen.getByRole('combobox', { name: 'Script scope' }).textContent,
   ).toContain('All projects');
 });
 
@@ -183,7 +195,7 @@ it.each([
     await add();
     fireEvent.pointerDown(
       screen.getByRole('button', { name: 'Suggest a script command' }),
-      { button: 0, ctrlKey: false }
+      { button: 0, ctrlKey: false },
     );
     const category = await screen.findByRole('menuitem', { name: language });
     fireEvent.click(category);
@@ -194,17 +206,17 @@ it.each([
     expect(input.value).toBe(command);
     expect(
       (screen.getByRole('textbox', { name: 'Script name' }) as HTMLInputElement)
-        .value
+        .value,
     ).toBe('Tests');
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(
       scripts.mock.calls.some(([, request]) =>
-        ['save', 'run'].includes(request.action)
-      )
+        ['save', 'run'].includes(request.action),
+      ),
     ).toBe(false);
     fireEvent.change(input, { target: { value: `${command} --help` } });
     expect(input.value).toBe(`${command} --help`);
-  }
+  },
 );
 
 it('refreshes an open menu after external changes and ignores its older list response', async () => {
@@ -220,12 +232,12 @@ it('refreshes an open menu after external changes and ignores its older list res
     () =>
       new Promise((resolve) => {
         finish = resolve;
-      })
+      }),
   );
   render(
     <Theme>
       <DeveloperScripts sourceId="tab" disabled={false} onRun={show} />
-    </Theme>
+    </Theme>,
   );
   openMenu();
   const updated = { ...local, name: 'Updated server' };
@@ -267,14 +279,14 @@ it('reviews discovered project commands and imports only the selection without r
   render(
     <Theme>
       <DeveloperScripts sourceId="tab" disabled={false} onRun={show} />
-    </Theme>
+    </Theme>,
   );
   openMenu();
   fireEvent.click(
-    await screen.findByRole('menuitem', { name: 'Manage scripts…' })
+    await screen.findByRole('menuitem', { name: 'Manage scripts…' }),
   );
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Import from project' })
+    await screen.findByRole('button', { name: 'Import from project' }),
   );
   const checkbox = await screen.findByRole('checkbox', { name: /Build/ });
   fireEvent.click(checkbox);
@@ -287,6 +299,6 @@ it('reviews discovered project commands and imports only the selection without r
   expect(show).not.toHaveBeenCalled();
   expect(scripts).not.toHaveBeenCalledWith(
     'tab',
-    expect.objectContaining({ action: 'run' })
+    expect.objectContaining({ action: 'run' }),
   );
 });

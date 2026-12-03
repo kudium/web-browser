@@ -255,6 +255,9 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   const importReview = review
     ? `<section class="import-review">${hookPreview}${pageList}</section>`
     : '';
+  const checkboxResult = options.checkboxLabel
+    ? ", checkboxChecked: document.getElementById('dialog-checkbox').checked"
+    : '';
   return `<!doctype html><html data-glass="${glass}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><style>
   ${browserDialogStyles}
   ${
@@ -318,7 +321,7 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
       : ''
   }${options.inputs ? inputDocument(options.inputs) : ''}${
     options.formReview ? formReviewDocument(options.formReview) : ''
-  }${importReview}</div><footer>${
+  }${importReview}${options.checkboxLabel ? `<label class="remember"><input id="dialog-checkbox" type="checkbox" ${options.checkboxChecked ? 'checked' : ''}>${escapeHtml(options.checkboxLabel)}</label>` : ''}</div><footer>${
     options.inputs?.some((input) => input.remembered)
       ? '<button type="button" class="forget-answers" id="forget-answers" aria-label="Clear remembered answers" title="Clear remembered answers"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 6a5 5 0 1 1 0 4M3 2v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Clear remembered</span></button>'
       : ''
@@ -353,9 +356,11 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   }</footer><script>
   window.dialogResult=new Promise(resolve=>{window.finish=response=>{if(response!==${cancel}&&window.validateFormReview&&!window.validateFormReview())return;if(response!==${cancel}&&window.validateInputs&&!window.validateInputs())return;resolve(${
     options.formReview
-      ? '{response, formReview: window.formReviewValue()}'
+      ? `{response, formReview: window.formReviewValue()${checkboxResult}}`
       : options.inputs
-      ? "{response, inputValues: Object.fromEntries(Array.from(document.querySelectorAll('[data-input]'), input => [input.dataset.input, input.value])), remembered: Array.from(document.querySelectorAll('[data-remember]:checked'), input => input.dataset.remember), savedSources: Object.fromEntries(Array.from(document.querySelectorAll('[data-input][data-source]'), input => [input.dataset.input, input.dataset.source]))}"
+      ? `{response, inputValues: Object.fromEntries(Array.from(document.querySelectorAll('[data-input]'), input => [input.dataset.input, input.value])), remembered: Array.from(document.querySelectorAll('[data-remember]:checked'), input => input.dataset.remember), savedSources: Object.fromEntries(Array.from(document.querySelectorAll('[data-input][data-source]'), input => [input.dataset.input, input.dataset.source]))${checkboxResult}}`
+      : options.checkboxLabel
+      ? "{response, checkboxChecked: document.getElementById('dialog-checkbox').checked}"
       : 'response'
   })}});
   document.querySelectorAll('button[data-response]').forEach(button=>button.addEventListener('click',()=>window.finish(Number(button.dataset.response))));
@@ -446,6 +451,8 @@ export async function showBrowserDialog(
       defaultId: options.defaultId ?? cancel,
       cancelId: cancel,
       noLink: true,
+      checkboxLabel: options.checkboxLabel,
+      checkboxChecked: options.checkboxChecked,
     });
   }
   const usesGlass = usesNativeGlass;
@@ -512,7 +519,8 @@ export async function showBrowserDialog(
       inputValues?: Record<string, string>,
       remembered?: string[],
       savedSources?: Record<string, string>,
-      formReview?: FormReviewResult
+      formReview?: FormReviewResult,
+      checkboxChecked = false
     ) => {
       if (finished) return;
       finished = true;
@@ -520,7 +528,7 @@ export async function showBrowserDialog(
         options.signal?.removeEventListener('abort', cancelReview);
       resolve({
         response,
-        checkboxChecked: false,
+        checkboxChecked,
         ...(formReview ? { formReview } : {}),
         ...(inputValues ? { inputValues, remembered, savedSources } : {}),
       });
@@ -561,7 +569,7 @@ export async function showBrowserDialog(
             content.width,
           Math.min(
             640,
-            Math.max(options.moreInformation ? 260 : 180, contentHeight)
+            Math.max(options.siteOrigin && options.checkboxLabel ? 220 : options.moreInformation ? 260 : 180, contentHeight)
           ) +
             frame.height -
             content.height
@@ -571,7 +579,7 @@ export async function showBrowserDialog(
           'window.dialogResult'
         );
         const response =
-          options.inputs || options.formReview ? result?.response : result;
+          options.inputs || options.formReview || options.checkboxLabel ? result?.response : result;
         const formReview =
           options.formReview && response !== cancel
             ? validateFormReviewResult(result?.formReview, options.formReview)
@@ -661,7 +669,8 @@ export async function showBrowserDialog(
           inputValues,
           remembered,
           savedSources,
-          formReview
+          formReview,
+          !!options.checkboxLabel && result?.checkboxChecked === true
         );
         return null;
       })
@@ -688,8 +697,13 @@ export function websitePermissionDialog(
     'display-capture': ['Allow screen sharing?', 'wants to share a window or screen you choose.'],
     clipboardRead: ['Allow clipboard access?', 'wants to read your clipboard.'],
     fullscreen: ['Enter full screen?', 'wants to enter full screen.'],
+    openExternal: ['Open another app?', 'wants to open a link in another app.'],
   };
-  const [message, detail] = descriptions[permission] || [
+  const protocol = /^openExternal:([a-z][a-z0-9+.-]{0,63})$/.exec(permission)?.[1];
+  const [message, detail] = protocol ? [
+    'Open another app?',
+    `wants to open a link using the ${protocol} protocol.`,
+  ] : descriptions[permission] || [
     'Allow website access?',
     `wants to use ${permission
       .replace(/([a-z])([A-Z])/g, '$1 $2')
@@ -700,12 +714,15 @@ export function websitePermissionDialog(
     type: 'question',
     message,
     detail,
-    moreInformation:
-      'Allow access only if you trust this website. Choose Deny to continue without granting this permission.',
+    moreInformation: permission.startsWith('openExternal')
+      ? 'Allow opens the link in another app. Deny leaves the link unopened. Only allow this if you trust the website.'
+      : 'Allow access only if you trust this website. Choose Deny to continue without granting this permission.',
     siteOrigin: origin,
     icon: permission === 'geolocation' ? 'location' : 'shield',
     buttons: ['Deny', 'Allow'],
     defaultId: 0,
     cancelId: 0,
+    checkboxLabel: permission === 'openExternal' ? undefined : protocol ? `Remember my choice for ${protocol} links on this website` : 'Remember my choice for this website',
+    checkboxChecked: false,
   };
 }

@@ -1,4 +1,5 @@
 import type { AutofillPopupPlacement } from './autofillPopupPlacement';
+import { emptyWorkspaceAppearance, type WorkspaceAppearance } from './workspaceAppearance';
 import type { ActivitySoundName } from './activitySound';
 import { defaultTodoReminders, type ReminderSchedule } from './reminders';
 import type { LinkRoutingRule } from './linkRouting';
@@ -9,6 +10,7 @@ import { SearchEngine, defaultSearchEngines } from './searchEngines';
 
 /** Shared, engine-neutral preferences. Add controls to the registry below. */
 export interface BrowserPreferences {
+  workspaceAppearance: WorkspaceAppearance;
   pageTranslation: { target: string; always: Record<string, string>; never: string[] };
   setupCompleted: boolean;
   startPage: 'kudium' | 'blank' | 'custom';
@@ -72,6 +74,7 @@ export interface BrowserPreferences {
   downloadDirectory: string;
 }
 export const defaultPreferences: BrowserPreferences = {
+  workspaceAppearance: emptyWorkspaceAppearance(),
   pageTranslation: { target: 'en', always: {}, never: [] },
   setupCompleted: false,
   startPage:'kudium',

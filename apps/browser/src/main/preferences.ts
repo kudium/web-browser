@@ -1,4 +1,5 @@
 import { validAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
+import { validateWorkspaceAppearance } from '../browser/workspaceAppearance';
 import { reportStorageFailure } from './storagePressureEvents';
 import {
   app,
@@ -106,6 +107,7 @@ export function validatePreferences(
     throw new Error('Invalid preferences');
   const validated: Partial<BrowserPreferences> = {};
   Object.entries(patch).forEach(([key, value]) => {
+    if (key === 'workspaceAppearance') { validated.workspaceAppearance = validateWorkspaceAppearance(value); return; }
     if (key === 'pageTranslation') {
       const setting = value as BrowserPreferences['pageTranslation'];
       const validLanguage = (code: unknown) => typeof code === 'string' && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(code);

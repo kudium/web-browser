@@ -38,6 +38,8 @@ export const families = {
     'set_page_appearance',
   ],
   downloads: [
+    'download_file',
+    'read_download',
     'list_downloads',
     'get_download',
     'control_download',

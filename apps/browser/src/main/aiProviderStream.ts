@@ -12,7 +12,8 @@ export async function readAIProviderStream(
   endpoint: string,
   response: Response,
   signal: AbortSignal,
-  onText: (text: string) => void
+  onText: (text: string) => void,
+  maxBytes = 8 * 1024 * 1024
 ): Promise<any> {
   if (!response.body) throw new TypeError('The AI stream has no body.');
   const reader = response.body.getReader();
@@ -223,7 +224,7 @@ export async function readAIProviderStream(
       signal.throwIfAborted();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 8 * 1024 * 1024)
+      if (bytes > maxBytes)
         throw new Error('The AI stream exceeded its size limit.');
       buffer += decoder.decode(value, { stream: true });
       consume();

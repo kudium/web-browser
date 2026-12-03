@@ -485,6 +485,7 @@ export function documentation() {
 
             <a href="/tutorials">Browser tutorials ↗</a>
             <a href="/docs/notes-and-activity">Notes and Activity API</a>
+            <a href="#browser-links">Browser links and AI references</a>
             <a href="/tutorials/website-hooks#context-and-api">Hook actions: context and api</a>
             <a href="/tutorials/hook-appearance">Hook backgrounds and decorations</a>
             <a href="#overview">Service overview</a>
@@ -494,6 +495,13 @@ export function documentation() {
             <a href="#deployment">Deployment</a>
           </aside>
           <div className="docs-content">
+            <section id="browser-links">
+              <h2>Browser links and AI references</h2>
+              <p>Use <code>kudium://tab/TAB_ID?group=GROUP_KEY&amp;space=SPACE_ID</code> to open a saved tab in its exact group and space. Group links use <code>kudium://group/GROUP_KEY?space=SPACE_ID</code>. Copy these from the address bar or the tab/group Add to AI menu.</p>
+              <p>For a web launch page, link to <code>/open?link=ENCODED_KUDIUM_URI</code> on browser.kudium.com. Encode the full Kudium URI with <code>encodeURIComponent</code>. The page offers an explicit Open in Kudium Browser button and a download link.</p>
+              <p>MCP <code>list_tabs</code> and <code>list_groups</code> return <code>deepLink</code>. Pass it to <code>resolve_reference</code>, then use the returned <code>tabId</code> with other tools. Internal chat also recognizes these references. Existing scope, group locks and action approvals still apply.</p>
+              <p>These are local browser references, not public webpage URLs or access credentials. A missing, archived or moved tab is unavailable; the browser never substitutes another tab with the same URL. Opening a link does not start AI work, change chat history or grant external access. Private-window references are not offered for external sharing.</p>
+            </section>
             <section id="overview">
 
               <h1>

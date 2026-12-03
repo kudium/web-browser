@@ -16,6 +16,7 @@ type ChromeIconButtonProps = Omit<
   icon: LucideIcon;
   badgeCount?: number;
   text?: string;
+  tooltip?: boolean;
 };
 
 /** Shared chrome control; forwards Radix trigger events and the native ref. */
@@ -23,7 +24,15 @@ export const ChromeIconButton = forwardRef<
   HTMLButtonElement,
   ChromeIconButtonProps
 >(function ChromeIconButton(
-  { label, icon: Icon, className = '', badgeCount = 0, text, ...props },
+  {
+    label,
+    icon: Icon,
+    className = '',
+    badgeCount = 0,
+    text,
+    tooltip = true,
+    ...props
+  },
   ref,
 ) {
   const tooltipId = useRef<string | undefined>(undefined);
@@ -39,7 +48,7 @@ export const ChromeIconButton = forwardRef<
   };
   const show = (button: HTMLButtonElement) => {
     clearTimeout(timer.current);
-    if (button.disabled) return;
+    if (button.disabled || !tooltip) return;
     if (button.ownerDocument !== document) {
       button.title = label;
       return;

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { aiDownloadPath, deleteAIDownloadFile, forgetAIDownloadText } from './aiDownloadFiles';
 import { reportStorageFailure, requestStorageCheck } from './storagePressureEvents';
 import { isPrivateSession } from './privateSessions';
 import path from 'path';
@@ -41,6 +42,29 @@ const sessions = new WeakSet<Session>();
 const items = new Map<string, DownloadItem>();
 const owners = new WeakMap<DownloadItem, Session>();
 const savePickers = new WeakSet<DownloadItem>();
+interface AIDownloadLease {owner:string; signal:AbortSignal; current:()=>boolean; cancelled?:boolean}
+const aiDownloadOwners = new Map<WebContents, AIDownloadLease>();
+const pendingAIDownloads = new Map<WebContents, Map<string, AIDownloadLease & {timer:ReturnType<typeof setTimeout>}>>();
+/** Only an approved action on an owned page can redirect its download. */
+export function authorizeAIDownloads(contents: WebContents, owner: string, signal: AbortSignal, current: () => boolean) {
+  aiDownloadOwners.set(contents, {owner,signal,current});
+}
+/** An observed link keeps one exact URL authorized while its response arrives. */
+export function authorizeAIDownloadURL(contents: WebContents, url: string, owner: string, signal: AbortSignal, current: () => boolean) {
+  let pending = pendingAIDownloads.get(contents);
+  if (!pending) {
+    pending = new Map(); pendingAIDownloads.set(contents,pending);
+    contents.once('destroyed', () => { const entries=pendingAIDownloads.get(contents); entries?.forEach(entry=>clearTimeout(entry.timer)); pendingAIDownloads.delete(contents); aiDownloadOwners.delete(contents); });
+  }
+  if (pending.size >= 8 && !pending.has(url)) throw new Error('Wait for pending file responses before downloading more.');
+  clearTimeout(pending.get(url)?.timer);
+  const timer = setTimeout(() => { pending!.delete(url); },30000); timer.unref?.();
+  pending.set(url,{owner,signal,current,timer});
+}
+export function releaseAIDownloads(owner: string, cancelPending = false) {
+  for (const [contents, lease] of aiDownloadOwners) if (lease.owner === owner) aiDownloadOwners.delete(contents);
+  if (cancelPending) for (const entries of pendingAIDownloads.values()) for (const lease of entries.values()) if (lease.owner === owner) lease.cancelled=true;
+}
 const sourceContents = new Map<string, number>();
 const sourceKeys = new WeakMap<WebContents, string>();
 const sessionProfiles = new WeakMap<Session, string>();
@@ -327,7 +351,16 @@ export function trackDownloads(browserSession: Session) {
       !suggested || suggested === '.' || suggested === '..'
         ? 'download'
         : suggested;
-    let destination = path.join(directory, name);
+    const pending = contents && pendingAIDownloads.get(contents);
+    const pendingURL = item.getURLChain?.()[0];
+    const expected = pendingURL && pending?.get(pendingURL);
+    if (expected) { clearTimeout(expected.timer); pending?.delete(pendingURL); }
+    if (expected && (expected.cancelled || expected.signal.aborted || !expected.current())) { item.cancel(); return; }
+    const aiLease = expected || (contents && aiDownloadOwners.get(contents));
+    const aiManaged = !!aiLease && !aiLease.signal.aborted && aiLease.current();
+    let destination: string;
+    try { destination = resuming?.record.path || (aiManaged ? aiDownloadPath(name, privateMode) : path.join(directory, name)); }
+    catch { item.cancel(); requestStorageCheck(app.getPath(privateMode ? 'temp' : 'userData')); return; }
     let suffix = 1;
     const activePaths = new Set(
       [...items.values()].map((active) => active.getSavePath()),
@@ -343,7 +376,7 @@ export function trackDownloads(browserSession: Session) {
       );
       suffix += 1;
     }
-    if (!resuming && (privateMode || preferences.askDownloadLocation)) {
+    if (!resuming && !aiManaged && (privateMode || preferences.askDownloadLocation)) {
       savePickers.add(item);
       item.setSaveDialogOptions({
         defaultPath: destination,
@@ -352,6 +385,7 @@ export function trackDownloads(browserSession: Session) {
     } else if (!resuming) item.setSavePath(destination);
     const record: DownloadRecord = resuming?.record || {
       id,
+      ...(aiManaged && {aiManaged:true}),
       sourceKey: contents ? sourceKeys.get(contents) : undefined,
       name: path.basename(item.getSavePath() || destination),
       path: item.getSavePath() || destination,
@@ -390,6 +424,7 @@ export function trackDownloads(browserSession: Session) {
     item.once('done', (_event, state) => {
       update();
       record.state = state;
+      if (record.aiManaged && state === 'completed') { try { fs.chmodSync(record.path, 0o600); } catch { /* Folder remains private. */ } }
       record.paused = false;
       record.endedAt = Date.now();
       items.delete(id);
@@ -745,10 +780,27 @@ export function clearPrivateDownloads(target: Session) {
   pendingResumes.delete(target);
   current.forEach((record) => {
     items.get(record.id)?.cancel();
+    if (record.aiManaged) {
+      forgetAIDownloadText(record.id);
+      try { fs.unlinkSync(record.path); fs.rmdirSync(path.dirname(record.path)); } catch { /* Missing or still closing file. */ }
+    }
     items.delete(record.id);
     interruptedTransfers.delete(record.id);
     pendingResumeIds.delete(record.id);
     sourceContents.delete(record.id);
     thumbnails.delete(record.id);
   });
+}
+
+/** Deletion is limited to validated, inactive outputs in the AI workspace. */
+export async function deleteManagedDownload(contents: WebContents, id: string, signal: AbortSignal, check: () => void = () => {}) {
+  const current = getDownloadsForContents(contents).find(record => record.id === id);
+  if (!current) throw new Error('Download does not belong to this tab.');
+  await deleteAIDownloadFile(current, isPrivateSession(contents.session), signal, check);
+  const target = isPrivateSession(contents.session) ? contents.session : undefined;
+  const records = recordsFor(target);
+  const index = records.findIndex(record => record.id === id);
+  if (index >= 0) records.splice(index, 1);
+  sourceContents.delete(id); thumbnails.delete(id); changed(true, target);
+  return {deleted:true,id};
 }

@@ -723,3 +723,19 @@ it('does not substitute the all-groups placeholder when the current page is unav
   registerHookMarketplace(mockHost as any, () => [], { currentTabId: () => 'closed' });
   await expect(handler(event, { action: 'state', id: '@current-page', allGroups: true })).rejects.toThrow('Open an unlocked website');
 });
+
+
+it('round-trips workspace lifecycle packages and rejects older schemas', () => {
+  const workspace = "await context.appearance.set({target:'frame',background:{color:'#243b38'}});";
+  const portable = { ...pkg, schemaVersion: 2, lifecycle: { before: '', after: '', css: '', workspace } };
+  expect(parseHookPackage(portable).lifecycle.workspace).toBe(workspace);
+  expect(() => parseHookPackage({ ...portable, schemaVersion: 1 })).toThrow('workspace source');
+});
+
+it('creates workspace stages in the shared browser-wide editor', async () => {
+  await handler(event, { action: 'global-editor-open', id: ALL_GROUPS_HOOK_SCOPE, allGroups: true, workspace: true });
+  const result = await handler({ sender: mockEditorContents, senderFrame: mockEditorContents.mainFrame }, { action: 'state' });
+  expect(result.editorHook).toMatchObject({ name: 'Workspace hook', workspace: '', enabled: true });
+  expect(result.scopeAllGroups).toBe(true);
+  await expect(handler(event, { action: 'global-editor-open', id: 'tab', workspace: true })).rejects.toThrow('browser-wide');
+});

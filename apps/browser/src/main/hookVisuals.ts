@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { getHookTheme } from './hookTheme';
+import { getAppTheme } from './appTheme';
 import {
   appearanceBackground,
   validateHookAppearance,
@@ -21,6 +22,7 @@ import {
 } from './hookNativeDecorations';
 
 export interface VisualBinding {
+  scope?: 'workspace';
   source: WebContents;
   owner: BrowserWindow;
   groupId: string;
@@ -52,10 +54,16 @@ export function onHookVisualsChanged(
 }
 export function hookPanelVisualStyle(owner: BrowserWindow, groupId: string) {
   let style: Record<string, string | number> = {};
+  for (const value of getAppTheme(owner)?.appearance?.appearances || []) {
+    if (value.target === 'panels' || (typeof value.target === 'object' && value.target.panel === 'panels'))
+      style = { ...style, ...appearanceBackground(value.background, getHookTheme(owner).frame),
+        ...(value.borderColor ? { borderColor: value.borderColor } : {}),
+        ...(value.borderRadius !== undefined ? { borderRadius: value.borderRadius + 'px' } : {}) };
+  }
   for (const e of entries.values())
     if (
       e.binding.owner === owner &&
-      e.binding.groupId === groupId &&
+      (e.binding.scope === 'workspace' || e.binding.groupId === groupId) &&
       available(e) &&
       e.appearance &&
       (e.appearance.target === 'panels' ||
@@ -97,6 +105,7 @@ export function hookVisualState(owner: BrowserWindow): HookVisualState {
         state.appearances.push({
           key: e.key,
           groupId: e.binding.groupId,
+          scope: e.binding.scope,
           value: e.appearance,
         });
       // Script stays in its isolated document, never in trusted renderer state.
@@ -105,6 +114,7 @@ export function hookVisualState(owner: BrowserWindow): HookVisualState {
         state.decorations.push({
           key: e.key,
           groupId: e.binding.groupId,
+          scope: e.binding.scope,
           value,
           url: e.url,
         });

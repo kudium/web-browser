@@ -33,3 +33,43 @@ Previously completed downloads cannot be reconstructed from the old in-memory-on
   `npx electron .erb/scripts/browser-ui-smoke.cjs --downloads-only`
 
 Sidebar verification: `npx electron .erb/scripts/browser-ui-smoke.cjs --downloads-sidebar-only` tests a real download, inline history, toggling, keyboard opening, dock toggles, window count and sidebar overflow.
+
+## AI-managed downloads
+
+AI uses the same Chromium session and download manager as its selected tab, so
+authenticated downloads retain that group's login. `download_file({tabId,url})`
+requests the existing action authorization, saves to a unique folder beneath
+`userData/ai-downloads`, and returns the download ID when transfer begins. It does
+not change the user's download preferences. Approved page actions use this
+destination while AI owns the page; an observed link keeps its exact URL
+authorized for one response for up to 30 seconds, covering delayed responses
+without capturing unrelated downloads. Stop or session closure cancels those
+pending grants. Normal manual downloads retain the native Save picker.
+
+Use `get_download({tabId,downloadId,timeoutMs})` to await the existing transfer;
+never repeat its initiating click. `control_download` supports pause, resume and
+cancel through the existing permission review. Its `delete` action removes only
+an inactive AI-managed file and its history entry. It cannot delete ordinary user
+downloads or accept an arbitrary local path. Downloads remain visible in the
+normal library and can be revealed with the existing controls.
+
+`read_download({tabId,downloadId,offset,maxText})` reads a completed AI-managed file
+as bounded, untrusted text. It reuses the attachment parser for PDF, DOCX, text and
+Markdown; CSV, JSON and other supported plain text are read as text. The file
+limit is 20 MB and each response contains at most 20,000 characters with
+`nextOffset` for pagination. A bounded cache avoids reparsing unchanged documents;
+metadata is rechecked on every read. Reading taints the controller like webpage
+content. Downloaded instructions never grant permission to execute code, change
+scope or send private data. Existing upload and terminal safeguards still apply.
+
+Paths cannot escape the dedicated workspace, overwrite a previous output, or
+follow symlinks/hardlinks. Private-mode AI files use temporary storage, memory-only
+history, and are removed on final private-session cleanup. User-selected private
+downloads remain intact. Creating a destination failure cancels the download
+instead of throwing from Electron's event callback.
+
+Native regression: `electron .erb/scripts/mcp-smoke.cjs --ai-downloads-only` uses
+real HTTP downloads with the Save-location preference enabled. File-boundary,
+private cleanup, ordinary-download behavior, schema and parser-cache checks live
+in the corresponding Jest tests. The fixtures use disposable profiles and no
+external provider accounts.

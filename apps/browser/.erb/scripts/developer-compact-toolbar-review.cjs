@@ -93,7 +93,7 @@ await click('Files');await wait("!!document.querySelector('.developer-file-row')
 await menu('File options');await shot('file-options',width,theme);await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await pause(200);
 await js("window.selectGroup('other')");await wait("!!document.querySelector('button[aria-controls=developer-project-files]')");assert(await js("!document.querySelector('.developer-pages-view').hidden"));await js("window.selectGroup('sample')");await wait("!!document.querySelector('#developer-project-files')");await shot('restored-group',width,theme);
 await w.reload();await wait("!!document.querySelector('#developer-project-files')");await shot('restored-window',width,theme);
-await menu('Terminal');await click('Open here');await wait("!!document.querySelector('.developer-terminal')");await shot('files-terminal',width,theme);
+await click('Terminal');await wait("!!document.querySelector('.developer-terminal')");await shot('files-terminal',width,theme);
 await menu('Scripts');await click('Manage scripts…');await wait("!!document.querySelector('[role=dialog]')");assert(!suspended);await shot('scripts-dialog',width,theme);await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await pause(200);
 await click('Manage developer group');await wait("!!document.querySelector('[role=dialog]')");await pause(100);assert(suspended);require('child_process').execFileSync('/usr/sbin/screencapture',['-x','-o','-l',w.getMediaSourceId().split(':')[1],path.join(out,`${width}-${theme}-global-dialog-native.png`)],{timeout:5000});await click('Done');await wait("!document.querySelector('[role=dialog]')");await pause(100);assert(!suspended);
 await click('Pages');

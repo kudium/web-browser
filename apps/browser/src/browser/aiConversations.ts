@@ -18,11 +18,16 @@ export interface AIConversationSummary {
   title: string;
   updatedAt: number;
   paused: boolean;
+  running?: boolean;
 }
 export interface AIConversationsState {
   undoDeletion?: { id: string; title: string; expiresAt: number };
   taskMemory?: AITaskMemory;
   selectedId: string;
+  busy?: boolean;
+  feedbackId?: string;
+  streamingText?: string;
+  queue?: import('./aiComposer').AIQueueState;
   conversations: AIConversationSummary[];
   history: AIConversationEvent[];
   draft: string;

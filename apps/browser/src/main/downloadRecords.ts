@@ -95,6 +95,7 @@ export function parseDownloadRecords(value: unknown) {
     if (item.retrySource !== undefined && !retrySource) damaged = true;
     records.push({
       id: item.id,
+      ...(item.aiManaged === true && {aiManaged:true}),
       sourceKey:
         typeof item.sourceKey === 'string' &&
         item.sourceKey.length > 0 &&

@@ -7,6 +7,7 @@ export type DownloadState =
   'progressing' | 'completed' | 'cancelled' | 'interrupted';
 export interface DownloadRecord {
   id: string;
+  aiManaged?: boolean;
   sourceKey?: string;
   name: string;
   path: string;

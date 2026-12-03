@@ -4,6 +4,16 @@ import { AIMessage, renderAIMessage } from '../components/UI/AIMessage';
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({ browser: { nativeMenu: jest.fn() } }));
+it('allows validated tab links and opens them only on an explicit click', () => {
+  const open = jest.fn(); window.addEventListener('kudiumbrowser-open-tab-reference', open);
+  const link = 'kudium://tab/page?group=work&space=default';
+  render(<AIMessage text={`[Mail](${link}) [Invalid](kudium://delete/page)`} />);
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: 'Mail' }));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('link', { name: 'Invalid' })).not.toBeInTheDocument();
+  window.removeEventListener('kudiumbrowser-open-tab-reference', open);
+});
 
 it('renders headings, action items, tables, links and fenced code', () => {
   const { container } = render(

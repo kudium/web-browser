@@ -209,8 +209,8 @@ export const AppManager = {
       );
     if (JSON.stringify(next) !== JSON.stringify(current)) AppManager.set(next);
   },
-  set(dataList: IApp[]) {
-    const previous = AppManager.getAll();
+  set(dataList: IApp[], options?: { shared: boolean }) {
+    const previous = options?.shared ? AppManager.getStored() : AppManager.getAll();
     const byId = new Map(previous.map((item) => [item.id, item]));
     dataList = dataList.map((item) => {
       if (lockedGroup(item)) return item;
@@ -234,7 +234,7 @@ export const AppManager = {
     assertGroupChanges(previous, prepared);
     writeSavedList(
       STORAGE_KEY.USER_APPS,
-      assignGroupSlugs(windowWorkspace.save(AppManager.getStored(), prepared))
+      assignGroupSlugs(options?.shared ? prepared : windowWorkspace.save(AppManager.getStored(), prepared))
     );
     // On App Updated
     eventBus.dispatch(EVENT_KEY.APP_LIST_UPDATE);

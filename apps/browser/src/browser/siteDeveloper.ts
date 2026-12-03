@@ -17,6 +17,8 @@ export interface HookNotificationPermission {
 }
 
 export interface SiteHook {
+  /** Browser-owned lifecycle, independent of page loads. */
+  workspace?: string;
   updatedAt?: number;
   actions?: HookAction[];
   publication?: {
@@ -138,6 +140,7 @@ export function validDeveloperConfig(
             typeof hook.path === 'string' &&
             hook.path.startsWith('/') &&
             hook.path.length <= 500 &&
+            (hook.workspace === undefined || (typeof hook.workspace === 'string' && hook.workspace.length <= 20000)) &&
             ['before', 'after', 'css'].every(
               (key) =>
                 typeof hook[key as 'before'] === 'string' &&

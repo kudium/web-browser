@@ -46,12 +46,14 @@ export function DeveloperFiles({
   projectPath,
   compactHeader = false,
   onOpenTerminal = () => {},
+  openFileRequest,
 }: {
   sourceId: string;
   projectName: string;
   projectPath?: string;
   compactHeader?: boolean;
   onOpenTerminal?: () => void;
+  openFileRequest?: { path: string; token: number };
 }) {
   const positionKey = `${sourceId}:${projectPath || projectName}`;
   const [initialPosition] = useState(() => readFilePosition(positionKey));
@@ -61,7 +63,7 @@ export function DeveloperFiles({
       position.current = { ...position.current, ...patch };
       writeFilePosition(positionKey, position.current);
     },
-    [positionKey]
+    [positionKey],
   );
   const root = useRef<HTMLElement>(null);
   const hadPreview = useRef(false);
@@ -78,7 +80,7 @@ export function DeveloperFiles({
   }>();
   const [itemName, setItemName] = useState('');
   const [wrap, setWrap] = useState(
-    () => LocalStorage.get('kudium-developer-file-wrap') === 'true'
+    () => LocalStorage.get('kudium-developer-file-wrap') === 'true',
   );
   const toggleWrap = () => {
     setWrap(!wrap);
@@ -116,10 +118,10 @@ export function DeveloperFiles({
       const target =
         root.current?.querySelector<HTMLElement>('.cm-content') ||
         root.current?.querySelector<HTMLElement>(
-          '.developer-file-editor-pane'
+          '.developer-file-editor-pane',
         ) ||
         root.current?.querySelector<HTMLElement>(
-          '[aria-label="Back to folder"]'
+          '[aria-label="Back to folder"]',
         );
       target?.focus({ preventScroll: true });
     } else if (hadPreview.current) {
@@ -172,20 +174,29 @@ export function DeveloperFiles({
   useEffect(() => {
     const initial = firstLoad.current;
     firstLoad.current = false;
-    const openFile = initial ? position.current.openFile : undefined;
+    const openFile =
+      openFileRequest?.path ||
+      (initial ? position.current.openFile : undefined);
     remember({ hidden });
     const restore = async () => {
-      const ok = await loadRef.current(pathRef.current);
+      const folder = openFileRequest
+        ? openFileRequest.path.split('/').slice(0, -1).join('/')
+        : pathRef.current;
+      if (openFileRequest) {
+        setQuery('');
+        remember({ selected: [openFileRequest.path], query: '', scroll: 0 });
+      }
+      const ok = await loadRef.current(folder);
       if (!mounted.current) return;
       if (!ok && pathRef.current) await loadRef.current('');
       if (openFile && mounted.current)
         await loadRef.current(openFile, 'preview');
     };
     restore();
-  }, [hidden, remember]);
+  }, [hidden, remember, openFileRequest]);
   const external = async (
     action: 'editor' | 'reveal' | 'terminal' | 'terminal-tab',
-    path: string
+    path: string,
   ) => {
     if (busy) return;
     setBusy(true);
@@ -227,7 +238,7 @@ export function DeveloperFiles({
       : text;
     if (new TextEncoder().encode(savedText).length > 256 * 1024) {
       setError(
-        'This file exceeds the 256 KB editing limit. Your edits are kept; copy them to an external editor.'
+        'This file exceeds the 256 KB editing limit. Your edits are kept; copy them to an external editor.',
       );
       return false;
     }
@@ -292,7 +303,7 @@ export function DeveloperFiles({
     action: 'create-file' | 'create-folder' | 'rename' | 'duplicate',
     path: string,
     title: string,
-    initial = ''
+    initial = '',
   ) =>
     guard(() => {
       setItemName(initial);
@@ -352,8 +363,8 @@ export function DeveloperFiles({
                 other !== entry &&
                 other.kind === 'folder' &&
                 (entry.path.startsWith(`${other.path}/`) ||
-                  entry.path.startsWith(`${other.path}\\`))
-            )
+                  entry.path.startsWith(`${other.path}\\`)),
+            ),
         );
         const { current } = revision;
         try {
@@ -432,7 +443,7 @@ export function DeveloperFiles({
           window.dispatchEvent(
             new CustomEvent('kudiumbrowser-reference-project-file', {
               detail: { sourceId, path: entry.path },
-            })
+            }),
           );
         },
       });
@@ -442,7 +453,7 @@ export function DeveloperFiles({
           window.dispatchEvent(
             new CustomEvent('kudiumbrowser-open-project-file', {
               detail: { sourceId, path: entry.path },
-            })
+            }),
           );
         },
       });
@@ -484,7 +495,7 @@ export function DeveloperFiles({
           disabled: !single,
           run: () =>
             guard(() =>
-              load(entry.path, entry.kind === 'folder' ? 'list' : 'preview')
+              load(entry.path, entry.kind === 'folder' ? 'list' : 'preview'),
             ),
         },
         {
@@ -532,7 +543,7 @@ export function DeveloperFiles({
               'duplicate',
               entry.path,
               'Duplicate file',
-              entry.name.replace(/(\.[^.]+)?$/, ' copy$1')
+              entry.name.replace(/(\.[^.]+)?$/, ' copy$1'),
             ),
         },
         {
@@ -540,7 +551,7 @@ export function DeveloperFiles({
           disabled: !regular,
           run: () => trash(entries),
         },
-        menuSeparator
+        menuSeparator,
       );
     if (!entry)
       items.push(
@@ -556,7 +567,7 @@ export function DeveloperFiles({
           label: 'Open system terminal here',
           run: () => external('terminal', folder),
         },
-        menuSeparator
+        menuSeparator,
       );
     items.push(
       {
@@ -582,13 +593,13 @@ export function DeveloperFiles({
       {
         label: hidden ? 'Hide hidden files' : 'Show hidden files',
         run: () => guard(() => setHidden(!hidden)),
-      }
+      },
     );
     const { current } = revision;
     showDeveloperContextMenu(
       items,
       () => mounted.current && revision.current === current,
-      setError
+      setError,
     );
   };
   const operationLabel = busy ? 'Working…' : operation?.title || 'Create';
@@ -769,7 +780,7 @@ export function DeveloperFiles({
             fileMenu(
               preview
                 ? [{ name: preview.name, path: preview.path, kind: 'file' }]
-                : []
+                : [],
             )
           }
         >
@@ -840,11 +851,11 @@ export function DeveloperFiles({
                   ...previewActions.filter(
                     (item) =>
                       item.label !== 'Save file' &&
-                      item.label !== 'Discard changes'
+                      item.label !== 'Discard changes',
                   ),
                 ],
                 () => mounted.current && revision.current === current,
-                setError
+                setError,
               );
             }}
             className="developer-file-editor-pane"
@@ -858,7 +869,7 @@ export function DeveloperFiles({
                 name={preview.name}
                 onError={() =>
                   setError(
-                    'This image format could not be displayed. Open it in your editor.'
+                    'This image format could not be displayed. Open it in your editor.',
                   )
                 }
               />

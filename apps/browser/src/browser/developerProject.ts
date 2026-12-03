@@ -6,11 +6,13 @@ export type ProjectAction =
   | 'terminal'
   | 'editor'
   | 'repository'
+  | 'open-link'
   | 'folder';
 export interface DeveloperProject {
   name: string;
   path: string;
   repository?: string;
+  links?: { id: string; label: string; url: string }[];
   available: boolean;
   instructionsNotice?: string;
   breadcrumbs?: { name: string; path: string }[];
@@ -37,6 +39,7 @@ export type ProjectTerminalRequest =
   | { action: 'list' | 'show' }
   | { action: 'read'; tab: string }
   | { action: 'create'; cwd?: string }
+  | { action: 'duplicate'; tab: string }
   | { action: 'select'; tab: string }
   | { action: 'rename'; tab: string; name: string }
   | { action: 'preferences'; open?: boolean; height?: number };

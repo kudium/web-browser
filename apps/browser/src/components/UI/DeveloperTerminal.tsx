@@ -366,6 +366,7 @@ function TerminalSurface({
         { label: 'Scroll to bottom', run: () => terminal.scrollToBottom() },
         menuSeparator,
         { label: 'Rename tab…', run: onRename },
+        { label: 'Duplicate tab', run: () => onAction({ action: 'duplicate', tab }) },
         { label: 'New terminal', run: () => onAction({ action: 'create' }) },
         {
           label: 'Restart terminal',
@@ -566,6 +567,11 @@ export function DeveloperTerminal({
             setName(tab.name);
             setRenaming(true);
           },
+        },
+        {
+          label: 'Duplicate tab',
+          disabled: (state?.tabs.length || 0) >= 8,
+          run: () => action({ action: 'duplicate', tab: tab.id }),
         },
         {
           label: 'New terminal',

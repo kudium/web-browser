@@ -49,13 +49,12 @@ export function DeveloperScripts({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [candidates, setCandidates] = useState<ProjectScriptCandidate[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [selectedImports, setSelectedImports] = useState<Set<string>>(
-    new Set()
+    new Set(),
   );
   const [importMessage, setImportMessage] = useState('');
   const importSlots = Math.max(0, 64 - scripts.length);
@@ -66,14 +65,14 @@ export function DeveloperScripts({
   const pickedPreset = useRef(false);
   const [presetLanguage, setPresetLanguage] = useState<string>();
   const preset = scriptCommandPresets.find(
-    (entry) => entry.language === presetLanguage
+    (entry) => entry.language === presetLanguage,
   );
   const presetMenu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       presetMenu.current
         ?.querySelector<HTMLElement>(
-          presetLanguage ? '[data-preset-command]' : '[data-preset-category]'
+          presetLanguage ? '[data-preset-command]' : '[data-preset-category]',
         )
         ?.focus();
     });
@@ -131,17 +130,16 @@ export function DeveloperScripts({
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
-    if (!open && !menuOpen) return undefined;
+    if (disabled) return undefined;
+    refreshRef.current();
     const reload = () => {
       refreshRef.current();
     };
     const stop = window.electron.siteDeveloper.onPagesChanged?.(reload);
-    window.addEventListener('focus', reload);
     return () => {
       stop?.();
-      window.removeEventListener('focus', reload);
     };
-  }, [sourceId, open, menuOpen]);
+  }, [sourceId, disabled]);
   const run = async (scriptId: string) => {
     if (acting.current) return;
     acting.current = true;
@@ -193,7 +191,7 @@ export function DeveloperScripts({
             ? script.id === id
             : script.name === name.trim() &&
               script.command === command.trim() &&
-              script.scope === scope
+              script.scope === scope,
         );
       if (saved && live.current && current === revision.current)
         setId(saved.id);
@@ -272,7 +270,7 @@ export function DeveloperScripts({
         setImportMessage(
           `Imported ${result.imported || 0} script${
             result.imported === 1 ? '' : 's'
-          } into this project.`
+          } into this project.`,
         );
       }
     } catch (reason) {
@@ -287,12 +285,7 @@ export function DeveloperScripts({
     scripts.filter((script) => script.scope === target);
   return (
     <>
-      <DropdownMenu.Root
-        onOpenChange={(shown) => {
-          setMenuOpen(shown);
-          if (shown) refresh();
-        }}
-      >
+      <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           <Button
             size="1"
@@ -334,7 +327,7 @@ export function DeveloperScripts({
                     </DropdownMenu.Item>
                   ))}
                 </div>
-              ) : null
+              ) : null,
             )}
           <DropdownMenu.Separator />
           <DropdownMenu.Item
@@ -381,10 +374,10 @@ export function DeveloperScripts({
               importing
                 ? 'Import scripts'
                 : editing
-                ? id
-                  ? 'Edit script'
-                  : 'New script'
-                : 'Scripts'
+                  ? id
+                    ? 'Edit script'
+                    : 'New script'
+                  : 'Scripts'
             }
             leading={
               editing || importing ? (
@@ -442,8 +435,8 @@ export function DeveloperScripts({
                             candidates
                               .filter((candidate) => !candidate.saved)
                               .slice(0, importSlots)
-                              .map((candidate) => candidate.id)
-                          )
+                              .map((candidate) => candidate.id),
+                          ),
                         )
                       }
                     >
@@ -492,8 +485,8 @@ export function DeveloperScripts({
                             {candidate.saved
                               ? 'Already saved'
                               : candidate.kind === 'task'
-                              ? 'Project task'
-                              : 'Standard command'}
+                                ? 'Project task'
+                                : 'Standard command'}
                           </small>
                         </span>
                       </label>

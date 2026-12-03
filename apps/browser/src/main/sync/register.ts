@@ -69,6 +69,7 @@ export function registerAccountSync(
           fs.renameSync(`${file}.tmp`, file);
         },
         preferences: getBrowserPreferences,
+        applyPreferences: updateBrowserPreferences,
         enable: () => {
           const { cloudSync } = getBrowserPreferences();
           updateBrowserPreferences({
@@ -80,6 +81,12 @@ export function registerAccountSync(
           });
         },
         open: (url) => shell.openExternal(url),
+        workspaceChanged: () => {
+          for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed() && !window.webContents.isDestroyed() && main(window) && trusted(window))
+              window.webContents.send('account-sync-workspace-changed');
+          }
+        },
       });
     }
     return client;
@@ -104,10 +111,12 @@ export function registerAccountSync(
         !trusted(owner)
       )
         throw new Error('Untrusted sync request.');
-      if (action === 'snapshot' && !main(owner))
+      if ((action === 'snapshot' || action === 'workspace-applied' || action === 'workspace-apply-failed') && !main(owner))
         throw new Error('Only the browser can publish its workspace.');
       if (
         action !== 'snapshot' &&
+        action !== 'workspace-applied' &&
+        action !== 'workspace-apply-failed' &&
         action !== 'network-restored' &&
         action !== 'status' &&
         main(owner)
@@ -265,6 +274,14 @@ export function registerAccountSync(
       } else if (action === 'sync') await instance.sync(true);
       else if (action === 'snapshot') {
         if (instance.snapshot(input)) schedule.changed();
+        const workspace = instance.continuedWorkspace();
+        if (workspace) return workspace;
+      } else if (action === 'workspace-applied') {
+        if (typeof input.syncToken !== 'string') throw new Error('Invalid workspace sync token');
+        instance.workspaceApplied(input.syncToken);
+      } else if (action === 'workspace-apply-failed') {
+        if (typeof input.syncToken !== 'string') throw new Error('Invalid workspace sync token');
+        instance.workspaceApplyFailed(input.syncToken);
       } else if (action === 'network-restored') {
         if (!main(owner))
           throw new Error('Only the browser can report connectivity.');

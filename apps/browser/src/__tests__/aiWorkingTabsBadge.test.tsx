@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Theme } from '@radix-ui/themes';
 import { AIWorkingTabsBadge } from '../components/UI/AIWorkingTabsBadge';
 
 it('replaces working animations with a reply-needed indicator while waiting', () => {
@@ -30,4 +31,32 @@ it('still shows the question attention indicator before any tab was used', () =>
   expect(
     screen.getByRole('button', { name: 'AI needs your reply' }),
   ).toBeTruthy();
+});
+
+it('opens Chat activity on hover and keeps it available while choosing a page', () => {
+  jest.useFakeTimers();
+  const select = jest.fn(); const chat = jest.fn();
+  render(<Theme><AIWorkingTabsBadge tabs={[{id:'one',name:'Atlas',agentName:'Agent One',active:true},{id:'two',name:'Studio',agentName:'Agent Two',active:true}]} onSelect={select}>
+    <button type="button" onClick={chat}>Chat</button>
+  </AIWorkingTabsBadge></Theme>);
+  const trigger = screen.getByRole('button', {name:'Chat'});
+  fireEvent.pointerEnter(trigger, {pointerType:'mouse'});
+  act(() => { jest.advanceTimersByTime(180); });
+  expect(screen.getByText('Agent One')).toBeTruthy();
+  expect(screen.getByText('Agent Two')).toBeTruthy();
+  fireEvent.pointerLeave(trigger);
+  fireEvent.pointerEnter(screen.getByLabelText('Active AI tabs'));
+  act(() => { jest.advanceTimersByTime(200); });
+  fireEvent.click(screen.getByRole('button', {name:'Open Studio'}));
+  expect(select).toHaveBeenCalledWith('two');
+  expect(chat).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  expect(chat).toHaveBeenCalledTimes(1);
+  jest.useRealTimers();
+});
+
+it('allows keyboard users to open activity while keeping Chat click behavior', () => {
+  render(<Theme><AIWorkingTabsBadge tabs={[{id:'one',name:'Atlas'}]} onSelect={() => {}}><button type="button">Chat</button></AIWorkingTabsBadge></Theme>);
+  fireEvent.keyDown(screen.getByRole('button', {name:'Chat'}), {key:'ArrowDown'});
+  expect(screen.getByRole('button', {name:'Open Atlas'})).toBeTruthy();
 });

@@ -262,7 +262,7 @@ export function AIChatSwitcher({
                     }}
                   >
                     <span>{chat.title}</span>
-                    {chat.paused && <small>Paused</small>}
+                    {chat.running ? <small>Running</small> : chat.paused && <small>Paused</small>}
                   </button>
                   <div className="ai-chat-row-actions">
                     <button
@@ -281,7 +281,7 @@ export function AIChatSwitcher({
                       type="button"
                       aria-label={`Delete ${chat.title}`}
                       title="Delete chat"
-                      disabled={busy || changing}
+                      disabled={busy || changing || chat.running}
                       onClick={() => choose({ action: 'delete', id: chat.id })}
                     >
                       <Trash2 size={14} />
@@ -297,7 +297,7 @@ export function AIChatSwitcher({
       </div>
       {busy && (
         <p className="ai-chat-history-note">
-          Finish or stop the current task to switch chats.
+          Finish attaching files to switch chats.
         </p>
       )}
       {state.storageNotice && (

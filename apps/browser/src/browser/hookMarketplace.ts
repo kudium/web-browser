@@ -58,7 +58,7 @@ type ScopedHookMarketplaceRequest =
   | { action: 'preview'; url: string }
   | { action: 'state'; id?: string }
   | { action: 'global-run'; id: string; hookId: string }
-  | { action: 'global-editor-open'; id?: string; hookId?: string }
+  | { action: 'global-editor-open'; id?: string; hookId?: string; workspace?: boolean }
   | { action: 'site-editor-open'; id: string; hookId: string }
   | { action: 'global-test-run'; url: string; hook: GlobalHook }
   | { action: 'global-test-stop' }

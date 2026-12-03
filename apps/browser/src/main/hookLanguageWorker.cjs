@@ -34,7 +34,7 @@ const service = ts.createLanguageService(host);
 function query(request) {
   if (source !== request.source || mode !== (request.mode || 'lifecycle')) {
     source = request.source; mode = request.mode || 'lifecycle'; version += 1;
-    prefix = mode === 'action' ? '/** @param {KudiumActionContext} context @param {KudiumActionApi} api */\nasync function __kudiumHook(context, api) {\n' : 'async function __kudiumHook() {\n';
+    prefix = mode === 'workspace' ? '/** @param {Pick<KudiumHookContext, \'appearance\' | \'decorations\'>} context */\nasync function __kudiumHook(context) {\nconst appearance=context.appearance, decorations=context.decorations;\n' : mode === 'action' ? '/** @param {KudiumActionContext} context @param {KudiumActionApi} api */\nasync function __kudiumHook(context, api) {\n' : 'async function __kudiumHook() {\n';
   }
   const position = prefix.length + request.position;
   if (request.action === 'diagnostics') {

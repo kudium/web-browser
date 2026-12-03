@@ -139,6 +139,7 @@ async function describe(folder: string): Promise<DeveloperProject> {
     path: folder,
     available,
     repository,
+    links: repository ? [{ id: 'repository', label: new URL(repository).hostname === 'github.com' ? 'GitHub repository' : 'Repository', url: repository }] : [],
     breadcrumbs: projectBreadcrumbs(folder),
   };
 }
@@ -229,6 +230,10 @@ export async function projectAction(
     }
     const error = await shell.openPath(target);
     if (error) throw new Error(error);
+  } else if (action === 'open-link') {
+    const link = project.links?.find((entry) => entry.id === editorId);
+    if (!link) throw new Error('This project link is no longer available.');
+    await shell.openExternal(link.url);
   } else if (action === 'repository') {
     if (!project.repository)
       throw new Error('No web repository was found in this folder.');

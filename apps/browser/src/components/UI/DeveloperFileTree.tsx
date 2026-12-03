@@ -43,7 +43,7 @@ const FileMenu =
 // Arborist requires a backend even with tree dragging disabled. File rows hand
 // native drags to Electron themselves; a window-wide HTML5 backend can survive
 // a project switch and collide with the replacement tree's backend.
-const fileTreeBackend = () => ({
+export const fileTreeBackend = () => ({
   profile: () => ({}),
   setup: () => undefined,
   teardown: () => undefined,

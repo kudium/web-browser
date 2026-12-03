@@ -97,6 +97,28 @@ it('applies native emulation, swaps the theme once and restores everything on re
   expect(theme).toBe('system');
 });
 
+it('restores the remaining controller theme when sessions end in either order', () => {
+  let theme: 'system' | 'light' | 'dark' = 'system';
+  const source = { get: () => theme, set: (value: typeof theme) => { theme = value; } };
+  const one = new AIViewports(source);
+  const two = new AIViewports(source);
+  const first = contents(1); const second = contents(2);
+  const viewport = {width:800,height:600,mobile:false};
+  one.apply(first as never, {...viewport,colorScheme:'dark'});
+  two.apply(second as never, {...viewport,colorScheme:'light'});
+  one.resetAll();
+  expect(theme).toBe('light');
+  expect(second.disableDeviceEmulation).not.toHaveBeenCalled();
+  two.resetAll();
+  expect(theme).toBe('system');
+  one.apply(first as never, {...viewport,colorScheme:'dark'});
+  two.apply(second as never, {...viewport,colorScheme:'light'});
+  second.listeners.destroyed();
+  expect(theme).toBe('dark');
+  one.resetAll();
+  expect(theme).toBe('system');
+});
+
 it('diffs bitmaps with a per-channel tolerance and paints changed pixels red', () => {
   const a = Buffer.from([10, 10, 10, 255, 200, 200, 200, 255]);
   const b = Buffer.from([20, 10, 10, 255, 100, 200, 200, 255]);

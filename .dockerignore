@@ -16,3 +16,5 @@
 !packages/
 !packages/hooks/
 !packages/hooks/**
+!packages/browser-reference/
+!packages/browser-reference/**

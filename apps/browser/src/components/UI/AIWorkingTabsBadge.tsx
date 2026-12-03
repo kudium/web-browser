@@ -1,20 +1,37 @@
 /* Optional activity details use parameter defaults. */
 /* eslint-disable react/require-default-props */
-import { useState } from 'react';
-import { Popover } from '@radix-ui/themes';
 import {
-  ChevronRight,
+  cloneElement,
+  useEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactElement,
+} from 'react';
+import { Popover } from '@radix-ui/themes';
+import { Popover as PrimitivePopover } from 'radix-ui';
+import {
   LoaderCircle,
   MessageCircle,
   Sparkles,
 } from 'lucide-react';
 import { AppIcon } from './AppIcon/AppIcon';
 import { PanelPopoverContent } from './PanelDialog';
+import { TabThumbnail } from './TabThumbnail';
+import type { IApp } from '../../types';
+import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
 
 export interface AIWorkingTab {
   id: string;
   name: string;
   icon?: string;
+  tab?: IApp;
+  url?: string;
+  thumbnail?: Thumbnail;
+  agentName?: string;
+  conversationId?: string;
+  active?: boolean;
+  waitingForReply?: boolean;
 }
 
 export function AIWorkingTabsBadge({
@@ -22,56 +39,143 @@ export function AIWorkingTabsBadge({
   activeTabId,
   waitingForReply = false,
   onSelect,
+  children,
 }: {
   tabs: AIWorkingTab[];
   activeTabId?: string;
   waitingForReply?: boolean;
   onSelect: (id: string) => void;
+  children?: ReactElement<HTMLAttributes<HTMLButtonElement>>;
 }) {
   const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pinned = useRef(false);
+  const hovering = useRef(false);
+  const anchor = useRef<HTMLButtonElement | null>(null);
+  const close = () => {
+    clearTimeout(timer.current);
+    setOpen(false);
+    pinned.current = false;
+  };
+  const enter = () => {
+    hovering.current = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setOpen(true), 180);
+  };
+  const leave = () => {
+    hovering.current = false;
+    clearTimeout(timer.current);
+    if (!pinned.current) timer.current = setTimeout(() => setOpen(false), 160);
+  };
+  useEffect(() => {
+    window.addEventListener('blur', close);
+    return () => {
+      clearTimeout(timer.current);
+      window.removeEventListener('blur', close);
+    };
+  }, []);
+  useEffect(() => {
+    if (!tabs.length && !waitingForReply) close();
+  }, [tabs.length, waitingForReply]);
   const working =
     !waitingForReply && tabs.some((tab) => tab.id === activeTabId);
-  if (!tabs.length && !waitingForReply) return null;
+  if (!tabs.length && !waitingForReply) return children || null;
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger>
-        <button
-          type="button"
-          className="ai-working-tabs-banner"
-          data-working={working || undefined}
-          data-waiting={waitingForReply || undefined}
-          aria-label={
-            waitingForReply
-              ? 'AI needs your reply'
-              : `View active AI tabs (${tabs.length})`
-          }
-        >
-          {waitingForReply ? (
-            <MessageCircle size={13} aria-hidden="true" />
-          ) : working ? (
-            <LoaderCircle
-              size={13}
-              className="loading-spinner"
-              aria-hidden="true"
-            />
-          ) : (
-            <Sparkles size={13} aria-hidden="true" />
-          )}
-          <span>{waitingForReply ? 'Needs your reply' : 'Active AI tabs'}</span>
-          <span className="ai-working-tabs-count" aria-hidden="true">
-            {tabs.length > 99 ? '99+' : tabs.length}
-          </span>
-        </button>
-      </Popover.Trigger>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!children) pinned.current = next;
+        setOpen(next);
+      }}
+    >
+      {children ? (
+        <PrimitivePopover.Anchor asChild>
+          {cloneElement(children, {
+            onPointerEnter: (event) => {
+              anchor.current = event.currentTarget;
+              children.props.onPointerEnter?.(event);
+              if (event.pointerType !== 'touch') enter();
+            },
+            onPointerLeave: (event) => {
+              children.props.onPointerLeave?.(event);
+              leave();
+            },
+            onClick: (event) => {
+              close();
+              children.props.onClick?.(event);
+            },
+            onKeyDown: (event) => {
+              anchor.current = event.currentTarget;
+              children.props.onKeyDown?.(event);
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                pinned.current = true;
+                setOpen(true);
+              }
+              if (event.key === 'Escape') close();
+            },
+          })}
+        </PrimitivePopover.Anchor>
+      ) : (
+        <Popover.Trigger>
+          <button
+            type="button"
+            className="ai-working-tabs-banner"
+            data-working={working || undefined}
+            data-waiting={waitingForReply || undefined}
+            aria-label={
+              waitingForReply
+                ? 'AI needs your reply'
+                : `View active AI tabs (${tabs.length})`
+            }
+          >
+            {waitingForReply ? (
+              <MessageCircle size={13} aria-hidden="true" />
+            ) : working ? (
+              <LoaderCircle
+                size={13}
+                className="loading-spinner"
+                aria-hidden="true"
+              />
+            ) : (
+              <Sparkles size={13} aria-hidden="true" />
+            )}
+            <span>
+              {waitingForReply ? 'Needs your reply' : 'Active AI tabs'}
+            </span>
+            <span className="ai-working-tabs-count" aria-hidden="true">
+              {tabs.length > 99 ? '99+' : tabs.length}
+            </span>
+          </button>
+        </Popover.Trigger>
+      )}
       <PanelPopoverContent
         className="ai-working-tabs-popover"
-        side="top"
+        side={children ? 'bottom' : 'top'}
         align="end"
         sideOffset={8}
         aria-label="Active AI tabs"
+        onPointerEnter={() => {
+          hovering.current = true;
+          clearTimeout(timer.current);
+        }}
+        onPointerLeave={leave}
+        onFocusCapture={() => {
+          if (!hovering.current) pinned.current = true;
+        }}
+        onOpenAutoFocus={(event) => {
+          if (children && !pinned.current) event.preventDefault();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!children) return;
+          event.preventDefault();
+          if (pinned.current && anchor.current?.isConnected)
+            anchor.current.focus();
+          pinned.current = false;
+        }}
       >
         <div className="ai-working-tabs-heading">
-          <strong>AI activity</strong>
+          <strong>Working pages</strong>
           <span>
             {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}
           </span>
@@ -81,36 +185,45 @@ export function AIWorkingTabsBadge({
             <button
               type="button"
               className="ai-working-tab-row"
-              data-active={tab.id === activeTabId || undefined}
+              data-active={tab.active || tab.id === activeTabId || undefined}
               key={tab.id}
               aria-label={`Open ${tab.name}`}
               onClick={() => {
-                setOpen(false);
+                pinned.current = false;
+                close();
                 onSelect(tab.id);
               }}
             >
-              <AppIcon icon={tab.icon || ''} title={tab.name} />
+              {tab.tab ? (
+                <span className="ai-working-tab-preview">
+                  <TabThumbnail
+                    tab={tab.tab}
+                    url={tab.url || tab.tab.url}
+                    thumbnail={tab.thumbnail}
+                  />
+                </span>
+              ) : (
+                <AppIcon icon={tab.icon || ''} title={tab.name} />
+              )}
               <span className="ai-working-tab-details">
                 <span className="ai-working-tab-title">{tab.name}</span>
                 <span
                   className="ai-working-tab-status"
-                  data-active={tab.id === activeTabId || undefined}
+                  data-active={
+                    tab.active || tab.id === activeTabId || undefined
+                  }
                 >
-                  {!waitingForReply && tab.id === activeTabId && (
-                    <LoaderCircle
-                      size={11}
-                      className="loading-spinner"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {waitingForReply
+                  {(tab.waitingForReply ?? waitingForReply)
                     ? 'Waiting for your reply'
-                    : tab.id === activeTabId
-                      ? 'Active now'
-                      : 'Used in this run'}
+                    : tab.agentName ||
+                      (tab.id === activeTabId
+                        ? 'Active now'
+                        : 'Used in this run')}
                 </span>
               </span>
-              <ChevronRight size={12} aria-hidden="true" />
+              {!(tab.waitingForReply ?? waitingForReply) && (tab.active || tab.id === activeTabId) && (
+                <LoaderCircle size={13} className="ai-working-tab-indicator loading-spinner" aria-label="Working" />
+              )}
             </button>
           ))}
         </div>

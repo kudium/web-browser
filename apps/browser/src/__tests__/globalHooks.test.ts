@@ -313,3 +313,13 @@ it('persists edit times for only the changed global hook', () => {
   expect(edited.hooks[0].updatedAt).toBeGreaterThan(original.hooks[0].updatedAt!);
   expect(edited.hooks[1].updatedAt).toBe(original.hooks[1].updatedAt);
 });
+
+
+it('persists browser workspace stages and rejects group scope or too many enabled hooks', () => {
+  const workspaceHook = { ...hook, workspace: "await context.appearance.reset();" };
+  const config = { enabled: true, hooks: [workspaceHook] };
+  saveGlobalHooks(ALL_GROUPS_HOOK_SCOPE, config, globalHookHash(getGlobalHooks(ALL_GROUPS_HOOK_SCOPE)));
+  expect(getGlobalHooks(ALL_GROUPS_HOOK_SCOPE).hooks[0].workspace).toBe(workspaceHook.workspace);
+  expect(() => saveGlobalHooks('one', config, globalHookHash(getGlobalHooks('one')))).toThrow('browser-wide');
+  expect(() => saveGlobalHooks(ALL_GROUPS_HOOK_SCOPE, { enabled: true, hooks: Array.from({length:5}, (_, i) => ({ ...workspaceHook, id: `workspace-${i}` })) }, globalHookHash(getGlobalHooks(ALL_GROUPS_HOOK_SCOPE)))).toThrow('Invalid global');
+});

@@ -1,4 +1,5 @@
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
+import { WorkspaceAppearanceEditor } from '../../UI/WorkspaceAppearanceEditor';
 import { AddressBarSetting } from '../../UI/AddressBarSetting';
 import { HookIcon } from '../../UI/HookIcon';
 import { useEffect, useState } from 'react';
@@ -727,6 +728,7 @@ export function Settings() {
                 </div>
               )}
               {item.id === 'appearance' && <TabOption compact />}
+              {item.id === 'appearance' && !filter && <div className="preference-row workspace-background-settings"><div className="preference-label"><strong>Browser background</strong></div><WorkspaceAppearanceEditor value={preferences.workspaceAppearance} disabled={!ready || busy} onChange={workspaceAppearance => save({ workspaceAppearance: workspaceAppearance || defaultPreferences.workspaceAppearance })} /></div>}
               {item.id === 'languages' && (
                 <div className="preference-row">
                   <div>

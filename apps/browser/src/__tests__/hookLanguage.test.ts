@@ -177,3 +177,13 @@ test('battery toast example passes the editor API checks',async()=>{
   expect(example.stage).toBe('after');
   expect((await query('diagnostics',example.source)).diagnostics).toEqual([]);
 },15000);
+
+
+test('workspace completion exposes only supported visual APIs', async () => {
+  const result = await query('completions', 'context.', 'context.'.length, 'workspace');
+  expect(result.completions?.map(item => item.label).sort()).toEqual(['appearance', 'decorations']);
+  const valid = await query('diagnostics', "await appearance.set({target:'frame',background:{color:'#243b38'}});", undefined, 'workspace');
+  expect(valid.diagnostics).toEqual([]);
+  const invalid = await query('diagnostics', 'await context.activity.create({title: "No page access"});', undefined, 'workspace');
+  expect(invalid.diagnostics?.some(item => item.message.includes('activity'))).toBe(true);
+}, 15000);

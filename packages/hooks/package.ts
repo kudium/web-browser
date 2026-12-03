@@ -17,7 +17,7 @@ export interface HookPackage {
   applicability: "general" | "site";
   sites: Array<{ host: string; includeSubdomains: boolean }>;
   path: string;
-  lifecycle: { before: string; after: string; css: string };
+  lifecycle: { before: string; after: string; css: string; workspace?: string };
 }
 export function validTestWebsiteUrl(value: unknown): value is string {
   if (
@@ -128,10 +128,12 @@ export function parseHookPackage(value: unknown): HookPackage {
     typeof data.lifecycle !== "object" ||
     Array.isArray(data.lifecycle) ||
     Object.keys(data.lifecycle).some(
-      (key) => !["before", "after", "css"].includes(key)
+      (key) => !["before", "after", "css", "workspace"].includes(key)
     )
   )
     throw new Error("Unsupported lifecycle stage; update your browser.");
+  if (data.lifecycle.workspace !== undefined && (data.schemaVersion !== 2 || typeof data.lifecycle.workspace !== "string" || data.lifecycle.workspace.length > 20000))
+    throw new Error("Invalid workspace source; use schema version 2 and at most 20,000 characters.");
   for (const phase of ["before", "after", "css"]) {
     if (
       typeof data.lifecycle[phase] !== "string" ||
@@ -156,6 +158,7 @@ export function parseHookPackage(value: unknown): HookPackage {
       before: data.lifecycle.before,
       after: data.lifecycle.after,
       css: data.lifecycle.css,
+      ...(data.lifecycle.workspace !== undefined ? { workspace: data.lifecycle.workspace } : {}),
     },
   };
 }

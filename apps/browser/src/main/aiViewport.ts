@@ -53,6 +53,8 @@ export interface AIThemeSource {
   set(value: 'system' | 'light' | 'dark'): void;
 }
 
+const themeLeases = new WeakMap<AIThemeSource, { previous: ReturnType<AIThemeSource['get']>; owners: Map<AIViewports, 'light' | 'dark'> }>();
+
 export class AIViewports {
   private applied = new Map<number, { contents: WebContents; viewport: AIViewport }>();
 
@@ -72,10 +74,18 @@ export class AIViewports {
     });
     if (viewport.colorScheme) {
       if (this.previousTheme === undefined) this.previousTheme = this.theme.get();
+      let leases = themeLeases.get(this.theme);
+      if (!leases) { leases = { previous:this.theme.get(), owners:new Map() }; themeLeases.set(this.theme, leases); }
+      leases.owners.delete(this);
+      leases.owners.set(this, viewport.colorScheme);
       this.theme.set(viewport.colorScheme);
     }
+    const firstApplication = !this.applied.has(contents.id);
     this.applied.set(contents.id, { contents, viewport });
-    contents.once('destroyed', () => this.applied.delete(contents.id));
+    if (firstApplication) contents.once('destroyed', () => {
+      this.applied.delete(contents.id);
+      if (!this.applied.size) this.restoreTheme();
+    });
     return this.describe(contents);
   }
 
@@ -105,7 +115,12 @@ export class AIViewports {
 
   private restoreTheme() {
     if (this.previousTheme === undefined) return;
-    this.theme.set(this.previousTheme);
+    const leases = themeLeases.get(this.theme);
+    leases?.owners.delete(this);
+    if (leases) {
+      this.theme.set([...leases.owners.values()].pop() || leases.previous);
+      if (!leases.owners.size) themeLeases.delete(this.theme);
+    }
     this.previousTheme = undefined;
   }
 }

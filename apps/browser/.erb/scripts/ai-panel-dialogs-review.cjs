@@ -70,7 +70,7 @@ for(const [width,height] of (process.argv.includes('--tiny')?[[240,480]]:(proces
  if(w.webContents.debugger.isAttached())w.webContents.debugger.detach();w.setContentSize(width+636,height);nativePage.setBounds({x:0,y:48,width:612,height:height-64});await w.loadFile(path.join(root,'index.html'),{query:{theme,state,width:String(width)}});w.show();w.focus();await pause(400);await wait("!!document.querySelector('.developer-project-actions')");
  if(state==='icon'){await js(`document.querySelector('[aria-label="Sample icon"]').click()`);await wait("!!document.querySelector('[role=dialog]')");}
  else if(state==='rename'){
-  await menu('Terminal');await choose('Open here');await wait(`!!document.querySelector('[aria-label="Terminal actions"]:not(:disabled)')`);
+  await js("document.querySelector('[aria-label=\"Terminal\"]').click()");await wait(`!!document.querySelector('[aria-label="Terminal actions"]:not(:disabled)')`);
   await js(`(()=>{const b=document.querySelector('[aria-label="Terminal actions"]');b.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,button:0}));b.click()})()`);await wait("!!document.querySelector('[role=menu]')");await choose('Rename tab…');await wait("!!document.querySelector('[role=dialog]')");
  }else{
   await menu('Scripts');await choose('Manage scripts…');await wait("!!document.querySelector('[role=dialog]')");

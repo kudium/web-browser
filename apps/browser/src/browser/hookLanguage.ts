@@ -1,5 +1,5 @@
 export interface HookLanguageRequest {
-  mode?: 'lifecycle' | 'action';
+  mode?: 'lifecycle' | 'action' | 'workspace';
   action: 'completions' | 'diagnostics' | 'hover';
   source: string;
   position: number;

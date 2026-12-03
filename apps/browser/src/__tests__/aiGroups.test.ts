@@ -1,6 +1,7 @@
 import {
   aiGroups,
   aiGroupId,
+  groupSlug,
   assignGroupSlugs,
   resolveAIReference,
   promptAIReferences,
@@ -35,6 +36,14 @@ const tabs = [
     icon: '',
   },
 ] as IApp[];
+
+it('prefixes generated aliases with normalized collection names while preserving explicit aliases', () => {
+  expect(groupSlug('Customer Interviews', 'Research & Planning')).toBe('research-planning-customer-interviews');
+  expect(groupSlug('Customer Interviews')).toBe('customer-interviews');
+  const created = assignGroupSlugs([{ ...tabs[0], sessionSlug: groupSlug('Customer Interviews', 'Research') },
+    { ...tabs[2], sessionSlug: 'custom-reference' }]);
+  expect(created.map((tab) => tab.sessionSlug)).toEqual(['research-customer-interviews', 'custom-reference']);
+});
 
 it('assigns unique persistent group slugs and preserves explicit names across additions', () => {
   const migrated = assignGroupSlugs(tabs);

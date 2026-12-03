@@ -7,6 +7,7 @@ import { readSavedList, writeSavedList } from './storageRecovery';
 
 import { resolveAppTheme } from './appTheme';
 import { normalizeFocusColor } from './focusColor';
+import { safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
 export { spaceColorValues, primaryContrast } from './appTheme';
 
 export const DEFAULT_SPACE = 'default';
@@ -60,6 +61,7 @@ export interface Collection {
   focusColor?: string;
 }
 export interface Space {
+  appearance?: WorkspaceAppearance;
   icon?: SpaceIconName;
   iconImage?: string;
   iconEmoji?: string;
@@ -111,6 +113,7 @@ export const SpaceManager = {
           space.name.toLowerCase() === 'personal' ? 'home' : 'layers';
         const next: Space = {
           ...space,
+          appearance: safeWorkspaceAppearance(space.appearance),
           color: spaceColors.includes(space.color) ? space.color : 'iris',
           icon: typeof space.icon === 'string' ? space.icon : defaultIcon,
           folders: Array.isArray(space.folders)
