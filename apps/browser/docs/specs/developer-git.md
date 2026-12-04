@@ -208,3 +208,18 @@ metadata and the selected working file's metadata before reading its diff, rathe
 than running full status and statting unrelated changed files. A changed review
 falls back to full validation. Mutations always run fresh status checks. Refreshing
 the same file retains its visible diff while revalidating, instead of unmounting it.
+
+### Progressive status loading
+
+The trusted Files/Git IPC route streams read-only status snapshots while repository
+discovery continues. Discovery queues at most four repository status reads at once;
+completed roots are published at most once per 50 ms. A refresh retains previously
+shown roots until their replacements arrive, then removes missing repositories in
+the final snapshot. The renderer preserves the tree, selected preview and commit
+message. It ignores progress after hiding or changing project context.
+
+Partial snapshots are available for scoped diff previews without waiting for the
+whole discovery scan. Mutating toolbar actions wait for a complete snapshot and
+retain the existing fresh-version and project-access checks. Per-repository errors
+are reported without discarding successfully loaded roots. This does not run
+network commands or execute repository-provided filesystem monitors.

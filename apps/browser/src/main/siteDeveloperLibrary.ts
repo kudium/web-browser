@@ -249,7 +249,10 @@ export function registerSiteDeveloperLibrary(
             });
           } finally { if (gitGenerations.get(key) === running) gitGenerations.delete(key); }
         }
-        return await projectGit(folder, request, ensureAccess);
+        return await projectGit(folder, request, ensureAccess, undefined, request.action === 'status' ? result => {
+          ensureAccess();
+          event.sender.send('site-developer-git-progress', id, result);
+        } : undefined);
       } catch (reason) { throw new Error(gitError(reason)); }
     });
     ipcMain.handle('site-developer-file-drop', (event, file: unknown) => {

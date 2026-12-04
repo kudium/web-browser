@@ -181,20 +181,32 @@ const discoveryCache = new Map<
   { time: number; result: ProjectGitResult }
 >();
 const discoveryPending = new Map<string, Promise<ProjectGitResult>>();
+const discoveryListeners = new Map<
+  string,
+  Set<(catalog: ProjectGitResult) => void>
+>();
 /** Shared metadata-only discovery; Git commands run later for actual status/actions. */
 async function discoverRepositories(
   folder: string,
   ensureAccess: () => void,
   refresh = false,
+  onCatalog?: (catalog: ProjectGitResult) => void,
 ): Promise<ProjectGitResult> {
   ensureAccess();
   const linked = await fs.promises.realpath(folder);
   const cached = discoveryCache.get(linked);
-  if (!refresh && cached && Date.now() - cached.time < 60000)
+  if (!refresh && cached && Date.now() - cached.time < 60000) {
+    onCatalog?.(cached.result);
     return cached.result;
+  }
+  const listeners = discoveryListeners.get(linked) || new Set();
+  discoveryListeners.set(linked, listeners);
+  if (onCatalog) listeners.add(onCatalog);
   let pending = discoveryPending.get(linked);
   if (!pending) {
-    pending = scanRepositories(folder, ensureAccess);
+    pending = scanRepositories(folder, ensureAccess, (catalog) => {
+      for (const listener of listeners) listener(catalog);
+    });
     discoveryPending.set(linked, pending);
   }
   try {
@@ -202,6 +214,8 @@ async function discoverRepositories(
     ensureAccess();
     return result;
   } finally {
+    if (onCatalog) listeners.delete(onCatalog);
+    if (!listeners.size) discoveryListeners.delete(linked);
     if (discoveryPending.get(linked) === pending)
       discoveryPending.delete(linked);
   }
@@ -209,6 +223,7 @@ async function discoverRepositories(
 async function scanRepositories(
   folder: string,
   ensureAccess: () => void,
+  onCatalog: (catalog: ProjectGitResult) => void,
 ): Promise<ProjectGitResult> {
   ensureAccess();
   const linked = await fs.promises.realpath(folder);
@@ -221,6 +236,9 @@ async function scanRepositories(
   const result: ProjectGitResult = {
     repositories: ancestor ? [{ path: '', name: path.basename(linked) }] : [],
   };
+  const publish = () =>
+    onCatalog({ ...result, repositories: [...result.repositories!] });
+  publish();
   const queue = [{ directory: linked, depth: 0 }];
   const skipped = new Set([
     '.git',
@@ -230,8 +248,17 @@ async function scanRepositories(
     '.next',
     'vendor',
     '.cache',
-    '.venv', 'venv', '__pycache__', '.gradle', '.turbo', 'coverage',
-    '.nuxt', '.output', 'Pods', 'target', 'installers',
+    '.venv',
+    'venv',
+    '__pycache__',
+    '.gradle',
+    '.turbo',
+    'coverage',
+    '.nuxt',
+    '.output',
+    'Pods',
+    'target',
+    'installers',
   ]);
   const deadline = Date.now() + 4000;
   const timeout = new Error(
@@ -259,7 +286,10 @@ async function scanRepositories(
     }
   };
   let visited = 0;
-  const metadata = new Map<string, { entries?: fs.Dirent[]; error?: unknown }>();
+  const metadata = new Map<
+    string,
+    { entries?: fs.Dirent[]; error?: unknown }
+  >();
   while (queue.length) {
     ensureAccess();
     if (
@@ -267,9 +297,10 @@ async function scanRepositories(
       Date.now() > deadline ||
       result.repositories!.length >= 200
     ) {
-      result.notice = Date.now() > deadline
-        ? 'Repository search paused after four seconds. Repositories found so far are shown; link a smaller folder for a complete search.'
-        : 'Repository search reached its folder or repository limit. Repositories found so far are shown; link a smaller folder for additional repositories.';
+      result.notice =
+        Date.now() > deadline
+          ? 'Repository search paused after four seconds. Repositories found so far are shown; link a smaller folder for a complete search.'
+          : 'Repository search reached its folder or repository limit. Repositories found so far are shown; link a smaller folder for additional repositories.';
       break;
     }
     const current = queue.shift()!;
@@ -277,12 +308,18 @@ async function scanRepositories(
     try {
       if (!metadata.has(current.directory)) {
         const batch = [current, ...queue.slice(0, 7)];
-        await Promise.all(batch.map(async item => {
-          try {
-            const children = await withinSearch(() => fs.promises.readdir(item.directory, { withFileTypes: true }));
-            metadata.set(item.directory, { entries: children });
-          } catch (error) { metadata.set(item.directory, { error }); }
-        }));
+        await Promise.all(
+          batch.map(async (item) => {
+            try {
+              const children = await withinSearch(() =>
+                fs.promises.readdir(item.directory, { withFileTypes: true }),
+              );
+              metadata.set(item.directory, { entries: children });
+            } catch (error) {
+              metadata.set(item.directory, { error });
+            }
+          }),
+        );
       }
       const read = metadata.get(current.directory)!;
       metadata.delete(current.directory);
@@ -319,6 +356,7 @@ async function scanRepositories(
           path: relative,
           name: path.basename(current.directory),
         });
+      publish();
       // Continue into nested repositories, worktrees, submodules and retained source clones.
     }
     if (current.depth >= 32) {
@@ -356,6 +394,7 @@ async function scanRepositories(
   if (discoveryCache.size >= 32)
     discoveryCache.delete(discoveryCache.keys().next().value!);
   discoveryCache.set(linked, { time: Date.now(), result });
+  publish();
   return result;
 }
 async function selectedRepository(
@@ -475,12 +514,15 @@ const scoped = (repo: Repository, file: string) =>
   !repo.prefix || file.startsWith(`${repo.prefix}/`);
 const relativeFile = (repo: Repository, file: string) =>
   repo.prefix ? file.slice(repo.prefix.length + 1) : file;
-const previewStates = new Map<string, {
-  time: number;
-  state: ProjectGitState;
-  indexStamp: string;
-  workingStamps: Map<string, string>;
-}>();
+const previewStates = new Map<
+  string,
+  {
+    time: number;
+    state: ProjectGitState;
+    indexStamp: string;
+    workingStamps: Map<string, string>;
+  }
+>();
 async function fileStamp(file: string): Promise<string> {
   try {
     const stat = await fs.promises.lstat(file);
@@ -493,17 +535,32 @@ async function fileStamp(file: string): Promise<string> {
 async function previewState(repo: Repository, request: ProjectGitRequest) {
   if (request.action !== 'diff') return undefined;
   const cached = previewStates.get(`${repo.root}\0${repo.linked}`);
-  if (!cached || Date.now() - cached.time > 60000 || request.version !== cached.state.version)
+  if (
+    !cached ||
+    Date.now() - cached.time > 60000 ||
+    request.version !== cached.state.version
+  )
     return undefined;
-  if (!cached.state[request.side].some(file => file.path === request.path)) return undefined;
+  if (!cached.state[request.side].some((file) => file.path === request.path))
+    return undefined;
   repo.check();
-  if (await fileStamp(path.join(repo.gitDir, 'index')) !== cached.indexStamp) return undefined;
-  if (request.side === 'unstaged' &&
-    await fileStamp(path.join(repo.linked, request.path)) !== cached.workingStamps.get(request.path))
+  if ((await fileStamp(path.join(repo.gitDir, 'index'))) !== cached.indexStamp)
+    return undefined;
+  if (
+    request.side === 'unstaged' &&
+    (await fileStamp(path.join(repo.linked, request.path))) !==
+      cached.workingStamps.get(request.path)
+  )
     return undefined;
   let head: string;
-  try { head = (await run(repo.root, ['rev-parse', '--verify', 'HEAD'], repo.check)).trim(); }
-  catch { repo.check(); return undefined; }
+  try {
+    head = (
+      await run(repo.root, ['rev-parse', '--verify', 'HEAD'], repo.check)
+    ).trim();
+  } catch {
+    repo.check();
+    return undefined;
+  }
   if (head !== cached.state.head) return undefined;
   repo.check();
   return cached.state;
@@ -665,13 +722,18 @@ async function status(repo: Repository): Promise<ProjectGitState> {
     conflicts,
   };
   const key = `${repo.root}\0${repo.linked}`;
-  if (previewStates.size >= 64) previewStates.delete(previewStates.keys().next().value!);
+  if (previewStates.size >= 64)
+    previewStates.delete(previewStates.keys().next().value!);
   previewStates.set(key, {
-    time: Date.now(), state,
+    time: Date.now(),
+    state,
     indexStamp: indexStamp || 'missing',
-    workingStamps: new Map(unstaged.map((file, index) => [
-      file.path, workingStamps[index].slice(file.path.length + 1),
-    ])),
+    workingStamps: new Map(
+      unstaged.map((file, index) => [
+        file.path,
+        workingStamps[index].slice(file.path.length + 1),
+      ]),
+    ),
   });
   return state;
 }
@@ -992,6 +1054,18 @@ async function workspaceSnapshot(
     roots.push(...batch);
   }
   check();
+  return rememberWorkspace(
+    await fs.promises.realpath(folder),
+    roots,
+    catalog.notice,
+  );
+}
+function rememberWorkspace(
+  linked: string,
+  input: WorkspaceRoot[],
+  notice?: string,
+) {
+  const roots = input.map((root) => ({ ...root, state: { ...root.state } }));
   for (const root of roots) {
     const keep = (file: ProjectGitFile) =>
       !roots.some((child) => {
@@ -1052,12 +1126,119 @@ async function workspaceSnapshot(
     ),
     conflicts: commitRoots.some((root) => root.state.conflicts),
   };
-  const snapshot = { time: Date.now(), roots, state, notice: catalog.notice };
+  const snapshot = { time: Date.now(), roots, state, notice };
   if (reviewedWorkspaces.size >= 32)
     reviewedWorkspaces.delete(reviewedWorkspaces.keys().next().value!);
-  reviewedWorkspaces.set(await fs.promises.realpath(folder), snapshot);
+  reviewedWorkspaces.set(linked, snapshot);
   return snapshot;
 }
+/** Stream bounded status work as discovery proceeds, retaining completed repositories. */
+async function progressiveStatus(
+  folder: string,
+  check: () => void,
+  refresh: boolean,
+  progress: (result: ProjectGitResult) => void,
+): Promise<ProjectGitResult> {
+  check();
+  const linked = await fs.promises.realpath(folder);
+  const roots: WorkspaceRoot[] = [];
+  const queued = new Set<string>();
+  const queue: { path: string; name: string }[] = [];
+  const running = new Set<Promise<void>>();
+  const failures: string[] = [];
+  let notice: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const publish = () => {
+    timer = undefined;
+    check();
+    if (roots.length) {
+      const retained =
+        previous?.roots.filter(
+          (root) => !roots.some((current) => current.path === root.path),
+        ) || [];
+      const snapshot = rememberWorkspace(
+        linked,
+        [...roots, ...retained],
+        notice,
+      );
+      progress({ state: snapshot.state, partial: true });
+    }
+  };
+  const schedule = () => {
+    if (!timer && !stopped)
+      timer = setTimeout(() => {
+        try {
+          publish();
+        } catch {
+          stopped = true;
+        }
+      }, 50);
+  };
+  const pump = () => {
+    while (!stopped && queue.length && running.size < 4) {
+      const root = queue.shift()!;
+      const work = projectGit(
+        folder,
+        { action: 'status', repository: root.path },
+        check,
+      )
+        .then((result) => {
+          check();
+          if (!stopped && result.state) {
+            roots.push({ ...root, state: result.state });
+            schedule();
+          }
+        })
+        .catch((error) => {
+          failures.push(`${root.name}: ${gitError(error)}`);
+        })
+        .finally(() => {
+          running.delete(work);
+          pump();
+        });
+      running.add(work);
+    }
+  };
+  const previous = reviewedWorkspaces.get(linked);
+  if (previous) progress({ state: previous.state, partial: true });
+  try {
+    const catalog = await discoverRepositories(
+      folder,
+      check,
+      refresh,
+      (found) => {
+        check();
+        notice = found.notice;
+        for (const root of found.repositories || [])
+          if (!queued.has(root.path)) {
+            queued.add(root.path);
+            queue.push(root);
+          }
+        pump();
+      },
+    );
+    while (running.size) await Promise.all([...running]);
+    check();
+    if (!roots.length)
+      throw new Error(
+        failures[0] ||
+          catalog.notice ||
+          'No Git repositories found in this folder.',
+      );
+    roots.sort((a, b) => a.path.localeCompare(b.path));
+    const snapshot = rememberWorkspace(
+      linked,
+      roots,
+      [catalog.notice, ...failures].filter(Boolean).join('\n') || undefined,
+    );
+    return { state: snapshot.state, notice: snapshot.notice };
+  } finally {
+    stopped = true;
+    clearTimeout(timer);
+  }
+}
+
 async function workspaceGit(
   folder: string,
   request: ProjectGitRequest,
@@ -1368,6 +1549,7 @@ export async function projectGit(
     signal: AbortSignal;
     requestText: (system: string, input: string) => Promise<string>;
   },
+  onProgress?: (result: ProjectGitResult) => void,
 ): Promise<ProjectGitResult> {
   if (
     !validGitRequest(request) ||
@@ -1375,6 +1557,27 @@ export async function projectGit(
     request.action === 'cancel-generation'
   )
     throw new Error('Invalid Git request.');
+  if (request.repository === undefined && 'version' in request) {
+    ensureAccess();
+    const reviewed = reviewedWorkspaces.get(await fs.promises.realpath(folder));
+    if (
+      reviewed &&
+      (request.version === reviewed.state.version ||
+        request.version === reviewed.state.indexVersion)
+    )
+      return workspaceGit(folder, request, ensureAccess, ai);
+  }
+  if (
+    request.action === 'status' &&
+    request.repository === undefined &&
+    onProgress
+  )
+    return progressiveStatus(
+      folder,
+      ensureAccess,
+      request.refresh === true,
+      onProgress,
+    );
   if (request.action === 'repositories')
     return discoverRepositories(folder, ensureAccess, request.refresh);
   if (request.repository === undefined) {
@@ -1408,7 +1611,7 @@ export async function projectGit(
     );
   if (changing) mutations.add(repo.root);
   try {
-    const state = await previewState(repo, request) || await status(repo);
+    const state = (await previewState(repo, request)) || (await status(repo));
     if (request.action === 'status') return { state };
     const indexOnly = ['commit', 'last-commit', 'generate-message'].includes(
       request.action,

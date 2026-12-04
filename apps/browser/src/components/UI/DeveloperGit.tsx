@@ -124,6 +124,7 @@ function RepositoryGit({
     if (!active) setHistory(undefined);
   }, [active]);
   const [loading, setLoading] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<ProjectGitFile>();
@@ -171,6 +172,7 @@ function RepositoryGit({
               ? previous
               : result.state,
           );
+          setPartial(false);
           setError('');
           if (result.notice) setReceipt(result.notice);
         }
@@ -180,6 +182,7 @@ function RepositoryGit({
         if (current === revision.current) {
           refreshing.current = false;
           setLoading(false);
+          setPartial(false);
           if (refreshAgain.current) {
             refreshAgain.current = false;
             const nextForce = forceRefreshAgain.current;
@@ -197,6 +200,21 @@ function RepositoryGit({
     refreshAgain.current = false;
     forceRefreshAgain.current = false;
     if (!active) return undefined;
+    const current = revision.current;
+    const offProgress = window.electron.siteDeveloper.onGitProgress?.(
+      (id, result) => {
+        if (
+          id !== sourceId ||
+          current !== revision.current ||
+          !refreshing.current ||
+          acting.current ||
+          !result.state
+        )
+          return;
+        setState(result.state);
+        setPartial(true);
+      },
+    );
     void refresh();
     const off = window.electron.siteDeveloper.onGitChanged((id) => {
       if (id === sourceId) void refresh();
@@ -210,6 +228,7 @@ function RepositoryGit({
       revision.current += 1;
       diffRevision.current += 1;
       off();
+      offProgress?.();
       window.removeEventListener('focus', focus);
       void requestGit({ action: 'watch', enabled: false }).catch(() => {});
     };
@@ -318,7 +337,7 @@ function RepositoryGit({
         version: state.version,
       });
   };
-  const disabled = busy || (loading && !state);
+  const disabled = busy || partial || (loading && !state);
   const setDraft = (value: string) => {
     setMessage(value);
     drafts.set(draftKey, value);

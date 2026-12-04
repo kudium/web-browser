@@ -709,6 +709,11 @@ const electronHandler = {
     git(id: string, request: ProjectGitRequest): Promise<ProjectGitResult> {
       return ipcRenderer.invoke('site-developer-git', id, request);
     },
+    onGitProgress(listener: (id: string, result: ProjectGitResult) => void) {
+      const progress = (_event: IpcRendererEvent, id: string, result: ProjectGitResult) => listener(id, result);
+      ipcRenderer.on('site-developer-git-progress', progress);
+      return () => ipcRenderer.removeListener('site-developer-git-progress', progress);
+    },
     onGitChanged(listener: (id: string) => void) {
       const changed = (_event: IpcRendererEvent, id: string) => listener(id);
       ipcRenderer.on('site-developer-git-changed', changed);

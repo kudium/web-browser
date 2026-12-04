@@ -63,6 +63,7 @@ export type ProjectGitRequest = { repository?: string } & (
   | { action: 'push'; version: string }
 );
 export interface ProjectGitResult {
+  partial?: boolean;
   repositories?: ProjectGitRepository[];
   state?: ProjectGitState;
   diff?: string;

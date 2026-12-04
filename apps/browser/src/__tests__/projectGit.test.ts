@@ -59,24 +59,51 @@ it('discards only unstaged selected changes, preserving staged contents and unre
 it('previews only the reviewed file without repeating whole-repository status, and rejects changed file/index/HEAD', async () => {
   write('fast.txt', 'before\n');
   for (let i = 0; i < 20; i += 1) write(`other-${i}.txt`, 'before\n');
-  git('add', '.'); git('commit', '-m', 'feat: initial');
+  git('add', '.');
+  git('commit', '-m', 'feat: initial');
   write('fast.txt', 'after\n');
   for (let i = 0; i < 20; i += 1) write(`other-${i}.txt`, 'after\n');
   const reviewed = await state();
   const reads = jest.spyOn(fs.promises, 'lstat');
-  const result = await projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: reviewed.version });
+  const result = await projectGit(root, {
+    action: 'diff',
+    side: 'unstaged',
+    path: 'fast.txt',
+    version: reviewed.version,
+  });
   expect(result.diff).toContain('+after');
   // The preview probes its index and target, without statting every changed file.
   expect(reads.mock.calls.length).toBeLessThan(8);
   reads.mockRestore();
   write('fast.txt', 'newer\n');
-  await expect(projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: reviewed.version })).rejects.toThrow('Changes have moved');
+  await expect(
+    projectGit(root, {
+      action: 'diff',
+      side: 'unstaged',
+      path: 'fast.txt',
+      version: reviewed.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
   const second = await state();
   git('add', '.');
-  await expect(projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: second.version })).rejects.toThrow('Changes have moved');
+  await expect(
+    projectGit(root, {
+      action: 'diff',
+      side: 'unstaged',
+      path: 'fast.txt',
+      version: second.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
   const third = await state();
   git('commit', '-m', 'fix: newer');
-  await expect(projectGit(root, { action: 'diff', side: 'staged', path: 'fast.txt', version: third.version })).rejects.toThrow('Changes have moved');
+  await expect(
+    projectGit(root, {
+      action: 'diff',
+      side: 'staged',
+      path: 'fast.txt',
+      version: third.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
 });
 it('stashes selected changes and returns bounded file history without modifying unrelated changes', async () => {
   write('a.txt', 'initial\n');
@@ -735,19 +762,34 @@ it('bounds parallel repository metadata reads and skips generated dependency fol
   const read = fs.promises.readdir.bind(fs.promises);
   let active = 0;
   let peak = 0;
-  const probe = jest.spyOn(fs.promises, 'readdir').mockImplementation(async (directory, options) => {
-    active += 1; peak = Math.max(peak, active);
-    try { return await read(directory as any, options as any) as any; }
-    finally { active -= 1; }
-  });
+  const probe = jest
+    .spyOn(fs.promises, 'readdir')
+    .mockImplementation(async (directory, options) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      try {
+        return (await read(directory as any, options as any)) as any;
+      } finally {
+        active -= 1;
+      }
+    });
   try {
-    const result = await projectGit(root, { action: 'repositories', refresh: true });
+    const result = await projectGit(root, {
+      action: 'repositories',
+      refresh: true,
+    });
     expect(result.notice).toBeUndefined();
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(8);
-    expect(probe.mock.calls.some(([directory]) => String(directory).includes('.venv'))).toBe(false);
+    expect(
+      probe.mock.calls.some(([directory]) =>
+        String(directory).includes('.venv'),
+      ),
+    ).toBe(false);
     expect(probe.mock.calls.length).toBe(13);
-  } finally { probe.mockRestore(); }
+  } finally {
+    probe.mockRestore();
+  }
 });
 function workspaceFixture() {
   fs.rmSync(path.join(root, '.git'), { recursive: true });
@@ -1000,4 +1042,68 @@ it('invalidates cached ancestor identity when a linked subfolder becomes its own
       version: previous.version,
     }),
   ).rejects.toThrow('Changes have moved');
+});
+
+it('streams the first repository before discovery completes and permits its diff without waiting for the scan', async () => {
+  write('a.txt', 'before\n');
+  git('add', '.');
+  git('commit', '-m', 'feat: initial');
+  write('a.txt', 'after\n');
+  fs.mkdirSync(path.join(root, 'slow'));
+  const read = fs.promises.readdir.bind(fs.promises);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const spy = jest.spyOn(fs.promises, 'readdir').mockImplementation((async (
+    directory: any,
+    options: any,
+  ) => {
+    if (String(directory) === fs.realpathSync(path.join(root, 'slow'))) await gate;
+    return read(directory, options);
+  }) as any);
+  const updates: ProjectGitState[] = [];
+  let finished = false;
+  const work = projectGit(
+    root,
+    { action: 'status' },
+    () => {},
+    undefined,
+    (result) => {
+      if (result.state) updates.push(result.state);
+    },
+  ).then((result) => {
+    finished = true;
+    return result;
+  });
+  try {
+    for (let i = 0; i < 100 && !updates.length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(updates.length).toBeGreaterThan(0);
+    expect(finished).toBe(false);
+    expect(updates[0].unstaged.some((file) => file.path === 'a.txt')).toBe(
+      true,
+    );
+    const preview = await projectGit(root, {
+      action: 'diff',
+      path: 'a.txt',
+      side: 'unstaged',
+      version: updates[0].version,
+    });
+    expect(preview.diff).toContain('+after');
+    expect(finished).toBe(false);
+  } finally {
+    release();
+    spy.mockRestore();
+  }
+  const result = await work;
+  expect(result.state?.unstaged.some((file) => file.path === 'a.txt')).toBe(
+    true,
+  );
+  const moved = await projectGit(root, {
+    action: 'stage',
+    paths: ['a.txt'],
+    version: result.state!.version,
+  });
+  expect(moved.state?.staged.some((file) => file.path === 'a.txt')).toBe(true);
 });

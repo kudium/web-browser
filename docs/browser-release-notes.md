@@ -2,7 +2,7 @@ Smoother project tools, clearer nested tabs and safer form workflows.
 
 - Keep links opened from a tab in a subtle one-level branch. Move tabs into or out of the branch, restore collapse state after restart and sync the hierarchy across computers. Expand and close controls share quiet hover styling.
 - Combine project context, filename and file actions in one toolbar. Resize the directory and editor, including stacked narrow layouts, while preserving unsaved edits and tree selection.
-- Discover nested Git repositories and worktrees under one Staged and Unstaged tree. Repository groups start collapsed, diff previews retain their state, and Jump to Source reveals the file in the Files tree.
+- Discover nested Git repositories and worktrees under one Staged and Unstaged tree. Show completed repositories immediately while the remaining discovery and status reads run in the background. Repository groups start collapsed, diff previews retain their state, and Jump to Source reveals the file in the Files tree.
 - Reuse cached website icons for matching origins and login profiles. Readable domain marks and space-colored fallbacks appear while real icons load.
 - Fix a native certificate callback crash affecting Microsoft Teams events. Explicit form actions support HTTP sites, including localhost, with existing origin and profile checks.
 - Avoid redundant upload approvals in Full AI access while retaining blocked-access and file-path checks.

@@ -281,14 +281,23 @@ it('keeps the selected diff mounted while its refreshed version is loading', asy
   let newer = false;
   let complete!: (result: any) => void;
   git.mockImplementation(async (_id, request) => {
-    if (request.action === 'status') return { state: newer
-      ? { ...snapshot, version: 'b'.repeat(64) } : snapshot };
-    if (request.action === 'diff') return newer
-      ? new Promise(resolve => { complete = resolve; })
-      : { diff: 'reviewed diff' };
+    if (request.action === 'status')
+      return {
+        state: newer ? { ...snapshot, version: 'b'.repeat(64) } : snapshot,
+      };
+    if (request.action === 'diff')
+      return newer
+        ? new Promise((resolve) => {
+            complete = resolve;
+          })
+        : { diff: 'reviewed diff' };
     return {};
   });
-  render(<Theme><DeveloperGit sourceId="retained-diff" projectPath="/fixture" active /></Theme>);
+  render(
+    <Theme>
+      <DeveloperGit sourceId="retained-diff" projectPath="/fixture" active />
+    </Theme>,
+  );
   await screen.findByText('main');
   fireEvent.click(screen.getByRole('button', { name: 'Select staged file' }));
   const original = await screen.findByText('reviewed diff');
@@ -453,4 +462,49 @@ it('opens and reveals grouped files using their full linked-folder path', async 
       path: 'apps/frontend/a.ts',
     }),
   );
+});
+
+it('shows progressive changes before the status request finishes and ignores updates after hiding', async () => {
+  let progress: (id: string, result: any) => void = () => {};
+  const unsubscribe = jest.fn();
+  window.electron.siteDeveloper.onGitProgress = (listener) => {
+    progress = listener;
+    return unsubscribe;
+  };
+  let finish: (value: any) => void = () => {};
+  git.mockImplementation(async (_id, request) =>
+    request.action === 'status'
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : { diff: 'partial diff' },
+  );
+  const view = render(
+    <Theme>
+      <DeveloperGit sourceId="progress" projectPath="/project" active />
+    </Theme>,
+  );
+  await waitFor(() =>
+    expect(git).toHaveBeenCalledWith('progress', { action: 'status' }),
+  );
+  act(() => progress('progress', { state: snapshot, partial: true }));
+  expect(
+    screen.getByRole('button', { name: 'Select staged file' }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Select staged file' }));
+  expect(await screen.findByText('partial diff')).toBeInTheDocument();
+  view.rerender(
+    <Theme>
+      <DeveloperGit sourceId="progress" projectPath="/project" active={false} />
+    </Theme>,
+  );
+  expect(unsubscribe).toHaveBeenCalled();
+  act(() =>
+    progress('progress', {
+      state: { ...snapshot, branch: 'stale' },
+      partial: true,
+    }),
+  );
+  expect(screen.queryByText('stale')).toBeNull();
+  await act(async () => finish({ state: snapshot }));
 });
