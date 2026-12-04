@@ -1,6 +1,6 @@
 {
-  "createdAt": "2026-12-01T20:02:18.313Z",
-  "source": "Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled, without client installation or authentication. Focus mode is an upcoming-release preview. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.",
+  "createdAt": "2026-12-04T01:37:18.219Z",
+  "source": "Production React components in Electron; real projectFiles service and real WebContentsView pages. Atlas Studio is a fictional linked local project. Appearance scenarios show real public Stripe, MDN, Apple, React, Bun and Tailwind CSS websites using saved production theme settings and native cached page thumbnails. Git uses a real disposable repository, staged index and working changes; its commit message is an unsent draft. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.",
   "checks": [
     {
       "image": "workspace-light.png",
@@ -273,12 +273,86 @@
       "retainedCaptureAt": "2026-12-01T19:59:09.274Z"
     },
     {
+      "image": "appearance-aurora.png",
+      "expectedText": "README.md",
+      "pages": [
+        {
+          "url": "https://stripe.com/en-ca",
+          "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
+        }
+      ],
+      "verified": true,
+      "cachedPagePreviews": 6,
+      "retainedCaptureAt": "2026-12-04T01:29:32.217Z"
+    },
+    {
+      "image": "horizontal-previews.png",
+      "expectedText": "Stripe",
+      "pages": [
+        {
+          "url": "https://stripe.com/en-ca",
+          "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
+        }
+      ],
+      "verified": true,
+      "cachedPagePreviews": 6,
+      "retainedCaptureAt": "2026-12-04T01:29:32.217Z"
+    },
+    {
+      "image": "appearance-dusk.png",
+      "expectedText": "Apple",
+      "pages": [
+        {
+          "url": "https://www.apple.com/ca/macbook-air/",
+          "title": "MacBook Air 13-inch and MacBook Air 15-inch - Apple (CA)"
+        }
+      ],
+      "verified": true,
+      "retainedCaptureAt": "2026-12-04T01:29:32.217Z"
+    },
+    {
+      "image": "appearance-sand.png",
+      "expectedText": "Bun",
+      "pages": [
+        {
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
+        }
+      ],
+      "verified": true,
+      "retainedCaptureAt": "2026-12-04T01:29:32.217Z"
+    },
+    {
+      "image": "developer-git.png",
+      "expectedText": "Unstaged",
+      "pages": [
+        {
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
+        }
+      ],
+      "verified": true,
+      "git": {
+        "branch": "main",
+        "staged": [
+          "src/app.ts"
+        ],
+        "unstaged": [
+          "docs/launch-plan.md",
+          "docs/accessibility-review.md"
+        ],
+        "diff": "split",
+        "draftOnly": true
+      },
+      "retainedCaptureAt": "2026-12-04T01:29:32.217Z"
+    },
+    {
       "image": "focus-workspace.png",
       "expectedText": "Exit focus",
       "pages": [
         {
-          "url": "http://127.0.0.1:4178/",
-          "title": "Atlas Studio · Project overview"
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
       "verified": true
@@ -288,8 +362,8 @@
       "expectedText": "Review the Coastal collection brief",
       "pages": [
         {
-          "url": "http://127.0.0.1:4178/",
-          "title": "Atlas Studio · Project overview"
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
       "verified": true
@@ -299,8 +373,8 @@
       "expectedText": "research@atlas.example",
       "pages": [
         {
-          "url": "http://127.0.0.1:4178/",
-          "title": "Atlas Studio · Project overview"
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
         }
       ],
       "verified": true
@@ -310,11 +384,11 @@
       "expectedText": "Coastal dashboard",
       "pages": [
         {
-          "url": "http://127.0.0.1:4178/",
-          "title": "Atlas Studio · Project overview"
+          "url": "https://bun.sh/",
+          "title": "Bun — A fast all-in-one JavaScript runtime"
         },
         {
-          "url": "file:///tmp/kudium-showcase-QP5qJy/atlas-studio/public/dashboard.html",
+          "url": "file:///tmp/kudium-showcase-7WqWxU/atlas-studio/public/dashboard.html",
           "title": "Coastal dashboard · Atlas Studio"
         }
       ],

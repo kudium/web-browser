@@ -88,3 +88,23 @@ if (sidebarDemo) {
     })
   );
 }
+
+const appearanceStory = document.querySelector('.home-appearance-story');
+if (appearanceStory) {
+  const choices = [...appearanceStory.querySelectorAll('[data-appearance]')];
+  const screens = [...appearanceStory.querySelectorAll('[data-appearance-screen]')];
+  function choose(button) {
+    choices.forEach(choice => choice.setAttribute('aria-pressed', String(choice === button)));
+    screens.forEach(screen => { screen.hidden = screen.dataset.appearanceScreen !== button.dataset.appearance; });
+  }
+  choices.forEach((button, index) => {
+    button.addEventListener('click', () => choose(button));
+    button.addEventListener('keydown', event => {
+      const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+      if (!offset) return;
+      event.preventDefault();
+      const next = choices[(index + offset + choices.length) % choices.length];
+      choose(next); next.focus();
+    });
+  });
+}

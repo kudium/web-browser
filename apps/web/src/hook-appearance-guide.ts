@@ -6,16 +6,15 @@ export const hookAppearanceGuide: Tutorial = {
   category: "Developer",
   summary:
     "Customize browser backgrounds and add isolated canvas or Three.js decorations.",
-  path: "Developer → Hook editor → After load → Examples → Appearance / Decoration",
-  note: "Available in stable version 1.0.32 and later.",
+  path: "Preferences → Appearance · Hook editor → Workspace / After load → Examples",
   steps: [
     [
       "Choose an example",
-      "Insert an Appearance or Decoration example in After load. Save and review its source using the existing hook editor.",
+      "Choose a background in Appearance preferences, or insert an Appearance or Decoration example in the shared Hook Editor. Use Workspace for persistent visuals or After load for page-specific styling. Save and review the source.",
     ],
     [
       "Preview in context",
-      "Run the approved hook on the current page. Effects apply within its owning window and tab group. Isolated hook tests validate requests without changing the live browser.",
+      "Workspace visuals run independently of webpage loads and remain across navigation. After load visuals run with the current page. Effects stay within their owning browser window and scope; tests remain isolated.",
     ],
     [
       "Restore the default",
@@ -28,7 +27,7 @@ export const hookAppearanceGuide: Tutorial = {
       title: "Browser and panel backgrounds",
       paragraphs: [
         "context.appearance.set accepts target: frame, panels, or {panel: assistant | notes | activity | tasks | developer | email | panels}. Chat uses the stable id assistant. Backgrounds accept hex color, a gradient with angle and two to four hex colors, or image:{asset,fit,opacity}. Border color and panel radius are optional.",
-        "set patches only supplied properties. reset removes only the calling hook’s overrides. First publication follows hook execution order; later hooks win conflicts. Removing a hook reveals earlier overrides. Effects are owned by their originating tab and are not saved in workspace preferences. Global lifecycle hooks run once per tab; use a specific page/route for a single decoration.",
+        "set patches only supplied properties. reset removes only the calling hook’s overrides. Browser appearances provide a saved base; spaces can override it. The Workspace stage stores reviewed visual output and runs independently of page navigation. Page lifecycle effects remain owned by their originating tab, and can override the saved base only when Allow page styling is enabled. Removing an override reveals the saved appearance.",
         "Images are embedded PNG, JPEG, WebP data URIs up to 256 KiB and 2048 × 2048 pixels. GIF, APNG and animated WebP are rejected; use presets or scene scripts. SVG, remote URLs, filenames and arbitrary CSS selectors are rejected. The complete React panel surface is styled, including the header and content insets. Backgrounds draw once and follow right/bottom docking and floating windows. Native hook output shares the appearance; external webpages and native extension documents keep their own design.",
       ],
       examples: hookVisualExamples

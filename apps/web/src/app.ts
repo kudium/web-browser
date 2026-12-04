@@ -1,3 +1,4 @@
+import { newTabPage, newTabSearch } from './new-tab';
 import { marketplaceStore } from './hook-marketplace';
 import { browserReferencePage } from './browser-reference';
 import { parseTabReference } from '../../../packages/browser-reference';
@@ -36,7 +37,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     const nonce = crypto.randomUUID().replaceAll('-', '');
     c.set('styleNonce', nonce);
     return secureHeaders({
-    xFrameOptions: c.req.path === '/' ? false : 'SAMEORIGIN',
+    xFrameOptions: ['/', '/new-tab'].includes(c.req.path) ? false : 'SAMEORIGIN',
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
       imgSrc: ["'self'", "https://www.google.com", "https://t0.gstatic.com", "https://t1.gstatic.com", "https://t2.gstatic.com", "https://t3.gstatic.com"],
@@ -44,7 +45,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
       connectSrc: ["'self'", 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://www.googletagmanager.com'],
       styleSrc: ["'self'", 'https://fonts.googleapis.com', `'nonce-${nonce}'`],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-      frameAncestors: c.req.path === '/' ? ["'self'", 'file:', 'http://localhost:1212'] : ["'none'"],
+      frameAncestors: ['/', '/new-tab'].includes(c.req.path) ? ["'self'", 'file:', 'http://localhost:1212'] : ["'none'"],
       baseUri: ["'none'"], formAction: ["'self'"],
     },
   })(c, next);
@@ -67,6 +68,13 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/health', c => c.json({ status: 'ok' }));
   app.get('/ready', async c => { try { await db.execute(sql`select 1`); return c.json({ status: 'ready', sync: authenticate ? 'configured' : 'unconfigured' }); } catch { return c.json({ status: 'unavailable' }, 503); } });
   app.get('/', c => c.html(homepage()));
+  app.get('/new-tab', c => { c.header('Cache-Control', 'no-cache'); return c.html(newTabPage()); });
+  app.get('/new-tab/search', c => c.redirect(newTabSearch(c.req.query('q') || '')));
+  for (const extension of ['css', 'js']) app.get(`/assets/new-tab.${extension}`, async c => {
+    c.header('Content-Type', extension === 'css' ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.body(await Bun.file(new URL(`../public/new-tab.${extension}`, import.meta.url)).text());
+  });
   app.get('/use-cases', c => c.html(useCasesPage()));
   app.get('/download', async c => {
     const history = await releaseHistory(db, assetOrigins, 'all', 1, 5);
@@ -95,7 +103,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/docs/notes-and-activity', c => c.html(notesAndActivityDocumentation()));
   app.get('/tutorials', c => c.html(tutorialIndex()));
   app.get('/tutorials/:slug', c => { const tutorial = tutorials.find(t => t.slug === c.req.param('slug')); return tutorial ? c.html(tutorialPage(tutorial)) : c.notFound(); });
-  const demoAssets = new Set(['focus-workspace', 'today-workspace', 'email-workspace', 'custom-panels-workspace', 'external-ai-workspace', 'toast-stack', 'toast-error', 'sidebar-expanded', 'sidebar-collapsed', 'address-group-picker', 'workspace-light', 'workspace-dark', 'project-files-light', 'project-files-dark', 'project-editor-light', 'project-editor-dark', 'file-filter', 'project-scripts', 'site-hooks-light', 'site-hooks-dark', 'ai-context', 'ai-glassy', 'ai-mentions', 'ai-active-tabs', 'project-terminal', 'developer-workspace', 'developer-files', 'developer-terminal', 'design-workspace', 'social-workspace', 'space-search', 'notes-workspace', 'task-manager', 'favorites-workspace', 'folder-group']);
+  const demoAssets = new Set(['appearance-aurora', 'appearance-dusk', 'appearance-sand', 'horizontal-previews', 'horizontal-previews-detail', 'developer-git', 'developer-git-detail', 'focus-workspace', 'today-workspace', 'email-workspace', 'custom-panels-workspace', 'external-ai-workspace', 'toast-stack', 'toast-error', 'sidebar-expanded', 'sidebar-collapsed', 'address-group-picker', 'workspace-light', 'workspace-dark', 'project-files-light', 'project-files-dark', 'project-editor-light', 'project-editor-dark', 'file-filter', 'project-scripts', 'site-hooks-light', 'site-hooks-dark', 'ai-context', 'ai-glassy', 'ai-mentions', 'ai-active-tabs', 'project-terminal', 'developer-workspace', 'developer-files', 'developer-terminal', 'design-workspace', 'social-workspace', 'space-search', 'notes-workspace', 'task-manager', 'favorites-workspace', 'folder-group']);
   app.get('/assets/product/demo/:filename', async c => {
     const filename = c.req.param('filename');
     const recording = filename === 'space-search.mp4';

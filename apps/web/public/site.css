@@ -2201,6 +2201,50 @@ header nav > .nav-primary { display: inline-flex; }
 .home-feature-media figure { margin: 0; }
 .home-feature-media img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid #0000000d; box-shadow: 0 16px 44px #0000000a; }
 .home-feature-media .home-secondary-screen { margin-top: 24px; }
+.home-feature-media figure > a, .home-appearance-screens a { display: block; }
+.home-feature-media figure > a:focus-visible, .home-appearance-screens a:focus-visible { outline: 3px solid var(--accent); outline-offset: 6px; border-radius: 14px; }
+.campaign .home-appearance-story { padding: 88px max(24px,calc((100vw - 1280px)/2)) 100px; background: #f4f3f6; text-align: center; }
+.home-appearance-copy { max-width: 660px; margin: 0 auto; }
+.home-appearance-copy h2 { font-size: clamp(44px,6vw,76px); font-weight: 650; line-height: 1.06; letter-spacing: -.055em; }
+.home-appearance-copy p { margin: 24px auto 18px; max-width: 570px; color: #606064; font-size: 19px; line-height: 1.55; text-wrap: pretty; }
+.home-appearance-options { display: flex; justify-content: center; gap: 6px; margin: 32px 0 28px; }
+.home-appearance-options button { display: inline-flex; align-items: center; gap: 9px; padding: 10px 16px; min-height: 44px; border: 1px solid transparent; border-radius: 24px; background: transparent; color: #606064; font: inherit; font-size: 14px; cursor: pointer; }
+.home-appearance-options button[aria-pressed=true] { background: #fff; color: var(--ink); border-color: #dedde3; box-shadow: 0 2px 8px #00000005; }
+.home-appearance-options button:hover { color: var(--ink); }
+.home-appearance-options button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.appearance-dot { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000012; }
+.appearance-dot.aurora { background: linear-gradient(135deg,#254b48,#314965,#57445b); }
+.appearance-dot.dusk { background: linear-gradient(135deg,#40364f,#644452,#3e3d5b); }
+.appearance-dot.sand { background: linear-gradient(135deg,#dccbb4,#cdb6a5,#c7beb4); }
+.home-appearance-screens { max-width: 1280px; margin: 0 auto; }
+.home-appearance-screens figure { margin: 0; }
+.home-appearance-screens figure[hidden] { display: none; }
+.home-appearance-screens img { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: 0 22px 58px #2d22341c; }
+.campaign #git.home-feature-story { display: flex; flex-direction: column; align-items: stretch; gap: 44px; background: #fff; padding-inline: max(24px,calc((100vw - 1280px)/2)); }
+#git .home-feature-copy { order: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 80px; align-items: start; }
+#git .home-feature-copy h2 { grid-row: span 2; font-size: clamp(38px,4.8vw,62px); }
+#git .home-feature-copy > p { margin: 0 0 18px; max-width: 470px; }
+#git .home-feature-media { width: 100%; }
+.campaign #tab-previews.home-feature-story { grid-template-columns: minmax(0,.7fr) minmax(0,1.4fr); background: #f5f6f8; gap: 48px; }
+#tab-previews .home-feature-copy { order: 0; }
+#tab-previews .home-feature-media img { border-radius: 12px; }
+@media(max-width:850px) {
+  .campaign .home-appearance-story { padding: 64px 28px; }
+  .campaign #git.home-feature-story { padding: 64px 28px; gap: 32px; }
+  #git .home-feature-copy { grid-template-columns: 1fr; gap: 24px; }
+  #git .home-feature-copy h2 { grid-row: auto; }
+  #git .home-feature-copy > p { margin: 0; max-width: 600px; }
+  .campaign #tab-previews.home-feature-story { grid-template-columns: 1fr; gap: 32px; }
+}
+@media(max-width:650px) {
+  .campaign .home-appearance-story, .campaign #git.home-feature-story { padding: 56px 24px; }
+  .home-appearance-copy p { font-size: 18px; }
+  .home-appearance-options { margin: 24px 0; gap: 0; }
+  .home-appearance-options button { padding: 10px 13px; }
+  .home-appearance-screens img { border-radius: 8px; }
+  #git .home-feature-media { border-radius: 12px; }
+  #git .home-feature-media img { width: 100%; max-width: 100%; }
+}
 .campaign #terminal.home-feature-story { display: flex; flex-direction: column; gap: 48px; text-align: center; }
 #terminal .home-feature-copy { order: 0; max-width: 720px; }
 #terminal .home-feature-copy > p { max-width: 580px; margin-inline: auto; }

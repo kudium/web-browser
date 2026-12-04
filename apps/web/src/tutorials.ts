@@ -24,6 +24,30 @@ export const tutorials: Tutorial[] = [
   hookPanelGuide,
   hookAppearanceGuide,
   {
+    slug: "developer-git", title: "Review and commit project changes", category: "Developer",
+    summary: "Stage files, review diffs, amend commits and push from your browser.",
+    path: "Developer → Link folder → Git", image: "developer-git",
+    imageAlt: "Staged and unstaged Atlas Studio changes with a side-by-side diff and commit message draft",
+    steps: [
+      ["Link your repository", "Link a local project folder in Developer and select Git on its tool rail. Git uses your existing local repository and credentials."],
+      ["Review what changed", "Expand Staged and Unstaged folders. Select a file to inspect its diff, choose unified or side-by-side view, and drag the dividers to resize the preview and commit message."],
+      ["Choose what to commit", "Hover a file or use its context menu to stage or unstage it. Jump to source opens the file in Files; patch, history and other actions are available from the same menu."],
+      ["Write your message", "Enter a commit message or choose Generate message to request a draft from your selected AI. Review the result before committing. Amend retrieves the previous message for editing."],
+      ["Commit and push", "Choose Commit or Commit and Push, and review the browser’s action confirmation. Only staged changes are committed."],
+    ],
+  },
+  {
+    slug: "tab-previews", title: "Use visual tab previews", category: "Everyday browsing",
+    summary: "Recognize horizontal tabs from cached snapshots of their pages.",
+    path: "Preferences → Appearance → Horizontal tab previews", image: "horizontal-previews",
+    imageAlt: "Six horizontal Atlas Studio tabs with cached page previews",
+    steps: [
+      ["Enable thumbnail tabs", "Choose a horizontal tab layout in Appearance preferences, then enable Horizontal tab previews."],
+      ["Browse as usual", "The browser captures a bounded snapshot of a visited page’s last visible state. A tab you have not visited shows its icon until a preview is available."],
+      ["Keep sleeping tabs asleep", "Cached previews do not wake sleeping pages. The shared cache stays in memory and clears when the browser closes."],
+    ],
+  },
+  {
     slug: "focus-mode", title: "Focus on a few groups", category: "Everyday browsing",
     summary: "Keep just the groups and collections you need in view.",
     path: "Group or collection context menu → Focus · Space search → Filter",
@@ -743,11 +767,15 @@ const settingsGuides: Tutorial[] = [
   },
   {
     slug: "appearance",
-    title: "Adjust the browser layout",
+    title: "Make the browser yours",
     category: "Settings",
-    summary: "Put the address bar and tab controls where they work for you.",
-    path: "Settings → Appearance",
+    summary: "Choose your backgrounds, tab previews and workspace layout.",
+    path: "Preferences → Appearance · Space options → Edit space",
+    image: "appearance-aurora", imageAlt: "Aurora browser gradients with cached thumbnail tabs and a custom Developer background",
     steps: [
+      ["Choose a background", "In Appearance preferences, choose a browser background preset or customize its colors and image. Edit a space to give it its own appearance. Saved backgrounds remain across navigation and restart."],
+      ["Style your panels", "Expand Customize to set frame and panel colors and adjust gradient stops. Browser settings provide the base appearance; a space can override it."],
+      ["Add a workspace hook", "Use the shared Hook Editor’s Workspace stage for reviewed visuals that run independently of webpage loads. Canvas and Three.js scenes remain isolated from website content and browser credentials."],
       [
         "Choose a layout",
         "Select Address bar position: Sidebar or Header above tabs.",

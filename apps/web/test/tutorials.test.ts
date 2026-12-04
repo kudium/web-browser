@@ -19,7 +19,7 @@ describe("browser tutorials", () => {
       const guideHtml=await page.text();
       expect(guideHtml).toContain(guide.title.replaceAll("&", "&amp;"));
       for(const section of guide.sections || []) for(const screenshot of section.images || []) {
-        expect(guideHtml).toContain(`/assets/product/demo/${screenshot.name}.webp?v=13`);
+        expect(guideHtml).toContain(`/assets/product/demo/${screenshot.name}.webp?v=15`);
         expect(guideHtml).toContain(screenshot.alt);
         const image=await app.request(`/assets/product/demo/${screenshot.name}.webp`);
         expect(image.status).toBe(200);
@@ -42,6 +42,8 @@ describe("browser tutorials", () => {
       "/tutorials/missing-guide",
       "/assets/product/demo/manifest.json",
       "/assets/product/demo/workspace-light.png",
+      "/assets/product/demo/appearance-aurora.png",
+      "/assets/product/demo/developer-git.png",
       "/assets/product/demo/toast-stack.png",
       "/assets/product/demo/toast-error.png",
       "/assets/product/demo/unknown.webp",
@@ -53,21 +55,23 @@ describe("browser tutorials", () => {
 
   test("the homepage serves refreshed screenshots and only its public recording", async () => {
     const homepage = await (await app.request("/")).text();
-    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/developer-terminal.webp?v=13");
-    expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(8);
+    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/developer-terminal.webp?v=15");
+    expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(10);
     expect(homepage).toContain('aria-label="Footer navigation"');
     expect(homepage).toContain('class="nav-menu"');
     expect(homepage).toContain('class="whats-new-fab"');
+    expect(homepage).toContain('aria-label="Preview browser appearances"');
+    expect(homepage.match(/data-appearance="/g)).toHaveLength(3);
     expect(homepage).toContain('aria-label="Kudium on GitHub"');
     expect(homepage).toContain('href="/use-cases#developers"');
     for (const removed of ["Designed in the open", "Coming next", "Coming soon", "Available now", "Real browser UI.", "Spaces, groups &amp; collections", "↗"]) {
       expect(homepage).not.toContain(removed);
     }
-    for (const name of ["design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "developer-files", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
-      expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=13`);
+    for (const name of ["appearance-aurora", "appearance-dusk", "appearance-sand", "developer-git", "developer-git-detail", "horizontal-previews-detail", "design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "developer-files", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
+      expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=15`);
       expect((await app.request(`/assets/product/demo/${name}.webp`)).status).toBe(200);
     }
-    for(const slug of ["focus-mode", "external-ai", "email-aliases"]) {
+    for(const slug of ["appearance", "developer-git", "tab-previews", "focus-mode", "external-ai", "email-aliases"]) {
       expect(homepage).toContain(`/tutorials/${slug}`);
       expect((await app.request(`/tutorials/${slug}`)).status).toBe(200);
     }
