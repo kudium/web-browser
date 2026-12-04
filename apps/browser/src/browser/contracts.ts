@@ -50,6 +50,8 @@ export interface BrowserTabRequest {
   mutationId?: string;
   url?: string;
   background?: boolean;
+  /** Placement only, separate from Chromium's opener relationship. */
+  sourceId?: string;
   profileId?: string;
   groupId?: string;
   id?: string;

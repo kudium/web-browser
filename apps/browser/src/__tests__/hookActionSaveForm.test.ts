@@ -215,13 +215,13 @@ it('saves only after review and revalidates the form and group scope', async () 
     JSON.stringify((showBrowserDialog as jest.Mock).mock.calls)
   ).not.toContain('private-password');
 });
-it('does not save on cancellation, navigation, insecure pages or changed values', async () => {
+it('does not save on cancellation, navigation, non-web pages or changed values', async () => {
   (showBrowserDialog as jest.Mock).mockResolvedValueOnce({ response: 0 });
   await saveActionForm(options());
   expect(savePersonalDocument).not.toHaveBeenCalled();
   await expect(
-    saveActionForm({ ...options(), url: 'http://example.com' })
-  ).rejects.toThrow('HTTPS');
+    saveActionForm({ ...options(), url: 'file:///example' })
+  ).rejects.toThrow('HTTP or HTTPS');
   (readActionFormForSave as jest.Mock)
     .mockResolvedValueOnce(fields)
     .mockResolvedValueOnce([{ ...fields[0], value: 'changed' }]);
@@ -250,4 +250,10 @@ it('aborts the review on Personal Data lock and releases the lock listener', asy
   await expect(saveActionForm(options())).rejects.toThrow();
   expect(savePersonalDocument).not.toHaveBeenCalled();
   expect(off).toHaveBeenCalled();
+});
+
+it('reviews HTTP form saving and retains its exact origin and group', async () => {
+  await saveActionForm({ ...options(), url: 'http://localhost:8989/signup' });
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  expect(savePersonalDocument).toHaveBeenCalledWith(expect.objectContaining({ origin: 'http://localhost:8989' }), 'group:work', expect.any(Function));
 });

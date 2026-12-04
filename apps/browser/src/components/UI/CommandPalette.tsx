@@ -31,6 +31,8 @@ import {
 import { resolveAddress, cachedSearchEngines } from '../../utils/navigation';
 import { commandDestination } from '../../utils/commandNavigation';
 import { IApp } from '../../types';
+import { insertTabAfter } from '../../utils/tabNeighbors';
+import { cachedWebsiteIcon } from '../../browser/siteIcons';
 import { AppManager } from '../../utils/AppManager';
 import { SpaceManager, useSpaces } from '../../utils/SpaceManager';
 import { browser } from '../../browser/client';
@@ -197,7 +199,9 @@ export function CommandPalette({
         const item = destination.app;
         if (source && !createGroup) {
           const all = AppManager.getAll();
-          AppManager.set([...all, { ...item, position: all.length + 1 }]);
+          if (!item.icon) item.icon = cachedWebsiteIcon(all, item.url, loginProfileKey(item));
+          const trigger = groupSource && groupKey(groupSource) === groupKey(source) ? groupSource : source;
+          AppManager.set(insertTabAfter(all, trigger.id, item));
         } else AppManager.add(item);
         select(item);
       }
@@ -354,7 +358,7 @@ export function CommandPalette({
       id: item.id,
       title: item.customName || item.name,
       detail,
-      icon: <AppIcon icon={item.icon} title={item.name} />,
+      icon: <AppIcon icon={item.icon} title={item.name} url={item.url} />,
       run: () => {
         if (!tagScope && !groupScope && (openInNewGroup || query.trim()))
           navigate(item.url);

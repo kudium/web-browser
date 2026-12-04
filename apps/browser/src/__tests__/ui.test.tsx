@@ -7,6 +7,7 @@ import { eventBus } from '../utils/EventBus';
 import { EVENT_KEY } from '../utils/constant';
 import { TabOption } from '../components/View/Settings/tabs/TabOption';
 import { getAppearance } from '../utils/appearance';
+import { folderTabBranches, setTabParent } from '../browser/tabBranches';
 
 jest.mock('../utils/EventBus', () => ({
   eventBus: { on: jest.fn(() => () => {}), dispatch: jest.fn() },
@@ -24,6 +25,54 @@ beforeEach(() => {
   Object.assign(window, {
     electron: { siteDeveloper: { project: jest.fn().mockResolvedValue(null) } },
   });
+});
+
+it('inserts website child tabs after their trigger using the latest saved order', () => {
+  const tab = (id: string, openerTabId?: string) => ({ id, openerTabId, name: id,
+    sessionId: 'group', spaceId: 'default', url: 'https://example.com', icon: '' });
+  AppManager.set([tab('first'), tab('trigger'), tab('last')]);
+  AppManager.add(tab('child', 'trigger'));
+  expect(AppManager.getAll().map(item => item.id)).toEqual(['first', 'trigger', 'child', 'last']);
+  AppManager.add(tab('second-child', 'trigger'));
+  expect(AppManager.getAll().map(item => item.id)).toEqual(['first', 'trigger', 'second-child', 'child', 'last']);
+  AppManager.add(tab('nested-child', 'child'));
+  expect(AppManager.getAll().map(item => item.id)).toEqual(['first', 'trigger', 'second-child', 'child', 'nested-child', 'last']);
+  expect(AppManager.getAll().map(item => item.position)).toEqual([1, 2, 3, 4, 5, 6]);
+});
+
+it('supports placement without inventing an opener and appends when the trigger is missing', () => {
+  const tab = (id: string) => ({ id, name: id, sessionId: 'group', url: 'https://example.com', icon: '' });
+  AppManager.set([tab('first'), tab('last')]);
+  AppManager.add(tab('independent'), 'first');
+  expect(AppManager.getAll().map(item => item.id)).toEqual(['first', 'independent', 'last']);
+  expect(AppManager.getBy('id', 'independent')?.openerTabId).toBeUndefined();
+  AppManager.add(tab('orphan'), 'removed');
+  expect(AppManager.getAll().map(item => item.id)).toEqual(['first', 'independent', 'last', 'orphan']);
+});
+
+it('seeds new tabs with saved same-origin logos without borrowing icons from other profiles', () => {
+  const icon = 'data:image/png;base64,aW1hZ2U=';
+  AppManager.set([{ id: 'source', name: 'Source', url: 'https://example.com/old', sessionId: 'work', icon }]);
+  AppManager.add({ id: 'child', name: 'Child', url: 'https://example.com/new', sessionId: 'work', icon: '' });
+  expect(AppManager.getBy('id', 'child')?.icon).toBe(icon);
+  AppManager.add({ id: 'other', name: 'Other', url: 'https://example.com/new', sessionId: 'personal', icon: '' });
+  expect(AppManager.getBy('id', 'other')?.icon).toBe('');
+});
+
+it('persists nested relationships and collapsed state through storage reload and archive restoration', () => {
+  const tab = (id: string) => ({ id, name: id, sessionId: 'group', url: 'https://example.com', icon: '' });
+  AppManager.set([ { ...tab('root'), tabLinksCollapsed: true }, { ...tab('child'), openerTabId: 'root' } ]);
+  const saved = JSON.parse(localStorage.getItem('user_apps')!);
+  localStorage.setItem('user_apps', JSON.stringify(saved));
+  const child = AppManager.getBy('id', 'child')!;
+  const restored = AppManager.restore({ ...child, archived: true });
+  expect(restored.openerTabId).toBeUndefined();
+  expect(restored.parentTabId).toBe('root');
+  expect(folderTabBranches(AppManager.getAll())[0].children[0].tab.id).toBe('child');
+  expect(AppManager.getBy('id', 'root')?.tabLinksCollapsed).toBe(true);
+  AppManager.set(setTabParent(AppManager.getAll(), 'child', null));
+  expect(AppManager.getBy('id', 'child')?.parentTabId).toBeNull();
+  expect(folderTabBranches(AppManager.getAll())).toHaveLength(2);
 });
 it('adds an independent app and preserves the group when editing', () => {
   render(

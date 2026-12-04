@@ -8,6 +8,8 @@ export function newPageTab(source: IApp, url: string, id: string): IApp {
     url,
     name: new URL(url).hostname || 'New tab',
     openerTabId: undefined,
+    parentTabId: undefined,
+    tabLinksCollapsed: undefined,
     restorationId: undefined,
     tabPinned: false,
     tabDefaultURL: undefined,

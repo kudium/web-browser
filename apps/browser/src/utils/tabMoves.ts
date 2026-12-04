@@ -123,6 +123,7 @@ export function duplicateGroup(apps: IApp[], sourceId: string): IApp[] {
     sessionNameCustom: false,
     sessionNameGenerated: true,
     openerTabId: tab.openerTabId ? ids.get(tab.openerTabId) : undefined,
+    parentTabId: tab.parentTabId === null ? null : (tab.parentTabId || tab.openerTabId) ? ids.get((tab.parentTabId || tab.openerTabId)!) : undefined,
     archived: false,
     archivedAt: undefined,
     tags: tab.tags ? [...tab.tags] : undefined,

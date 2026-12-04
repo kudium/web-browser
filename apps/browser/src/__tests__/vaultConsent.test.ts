@@ -269,3 +269,11 @@ it('enables AI on new website form saves while preserving an existing opt-out', 
   saveWebsiteFields(vault, url, undefined, fields);
   expect(vault.edit(saved.id).allowAI).toBe(false);
 });
+
+it('saves HTTP website records with strict scheme, port and group scope', () => {
+  vault.save({ ...record, origin: 'http://localhost:8989', allowAI: true }, 'local-group');
+  expect(vault.forFill(record.id, 'http://localhost:8989/login', true, 'local-group').origin).toBe('http://localhost:8989');
+  expect(() => vault.forFill(record.id, 'https://localhost:8989', true, 'local-group')).toThrow();
+  expect(() => vault.forFill(record.id, 'http://localhost:8990', true, 'local-group')).toThrow();
+  expect(() => vault.forFill(record.id, 'http://localhost:8989', true, 'other-group')).toThrow();
+});

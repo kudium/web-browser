@@ -203,7 +203,7 @@ export function AIWorkingTabsBadge({
                   />
                 </span>
               ) : (
-                <AppIcon icon={tab.icon || ''} title={tab.name} />
+                <AppIcon icon={tab.icon || ''} title={tab.name} url={tab.url} />
               )}
               <span className="ai-working-tab-details">
                 <span className="ai-working-tab-title">{tab.name}</span>

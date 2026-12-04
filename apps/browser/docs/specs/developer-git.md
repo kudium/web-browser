@@ -22,7 +22,10 @@ preview. Saving opens a native save dialog only after the action is chosen.
 Scripts preload once for the available project and refresh on shared change events; opening their menu does not load values. Menus are constructed lazily, read cached metadata, and perform no Git or
 filesystem work on opening. Mutations revalidate the reviewed status and linked
 folder authority. Async history and source work cannot open in a newly selected
-project. Editor discovery is an explicit menu action, rather than a scan on open.
+project. The Editor chooser lives in the Files toolbar. Its first explicit opening
+loads installed editors; reopening reuses that list, with Refresh editors available
+for rediscovery. Jump to Source opens Files, expands only the target's ancestors,
+and selects, focuses and scrolls to the file in the tree.
 
 The Developer tool rail has **Links** for project web links and **Git** for local
 source control. Links currently contains the configured repository URL; the
@@ -152,3 +155,56 @@ selection, staged-only data and unchanged chat histories. Tests never commit
 or push the developer checkout or call a paid model.
 
 The Git view uses the shared system-font and type-size tokens. Staged and Unstaged are semibold parent headings, with an 18 px indentation step for folders and files. Status labels, counts, and stage/unstage buttons appear on row hover or keyboard focus; touch layouts retain accessible controls. A vertical splitter between preview and commit sections uses the existing `react-resizable-panels` library, saves its layout, supports keyboard adjustment, and resets on double-click or Enter. Resizing keeps the selected diff and commit draft mounted.
+
+## Folders containing multiple repositories
+
+If the linked folder belongs to a repository, Git retains its existing root or
+linked-subfolder scope. Git also continues discovering independent repositories below
+it, including submodules and worktrees with a `.git` file. There is one **Staged** tree and one
+**Unstaged** tree, each grouping files beneath their repository's relative folder
+name. There is no repository picker and no duplicated commit form. The existing
+shared diff, resizing, hover actions and lazy context menus remain in place.
+Repository and folder groups start collapsed; Staged and Unstaged remain open.
+
+Stage/Unstage all affects the respective files across roots; a repository or folder
+action affects only its own files. File actions and Jump to source use the full
+path within the linked folder. The shared commit message applies to repositories
+with staged changes; untouched repositories are skipped. Commit and Push pushes
+each resulting commit using its own upstream. Independent Git repositories cannot
+commit atomically: a later failure retains successful commits and reports which
+roots completed, leaving the remaining draft and staged changes available to retry.
+AI generation makes one bounded request using guidance and staged changes from the
+participating repositories. Amend is available when its target is unambiguous:
+one repository, or one repository with staged changes.
+
+Discovery skips symlinks and dependency/build directories. Its scan has a four-second
+deadline, 32 folder levels, 10,000 queued/visited folders, 2,000 subdirectories per
+directory, and 200 repositories. A visible notice reports incomplete results. Git validation
+uses the existing command deadlines and linked-folder access checks. Status reads
+have at most four repositories in flight. Opening context menus performs no scan.
+Metadata reads run in batches of at most eight folders. Limit notices retain the
+repositories already discovered and distinguish an incomplete search from a Git error.
+Refresh Git bypasses the 60-second shared discovery cache; folder topology and Git-marker changes also
+invalidate it. Ordinary file edits refresh status without rescanning the tree. Watchers and late
+async responses are cleaned up when the linked project changes. Reviewed status
+tokens include all repository identities and reviewed versions, and each mutation
+revalidates the individual repository before acting.
+
+
+## Working-file editing and preview latency
+
+Diffs of HEAD and the index remain read-only. Edit working file opens the shared
+DeveloperFiles editor inline, with its drafts, syntax support, versioned Save and
+conflict checks. Saving does not stage changes or alter the reviewed index. The
+inline editor loads only the selected file, without listing its parent folder.
+
+Read-only workspace diff/history requests reuse the reviewed aggregate snapshot
+for up to 60 seconds and validate the selected repository's current version and
+scope. They do not run status in unrelated roots. Mutations still obtain fresh
+aggregate review state. Repository identity metadata is bounded and cached; each
+use rechecks access, real paths and Git markers, including new nested repositories.
+Diffs also reuse a bounded 60-second repository review. They verify HEAD, index
+metadata and the selected working file's metadata before reading its diff, rather
+than running full status and statting unrelated changed files. A changed review
+falls back to full validation. Mutations always run fresh status checks. Refreshing
+the same file retains its visible diff while revalidating, instead of unmounting it.

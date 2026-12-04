@@ -80,3 +80,23 @@ it('keeps the dropdown hidden in scroll mode', async () => {
   await waitFor(() => expect(strip.getAttribute('data-fade-left')).toBe('true'));
   expect(strip.getAttribute('data-fade-right')).toBe('false');
 });
+
+it('refreshes bounded drag gaps after scrolling without covering tab controls', async () => {
+  const { container } = render(
+    <HorizontalTabList mode="scroll" tabs={tabs} onSelect={() => {}}>
+      <div className="horizontal-tab" data-left="-105" />
+      <div className="horizontal-tab" data-left="5" />
+    </HorizontalTabList>
+  );
+  const strip = container.querySelector<HTMLDivElement>('[data-overflow]')!;
+  expect(strip.querySelector<HTMLElement>('.tab-strip-drag-gap')!.style.width).toBe('5px');
+  strip.scrollLeft = 110;
+  strip.querySelector('.horizontal-tab')!.setAttribute('data-left', '-215');
+  strip.querySelectorAll('.horizontal-tab')[1].setAttribute('data-left', '-105');
+  fireEvent.scroll(strip);
+  await waitFor(() => {
+    const gap = strip.querySelector<HTMLElement>('.tab-strip-drag-gap')!;
+    expect(gap.style.left).toBe('110px');
+    expect(gap.style.width).toBe('100px');
+  });
+});

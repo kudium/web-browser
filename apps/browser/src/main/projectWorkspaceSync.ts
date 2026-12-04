@@ -1,3 +1,4 @@
+import { projectFolderAccessNotice } from '../browser/developerProject';
 import type { IApp } from '../types';
 import { aiGroupId } from '../browser/aiGroups';
 import {
@@ -107,7 +108,7 @@ export class ProjectWorkspaceSync {
           tab.sessionMode,
           tab.tabPinned,
           tab.aiTrusted,
-        ])
+        ]),
       );
       if (this.fingerprints.get(key) === next) continue;
       this.fingerprints.set(key, next);
@@ -164,19 +165,19 @@ export class ProjectWorkspaceSync {
             !workspaceDiffEmpty(
               diffWorkspaceManifest(
                 workspaceFromBrowser(tabs, key, folder, file),
-                file
-              )
+                file,
+              ),
             );
           this.baselines.set(key, { folder, contents, needsReview });
           if (needsReview)
             throw new Error(
-              'The saved project setup differs from this browser. Link the folder again to review it before saving browser changes.'
+              'The saved project setup differs from this browser. Link the folder again to review it before saving browser changes.',
             );
           // Opening a browser must not replace a team's existing project setup.
           if (file && !accepted) continue;
         } else if (baseline.needsReview || baseline.contents !== contents) {
           throw new Error(
-            'The configuration changed outside Kudium. Link the folder again to review it before saving browser changes.'
+            'The configuration changed outside Kudium. Link the folder again to review it before saving browser changes.',
           );
         }
         const manifest = workspaceFromBrowser(tabs, key, folder, file);
@@ -190,7 +191,12 @@ export class ProjectWorkspaceSync {
         if (this.notices.delete(key))
           this.listeners.forEach((listener) => listener());
       } catch (error) {
-        const notice = `Could not save kudium.workspace.json: ${(error as Error).message}`;
+        const denied = ['EPERM', 'EACCES'].includes(
+          (error as NodeJS.ErrnoException).code || '',
+        );
+        const notice = denied
+          ? projectFolderAccessNotice(process.platform === 'darwin')
+          : `Could not save kudium.workspace.json: ${(error as Error).message}`;
         if (this.notices.get(key) !== notice) {
           this.notices.set(key, notice);
           this.listeners.forEach((listener) => listener());

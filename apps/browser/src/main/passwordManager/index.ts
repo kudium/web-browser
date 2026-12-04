@@ -1,3 +1,4 @@
+import { isPersonalDataWebsite } from '../../browser/personalDataWebsite';
 import { validAutofillPopupPlacement } from '../../browser/autofillPopupPlacement';
 import { setActiveNote } from '../activeNote';
 import { showAppToast } from '../appToast';
@@ -180,7 +181,7 @@ export function personalDataFormAvailable(contents: WebContents) {
   try {
     const url = new URL(contents.getURL());
     const scope = pageScopes.get(contents.id)?.();
-    return url.protocol === 'https:' && preferences.personalDataAutofill !== false &&
+    return isPersonalDataWebsite(url.href) && preferences.personalDataAutofill !== false &&
       !preferences.personalDataAutofillExcludedSites.includes(url.origin) &&
       !getGroupLocks().locked((scope || '').replace(/^group:/, ''));
   } catch { return false; }
@@ -311,7 +312,7 @@ export function registerPasswordManager(
     try {
       const url = new URL(page.getURL());
       return (
-        url.protocol === 'https:' &&
+        isPersonalDataWebsite(page.getURL()) &&
         !preferences.personalDataAutofillExcludedSites.includes(url.origin)
       );
     } catch {
@@ -347,7 +348,7 @@ export function registerPasswordManager(
       !page ||
       page.isDestroyed() ||
       event.senderFrame !== page.mainFrame ||
-      !page.getURL().startsWith('https:') ||
+      !isPersonalDataWebsite(page.getURL()) ||
       getGroupLocks().locked(
         (pageScopes.get(page.id)?.() || '').replace(/^group:/, ''),
       )
@@ -1400,7 +1401,7 @@ export function registerPasswordManager(
           .filter(
             (page) =>
               !page.isDestroyed() &&
-              page.getURL().startsWith('https:') &&
+              isPersonalDataWebsite(page.getURL()) &&
               (!request.scope || pageScopes.get(page.id)?.() === request.scope),
           )
           .map((page) => ({

@@ -1,6 +1,6 @@
 /* Optional callbacks retain standalone start-page behavior. */
 /* eslint-disable react/require-default-props */
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import kudiumLogo from '../../../assets/app-icon.png';
 import { browser } from '../../browser/client';
 import type { OnboardingAction } from '../../browser/onboarding';
@@ -12,19 +12,23 @@ const BrowserOnboarding = lazy(() =>
 
 function WelcomeShortcuts({
   floating = false,
+  compact = false,
   onTour,
 }: {
   floating?: boolean;
+  compact?: boolean;
   onTour: () => void;
 }) {
   return (
     <nav
-      className={`browser-welcome-shortcuts${floating ? ' browser-start-actions' : ''}`}
+      className={`browser-welcome-shortcuts${floating ? ' browser-start-actions' : ''}${compact ? ' browser-start-actions-compact' : ''}`}
       aria-label="Browser shortcuts"
     >
-      <button type="button" onClick={onTour}>
-        Take a tour
-      </button>
+      {!compact && (
+        <button type="button" onClick={onTour}>
+          Take a tour
+        </button>
+      )}
       {(
         [
           {
@@ -39,21 +43,23 @@ function WelcomeShortcuts({
           },
           { label: 'Import', name: 'Import browsing data', section: 'import' },
         ] as const
-      ).map((item) => (
-        <button
-          key={item.section}
-          type="button"
-          aria-label={item.name}
-          title={item.name}
-          onClick={() => {
-            void browser
-              .preferences('open', { section: item.section })
-              .catch(() => {});
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
+      )
+        .filter((item) => !compact || item.section === 'appearance')
+        .map((item) => (
+          <button
+            key={item.section}
+            type="button"
+            aria-label={item.name}
+            title={item.name}
+            onClick={() => {
+              void browser
+                .preferences('open', { section: item.section })
+                .catch(() => {});
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
     </nav>
   );
 }
@@ -64,13 +70,46 @@ export function BrowserWelcome({
   passive = false,
   onShowTour,
   onAction,
+  onNavigate,
 }: {
   privateMode?: boolean;
   preview?: boolean;
   passive?: boolean;
+  onNavigate?: (url: string) => void;
   onShowTour?: () => void;
   onAction?: (action: OnboardingAction) => Promise<void> | void;
 }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (preview || privateMode || !onNavigate) return undefined;
+    const open = (event: MessageEvent) => {
+      if (
+        event.source !== frame.current?.contentWindow ||
+        event.origin !== 'https://browser.kudium.com' ||
+        frame.current?.src !== 'https://browser.kudium.com/new-tab'
+      )
+        return;
+      const data = event.data;
+      if (
+        !data ||
+        data.type !== 'kudium-new-tab-open' ||
+        typeof data.url !== 'string' ||
+        data.url.length > 8192
+      )
+        return;
+      try {
+        const url = new URL(data.url);
+        if (
+          ['http:', 'https:'].includes(url.protocol) &&
+          !url.username &&
+          !url.password
+        )
+          onNavigate(url.href);
+      } catch {}
+    };
+    window.addEventListener('message', open);
+    return () => window.removeEventListener('message', open);
+  }, [onNavigate, preview, privateMode]);
   const [startPage, setStartPage] = useState<'kudium' | 'blank' | 'custom'>(
     'kudium',
   );
@@ -162,12 +201,13 @@ export function BrowserWelcome({
         </div>
       ) : (
         <iframe
+          ref={frame}
           className="browser-showcase"
           title="Start page website"
           src={
             startPage === 'custom' && customURL
               ? customURL
-              : 'https://browser.kudium.com'
+              : 'https://browser.kudium.com/new-tab'
           }
           sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
@@ -176,6 +216,7 @@ export function BrowserWelcome({
       {!preview && completed && (
         <WelcomeShortcuts
           floating
+          compact={startPage === 'kudium'}
           onTour={onShowTour || (() => setReplay(true))}
         />
       )}

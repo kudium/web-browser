@@ -63,3 +63,16 @@ The homepage refresh also captures Focus (available in stable 1.0.32 and later),
 Today tasks saved through the production todo service, fictional `.example` email
 aliases, a sandboxed Atlas Studio dashboard, and External AI settings with control
 disabled. Do not connect a personal inbox or install a client during photography.
+
+For the appearance, thumbnail-tab and Git homepage stories, run
+`KUDIUM_PHOTO_DESIGN_ONLY=1 npm run showcase:refresh`. This retains the verified
+older captures and adds Aurora, Dusk and Sand frames around real, signed-out
+public websites (Stripe, MDN, Apple, React, Bun and Tailwind CSS). Atlas remains only
+the disposable linked project, never the webpage in these homepage captures.
+Visit the six public pages twice, with a six-second second visit so each page
+can paint and pass the production cache cooldown without changing its budget. The Git scenario initializes a repository only in
+the disposable Atlas copy, stages `src/app.ts`, leaves documentation changes
+unstaged, and shows a side-by-side diff with an unsent commit draft. No commit or
+push action is performed from the browser. Inspect the selected tab against the
+native page URL recorded in the manifest. The close-up of horizontal tabs is a
+crop of the same real capture, generated with the full WebP images.

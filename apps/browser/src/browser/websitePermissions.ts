@@ -10,6 +10,7 @@ export function externalAppProtocol(value: string) {
 }
 
 export function websitePermissionLabel(key: string) {
+  if (/^ai-upload-folder:[a-f0-9]{64}$/.test(key)) return 'AI uploads from approved folder';
   const protocol = /^openExternal:([a-z][a-z0-9+.-]{0,63})$/.exec(key)?.[1];
   if (protocol) return `Open ${protocol} links`;
   if (key === 'openExternal') return 'Opening other apps';

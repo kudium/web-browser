@@ -7,7 +7,14 @@ import {
   useState,
 } from 'react';
 import { Tree, NodeRendererProps } from 'react-arborist';
-import { ChevronRight, File, Folder, Minus, Plus } from 'lucide-react';
+import {
+  ChevronRight,
+  File,
+  Folder,
+  GitBranch,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import type {
   GitSide,
   ProjectGitFile,
@@ -24,6 +31,7 @@ interface GitNode {
   files: ProjectGitFile[];
   file?: ProjectGitFile;
   children?: GitNode[];
+  repository?: boolean;
 }
 const statusLabels: Record<string, string> = {
   M: 'Modified',
@@ -138,7 +146,11 @@ function Row({ node, style }: NodeRendererProps<GitNode>) {
                 onSelect={() => {
                   void navigator.clipboard
                     .writeText(
-                      file?.path || node.data.id.slice(side.length + 1),
+                      file?.path ||
+                        node.data.id
+                          .slice(side.length + 1)
+                          .replace(/\/$/, '') ||
+                        '.',
                     )
                     .catch(() => {});
                 }}
@@ -152,7 +164,7 @@ function Row({ node, style }: NodeRendererProps<GitNode>) {
     >
       <div
         style={style}
-        className={`developer-git-tree-row ${section ? 'developer-git-tree-section' : ''} ${node.isSelected ? 'selected' : ''}`}
+        className={`developer-git-tree-row ${section || node.data.repository ? 'developer-git-tree-section' : ''} ${node.isSelected ? 'selected' : ''}`}
         data-depth={node.level}
       >
         <button
@@ -181,7 +193,14 @@ function Row({ node, style }: NodeRendererProps<GitNode>) {
           ) : (
             <ChevronRight size={13} className={node.isOpen ? 'open' : ''} />
           )}
-          {!section && (file ? <File size={14} /> : <Folder size={15} />)}
+          {!section &&
+            (file ? (
+              <File size={14} />
+            ) : node.data.repository ? (
+              <GitBranch size={15} />
+            ) : (
+              <Folder size={15} />
+            ))}
           <span>{node.data.name}</span>
           <small
             title={
@@ -215,7 +234,11 @@ function Row({ node, style }: NodeRendererProps<GitNode>) {
     </NativeContextMenu.Root>
   );
 }
-function branch(side: GitSide, files: ProjectGitFile[]): GitNode {
+function branch(
+  side: GitSide,
+  files: ProjectGitFile[],
+  roots = new Map<string, string>(),
+): GitNode {
   const root: GitNode = {
     id: side,
     name: side === 'staged' ? 'Staged' : 'Unstaged',
@@ -224,10 +247,30 @@ function branch(side: GitSide, files: ProjectGitFile[]): GitNode {
     children: [],
   };
   const folders = new Map<string, GitNode>();
+  const repositories = new Map<string, GitNode>();
   files.forEach((file) => {
-    const parts = file.path.split('/');
+    const parts = (
+      file.repository ? file.path.slice(file.repository.length + 1) : file.path
+    ).split('/');
     let parent = root;
-    let prefix = '';
+    let prefix = file.repository ? file.repository + '/' : '';
+    if (file.repository !== undefined) {
+      let group = repositories.get(file.repository);
+      if (!group) {
+        group = {
+          id: `${side}:${file.repository}/`,
+          name: file.repository || roots.get('') || 'Project',
+          side,
+          files: [],
+          children: [],
+          repository: true,
+        };
+        repositories.set(file.repository, group);
+        root.children!.push(group);
+      }
+      group.files.push(file);
+      parent = group;
+    }
     parts.slice(0, -1).forEach((part) => {
       prefix += `${part}/`;
       let next = folders.get(`${side}:${prefix}`);
@@ -279,10 +322,15 @@ export function DeveloperGitTree({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const data = useMemo(
-    () => [branch('staged', state.staged), branch('unstaged', state.unstaged)],
-    [state.staged, state.unstaged],
-  );
+  const data = useMemo(() => {
+    const roots = new Map(
+      state.repositories?.map((root) => [root.path, root.name]),
+    );
+    return [
+      branch('staged', state.staged, roots),
+      branch('unstaged', state.unstaged, roots),
+    ];
+  }, [state.staged, state.unstaged, state.repositories]);
   const actions = useMemo(
     () => ({ busy, select: onSelect, move: onMove, more: onAction }),
     [busy, onSelect, onMove, onAction],
@@ -297,7 +345,8 @@ export function DeveloperGitTree({
           rowHeight={32}
           indent={18}
           padding={4}
-          openByDefault
+          openByDefault={false}
+          initialOpenState={{ staged: true, unstaged: true }}
           disableDrag
           disableDrop
           disableEdit

@@ -1,3 +1,4 @@
+import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { personalDataMatching } from '../browser/personalDataMatching';
 import type { BrowserWindow, WebContents } from 'electron';
 import { createHash } from 'crypto';
@@ -97,8 +98,7 @@ export async function fillActionPersonalData(options: {
 }) {
   const { owner, contents, token, url, scope, field, check } = options;
   check();
-  if (new URL(url).protocol !== 'https:')
-    throw new Error('Personal Data autofill requires an HTTPS website.');
+  personalDataWebsiteOrigin(url);
   const status = passwordVault().status(scope);
   if (!status.initialized)
     throw new Error(
@@ -173,10 +173,11 @@ export async function prepareInputPersonalData(
     },
   });
   if (!request.fields.some((field) => field.personalData)) return undefined;
-  if (new URL(url).protocol !== 'https:')
-    return unavailable(
-      'Saved Personal Data requires HTTPS. Enter a value instead.'
-    );
+  try {
+    personalDataWebsiteOrigin(url);
+  } catch {
+    return unavailable('Saved Personal Data requires an HTTP or HTTPS website.');
+  }
   check();
   signal.throwIfAborted();
   const status = passwordVault().status(scope);

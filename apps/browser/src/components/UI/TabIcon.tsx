@@ -10,14 +10,14 @@ export type TabAppearance = Pick<
 export function TabIcon({
   tab,
 }: {
-  tab: Pick<IApp, 'icon' | 'name' | 'customIconEmoji' | 'customIconImage'>;
+  tab: Pick<IApp, 'icon' | 'name' | 'customIconEmoji' | 'customIconImage'> & Partial<Pick<IApp, 'url'>>;
 }) {
   return tab.customIconEmoji ? (
     <span className="app-icon session-symbol" aria-hidden="true">
       {tab.customIconEmoji}
     </span>
   ) : (
-    <AppIcon icon={tab.customIconImage || tab.icon} title={tab.name} />
+    <AppIcon icon={tab.customIconImage || tab.icon} title={tab.name} url={tab.url} />
   );
 }
 export function TabIconPicker({

@@ -70,7 +70,7 @@ it('starts browsing without changing optional settings', async () => {
   );
   expect(screen.getByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com',
+    'https://browser.kudium.com/new-tab',
   );
   expect(browser.preferenceAction).toHaveBeenCalledTimes(1);
 });
@@ -95,7 +95,7 @@ it('remembers completed onboarding', async () => {
   render(<BrowserWelcome />);
   expect(await screen.findByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com',
+    'https://browser.kudium.com/new-tab',
   );
   expect(
     screen.queryByRole('button', { name: 'Start browsing' }),
@@ -145,7 +145,7 @@ it('updates the open start page when its saved Preferences change', async () => 
   act(() => receive({ setupCompleted: true, startPage: 'kudium' }));
   expect(screen.getByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com',
+    'https://browser.kudium.com/new-tab',
   );
 });
 it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved data', async () => {
@@ -169,7 +169,7 @@ it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved d
   render(<BrowserWelcome />);
   expect(await screen.findByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com',
+    'https://browser.kudium.com/new-tab',
   );
 });
 
@@ -207,4 +207,37 @@ it('does not load preferences or first-launch setup in a private window', async 
   await screen.findByRole('heading', { name: 'Private browsing' });
   expect(browser.preferences).not.toHaveBeenCalled();
   expect(browser.preferenceAction).not.toHaveBeenCalled();
+});
+
+it('accepts navigation only from the hosted start frame and rejects unsafe URLs', async () => {
+  (browser.preferences as jest.Mock).mockResolvedValue({
+    setupCompleted: true,
+  });
+  const navigate = jest.fn();
+  render(<BrowserWelcome onNavigate={navigate} />);
+  const frame = (await screen.findByTitle(
+    'Start page website',
+  )) as HTMLIFrameElement;
+  const send = (
+    url: string,
+    origin = 'https://browser.kudium.com',
+    source = frame.contentWindow,
+  ) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin,
+          source,
+          data: { type: 'kudium-new-tab-open', url },
+        }),
+      );
+    });
+  send('https://example.com/');
+  expect(navigate).toHaveBeenCalledWith('https://example.com/');
+  send('javascript:alert(1)');
+  send('file:///etc/passwd');
+  send('https://user:password@example.com/');
+  send('https://example.com/', 'https://evil.example');
+  send('https://example.com/', 'https://browser.kudium.com', window);
+  expect(navigate).toHaveBeenCalledTimes(1);
 });

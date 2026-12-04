@@ -31,3 +31,30 @@ This implementation opens HTTP/HTTPS destinations as independent tabs. It does n
 - [x] Create a tab/session from the address field only when no tab is selected.
 - [x] Keep explicit separate-session commands available.
 - [x] Electron regression verifies cross-origin address navigation preserves tab count, session partition, selection, and back history.
+
+## Temporary link branches
+
+Expanded folder groups display multiple child tabs beneath their original source using a single nesting level. Links opened from a child appear alongside the other children under the original source, in saved tab order. No extra tabs are automatically closed or hidden. Preferences > Appearance > Nest opened links defaults on; disabling it restores a flat list without changing openers, sessions or tab membership. Native new-tab links and the website context menu participate; opening a separate group remains independent. Each branch can collapse. Its close button archives all still-related child tabs in one workspace update and selects the original source without reloading it. Archive/undo remain available. Closing a child independently retains normal tab behavior. Moved tabs and unrelated groups are excluded. Compact mode keeps the existing stack preview. This is a visual hierarchy, not a second session or tab store.
+
+`parentTabId` persists the visual relationship separately from the live Chromium
+opener. Explicit null means a user detached that tab. Existing opener-only records
+migrate on read. Workspace continuity sync includes this parent and
+`tabLinksCollapsed`; restoration clears the native opener while retaining the
+visual relationship. Duplicating a group remaps parent IDs to its new tabs.
+
+Drag a tab onto a container or the middle of a main row to nest it. Drop onto the
+main list or a main row's edge to detach/reorder it. Context menus also provide
+Nest under and Move to main list. These actions preserve tab IDs, URLs and login
+sessions, reject cycles and stale/cross-group parents, and save through the shared
+workspace path. The borderless container uses a faint tint of its parent website's
+normalized primary color, falling back to the space accent. Its heading is quieter
+than child rows, with a full-height collapse control and deeper child indentation.
+
+The disposable `folder-tab-branch-smoke.cjs` fixture checks native row-height
+alignment, borderless styling, single-level layout, reload persistence and
+synthetic nest/unnest drop handlers using the production component and tab model.
+It does not establish physical dragging or full-shell menu behavior.
+
+## New-tab placement
+
+Tabs opened by a website, its context menu or an extension are inserted immediately after their triggering tab. The New Tab palette uses the selected tab in its target group, and Duplicate retains the same placement. Placement uses the latest workspace list and updates saved positions in one write. A missing trigger falls back to appending. Placement does not invent an opener or change the destination session. Existing home and pinned tab display priorities remain in effect.

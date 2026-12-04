@@ -5,8 +5,10 @@ export interface ProjectGitFile {
   status: string;
   side: GitSide;
   restricted?: boolean;
+  repository?: string;
 }
 export interface ProjectGitState {
+  repositories?: ProjectGitRepository[];
   version: string;
   indexVersion?: string;
   head?: string;
@@ -19,8 +21,13 @@ export interface ProjectGitState {
   outsideStaged: number;
   conflicts: boolean;
 }
-export type ProjectGitRequest =
-  | { action: 'status' }
+export interface ProjectGitRepository {
+  path: string;
+  name: string;
+}
+export type ProjectGitRequest = { repository?: string } & (
+  | { action: 'repositories'; refresh?: boolean }
+  | { action: 'status'; refresh?: boolean }
   | { action: 'watch'; enabled: boolean }
   | { action: 'diff'; side: GitSide; path: string; version: string }
   | { action: 'stage' | 'unstage'; paths: string[]; version: string }
@@ -53,8 +60,10 @@ export type ProjectGitRequest =
       amend?: boolean;
       head?: string;
     }
-  | { action: 'push'; version: string };
+  | { action: 'push'; version: string }
+);
 export interface ProjectGitResult {
+  repositories?: ProjectGitRepository[];
   state?: ProjectGitState;
   diff?: string;
   notice?: string;

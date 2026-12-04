@@ -30,8 +30,15 @@ export function allowWebsiteCertificateErrors(
       }
       sessionErrors.set(origin, error);
       event.preventDefault();
-      callback(true);
-      changed();
+      // Electron emits this event on WebContents and then app using the same
+      // native request. Completing it synchronously can free request_url before
+      // the app event converts it to V8 (Electron 45, native use-after-free).
+      // Preserve the existing website certificate policy, but finish only once
+      // native event dispatch has unwound, including when this tab closes.
+      setImmediate(() => {
+        callback(!contents.isDestroyed());
+        if (!contents.isDestroyed()) changed();
+      });
     }
   );
 }

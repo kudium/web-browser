@@ -129,6 +129,7 @@ export function DeveloperFileTree({
   onError,
   onEntryCount,
   position,
+  revealRequest,
   onPositionChange,
   onFileMenu,
 }: {
@@ -142,6 +143,7 @@ export function DeveloperFileTree({
   onError: (message: string) => void;
   onEntryCount: (count: number) => void;
   position?: DeveloperFilePosition;
+  revealRequest?: { path: string; token: number };
   onFileMenu?: (items: ProjectFileEntry[]) => void;
   onPositionChange?: (patch: Partial<DeveloperFilePosition>) => void;
 }) {
@@ -154,6 +156,10 @@ export function DeveloperFileTree({
   const generation = useRef(0);
   const restored = useRef(false);
   const restoring = useRef(false);
+  const revealed = useRef('');
+  const revealKey = revealRequest
+    ? `${sourceId}:${revealRequest.token}:${revealRequest.path}`
+    : '';
   const snapshot = useRef(position);
   const latestPosition = useRef(position);
   latestPosition.current = position;
@@ -265,7 +271,13 @@ export function DeveloperFileTree({
     return mapEntries(entries);
   }, [entries, branches]);
   useEffect(() => {
-    if (disabled || !tree.current || !snapshot.current) return undefined;
+    if (
+      disabled ||
+      !tree.current ||
+      !snapshot.current ||
+      restored.current ||
+      (revealRequest && revealed.current !== revealKey)
+    ) return undefined;
     const api = tree.current;
     const saved = snapshot.current;
     let loadingBranch = false;
@@ -299,7 +311,40 @@ export function DeveloperFileTree({
       restored.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [data, disabled, refreshKey]);
+  }, [data, disabled, refreshKey, revealKey]);
+  useEffect(() => {
+    if (
+      !revealRequest || revealed.current === revealKey || disabled || !tree.current
+    ) return undefined;
+    const api = tree.current;
+    const parts = revealRequest.path.split('/');
+    for (let index = 1; index < parts.length; index += 1) {
+      const path = parts.slice(0, index).join('/');
+      const node = api.get(`entry:${path}`);
+      if (!node?.isInternal) return undefined;
+      if (!node.isOpen) node.open();
+      const branch = branchRef.current[path];
+      if (!branch) {
+        void loadBranchRef.current(path);
+        return undefined;
+      }
+      if (branch.loading || branch.error) return undefined;
+    }
+    const id = `entry:${revealRequest.path}`;
+    if (!api.get(id)) return undefined;
+    const current = generation.current;
+    const frame = requestAnimationFrame(() => {
+      if (current !== generation.current) return;
+      restored.current = true;
+      revealed.current = revealKey;
+      api.select(id, { focus: true, align: 'smart' });
+      root.current
+        ?.querySelector<HTMLElement>('[role="tree"]')
+        ?.focus({ preventScroll: true });
+      onPositionChange?.({ selected: [revealRequest.path] });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, disabled, revealKey, refreshKey]);
   const hasMatches = (nodes: FileNode[]): boolean =>
     nodes.some(
       (node) =>

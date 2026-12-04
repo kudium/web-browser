@@ -1,5 +1,15 @@
 # Shared cached tab previews
 
+Website logos reuse decoded PNGs from saved tabs with the same origin and login
+profile, so new tabs can display a known logo immediately. The native resolver
+also keeps up to 128 decoded site logos per Electron session and publishes a
+cached logo before refreshing it. Private and isolated sessions do not share
+this cache. Custom tab icons keep their existing priority.
+
+Unresolved logos use a domain initial or a matching system emoji with a subtle
+space-color tint. Internal pages retain a neutral globe. This fallback performs
+no network request and uses the same AppIcon in tab previews, lists and search.
+
 Enable **Preferences → Appearance → Preview tabs** to show page thumbnails above
 tab titles and favicons. The setting defaults to off and applies to both
 horizontal tab display modes. Popup-only modes keep their existing layout.

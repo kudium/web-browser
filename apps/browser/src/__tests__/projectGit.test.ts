@@ -56,6 +56,28 @@ it('discards only unstaged selected changes, preserving staged contents and unre
     }),
   ).rejects.toThrow('tracked unstaged');
 });
+it('previews only the reviewed file without repeating whole-repository status, and rejects changed file/index/HEAD', async () => {
+  write('fast.txt', 'before\n');
+  for (let i = 0; i < 20; i += 1) write(`other-${i}.txt`, 'before\n');
+  git('add', '.'); git('commit', '-m', 'feat: initial');
+  write('fast.txt', 'after\n');
+  for (let i = 0; i < 20; i += 1) write(`other-${i}.txt`, 'after\n');
+  const reviewed = await state();
+  const reads = jest.spyOn(fs.promises, 'lstat');
+  const result = await projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: reviewed.version });
+  expect(result.diff).toContain('+after');
+  // The preview probes its index and target, without statting every changed file.
+  expect(reads.mock.calls.length).toBeLessThan(8);
+  reads.mockRestore();
+  write('fast.txt', 'newer\n');
+  await expect(projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: reviewed.version })).rejects.toThrow('Changes have moved');
+  const second = await state();
+  git('add', '.');
+  await expect(projectGit(root, { action: 'diff', side: 'unstaged', path: 'fast.txt', version: second.version })).rejects.toThrow('Changes have moved');
+  const third = await state();
+  git('commit', '-m', 'fix: newer');
+  await expect(projectGit(root, { action: 'diff', side: 'staged', path: 'fast.txt', version: third.version })).rejects.toThrow('Changes have moved');
+});
 it('stashes selected changes and returns bounded file history without modifying unrelated changes', async () => {
   write('a.txt', 'initial\n');
   write('b.txt', 'initial\n');
@@ -524,4 +546,458 @@ it('stages a large folder through stdin without exceeding OS argument limits', a
   });
   expect(result.state?.staged).toHaveLength(paths.length);
   expect(result.state?.unstaged).toHaveLength(0);
+});
+it('discovers independent nested repositories only when the linked folder has no repository', async () => {
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  const init = (relative: string) => {
+    const folder = path.join(root, relative);
+    fs.mkdirSync(folder, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], {
+      cwd: folder,
+      stdio: 'ignore',
+    });
+    fs.writeFileSync(path.join(folder, 'README.md'), relative);
+    return folder;
+  };
+  init('backend');
+  init('apps/frontend');
+  init('node_modules/ignored');
+  const result = await projectGit(root, { action: 'repositories' });
+  expect(result.repositories).toEqual([
+    { path: 'backend', name: 'backend' },
+    { path: 'apps/frontend', name: 'frontend' },
+  ]);
+  const first = (
+    await projectGit(root, { action: 'status', repository: 'backend' })
+  ).state!;
+  await projectGit(root, {
+    action: 'stage',
+    repository: 'backend',
+    paths: ['README.md'],
+    version: first.version,
+  });
+  expect(
+    (await projectGit(root, { action: 'status', repository: 'backend' })).state!
+      .staged,
+  ).toHaveLength(1);
+  expect(
+    (await projectGit(root, { action: 'status', repository: 'apps/frontend' }))
+      .state!.staged,
+  ).toHaveLength(0);
+  const staged = (
+    await projectGit(root, { action: 'status', repository: 'backend' })
+  ).state!;
+  expect(
+    (
+      await projectGit(root, {
+        action: 'diff',
+        repository: 'backend',
+        side: 'staged',
+        path: 'README.md',
+        version: staged.version,
+      })
+    ).diff,
+  ).toContain('+backend');
+  await expect(
+    projectGit(root, {
+      action: 'stage',
+      repository: 'apps/frontend',
+      paths: ['README.md'],
+      version: staged.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
+});
+it('continues discovery below the root repository and preserves linked-subfolder scope', async () => {
+  fs.mkdirSync(path.join(root, 'nested'));
+  execFileSync('git', ['init'], {
+    cwd: path.join(root, 'nested'),
+    stdio: 'ignore',
+  });
+  expect(
+    (await projectGit(root, { action: 'repositories' })).repositories,
+  ).toEqual([
+    { path: '', name: path.basename(root) },
+    { path: 'nested', name: 'nested' },
+  ]);
+  fs.mkdirSync(path.join(root, 'src'));
+  expect(
+    (await projectGit(path.join(root, 'src'), { action: 'repositories' }))
+      .repositories,
+  ).toEqual([{ path: '', name: 'src' }]);
+});
+it('rejects escaped repository paths and symlinks without discovering outside repositories', async () => {
+  const pool = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-git-pool-'));
+  try {
+    fs.symlinkSync(root, path.join(pool, 'external'));
+    expect(
+      (await projectGit(pool, { action: 'repositories' })).repositories,
+    ).toEqual([]);
+    await expect(
+      projectGit(pool, { action: 'status', repository: 'external' }),
+    ).rejects.toThrow('outside the linked folder');
+    expect(validGitRequest({ action: 'status', repository: '../escape' })).toBe(
+      false,
+    );
+    expect(
+      validGitRequest({ action: 'repositories', repository: '/tmp' }),
+    ).toBe(false);
+    fs.mkdirSync(path.join(root, 'src'));
+    await expect(
+      projectGit(root, { action: 'status', repository: 'src' }),
+    ).rejects.toThrow('repository root');
+  } finally {
+    fs.rmSync(pool, { recursive: true, force: true });
+  }
+});
+it('discovers worktrees with a .git file and rechecks authorization during discovery', async () => {
+  write('a.txt', 'initial');
+  git('add', '.');
+  git('commit', '-m', 'feat: initial');
+  const pool = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-git-worktrees-'));
+  try {
+    git('worktree', 'add', '-b', 'feature', path.join(pool, 'feature'));
+    expect(
+      (await projectGit(pool, { action: 'repositories' })).repositories,
+    ).toEqual([{ path: 'feature', name: 'feature' }]);
+    expect(
+      (await projectGit(pool, { action: 'status', repository: 'feature' }))
+        .state!.branch,
+    ).toBe('feature');
+    await expect(
+      projectGit(pool, { action: 'repositories' }, () => {
+        throw new Error('Access revoked');
+      }),
+    ).rejects.toThrow('Access revoked');
+  } finally {
+    git('worktree', 'remove', '--force', path.join(pool, 'feature'));
+    fs.rmSync(pool, { recursive: true, force: true });
+  }
+});
+it('refreshes discovered roots and never accepts another repository review token', async () => {
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  const init = (name: string) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir);
+    execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
+  };
+  init('first');
+  expect(
+    (await projectGit(root, { action: 'repositories' })).repositories,
+  ).toHaveLength(1);
+  init('second');
+  expect(
+    (await projectGit(root, { action: 'repositories', refresh: true }))
+      .repositories,
+  ).toHaveLength(2);
+  const first = (
+    await projectGit(root, { action: 'status', repository: 'first' })
+  ).state!;
+  const second = (
+    await projectGit(root, { action: 'status', repository: 'second' })
+  ).state!;
+  expect(first.version).not.toBe(second.version);
+  await expect(
+    projectGit(root, {
+      action: 'push',
+      repository: 'second',
+      version: first.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
+});
+it('bounds deep discovery and ignores late filesystem work after its deadline', async () => {
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  const deep = path.join(
+    root,
+    ...Array.from({ length: 33 }, (_, i) => `level-${i}`),
+  );
+  fs.mkdirSync(deep, { recursive: true });
+  execFileSync('git', ['init'], { cwd: deep, stdio: 'ignore' });
+  expect((await projectGit(root, { action: 'repositories' })).notice).toContain(
+    '32 folder levels',
+  );
+  const read = jest
+    .spyOn(fs.promises, 'readdir')
+    .mockImplementationOnce(() => new Promise(() => {}) as any);
+  try {
+    const result = await projectGit(root, {
+      action: 'repositories',
+      refresh: true,
+    });
+    expect(result.repositories).toEqual([]);
+    expect(result.notice).toContain('time limit');
+  } finally {
+    read.mockRestore();
+  }
+});
+it('bounds parallel repository metadata reads and skips generated dependency folders', async () => {
+  for (let i = 0; i < 12; i += 1) fs.mkdirSync(path.join(root, `folder-${i}`));
+  fs.mkdirSync(path.join(root, '.venv', '.git'), { recursive: true });
+  const read = fs.promises.readdir.bind(fs.promises);
+  let active = 0;
+  let peak = 0;
+  const probe = jest.spyOn(fs.promises, 'readdir').mockImplementation(async (directory, options) => {
+    active += 1; peak = Math.max(peak, active);
+    try { return await read(directory as any, options as any) as any; }
+    finally { active -= 1; }
+  });
+  try {
+    const result = await projectGit(root, { action: 'repositories', refresh: true });
+    expect(result.notice).toBeUndefined();
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(probe.mock.calls.some(([directory]) => String(directory).includes('.venv'))).toBe(false);
+    expect(probe.mock.calls.length).toBe(13);
+  } finally { probe.mockRestore(); }
+});
+function workspaceFixture() {
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  for (const name of ['frontend', 'backend']) {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir);
+    for (const args of [
+      ['init', '-b', 'main'],
+      ['config', 'user.name', 'Fixture'],
+      ['config', 'user.email', 'fixture@example.invalid'],
+    ])
+      execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(dir, 'app.ts'),
+      `export const name = '${name}';\n`,
+    );
+  }
+}
+it('groups all roots into shared sections and routes staging, diffs and a shared commit correctly', async () => {
+  workspaceFixture();
+  let snapshot = (await projectGit(root, { action: 'status' })).state!;
+  expect(snapshot.repositories).toHaveLength(2);
+  expect(snapshot.unstaged.map((file) => file.path)).toEqual([
+    'backend/app.ts',
+    'frontend/app.ts',
+  ]);
+  await projectGit(root, {
+    action: 'stage',
+    paths: snapshot.unstaged.map((file) => file.path),
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  expect(snapshot.staged).toHaveLength(2);
+  expect(snapshot.head).toBeUndefined();
+  const patch = await projectGit(root, {
+    action: 'diff',
+    path: 'frontend/app.ts',
+    side: 'staged',
+    version: snapshot.version,
+  });
+  expect(patch.diff).toContain("+export const name = 'frontend'");
+  expect(patch.diff).not.toContain("'backend'");
+  await projectGit(root, {
+    action: 'unstage',
+    paths: ['frontend/app.ts'],
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  expect(snapshot.staged.map((file) => file.path)).toEqual(['backend/app.ts']);
+  await projectGit(root, {
+    action: 'stage',
+    paths: ['frontend/app.ts'],
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  const result = await projectGit(root, {
+    action: 'commit',
+    message: 'feat: add applications',
+    version: snapshot.version,
+  });
+  expect(result.notice).toContain('backend, frontend');
+  expect(result.state!.staged).toEqual([]);
+  for (const name of ['frontend', 'backend'])
+    expect(
+      execFileSync('git', ['log', '-1', '--format=%s'], {
+        cwd: path.join(root, name),
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('feat: add applications');
+}, 15000);
+it('generates one message for multiple roots and rejects a stale workspace review', async () => {
+  workspaceFixture();
+  let snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await projectGit(root, {
+    action: 'stage',
+    paths: snapshot.unstaged.map((file) => file.path),
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  const requestText = jest.fn().mockResolvedValue('feat: add applications');
+  expect(
+    (
+      await projectGit(
+        root,
+        {
+          action: 'generate-message',
+          requestId: 'workspace',
+          version: snapshot.indexVersion!,
+        },
+        () => {},
+        { signal: new AbortController().signal, requestText },
+      )
+    ).message,
+  ).toBe('feat: add applications');
+  expect(requestText).toHaveBeenCalledTimes(1);
+  expect(requestText.mock.calls[0][1]).toContain('Repository: backend');
+  expect(requestText.mock.calls[0][1]).toContain('Repository: frontend');
+  fs.writeFileSync(path.join(root, 'backend/app.ts'), 'changed\n');
+  await expect(
+    projectGit(root, {
+      action: 'commit',
+      message: 'feat: stale',
+      version: snapshot.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
+}, 15000);
+it('reports partial commits and retains failed roots for retry without committing untouched roots', async () => {
+  workspaceFixture();
+  let snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await projectGit(root, {
+    action: 'stage',
+    paths: snapshot.unstaged.map((file) => file.path),
+    version: snapshot.version,
+  });
+  const hook = path.join(root, 'frontend/.git/hooks/pre-commit');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await expect(
+    projectGit(root, {
+      action: 'commit',
+      message: 'feat: applications',
+      version: snapshot.version,
+    }),
+  ).rejects.toThrow('Completed backend. frontend:');
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  expect(snapshot.staged.map((file) => file.path)).toEqual(['frontend/app.ts']);
+  fs.rmSync(hook);
+  expect(
+    (
+      await projectGit(root, {
+        action: 'commit',
+        message: 'feat: applications',
+        version: snapshot.version,
+      })
+    ).notice,
+  ).toBe('Committed frontend.');
+  expect(
+    execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+      cwd: path.join(root, 'backend'),
+      encoding: 'utf8',
+    }).trim(),
+  ).toBe('1');
+}, 15000);
+it('supports index review tokens and unambiguous Amend in the shared workspace', async () => {
+  workspaceFixture();
+  let snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await projectGit(root, {
+    action: 'stage',
+    paths: snapshot.unstaged.map((file) => file.path),
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await projectGit(root, {
+    action: 'commit',
+    message: 'feat: initial apps',
+    version: snapshot.indexVersion!,
+  });
+  fs.writeFileSync(
+    path.join(root, 'frontend/app.ts'),
+    'export const version = 2;\n',
+  );
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  await projectGit(root, {
+    action: 'stage',
+    paths: ['frontend/app.ts'],
+    version: snapshot.version,
+  });
+  snapshot = (await projectGit(root, { action: 'status' })).state!;
+  expect(snapshot.head).toBeTruthy();
+  const previous = await projectGit(root, {
+    action: 'last-commit',
+    version: snapshot.indexVersion!,
+  });
+  expect(previous.message).toBe('feat: initial apps');
+  await projectGit(root, {
+    action: 'commit',
+    version: snapshot.indexVersion!,
+    message: 'feat: amended frontend',
+    amend: true,
+    head: previous.head,
+  });
+  expect(
+    execFileSync('git', ['log', '-1', '--format=%s'], {
+      cwd: path.join(root, 'frontend'),
+      encoding: 'utf8',
+    }).trim(),
+  ).toBe('feat: amended frontend');
+  expect(
+    execFileSync('git', ['log', '-1', '--format=%s'], {
+      cwd: path.join(root, 'backend'),
+      encoding: 'utf8',
+    }).trim(),
+  ).toBe('feat: initial apps');
+}, 15000);
+
+it('discovers nested repositories under a root and validates only the reviewed diff owner', async () => {
+  write('parent.txt', 'parent');
+  const nested = path.join(root, 'apps', 'nested');
+  fs.mkdirSync(nested, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: nested, stdio: 'ignore' });
+  fs.writeFileSync(path.join(nested, 'child.txt'), 'child');
+  const state = (await projectGit(root, { action: 'status', refresh: true }))
+    .state!;
+  expect(state.repositories?.map((item) => item.path)).toEqual([
+    '',
+    'apps/nested',
+  ]);
+  expect(state.unstaged.map((item) => item.path)).toEqual([
+    'parent.txt',
+    'apps/nested/child.txt',
+  ]);
+  // An unrelated root changing does not force a complete workspace refresh for a read.
+  write('parent.txt', 'changed parent');
+  expect(
+    (
+      await projectGit(root, {
+        action: 'diff',
+        side: 'unstaged',
+        path: 'apps/nested/child.txt',
+        version: state.version,
+      })
+    ).diff,
+  ).toContain('+child');
+  fs.writeFileSync(path.join(nested, 'child.txt'), 'changed child');
+  await expect(
+    projectGit(root, {
+      action: 'diff',
+      side: 'unstaged',
+      path: 'apps/nested/child.txt',
+      version: state.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
+});
+
+it('invalidates cached ancestor identity when a linked subfolder becomes its own repository', async () => {
+  const folder = path.join(root, 'new-root');
+  fs.mkdirSync(folder);
+  const previous = (await projectGit(folder, { action: 'status' })).state!;
+  execFileSync('git', ['init', '-b', 'main'], { cwd: folder, stdio: 'ignore' });
+  fs.writeFileSync(path.join(folder, 'local.txt'), 'local');
+  const current = (
+    await projectGit(folder, { action: 'status', refresh: true })
+  ).state!;
+  expect(current.version).not.toBe(previous.version);
+  expect(current.unstaged.map((item) => item.path)).toEqual(['local.txt']);
+  await expect(
+    projectGit(folder, {
+      action: 'stage',
+      paths: ['local.txt'],
+      version: previous.version,
+    }),
+  ).rejects.toThrow('Changes have moved');
 });

@@ -89,3 +89,37 @@ it('does not publish an icon or retry after navigation', async () => {
   expect(contents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
   resolver.clear();
 });
+
+it('publishes a cached same-session logo immediately while refreshing a new page', async () => {
+  const first = context(async () => new Response('image'));
+  const resolver = new FaviconResolver();
+  await resolver.resolve('first', first as unknown as WebContents, [], jest.fn());
+  let release!: (response: Response) => void;
+  const second = context(() => new Promise(resolve => { release = resolve; }));
+  second.session = first.session;
+  // Keep the shared session fetch pending to prove no fetch/decode wait is needed.
+  first.session.fetch.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+  second.getURL.mockReturnValue('https://example.com/another');
+  const accept = jest.fn();
+  const pending = resolver.resolve('second', second as unknown as WebContents, [], accept);
+  expect(accept).toHaveBeenCalledWith('data:image/png;base64,aW1hZ2U=');
+  await Promise.resolve();
+  release(new Response('image'));
+  await pending;
+  expect(resolver.cached(second as unknown as WebContents, 'https://example.com/third')).toBe('data:image/png;base64,aW1hZ2U=');
+  expect(resolver.cached(second as unknown as WebContents, 'http://example.com/')).toBe('');
+  expect(resolver.cached(context(async () => new Response('image')) as unknown as WebContents, pageURL)).toBe('');
+  resolver.clear();
+});
+
+it('bounds the decoded logo cache for each session', async () => {
+  const contents = context(async () => new Response('image'));
+  const resolver = new FaviconResolver();
+  for (let index = 0; index < 129; index += 1) {
+    contents.getURL.mockReturnValue(`https://site-${index}.example/page`);
+    await resolver.resolve('tab', contents as unknown as WebContents, [], jest.fn());
+  }
+  expect(resolver.cached(contents as unknown as WebContents, 'https://site-0.example/')).toBe('');
+  expect(resolver.cached(contents as unknown as WebContents, 'https://site-128.example/')).toBe('data:image/png;base64,aW1hZ2U=');
+  resolver.clear();
+});

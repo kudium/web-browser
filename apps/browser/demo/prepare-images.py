@@ -38,6 +38,14 @@ device('ai-context.png', 'macbook.png', (74, 18, 652, 414), 'kudium-ai-macbook.w
 device('developer-files.png', 'imac.png', (20, 22, 760, 424), 'kudium-imac.webp')
 print('Prepared website WebP images and device mockups.')
 
+# Readable close-up of the actual thumbnail strip and address bar, with page context.
+preview = demo / 'horizontal-previews.png'
+if preview.exists():
+    shot = Image.open(preview).convert('RGB')
+    scale = shot.width / 1440
+    shot.crop((round(240 * scale), 0, shot.width, round(400 * scale))).save(
+        demo / 'horizontal-previews-detail.webp', quality=93)
+
 # Focused feature-card crops. Keep screenshot content intact; no UI reconstruction.
 save(workspace.crop((16, 180, 584, 760)), 'highlight-workspaces.webp')
 save(ai.crop((ai.width - 736, 1260, ai.width - 16, ai.height - 16)), 'highlight-ai.webp')
@@ -58,3 +66,11 @@ shape.rectangle((0, 0, 644, 66), fill=255)
 shape.rounded_rectangle((0, 66, 643, 707), radius=26, fill=255)
 picker_detail.putalpha(mask)
 save(picker_detail, 'address-picker-detail.webp')
+
+# Mobile Git detail retains the real tree, split diff and commit controls.
+git = demo / 'developer-git.png'
+if git.exists():
+    shot = Image.open(git).convert('RGB')
+    scale = shot.width / 1680
+    shot.crop(tuple(round(n * scale) for n in (620, 60, 1672, 992))).save(
+        demo / 'developer-git-detail.webp', quality=93)

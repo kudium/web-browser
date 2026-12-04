@@ -71,6 +71,17 @@ const mount = (initialGroup?: IApp) => {
     }),
   };
 };
+
+it('places a new tab immediately after the triggering tab rather than at the end', () => {
+  const later = { ...source, id: 'later', url: 'https://example.com/later', name: 'Later' };
+  AppManager.set([source, later]);
+  const { input, select } = mount();
+  fireEvent.change(input, { target: { value: 'https://example.com/new-page' } });
+  fireEvent.submit(input.closest('form')!);
+  const tabs = AppManager.getAll();
+  expect(tabs.map(tab => tab.url)).toEqual([source.url, 'https://example.com/new-page', later.url]);
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: tabs[1].id }));
+});
 it('opens a history suggestion with arrow keys and Enter in the current group', async () => {
   (browser.history as jest.Mock).mockResolvedValue([
     {
@@ -267,7 +278,7 @@ it('accepts a site-search name with Tab, encodes the query and uses the selected
   expect(AppManager.getAll()).toHaveLength(3);
   fireEvent.change(input, { target: { value: 'release & 42' } });
   fireEvent.submit(input.closest('form')!);
-  const created = AppManager.getAll().at(-1)!;
+  const created = AppManager.getAll().find(tab => tab.url === search && tab.sessionId === source.sessionId)!;
   expect(created.url).toBe(search);
   expect(created.sessionId).toBe(source.sessionId);
   expect(select).toHaveBeenCalledWith(
@@ -331,7 +342,7 @@ it('shows current and new group as separate suggestions without a destination to
   fireEvent.click(
     screen.getByRole('option', { name: /Current group · Work account/ })
   );
-  expect(AppManager.getAll().at(-1)).toMatchObject({
+  expect(AppManager.getAll().find(tab => tab.url === 'https://other.com/' && tab.sessionId === source.sessionId)).toMatchObject({
     sessionId: source.sessionId,
     url: 'https://other.com/',
   });
@@ -362,7 +373,7 @@ it('opens a matching suggestion from another group in the selected current group
     target: { value: 'other.com' },
   });
   fireEvent.click(screen.getByRole('option', { name: /Other page/ }));
-  expect(AppManager.getAll().at(-1)).toMatchObject({
+  expect(AppManager.getAll().find(tab => tab.url === elsewhere.url && tab.sessionId === source.sessionId)).toMatchObject({
     sessionId: source.sessionId,
     url: elsewhere.url,
   });

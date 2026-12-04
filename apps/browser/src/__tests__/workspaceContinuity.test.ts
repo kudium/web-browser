@@ -94,6 +94,30 @@ test('a second device automatically continues the same identities, metadata and 
   expect(f.request.mock.calls.filter((call) => call[4] === 'PUT')).toHaveLength(uploads);
 });
 
+test('nested tabs, detached tabs and collapsed containers survive sync and a device restart', async () => {
+  const f = fixture();
+  const input = structuredClone(initial);
+  input.apps![0].tabLinksCollapsed = true;
+  input.apps![1].parentTabId = 'one';
+  input.apps![1].openerTabId = 'one';
+  const a = f.device('a', input);
+  await a.sync();
+  const b = f.device('b');
+  await b.sync();
+  expect(b.input.apps![0].tabLinksCollapsed).toBe(true);
+  expect(b.input.apps![1].parentTabId).toBe('one');
+  expect(b.input.apps![1].openerTabId).toBeUndefined();
+  b.restart();
+  await b.sync();
+  expect(b.input.apps![1].parentTabId).toBe('one');
+  b.edit({ ...b.input, apps: b.input.apps!.map(tab => tab.id === 'two' ? { ...tab, parentTabId: null } : tab) });
+  await b.sync();
+  await a.sync();
+  expect(a.input.apps![1].parentTabId).toBeNull();
+  // Detachment is visual; the original device's native opener is untouched.
+  expect(a.input.apps![1].openerTabId).toBe('one');
+});
+
 test('independent offline edits and deletions converge and deleted tabs do not return after restart', async () => {
   const f = fixture(); const a = f.device('a', structuredClone(initial)); await a.sync();
   const b = f.device('b'); await b.sync();

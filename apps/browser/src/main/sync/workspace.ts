@@ -158,7 +158,7 @@ export function validateWorkspaceDocument(value: unknown): WorkspaceDocument {
       const allowed = entry.kind === 'space' ? ['id','name','color','useWebsiteColors','icon','iconEmoji','customColor','folders'] :
         entry.kind === 'folder' ? ['id','name'] : entry.kind === 'preference' ? ['id','setting'] :
         entry.kind === 'open' ? ['id','sessionId','spaceId','title','url'] :
-        ['id','sessionId','spaceId','folderId','name','sessionName','sessionSlug','customName','tabPinned','groupDisplay','sessionMode','tabDefaultURL','sessionHomeURL','homeUrl','favorite','pinned','archived'];
+        ['id','sessionId','spaceId','folderId','name','sessionName','sessionSlug','customName','tabPinned','parentTabId','tabLinksCollapsed','groupDisplay','sessionMode','tabDefaultURL','sessionHomeURL','homeUrl','favorite','pinned','archived'];
       if (!entry.fields || typeof entry.fields !== 'object' || Array.isArray(entry.fields) ||
           Object.keys(entry.fields).some((key) => !allowed.includes(key))) throw new Error('Invalid workspace field clocks');
       for (const field of Object.values(entry.fields)) if (!field || !Number.isSafeInteger(field.clock) ||

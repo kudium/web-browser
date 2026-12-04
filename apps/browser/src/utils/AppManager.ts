@@ -13,6 +13,9 @@ import { readSavedList, writeSavedList } from './storageRecovery';
 import { windowWorkspace } from './windowWorkspace';
 import { prepareCollectionGroups } from './collectionGroups';
 import { normalizeFocusColor } from './focusColor';
+import { insertTabAfter } from './tabNeighbors';
+import { cachedWebsiteIcon } from '../browser/siteIcons';
+import { loginProfileKey } from './groups';
 
 // Storage remains authoritative across windows and direct layout restores.
 // Cache only successful normalization; return independent mutable records.
@@ -46,6 +49,7 @@ export const AppManager = {
       archived: false,
       archivedAt: undefined,
       openerTabId: undefined,
+      parentTabId: item.parentTabId === undefined ? item.openerTabId : item.parentTabId,
       restorationId: crypto.randomUUID(),
     };
     AppManager.update('id', item.id, restored);
@@ -95,6 +99,7 @@ export const AppManager = {
       const app = value as IApp;
       const next = {
         ...app,
+        parentTabId: app.parentTabId === undefined ? app.openerTabId : app.parentTabId,
         icon: typeof app.icon === 'string' ? app.icon : '',
         tags: Array.isArray(app.tags)
           ? [
@@ -106,6 +111,8 @@ export const AppManager = {
             ].slice(0, 50)
           : undefined,
       };
+      if (next.parentTabId !== null && typeof next.parentTabId !== 'string') delete next.parentTabId;
+      if (typeof next.tabLinksCollapsed !== 'boolean') delete next.tabLinksCollapsed;
       (
         [
           'sessionId',
@@ -163,7 +170,7 @@ export const AppManager = {
     return migrated;
   },
 
-  add: (app: IApp) => {
+  add: (app: IApp, sourceId = app?.openerTabId) => {
     if (!app) return;
     const existingApps = AppManager.getAll();
     if (app.archived) app.archivedAt = Date.now();
@@ -175,13 +182,16 @@ export const AppManager = {
       'default';
     app.pinned = app.pinned ?? true;
     app.sessionName = app.sessionName || app.name;
+    if (!app.icon) app.icon = cachedWebsiteIcon(existingApps, app.url, loginProfileKey(app));
     const [prepared] = prepareCollectionGroups([app], existingApps);
     assertGroupChanges(existingApps, [...existingApps, prepared]);
-    existingApps.push(prepared);
+    const next = sourceId
+      ? insertTabAfter(existingApps, sourceId, prepared)
+      : [...existingApps, prepared];
     writeSavedList(
       STORAGE_KEY.USER_APPS,
       assignGroupSlugs(
-        windowWorkspace.save(AppManager.getStored(), existingApps)
+        windowWorkspace.save(AppManager.getStored(), next)
       )
     );
     window.electron?.telemetry?.feature('tab_created');

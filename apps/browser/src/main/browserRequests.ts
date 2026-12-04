@@ -44,6 +44,7 @@ export function isBrowserLayout(value: unknown): value is BrowserLayout {
           !['folder', 'stack'].includes(item.groupDisplay as string)) ||
         (item.sessionMode !== undefined &&
           !['separate', 'collection'].includes(item.sessionMode as string)) ||
+        (item.parentTabId !== null && !optionalText(item.parentTabId)) ||
         ![
           'sessionId',
           'openerTabId',
@@ -78,6 +79,7 @@ export function isBrowserLayout(value: unknown): value is BrowserLayout {
           'sessionNameGenerated',
           'sessionChromeCollapsed',
           'sessionChromeUngrouped',
+          'tabLinksCollapsed',
         ].every(
           (key) => item[key] === undefined || typeof item[key] === 'boolean'
         ) ||

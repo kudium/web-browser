@@ -33,6 +33,7 @@ export interface BrowserPreferences {
   horizontalTabPreviews: boolean;
   hoverTabPreviews: boolean;
   folderHoverPreviews: boolean;
+  nestedLinkTabs: boolean;
   automaticPictureInPicture: boolean;
   showUnpinnedGroups: boolean;
   addressBarPlacement: 'sidebar' | 'header';
@@ -96,6 +97,7 @@ export const defaultPreferences: BrowserPreferences = {
   horizontalTabPreviews: false,
   hoverTabPreviews: false,
   folderHoverPreviews: true,
+  nestedLinkTabs: true,
   automaticPictureInPicture: false,
   showUnpinnedGroups: false,
   addressBarPlacement: 'sidebar',
@@ -271,6 +273,13 @@ export const preferenceControls: PreferenceControl[] = [
     section: 'appearance',
     title: 'Preview tabs on hover',
     description: 'Show a cached page preview when hovering over horizontal or vertical tabs. Unvisited tabs show their icon; previews never wake a sleeping page.',
+    kind: 'toggle',
+  },
+  {
+    key: 'nestedLinkTabs',
+    section: 'appearance',
+    title: 'Nest opened links',
+    description: 'Keep opened links under their original tab in folder groups, using a single nesting level.',
     kind: 'toggle',
   },
   {

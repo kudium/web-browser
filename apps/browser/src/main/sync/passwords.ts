@@ -1,3 +1,4 @@
+import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
 export interface SyncedLogin {
   title: string;
   origin: string;
@@ -24,7 +25,7 @@ export function validateSyncedLogins(value: unknown): SyncedLogin[] {
     const origin = bounded('origin', 4096);
     const url = new URL(origin);
     if (
-      url.protocol !== 'https:' ||
+      personalDataWebsiteOrigin(origin) !== origin ||
       url.username ||
       url.password ||
       url.origin !== origin

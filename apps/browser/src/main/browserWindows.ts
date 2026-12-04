@@ -600,6 +600,7 @@ export class BrowserWindows {
         tabPinned: false,
         archived: false,
         openerTabId: undefined,
+        parentTabId: null,
       };
       this.reserved.set(tab.id, destination.id);
       this.parents.set(

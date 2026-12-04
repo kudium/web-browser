@@ -30,7 +30,7 @@ test('restored passwords do not overwrite local logins or grant AI access', () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-test('synced passwords reject unexpected privileges and insecure origins', () => {
+test('synced passwords reject unexpected privileges and non-web origins', () => {
   expect(() =>
     validateSyncedLogins([
       {
@@ -46,10 +46,15 @@ test('synced passwords reject unexpected privileges and insecure origins', () =>
     validateSyncedLogins([
       {
         title: 'Bad',
-        origin: 'http://example.com',
+        origin: 'file:///example',
         username: 'u',
         password: 'secret',
       },
     ])
-  ).toThrow('Invalid password website');
+  ).toThrow();
+});
+
+test('accepts exact HTTP origins for restoring local-app accounts', () => {
+  expect(validateSyncedLogins([{ title: 'Sonarr', origin: 'http://localhost:8989', username: 'u', password: 'p' }])[0].origin).toBe('http://localhost:8989');
+  expect(() => validateSyncedLogins([{ title: 'Bad', origin: 'http://localhost:8989/login', username: 'u', password: 'p' }])).toThrow();
 });

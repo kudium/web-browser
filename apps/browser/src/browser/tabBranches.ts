@@ -1,0 +1,89 @@
+import type { IApp } from '../types';
+
+export interface TabBranch { tab: IApp; children: TabBranch[] }
+export const tabParentId = (tab: IApp) => tab.parentTabId === undefined ? tab.openerTabId : tab.parentTabId;
+/** Visual hierarchy only. Chromium continues to own opener and session state. */
+export function tabBranches(tabs: IApp[]): TabBranch[] {
+  const nodes = new Map(tabs.map(tab => [tab.id, { tab, children: [] } as TabBranch]));
+  const roots: TabBranch[] = [];
+  const visited = new Set<string>();
+  const cyclic = new Set<string>();
+  for (const node of nodes.values()) {
+    const chain: string[] = [];
+    const positions = new Map<string, number>();
+    let current: TabBranch | undefined = node;
+    while (current && !visited.has(current.tab.id)) {
+      const position = positions.get(current.tab.id);
+      if (position !== undefined) {
+        chain.slice(position).forEach(id => cyclic.add(id));
+        break;
+      }
+      positions.set(current.tab.id, chain.length);
+      chain.push(current.tab.id);
+      const parentId = tabParentId(current.tab);
+      current = parentId ? nodes.get(parentId) : undefined;
+    }
+    chain.forEach(id => visited.add(id));
+  }
+  for (const node of nodes.values()) {
+    const parentId = tabParentId(node.tab);
+    const parent = parentId && nodes.get(parentId);
+    if (parent && !cyclic.has(node.tab.id) && parent.tab.sessionId === node.tab.sessionId &&
+      (parent.tab.spaceId || 'default') === (node.tab.spaceId || 'default')) parent.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
+/** Change visual nesting only; Chromium's opener and login session stay intact. */
+export function setTabParent(tabs: IApp[], sourceId: string, parentId: string | null): IApp[] {
+  const source = tabs.find(tab => tab.id === sourceId && !tab.archived);
+  if (!source) throw new Error('This tab is no longer open.');
+  if (parentId !== null) {
+    const parent = tabs.find(tab => tab.id === parentId && !tab.archived);
+    if (!parent || parent.sessionId !== source.sessionId || (parent.spaceId || 'default') !== (source.spaceId || 'default'))
+      throw new Error('Choose a parent in the same tab group.');
+    const visited = new Set<string>();
+    let current: IApp | undefined = parent;
+    while (current) {
+      if (current.id === sourceId || visited.has(current.id)) throw new Error('A tab cannot be nested inside itself.');
+      visited.add(current.id);
+      const next = tabParentId(current);
+      current = next ? tabs.find(tab => tab.id === next && !tab.archived) : undefined;
+    }
+  }
+  return tabs.map(tab => tab.id === sourceId ? { ...tab, parentTabId: parentId } : tab);
+}
+/** Folder presentation stays one level deep without rewriting Chromium openers. */
+export function folderTabBranches(tabs: IApp[], enabled = true): TabBranch[] {
+  if (!enabled) return tabs.map(tab => ({ tab, children: [] }));
+  const order = new Map(tabs.map((tab, index) => [tab.id, index]));
+  return tabBranches(tabs).map(root => {
+    const children: TabBranch[] = [];
+    const pending = [...root.children];
+    while (pending.length) {
+      const node = pending.pop()!;
+      children.push({ tab: node.tab, children: [] });
+      pending.push(...node.children);
+    }
+    children.sort((a, b) => order.get(a.tab.id)! - order.get(b.tab.id)!);
+    return { tab: root.tab, children };
+  });
+}
+export function dismissTabLinks(tabs: IApp[], sourceId: string) {
+  const source = tabs.find(tab => tab.id === sourceId && !tab.archived);
+  const branches = tabBranches(tabs.filter(tab => !tab.archived && tab.sessionId === source?.sessionId));
+  const find = (entries: TabBranch[]): TabBranch | undefined => {
+    for (const entry of entries) {
+      if (entry.tab.id === sourceId) return entry;
+      const found = find(entry.children);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const branch = source && find(branches);
+  const ids = new Set(branch ? branchDescendants(branch).map(tab => tab.id) : []);
+  return { source, ids: [...ids], tabs: tabs.map(tab => ids.has(tab.id) ? { ...tab, archived: true } : tab) };
+}
+export function branchDescendants(branch: TabBranch): IApp[] {
+  return branch.children.flatMap(child => [child.tab, ...branchDescendants(child)]);
+}

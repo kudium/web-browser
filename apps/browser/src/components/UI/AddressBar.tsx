@@ -29,6 +29,9 @@ import { ChromeIconButton } from './ChromeIconButton';
 export function AddressBar({
   placement,
   inputProps,
+  url,
+  pageTitle,
+  fullUrl = false,
   onSubmit,
   onCopy,
   onCopyReference,
@@ -67,6 +70,9 @@ export function AddressBar({
   onEditValue?: (text:string) => void;
   placement: 'sidebar' | 'header';
   inputProps: InputHTMLAttributes<HTMLInputElement>;
+  url?: string;
+  pageTitle?: string;
+  fullUrl?: boolean;
   onSubmit: FormEventHandler<HTMLFormElement>;
   onCopy: () => void;
   onCopyReference?: () => void;
@@ -95,6 +101,17 @@ export function AddressBar({
   const [engine, setEngine] = useState<SearchEngine | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const displayedAddress = useMemo(() => {
+    try {
+      const parsed = new URL(url || '');
+      if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
+      return {
+        prefix: `${parsed.protocol}//`,
+        host: parsed.host,
+        suffix: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+      };
+    } catch { return undefined; }
+  }, [url]);
   useEffect(() => {
     if (!suggestionsOpen || privateMode) { setHistory([]); return undefined; }
     let live = true;
@@ -163,6 +180,16 @@ export function AddressBar({
             onClick={onSiteSettings}
           />
         )}
+        <div className="address-value" data-formatted={!!displayedAddress || undefined} data-full-url={fullUrl}
+          title={displayedAddress ? `${displayedAddress.prefix}${displayedAddress.host}${displayedAddress.suffix}` : undefined}>
+        {displayedAddress && (
+          <div className="address-display" aria-hidden="true">
+            <span className="address-url-detail address-url-prefix">{displayedAddress.prefix}</span>
+            <span className="address-domain">{displayedAddress.host}</span>
+            <span className="address-url-detail address-url-suffix">{displayedAddress.suffix}</span>
+            {!fullUrl && pageTitle && <span className="address-page-title"> / {pageTitle}</span>}
+          </div>
+        )}
         <FormInput
           {...inputProps}
           ref={inputRef}
@@ -200,6 +227,7 @@ export function AddressBar({
           autoComplete="off"
           spellCheck={false}
         />
+        </div>
         {onTranslationAction && <PageTranslationButton state={translation} action={onTranslationAction} />}
         {mediaControl}
         <DropdownMenu.Root>

@@ -39,6 +39,7 @@ export const portablePreferenceKeys = [
   'spellcheckLanguage',
   'defaultFontSize',
   'shortcuts',
+  'nestedLinkTabs',
 ] as const;
 
 /** Explicit outbound allowlist. No localStorage/profile directory export. */
@@ -90,6 +91,8 @@ export function buildSyncSnapshot(input: {
             sessionSlug: app.sessionSlug ? label(app.sessionSlug) : undefined,
             customName: app.customName ? label(app.customName) : undefined,
             tabPinned: app.tabPinned === true,
+            parentTabId: app.parentTabId === undefined ? app.openerTabId : app.parentTabId,
+            tabLinksCollapsed: app.tabLinksCollapsed,
             groupDisplay: app.groupDisplay,
             sessionMode: app.sessionMode,
             tabDefaultURL: webUrl(app.tabDefaultURL || ''),
@@ -172,6 +175,8 @@ export interface IncomingSnapshot {
       sessionSlug?: string;
       customName?: string;
       tabPinned?: boolean;
+      parentTabId?: string | null;
+      tabLinksCollapsed?: boolean;
       groupDisplay?: IApp['groupDisplay'];
       sessionMode?: IApp['sessionMode'];
       tabDefaultURL?: string;
@@ -270,6 +275,7 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         'name',
         'sessionName',
         'sessionSlug', 'customName', 'tabPinned', 'groupDisplay', 'sessionMode', 'tabDefaultURL', 'sessionHomeURL',
+        'parentTabId', 'tabLinksCollapsed',
         'homeUrl',
         'favorite',
         'pinned',
@@ -283,6 +289,8 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
       if (app.sessionName) label(app.sessionName);
       if (app.sessionSlug !== undefined) label(app.sessionSlug);
       if (app.customName !== undefined) label(app.customName);
+      if (app.parentTabId !== undefined && app.parentTabId !== null) id(app.parentTabId);
+      if (app.tabLinksCollapsed !== undefined && typeof app.tabLinksCollapsed !== 'boolean') throw new Error('Invalid synced tab settings');
       if ((app.tabPinned !== undefined && typeof app.tabPinned !== 'boolean') ||
           (app.groupDisplay !== undefined && !['stack', 'folder'].includes(app.groupDisplay)) ||
           (app.sessionMode !== undefined && !['separate', 'collection'].includes(app.sessionMode)) ||

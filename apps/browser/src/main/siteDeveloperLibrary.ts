@@ -196,7 +196,7 @@ export function registerSiteDeveloperLibrary(
       const owner = trusted(event);
       if (typeof id !== 'string' || !id || id.length > 1024 || !validGitRequest(request))
         throw new Error('Invalid Git request.');
-      const key = `${event.sender.id}:${id}`;
+      const key = `${event.sender.id}:${id}:${request.repository || ''}`;
       if (request.action === 'cancel-generation') {
         const running = gitGenerations.get(key);
         if (running?.requestId === request.requestId) running.controller.abort();
@@ -234,7 +234,7 @@ export function registerSiteDeveloperLibrary(
           subscription.close = await watchProjectGit(folder, () => {
             try { ensureAccess(); event.sender.send('site-developer-git-changed', id); }
             catch { subscription.cancelled = true; subscription.close?.(); if (gitSubscriptions.get(key) === subscription) gitSubscriptions.delete(key); }
-          }, ensureAccess);
+          }, ensureAccess, request.repository);
           if (subscription.cancelled) subscription.close();
           return {};
         }
@@ -428,6 +428,7 @@ export function registerSiteDeveloperLibrary(
           typeof action !== 'string' ||
           ![
             'choose-folder',
+            'folder-permissions',
             'get',
             'link',
             'unlink',
@@ -582,7 +583,7 @@ export function registerSiteDeveloperLibrary(
       if (action === 'link' || action === 'unlink') terminals.prune();
       if (action === 'link' && definitions?.terminals) terminals.restoreDefinitions(key, definitions.terminals);
       const notice = workspace?.sync.notice(key);
-      if (result && notice) result.instructionsNotice = [result.instructionsNotice, notice].filter(Boolean).join('\n');
+      if (result && notice) result.instructionsNotice = [...new Set([result.instructionsNotice, notice].filter(Boolean))].join('\n');
       return result;
     } finally {
       if (action === 'link') linking = false;

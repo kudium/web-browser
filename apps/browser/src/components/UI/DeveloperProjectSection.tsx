@@ -16,6 +16,7 @@ import {
   PanelTop,
   Terminal,
   Code2,
+  FilePenLine,
   GitBranch,
   Link as LinkIcon,
   ArrowUpRight,
@@ -97,11 +98,15 @@ export function DeveloperProjectSection({
   );
   const { project, loading } = snapshot;
   const [busy, setBusy] = useState(false);
+  const [fileRefreshToken, setFileRefreshToken] = useState(0);
   const [actionError, setError] = useState('');
   const error =
     actionError || (snapshot.error ? projectErrorMessage(snapshot.error) : '');
   const [editors, setEditors] = useState<ProjectEditors>({ editors: [] });
   const [editorLoading, setEditorLoading] = useState(false);
+  const editorsLoaded = useRef(false);
+  const editorRequest = useRef(0);
+  const editorsPending = useRef(false);
   const revision = useRef(0);
   const acting = useRef(false);
   const [copiedAlias, setCopiedAlias] = useState<string>();
@@ -109,6 +114,9 @@ export function DeveloperProjectSection({
     revision.current += 1;
     setLocalView('pages');
     setError('');
+    setEditorLoading(false);
+    editorsPending.current = false;
+    editorRequest.current += 1;
     setBusy(false);
     acting.current = false;
     return () => {
@@ -148,13 +156,25 @@ export function DeveloperProjectSection({
     [filesButton, pagesButton, gitButton][nextIndex].current?.focus();
   };
   const refreshEditors = async (choose?: true) => {
+    if (editorsPending.current) return;
+    const request = ++editorRequest.current;
+    const scope = revision.current;
+    editorsPending.current = true;
     setEditorLoading(true);
     try {
-      setEditors(await window.electron.siteDeveloper.editors(choose));
+      const result = await window.electron.siteDeveloper.editors(choose);
+      if (request === editorRequest.current && scope === revision.current) {
+        setEditors(result);
+        editorsLoaded.current = true;
+      }
     } catch {
-      setError('Could not load editors. Try choosing an application again.');
+      if (request === editorRequest.current && scope === revision.current)
+        setError('Could not load editors. Try again or choose an application.');
     } finally {
-      setEditorLoading(false);
+      if (request === editorRequest.current) {
+        editorsPending.current = false;
+        if (scope === revision.current) setEditorLoading(false);
+      }
     }
   };
   const perform = async (
@@ -176,6 +196,8 @@ export function DeveloperProjectSection({
       );
       if (request === revision.current) {
         developerProjectStore.set(sourceId, value);
+        if (action === 'link' || action === 'get')
+          setFileRefreshToken((token) => token + 1);
         if (
           action === 'link' &&
           value?.available &&
@@ -188,7 +210,8 @@ export function DeveloperProjectSection({
           setFilesOpen(false);
           onProjectChange();
         }
-        if (action === 'editor') await refreshEditors();
+        if (action === 'editor' && editorId)
+          setEditors((previous) => ({ ...previous, preferred: editorId }));
       }
     } catch (reason) {
       if (request === revision.current) setError(projectErrorMessage(reason));
@@ -199,6 +222,72 @@ export function DeveloperProjectSection({
       }
     }
   };
+  const editorControl = project && (
+    <DropdownMenu.Root
+      onOpenChange={(open) => {
+        if (open && !editorsLoaded.current) void refreshEditors();
+      }}
+    >
+      <DropdownMenu.Trigger>
+        <Button
+          type="button"
+          size="1"
+          variant="ghost"
+          color="gray"
+          disabled={busy || !project.available}
+          title="Choose an editor"
+          aria-label="Editor"
+        >
+          <FilePenLine size={14} />
+          <span className="developer-project-action-label">Editor</span>
+          <ChevronDown size={12} />
+        </Button>
+      </DropdownMenu.Trigger>
+      <PanelDropdownContent size="1">
+        <DropdownMenu.Label>Open project in</DropdownMenu.Label>
+        <DropdownMenu.Item
+          disabled={editorLoading}
+          onSelect={() => refreshEditors()}
+        >
+          Refresh editors
+        </DropdownMenu.Item>
+        {editorLoading && (
+          <DropdownMenu.Item disabled>Finding editors…</DropdownMenu.Item>
+        )}
+        {!editorLoading &&
+          editors.editors.map((editor) => (
+            <DropdownMenu.CheckboxItem
+              key={editor.id}
+              checked={editor.id === editors.preferred}
+              onSelect={() => perform('editor', editor.id)}
+            >
+              {editor.icon ? (
+                <img
+                  className="developer-editor-icon"
+                  src={editor.icon}
+                  alt=""
+                  aria-hidden="true"
+                />
+              ) : (
+                <Code2 size={16} aria-hidden="true" />
+              )}
+              {editor.name}
+            </DropdownMenu.CheckboxItem>
+          ))}
+        {!editorLoading && !editors.editors.length && (
+          <DropdownMenu.Item disabled>No editors found</DropdownMenu.Item>
+        )}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item
+          disabled={editorLoading}
+          onSelect={() => refreshEditors(true)}
+        >
+          <FolderPlus size={16} aria-hidden="true" />
+          Choose application…
+        </DropdownMenu.Item>
+      </PanelDropdownContent>
+    </DropdownMenu.Root>
+  );
   const projectControls = project && (
     <div className="developer-project-management">
       {(project.instructionsNotice || !project.available) && (
@@ -226,6 +315,18 @@ export function DeveloperProjectSection({
               {project.instructionsNotice ||
                 'The linked folder is unavailable. Choose its new location to reconnect it.'}
             </p>
+            {project.folderAccessBlocked &&
+              project.permissionsSettingsAvailable && (
+                <Button
+                  size="1"
+                  variant="soft"
+                  color="gray"
+                  disabled={busy}
+                  onClick={() => perform('folder-permissions')}
+                >
+                  Open System Settings
+                </Button>
+              )}
             <Popover.Close>
               <Button
                 type="button"
@@ -233,9 +334,15 @@ export function DeveloperProjectSection({
                 variant="soft"
                 color="gray"
                 disabled={busy}
-                onClick={() => perform('link')}
+                onClick={() =>
+                  perform(project.folderAccessBlocked ? 'get' : 'link')
+                }
               >
-                {project.available ? 'Review folder…' : 'Choose folder…'}
+                {project.folderAccessBlocked
+                  ? 'Retry'
+                  : project.available
+                    ? 'Review folder…'
+                    : 'Choose folder…'}
               </Button>
             </Popover.Close>
           </PanelPopoverContent>
@@ -261,7 +368,10 @@ export function DeveloperProjectSection({
           >
             Show folder
           </DropdownMenu.Item>
-          <DropdownMenu.Item disabled={busy || !project.available} onSelect={() => perform('terminal')}>
+          <DropdownMenu.Item
+            disabled={busy || !project.available}
+            onSelect={() => perform('terminal')}
+          >
             Open system terminal
           </DropdownMenu.Item>
           <DropdownMenu.Item disabled={busy} onSelect={() => perform('link')}>
@@ -399,79 +509,19 @@ export function DeveloperProjectSection({
         </Button>
       </div>
       <div className="developer-project-launchers">
-            <Button
-              type="button"
-              size="1"
-              variant="ghost"
-              color="gray"
-              disabled={busy || !project.available}
-              aria-label="Terminal"
-              title="Terminal"
-              onClick={onOpenTerminal}
-            >
-              <Terminal size={14} />
-              <span className="developer-project-action-label">Terminal</span>
-            </Button>
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger>
-            <Button
-              type="button"
-              size="1"
-              variant="ghost"
-              color="gray"
-              disabled={busy || !project.available}
-              title="Choose an editor"
-              aria-label="Editor"
-            >
-              <Code2 size={14} />
-              <span className="developer-project-action-label">Editor</span>
-              <ChevronDown size={12} />
-            </Button>
-          </DropdownMenu.Trigger>
-          <PanelDropdownContent size="1">
-            <DropdownMenu.Label>Open in</DropdownMenu.Label>
-            <DropdownMenu.Item
-              disabled={editorLoading}
-              onSelect={() => refreshEditors()}
-            >
-              Find installed editors
-            </DropdownMenu.Item>
-            {editorLoading && (
-              <DropdownMenu.Item disabled>Finding editors…</DropdownMenu.Item>
-            )}
-            {!editorLoading &&
-              editors.editors.map((editor) => (
-                <DropdownMenu.CheckboxItem
-                  key={editor.id}
-                  checked={editor.id === editors.preferred}
-                  onSelect={() => perform('editor', editor.id)}
-                >
-                  {editor.icon ? (
-                    <img
-                      className="developer-editor-icon"
-                      src={editor.icon}
-                      alt=""
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Code2 size={16} aria-hidden="true" />
-                  )}
-                  {editor.name}
-                </DropdownMenu.CheckboxItem>
-              ))}
-            {!editorLoading && !editors.editors.length && (
-              <DropdownMenu.Item disabled>No editors found</DropdownMenu.Item>
-            )}
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              disabled={editorLoading}
-              onSelect={() => refreshEditors(true)}
-            >
-              <FolderPlus size={16} aria-hidden="true" />
-              Choose application…
-            </DropdownMenu.Item>
-          </PanelDropdownContent>
-        </DropdownMenu.Root>
+        <Button
+          type="button"
+          size="1"
+          variant="ghost"
+          color="gray"
+          disabled={busy || !project.available}
+          aria-label="Terminal"
+          title="Terminal"
+          onClick={onOpenTerminal}
+        >
+          <Terminal size={14} />
+          <span className="developer-project-action-label">Terminal</span>
+        </Button>
         <DeveloperScripts
           sourceId={sourceId}
           disabled={busy || !project.available}
@@ -557,7 +607,7 @@ export function DeveloperProjectSection({
             {settingsOnly && projectHeading}
             {!settingsOnly && (
               <div className="developer-project-actions">
-                {projectHeading}
+                {!filesOpen && projectHeading}
                 {railHost ? createPortal(navigation, railHost) : navigation}
               </div>
             )}
@@ -595,6 +645,9 @@ export function DeveloperProjectSection({
                 }
               >
                 <DeveloperFiles
+                  toolbarHeading={projectHeading}
+                  toolbarActions={editorControl}
+                  refreshToken={fileRefreshToken}
                   sourceId={sourceId}
                   compactHeader
                   projectName={project.name}

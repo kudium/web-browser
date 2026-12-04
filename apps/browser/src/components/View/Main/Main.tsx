@@ -1,3 +1,5 @@
+import FolderTabBranch from '../../UI/FolderTabBranch';
+import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
 import { parseTabReference, resolveTabReference, tabDeepLink } from '../../../browser/tabReferences';
 import {
   shouldShowOnboarding,
@@ -528,6 +530,7 @@ export function Main() {
   const showHorizontalTabs =
     tabDisplayMode === 'horizontal' || tabDisplayMode === 'horizontal-only';
   const [folderHoverPreviews, setFolderHoverPreviews] = useState(true);
+  const [nestedLinkTabs, setNestedLinkTabs] = useState(true);
   const [showUnpinnedGroups, setShowUnpinnedGroups] = useState(false);
   const preview = useAnchoredPreview();
   const { target: previewTarget, close: closePreview } = preview;
@@ -1763,7 +1766,7 @@ export function Main() {
           ...tab,
           name: detail.path.split(/[\\/]/).pop() || 'File',
         };
-        if (!destination.existing) AppManager.add(item);
+        if (!destination.existing) AppManager.add(item, source.id);
         select(item);
       } catch (reason) {
         setMoveMessage(String(reason));
@@ -1805,7 +1808,7 @@ export function Main() {
       selected?.spaceId || active.id
     ).app;
     if (!item) return false;
-    AppManager.add(item);
+    AppManager.add(item, selected?.id);
     select(item);
     return true;
   };
@@ -1868,6 +1871,7 @@ export function Main() {
       hoverTabPreviews?: boolean;
       tabDisplayMode?: BrowserPreferences['tabDisplayMode'];
       folderHoverPreviews?: boolean;
+      nestedLinkTabs?: boolean;
       showUnpinnedGroups?: boolean;
       addressBarPlacement?: 'sidebar' | 'header';
       addressBarFullUrl?: boolean;
@@ -1884,6 +1888,7 @@ export function Main() {
       setHoverTabPreviews(preferences.hoverTabPreviews === true);
       setTabDisplayMode(preferences.tabDisplayMode || 'horizontal');
       setFolderHoverPreviews(preferences.folderHoverPreviews !== false);
+      setNestedLinkTabs(preferences.nestedLinkTabs !== false);
       setShowUnpinnedGroups(
         preferences.showUnpinnedGroups === true ||
           windowWorkspace.state()?.kind === 'temporary'
@@ -2402,7 +2407,7 @@ export function Main() {
           select(store);
         }
         if (request.action === 'create' && request.app) {
-          AppManager.add(request.app);
+          AppManager.add(request.app, request.sourceId || request.app.openerTabId);
           if (!request.background) select(request.app);
         }
         const item = request.id && AppManager.getBy('id', request.id);
@@ -2911,7 +2916,8 @@ export function Main() {
   const dropTab = (
     event: DragEvent,
     target?: IApp,
-    axis: 'vertical' | 'horizontal' = 'vertical'
+    axis: 'vertical' | 'horizontal' = 'vertical',
+    parentId?: string | null,
   ) => {
     event.preventDefault();
     event.stopPropagation();
@@ -2947,6 +2953,8 @@ export function Main() {
           destination = target.folderId
             ? moveGroupToFolder(apps, source, active.id, target.folderId)
             : moveGroupToSection(apps, source.id, sectionOf(target), active.id);
+        } else if (parentId !== undefined) {
+          destination = setTabParent(apps, source.id, parentId);
         }
         AppManager.set(
           reorderTabs(destination, source.id, target.id, movingGroup)
@@ -3223,6 +3231,129 @@ export function Main() {
     else if (hasPreview)
       ariaExpanded =
         preview.target?.kind === 'session' && preview.target.id === item.id;
+    const renderFolderTab = (branch: TabBranch, parentId?: string) => {
+      const tab = branch.tab;
+      return (
+                    <div
+                      key={tab.id}
+                      className={`sidebar-group-tab ${
+                        selected?.id === tab.id ? 'active' : ''
+                      }`}
+                      style={focusColorStyle(itemFocusColor(tab, 'tab'))}
+                      data-focus-color={!!itemFocusColor(tab, 'tab') || undefined}
+                      draggable={!renameTarget}
+                      data-dragging={dragged?.id === tab.id || undefined}
+                      data-drop-target={dropTarget === tab.id || undefined}
+                      onDragStart={(event) => {
+                        event.stopPropagation();
+                        closePreview();
+                        startDrag(event, tab, 'horizontal');
+                      }}
+                      onDragEnd={endWindowDrag}
+                      onDragOver={(event) => {
+                        if (
+                          dragged ||
+                          event.dataTransfer.types.includes(WINDOW_DRAG_MIME)
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setDropTarget(tab.id);
+                        }
+                      }}
+                      onDrop={(event) => {
+                        const bounds = event.currentTarget.getBoundingClientRect();
+                        const middle = event.clientY > bounds.top + bounds.height * .25 && event.clientY < bounds.bottom - bounds.height * .25;
+                        const destination = parentId || (branch.children.length || middle ? tab.id : null);
+                        if (destination === dragged?.id) { event.preventDefault(); event.stopPropagation(); finishDrag(); return; }
+                        dropTab(event, tab, 'horizontal', nestedLinkTabs ? destination : undefined);
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        showTabContextMenu(tab.id, false, 'folder');
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'ContextMenu' ||
+                          (event.shiftKey && event.key === 'F10')
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          showTabContextMenu(tab.id, false, 'folder');
+                        }
+                      }}
+                    >
+                      <div
+                        className="sidebar-group-tab-select"
+                        data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
+                        title={hoverTabPreviews ? undefined : tab.url}
+                        role={
+                          renameTarget?.id === tab.id &&
+                          renameTarget.axis === 'folder'
+                            ? undefined
+                            : 'button'
+                        }
+                        tabIndex={expanded ? 0 : -1}
+                        aria-current={
+                          selected?.id === tab.id ? 'page' : undefined
+                        }
+                        onClick={(event) => {
+                          if (
+                            renameTarget?.id === tab.id &&
+                            renameTarget.axis === 'folder'
+                          )
+                            return;
+                          rapidRename.record(`folder-tab:${tab.id}`, event);
+                          closePreview();
+                          select(tab);
+                        }}
+                        onDoubleClick={(event) => {
+                          if (rapidRename.consume(`folder-tab:${tab.id}`, event))
+                            rename(tab, 'folder');
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            closePreview();
+                            select(tab);
+                          }
+                        }}
+                      >
+                        <TabIcon tab={tab} />
+                        {renameTarget?.id === tab.id &&
+                        renameTarget.axis === 'folder' ? (
+                          <InlineTabName
+                            name={tab.customName || tab.name}
+                            save={(name) => saveName(tab, 'folder', name)}
+                            cancel={() => setRenameTarget(undefined)}
+                          />
+                        ) : (
+                          <span>
+                            {tab.customName || sidebarLabel(tab.name)}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="sidebar-group-tab-close"
+                        tabIndex={expanded ? 0 : -1}
+                        aria-label={branch.children.length ? `Close links from ${tab.customName || tab.name}` : `Close ${tab.customName || tab.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (branch.children.length) {
+                            const dismissed = dismissTabLinks(AppManager.getAll(), tab.id);
+                            AppManager.set(dismissed.tabs);
+                            setClosedGroupUndo({ kind: 'tab', ids: dismissed.ids, selectedId: tab.id, name: tab.customName || tab.name });
+                            if (dismissed.source) select(dismissed.source);
+                          } else closePageTab(tab);
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+);
+    };
     return (
       <ContextMenu.Root key={item.id} menu={() => renderGroupMenu(item)} onOpenChange={setMenuOpen}>
         <div
@@ -3438,115 +3569,20 @@ export function Main() {
               aria-label={`Tabs in ${item.sessionName || item.name}`}
             >
               <div className="sidebar-group-content-inner">
-                <div className="sidebar-group-tabs">
-                  {tabsForPreview(item).map((tab) => (
-                    <div
-                      key={tab.id}
-                      className={`sidebar-group-tab ${
-                        selected?.id === tab.id ? 'active' : ''
-                      }`}
-                      style={focusColorStyle(itemFocusColor(tab, 'tab'))}
-                      data-focus-color={!!itemFocusColor(tab, 'tab') || undefined}
-                      draggable={!renameTarget}
-                      data-dragging={dragged?.id === tab.id || undefined}
-                      data-drop-target={dropTarget === tab.id || undefined}
-                      onDragStart={(event) => {
-                        event.stopPropagation();
-                        closePreview();
-                        startDrag(event, tab, 'horizontal');
+                <div className="sidebar-group-tabs"
+                  onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
+                  onDrop={event => dropTab(event, item, 'horizontal', null)}
+                >
+                  {folderTabBranches(groupPreviewTabs, nestedLinkTabs).map(branch => (
+                    <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderFolderTab}
+                      color={states[branch.tab.id]?.themeColor}
+                      onCollapsedChange={(id, collapsed) => {
+                        const current = AppManager.getBy('id', id);
+                        if (current && !current.archived) AppManager.update('id', id, { ...current, tabLinksCollapsed: collapsed });
                       }}
-                      onDragEnd={endWindowDrag}
-                      onDragOver={(event) => {
-                        if (
-                          dragged ||
-                          event.dataTransfer.types.includes(WINDOW_DRAG_MIME)
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setDropTarget(tab.id);
-                        }
-                      }}
-                      onDrop={(event) => dropTab(event, tab, 'horizontal')}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        showTabContextMenu(tab.id, false, 'folder');
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === 'ContextMenu' ||
-                          (event.shiftKey && event.key === 'F10')
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          showTabContextMenu(tab.id, false, 'folder');
-                        }
-                      }}
-                    >
-                      <div
-                        className="sidebar-group-tab-select"
-                        data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
-                        title={hoverTabPreviews ? undefined : tab.url}
-                        role={
-                          renameTarget?.id === tab.id &&
-                          renameTarget.axis === 'folder'
-                            ? undefined
-                            : 'button'
-                        }
-                        tabIndex={expanded ? 0 : -1}
-                        aria-current={
-                          selected?.id === tab.id ? 'page' : undefined
-                        }
-                        onClick={(event) => {
-                          if (
-                            renameTarget?.id === tab.id &&
-                            renameTarget.axis === 'folder'
-                          )
-                            return;
-                          rapidRename.record(`folder-tab:${tab.id}`, event);
-                          closePreview();
-                          select(tab);
-                        }}
-                        onDoubleClick={(event) => {
-                          if (rapidRename.consume(`folder-tab:${tab.id}`, event))
-                            rename(tab, 'folder');
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) return;
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            closePreview();
-                            select(tab);
-                          }
-                        }}
-                      >
-                        <TabIcon tab={tab} />
-                        {renameTarget?.id === tab.id &&
-                        renameTarget.axis === 'folder' ? (
-                          <InlineTabName
-                            name={tab.customName || tab.name}
-                            save={(name) => saveName(tab, 'folder', name)}
-                            cancel={() => setRenameTarget(undefined)}
-                          />
-                        ) : (
-                          <span>
-                            {tab.customName || sidebarLabel(tab.name)}
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="sidebar-group-tab-close"
-                        tabIndex={expanded ? 0 : -1}
-                        aria-label={`Close ${tab.customName || tab.name}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          closePageTab(tab);
-                        }}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
+                      onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
+                      onDrop={event => dropTab(event, branch.tab, 'horizontal', branch.tab.id)}
+                    />
                   ))}
                 </div>
               </div>
@@ -3705,6 +3741,9 @@ export function Main() {
   };
   const renderAddressBar = () => (
     <AddressBar
+      url={selected && !lockedGroup(selected) ? state?.url || selected.url : undefined}
+      pageTitle={selected && !lockedGroup(selected) ? selected.customName || state?.title || selected.name : undefined}
+      fullUrl={addressBarFullUrl}
       suggestionTabs={windowWorkspace.state()?.private ? [] : appList.filter(tab => !lockedGroup(tab, groupAccess))}
       hiddenHistoryProfiles={new Set(appList.filter(tab => lockedGroup(tab, groupAccess)).map(loginProfileKey))}
       privateMode={!!windowWorkspace.state()?.private}
@@ -3820,6 +3859,7 @@ export function Main() {
         navigateAddress(address);
       }}
       inputProps={{
+        // Editing retains the native input; the shared bar styles the resting address.
         value: editingAddress
           ? address
           : (() => {
@@ -3912,7 +3952,14 @@ export function Main() {
     side?: SplitSide,
     fromDeveloper = false,
     renameAxis: 'horizontal' | 'folder' = 'horizontal'
-  ) => (
+  ) => {
+    const parents = folderTabBranches(appList.filter(tab => !tab.archived && !lockedGroup(tab) && groupKey(tab) === groupKey(item) && (tab.spaceId || 'default') === (item.spaceId || 'default')))
+      .filter(branch => branch.tab.id !== item.id);
+    const moveParent = (parentId: string | null) => {
+      try { AppManager.set(setTabParent(AppManager.getAll(), item.id, parentId)); }
+      catch (error) { setMoveMessage(String(error)); }
+    };
+    return (
     <ContextMenu.Content>
       {fromDeveloper && (
         <>
@@ -3970,6 +4017,13 @@ export function Main() {
         Set current URL as default
       </ContextMenu.Item>
       <ContextMenu.Separator />
+      {nestedLinkTabs && !!tabParentId(item) && <ContextMenu.Item onSelect={() => moveParent(null)}>Move to main list</ContextMenu.Item>}
+      {nestedLinkTabs && !!parents.length && <ContextMenu.Sub>
+        <ContextMenu.SubTrigger>Nest under</ContextMenu.SubTrigger>
+        <ContextMenu.SubContent>
+          {parents.map(branch => <ContextMenu.Item key={branch.tab.id} disabled={tabParentId(item) === branch.tab.id} onSelect={() => moveParent(branch.tab.id)}>{branch.tab.customName || branch.tab.name}</ContextMenu.Item>)}
+        </ContextMenu.SubContent>
+      </ContextMenu.Sub>}
       <ContextMenu.Sub>
         <ContextMenu.SubTrigger>
           {nativeMenuLabels.moveTabToGroup}
@@ -4055,7 +4109,8 @@ export function Main() {
         {nativeMenuLabels.closeTab}
       </ContextMenu.Item>
     </ContextMenu.Content>
-  );
+    );
+  };
   const showTabContextMenu = (
     id: string,
     fromDeveloper = true,
@@ -5695,7 +5750,7 @@ export function Main() {
                         <span aria-hidden="true" />
                       </GroupAccessGate>
                     ) : showsBrowserStartPage(item, states[split[side]]) ? (
-                      <BrowserWelcome passive privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
+                      <BrowserWelcome passive onNavigate={openDiscoveryLink} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
                     ) : (
                       <PageStatus
                         state={states[split[side]]}
@@ -5810,7 +5865,7 @@ export function Main() {
               </GroupAccessGate>
             )}
             {!split && (!selected || (!lockedGroup(selected) && showsBrowserStartPage(selected, state))) && (
-              <BrowserWelcome passive privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
+              <BrowserWelcome passive onNavigate={openDiscoveryLink} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
             )}
           </div>
           {aiMounted && (

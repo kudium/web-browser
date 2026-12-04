@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.34', date: '2026-12-04', title: 'Smoother project tools and nested tabs',
+    highlights: [
+      ['A clearer tab hierarchy', 'Links opened from a tab can appear together beneath it at one level. Move tabs into or out of the branch, restore the layout after restarting, and sync the hierarchy across computers. Quiet containers and matching hover controls keep the sidebar clean.'],
+      ['More flexible project files', 'The project, alias, filename and actions share one compact toolbar. Resize the directory and editor without losing your draft; narrow panels stack the panes and remember your chosen proportion. Jump to Source reveals the selected file in the tree.'],
+      ['Faster Git review', 'Discover nested repositories and worktrees under one Staged and Unstaged tree, with collapsed repository groups, bounded background discovery and faster retained diff previews. Local file access errors are clearer.'],
+      ['More consistent website icons', 'New tabs reuse cached icons from the same origin and login profile. Missing icons use readable domain marks and a tint from the space appearance while the real icon loads.'],
+      ['Safer forms and native callbacks', 'Fixes a certificate callback crash affecting Microsoft Teams events. Explicit form actions support HTTP websites, including local development pages, while retaining exact-origin and profile checks. Full AI access avoids redundant upload approval dialogs.'],
+      ['Quieter navigation', 'Hovering the address bar reveals the complete URL with a muted path. Improved empty-header drag regions and a focused start page make everyday browsing smoother.'],
+    ],
+  },
+  {
     version: '1.0.33', date: '2026-12-03', title: 'Developer Git tools, concurrent AI and persistent appearances',
     highlights: [
       ['Review and commit changes', 'Stage and unstage files, review resizable unified or side-by-side diffs, amend commits, generate a commit message with your selected AI, and commit or push from Developer. File context menus connect source previews, patches and Git actions.'],

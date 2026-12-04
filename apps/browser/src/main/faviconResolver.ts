@@ -2,6 +2,10 @@ import type { WebContents } from 'electron';
 import { FaviconDecoder } from './faviconDecoder';
 import { FaviconLoader, faviconCandidates } from './faviconLoader';
 import { fetchPageFavicon } from './pageFavicon';
+import { decodedSiteIcon, siteIconOrigin } from '../browser/siteIcons';
+
+// Electron Session identity keeps normal, isolated and private profiles separate.
+const siteIcons = new WeakMap<WebContents['session'], Map<string, string>>();
 
 /** Shared bounded fetch, decode and page-context fallback for website icons. */
 export class FaviconResolver {
@@ -10,6 +14,21 @@ export class FaviconResolver {
   private decoder = new FaviconDecoder();
 
   private requests = new Map<string, symbol>();
+
+  cached(contents: WebContents, url: string): string {
+    const origin = siteIconOrigin(url);
+    return origin && !contents.isDestroyed() ? siteIcons.get(contents.session)?.get(origin) || '' : '';
+  }
+
+  private remember(contents: WebContents, url: string, icon: string) {
+    const origin = siteIconOrigin(url);
+    if (!origin || !decodedSiteIcon(icon)) return;
+    let cache = siteIcons.get(contents.session);
+    if (!cache) { cache = new Map(); siteIcons.set(contents.session, cache); }
+    cache.delete(origin);
+    cache.set(origin, icon);
+    while (cache.size > 128) cache.delete(cache.keys().next().value!);
+  }
 
   cancel(id: string) {
     this.requests.delete(id);
@@ -28,10 +47,13 @@ export class FaviconResolver {
     declared: string[],
     accept: (icon: string) => void
   ): Promise<void> {
+    if (contents.isDestroyed()) return;
     this.cancel(id);
     const request = Symbol(id);
     this.requests.set(id, request);
     const pageURL = contents.getURL();
+    const cached = this.cached(contents, pageURL);
+    if (cached) accept(cached);
     const candidates = faviconCandidates(declared, pageURL);
     const current = () =>
       this.requests.get(id) === request &&
@@ -40,7 +62,7 @@ export class FaviconResolver {
     const decode = async (bytes: Buffer, signal: AbortSignal) => {
       const icon = await this.decoder.decode(bytes, signal);
       signal.throwIfAborted();
-      if (current()) accept(icon);
+      if (current()) { this.remember(contents, pageURL, icon); accept(icon); }
     };
     try {
       try {

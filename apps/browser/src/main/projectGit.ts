@@ -45,7 +45,20 @@ export function validGitRequest(value: unknown): value is ProjectGitRequest {
     !file.includes('\0') &&
     !path.isAbsolute(file) &&
     !file.split(/[\\/]/).some((part) => part === '..' || part === '.git');
-  if (request.action === 'status') return true;
+  if (
+    request.repository !== undefined &&
+    request.repository !== '' &&
+    !validPath(request.repository)
+  )
+    return false;
+  if (request.action === 'repositories')
+    return (
+      request.refresh === undefined || typeof request.refresh === 'boolean'
+    );
+  if (request.action === 'status')
+    return (
+      request.refresh === undefined || typeof request.refresh === 'boolean'
+    );
   if (request.action === 'watch') return typeof request.enabled === 'boolean';
   const validId = (id: unknown) =>
     typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id);
@@ -163,36 +176,338 @@ async function run(
     clearTimeout(timer);
   }
 }
+const discoveryCache = new Map<
+  string,
+  { time: number; result: ProjectGitResult }
+>();
+const discoveryPending = new Map<string, Promise<ProjectGitResult>>();
+/** Shared metadata-only discovery; Git commands run later for actual status/actions. */
+async function discoverRepositories(
+  folder: string,
+  ensureAccess: () => void,
+  refresh = false,
+): Promise<ProjectGitResult> {
+  ensureAccess();
+  const linked = await fs.promises.realpath(folder);
+  const cached = discoveryCache.get(linked);
+  if (!refresh && cached && Date.now() - cached.time < 60000)
+    return cached.result;
+  let pending = discoveryPending.get(linked);
+  if (!pending) {
+    pending = scanRepositories(folder, ensureAccess);
+    discoveryPending.set(linked, pending);
+  }
+  try {
+    const result = await pending;
+    ensureAccess();
+    return result;
+  } finally {
+    if (discoveryPending.get(linked) === pending)
+      discoveryPending.delete(linked);
+  }
+}
+async function scanRepositories(
+  folder: string,
+  ensureAccess: () => void,
+): Promise<ProjectGitResult> {
+  ensureAccess();
+  const linked = await fs.promises.realpath(folder);
+  let ancestor: Repository | undefined;
+  try {
+    ancestor = await repository(folder, ensureAccess);
+  } catch (error) {
+    if (!/not a git repository/i.test(gitError(error))) throw error;
+  }
+  const result: ProjectGitResult = {
+    repositories: ancestor ? [{ path: '', name: path.basename(linked) }] : [],
+  };
+  const queue = [{ directory: linked, depth: 0 }];
+  const skipped = new Set([
+    '.git',
+    'node_modules',
+    'dist',
+    'build',
+    '.next',
+    'vendor',
+    '.cache',
+    '.venv', 'venv', '__pycache__', '.gradle', '.turbo', 'coverage',
+    '.nuxt', '.output', 'Pods', 'target', 'installers',
+  ]);
+  const deadline = Date.now() + 4000;
+  const timeout = new Error(
+    'Repository search reached its time limit. Link a more specific folder.',
+  );
+  const checkSearch = () => {
+    ensureAccess();
+    if (Date.now() >= deadline) throw timeout;
+  };
+  const withinSearch = async <T>(work: () => Promise<T>): Promise<T> => {
+    checkSearch();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(timeout),
+            Math.max(1, deadline - Date.now()),
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let visited = 0;
+  const metadata = new Map<string, { entries?: fs.Dirent[]; error?: unknown }>();
+  while (queue.length) {
+    ensureAccess();
+    if (
+      ++visited > 10000 ||
+      Date.now() > deadline ||
+      result.repositories!.length >= 200
+    ) {
+      result.notice = Date.now() > deadline
+        ? 'Repository search paused after four seconds. Repositories found so far are shown; link a smaller folder for a complete search.'
+        : 'Repository search reached its folder or repository limit. Repositories found so far are shown; link a smaller folder for additional repositories.';
+      break;
+    }
+    const current = queue.shift()!;
+    let entries: fs.Dirent[];
+    try {
+      if (!metadata.has(current.directory)) {
+        const batch = [current, ...queue.slice(0, 7)];
+        await Promise.all(batch.map(async item => {
+          try {
+            const children = await withinSearch(() => fs.promises.readdir(item.directory, { withFileTypes: true }));
+            metadata.set(item.directory, { entries: children });
+          } catch (error) { metadata.set(item.directory, { error }); }
+        }));
+      }
+      const read = metadata.get(current.directory)!;
+      metadata.delete(current.directory);
+      if (read.error) throw read.error;
+      entries = read.entries!;
+    } catch (error) {
+      if (error === timeout) {
+        result.notice = timeout.message;
+        break;
+      }
+      if (
+        ['ENOENT', 'EACCES', 'EPERM'].includes(
+          (error as NodeJS.ErrnoException).code || '',
+        )
+      )
+        continue;
+      throw error;
+    }
+    if (
+      entries.some(
+        (entry) =>
+          entry.name === '.git' && (entry.isDirectory() || entry.isFile()),
+      )
+    ) {
+      const relative = path
+        .relative(linked, current.directory)
+        .split(path.sep)
+        .join('/');
+      if (
+        relative &&
+        !result.repositories!.some((root) => root.path === relative)
+      )
+        result.repositories!.push({
+          path: relative,
+          name: path.basename(current.directory),
+        });
+      // Continue into nested repositories, worktrees, submodules and retained source clones.
+    }
+    if (current.depth >= 32) {
+      if (
+        entries.some((entry) => entry.isDirectory() && !skipped.has(entry.name))
+      )
+        result.notice =
+          'Repository search is limited to 32 folder levels. Link a more specific folder for deeper repositories.';
+      continue;
+    }
+    const directories = entries.filter(
+      (entry) => entry.isDirectory() && !skipped.has(entry.name),
+    );
+    if (directories.length > 2000)
+      result.notice =
+        'Repository search reached its limit. Link a more specific folder.';
+    for (const entry of directories
+      .slice(0, 2000)
+      .sort((a, b) => a.name.localeCompare(b.name))) {
+      if (queue.length >= 10000) {
+        result.notice =
+          'Repository search reached its limit. Link a more specific folder.';
+        break;
+      }
+      if (entry.isDirectory() && !skipped.has(entry.name))
+        queue.push({
+          directory: path.join(current.directory, entry.name),
+          depth: current.depth + 1,
+        });
+    }
+  }
+  ensureAccess();
+  if ((await fs.promises.realpath(folder)) !== linked)
+    throw new Error('The project folder changed. Reopen Git.');
+  if (discoveryCache.size >= 32)
+    discoveryCache.delete(discoveryCache.keys().next().value!);
+  discoveryCache.set(linked, { time: Date.now(), result });
+  return result;
+}
+async function selectedRepository(
+  folder: string,
+  selected: string | undefined,
+  ensureAccess: () => void,
+) {
+  if (!selected) return repository(folder, ensureAccess);
+  ensureAccess();
+  const linked = await fs.promises.realpath(folder);
+  const target = await fs.promises.realpath(path.resolve(linked, selected));
+  if (!inside(linked, target))
+    throw new Error('Repository is outside the linked folder.');
+  const repo = await repository(target, ensureAccess);
+  if (repo.root !== target)
+    throw new Error('Select a repository root, not a subfolder.');
+  const check = repo.check;
+  repo.check = () => {
+    check();
+    if (
+      fs.realpathSync(folder) !== linked ||
+      fs.realpathSync(path.resolve(linked, selected)) !== target
+    )
+      throw new Error('The project folder changed. Reopen Git.');
+  };
+  return repo;
+}
+interface RepositoryMetadata {
+  root: string;
+  linked: string;
+  gitDir: string;
+  commonDir: string;
+  prefix: string;
+  marker: string;
+  nested: string;
+  time: number;
+}
+const repositoryMetadata = new Map<string, RepositoryMetadata>();
+function repositoryMarker(root: string) {
+  const file = path.join(root, '.git');
+  const stat = fs.lstatSync(file);
+  if (stat.isSymbolicLink())
+    return `${stat.dev}:${stat.ino}:${fs.realpathSync(file)}`;
+  if (stat.isFile() && stat.size > 8192)
+    throw new Error('Invalid Git worktree metadata.');
+  return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.isFile() ? fs.readFileSync(file, 'utf8') : ''}`;
+}
+function nestedRepositoryMarker(root: string, linked: string) {
+  for (let folder = linked; folder !== root; folder = path.dirname(folder)) {
+    if (fs.existsSync(path.join(folder, '.git')))
+      return repositoryMarker(folder);
+  }
+  return '';
+}
 async function repository(folder: string, ensureAccess: () => void) {
   ensureAccess();
   const linked = await fs.promises.realpath(folder);
-  const root = await run(
-    linked,
-    ['rev-parse', '--show-toplevel'],
-    ensureAccess,
-  ).then((value) => fs.promises.realpath(value.trim()));
-  if (!inside(root, linked))
-    throw new Error('The linked folder is outside this repository.');
-  const gitDir = (
-    await run(root, ['rev-parse', '--absolute-git-dir'], ensureAccess)
-  ).trim();
-  const commonDir = path.resolve(
-    root,
-    (await run(root, ['rev-parse', '--git-common-dir'], ensureAccess)).trim(),
-  );
-  const prefix = path.relative(root, linked).split(path.sep).join('/');
+  let metadata = repositoryMetadata.get(linked);
+  if (metadata) {
+    try {
+      if (
+        Date.now() - metadata.time >= 60000 ||
+        fs.realpathSync(metadata.root) !== metadata.root ||
+        repositoryMarker(metadata.root) !== metadata.marker ||
+        nestedRepositoryMarker(metadata.root, linked) !== metadata.nested
+      )
+        metadata = undefined;
+    } catch {
+      metadata = undefined;
+    }
+  }
+  if (!metadata) {
+    const root = await run(
+      linked,
+      ['rev-parse', '--show-toplevel'],
+      ensureAccess,
+    ).then((value) => fs.promises.realpath(value.trim()));
+    if (!inside(root, linked))
+      throw new Error('The linked folder is outside this repository.');
+    const gitDir = (
+      await run(root, ['rev-parse', '--absolute-git-dir'], ensureAccess)
+    ).trim();
+    const commonDir = path.resolve(
+      root,
+      (await run(root, ['rev-parse', '--git-common-dir'], ensureAccess)).trim(),
+    );
+    metadata = {
+      root,
+      linked,
+      gitDir,
+      commonDir,
+      prefix: path.relative(root, linked).split(path.sep).join('/'),
+      marker: repositoryMarker(root),
+      nested: nestedRepositoryMarker(root, linked),
+      time: Date.now(),
+    };
+    if (repositoryMetadata.size >= 256)
+      repositoryMetadata.delete(repositoryMetadata.keys().next().value!);
+    repositoryMetadata.set(linked, metadata);
+  }
+  const identity = metadata;
   const check = () => {
     ensureAccess();
-    if (fs.realpathSync(folder) !== linked || fs.realpathSync(root) !== root)
+    if (
+      fs.realpathSync(folder) !== linked ||
+      fs.realpathSync(identity.root) !== identity.root ||
+      repositoryMarker(identity.root) !== identity.marker ||
+      nestedRepositoryMarker(identity.root, linked) !== identity.nested
+    )
       throw new Error('The project folder changed. Reopen Git.');
   };
-  return { root, linked, gitDir, commonDir, prefix, check };
+  check();
+  return { ...identity, check };
 }
 type Repository = Awaited<ReturnType<typeof repository>>;
 const scoped = (repo: Repository, file: string) =>
   !repo.prefix || file.startsWith(`${repo.prefix}/`);
 const relativeFile = (repo: Repository, file: string) =>
   repo.prefix ? file.slice(repo.prefix.length + 1) : file;
+const previewStates = new Map<string, {
+  time: number;
+  state: ProjectGitState;
+  indexStamp: string;
+  workingStamps: Map<string, string>;
+}>();
+async function fileStamp(file: string): Promise<string> {
+  try {
+    const stat = await fs.promises.lstat(file);
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw error;
+  }
+}
+async function previewState(repo: Repository, request: ProjectGitRequest) {
+  if (request.action !== 'diff') return undefined;
+  const cached = previewStates.get(`${repo.root}\0${repo.linked}`);
+  if (!cached || Date.now() - cached.time > 60000 || request.version !== cached.state.version)
+    return undefined;
+  if (!cached.state[request.side].some(file => file.path === request.path)) return undefined;
+  repo.check();
+  if (await fileStamp(path.join(repo.gitDir, 'index')) !== cached.indexStamp) return undefined;
+  if (request.side === 'unstaged' &&
+    await fileStamp(path.join(repo.linked, request.path)) !== cached.workingStamps.get(request.path))
+    return undefined;
+  let head: string;
+  try { head = (await run(repo.root, ['rev-parse', '--verify', 'HEAD'], repo.check)).trim(); }
+  catch { repo.check(); return undefined; }
+  if (head !== cached.state.head) return undefined;
+  repo.check();
+  return cached.state;
+}
 async function status(repo: Repository): Promise<ProjectGitState> {
   const raw = await run(
     repo.root,
@@ -328,14 +643,16 @@ async function status(repo: Repository): Promise<ProjectGitState> {
   } catch {
     /* Initial repository has no index. */
   }
-  return {
+  const state: ProjectGitState = {
     head: head || undefined,
     indexVersion: createHash('sha256')
-      .update(`${head}\0${indexStamp}\0${branch}\0${remote}`)
+      .update(
+        `${repo.root}\0${repo.linked}\0${head}\0${indexStamp}\0${branch}\0${remote}`,
+      )
       .digest('hex'),
     version: createHash('sha256')
       .update(
-        `${head}\0${raw}\0${indexStamp}\0${branch}\0${remote}\0${ahead}:${behind}\0${workingStamps.join('\0')}`,
+        `${repo.root}\0${repo.linked}\0${head}\0${raw}\0${indexStamp}\0${branch}\0${remote}\0${ahead}:${behind}\0${workingStamps.join('\0')}`,
       )
       .digest('hex'),
     branch,
@@ -347,6 +664,16 @@ async function status(repo: Repository): Promise<ProjectGitState> {
     outsideStaged,
     conflicts,
   };
+  const key = `${repo.root}\0${repo.linked}`;
+  if (previewStates.size >= 64) previewStates.delete(previewStates.keys().next().value!);
+  previewStates.set(key, {
+    time: Date.now(), state,
+    indexStamp: indexStamp || 'missing',
+    workingStamps: new Map(unstaged.map((file, index) => [
+      file.path, workingStamps[index].slice(file.path.length + 1),
+    ])),
+  });
+  return state;
 }
 function selected(
   repo: Repository,
@@ -627,6 +954,412 @@ async function commitInput(
     parts.push('[Additional staged files omitted by the 50-file limit]');
   return redactCommitData(parts.join('\n\n'));
 }
+const reviewedWorkspaces = new Map<
+  string,
+  {
+    time: number;
+    roots: WorkspaceRoot[];
+    state: ProjectGitState;
+    notice?: string;
+  }
+>();
+type WorkspaceRoot = { path: string; name: string; state: ProjectGitState };
+async function workspaceSnapshot(
+  folder: string,
+  check: () => void,
+  refresh = false,
+) {
+  const catalog = await discoverRepositories(folder, check, refresh);
+  if (!catalog.repositories?.length)
+    throw new Error(
+      catalog.notice || 'No Git repositories found in this folder.',
+    );
+  const roots: WorkspaceRoot[] = [];
+  // Bound parallel Git status reads; never start one process per row.
+  for (let i = 0; i < catalog.repositories.length; i += 4) {
+    const batch = await Promise.all(
+      catalog.repositories.slice(i, i + 4).map(async (root) => ({
+        ...root,
+        state: (
+          await projectGit(
+            folder,
+            { action: 'status', repository: root.path },
+            check,
+          )
+        ).state!,
+      })),
+    );
+    roots.push(...batch);
+  }
+  check();
+  for (const root of roots) {
+    const keep = (file: ProjectGitFile) =>
+      !roots.some((child) => {
+        if (!child.path || child.path === root.path) return false;
+        const relative = root.path
+          ? path.posix.relative(root.path, child.path)
+          : child.path;
+        return (
+          !relative.startsWith('../') &&
+          (file.path.startsWith(relative + '/') ||
+            (file.status === '?' && file.path === relative))
+        );
+      });
+    root.state = {
+      ...root.state,
+      staged: root.state.staged.filter(keep),
+      unstaged: root.state.unstaged.filter(keep),
+    };
+  }
+  const stagedRoots = roots.filter((root) => root.state.staged.length);
+  const commitRoots = stagedRoots.length ? stagedRoots : roots;
+  const one = commitRoots.length === 1 ? commitRoots[0].state : undefined;
+  const prefixFiles = (root: WorkspaceRoot, side: GitSide) =>
+    root.state[side].map((file) => ({
+      ...file,
+      repository: root.path,
+      path: `${root.path ? root.path + '/' : ''}${file.path}`,
+      previousPath: file.previousPath
+        ? `${root.path ? root.path + '/' : ''}${file.previousPath}`
+        : undefined,
+    }));
+  const state: ProjectGitState = {
+    repositories: roots.map(({ path, name }) => ({ path, name })),
+    version: createHash('sha256')
+      .update(
+        roots.map((root) => `${root.path}:${root.state.version}`).join('\0'),
+      )
+      .digest('hex'),
+    indexVersion: createHash('sha256')
+      .update(
+        roots
+          .map((root) => `${root.path}:${root.state.indexVersion}`)
+          .join('\0'),
+      )
+      .digest('hex'),
+    branch: roots.length === 1 ? roots[0].state.branch : 'Git',
+    head: one?.head,
+    ahead: roots.reduce((sum, root) => sum + root.state.ahead, 0),
+    behind: roots.reduce((sum, root) => sum + root.state.behind, 0),
+    remote: commitRoots.every((root) => root.state.remote && root.state.branch)
+      ? 'workspace'
+      : undefined,
+    staged: roots.flatMap((root) => prefixFiles(root, 'staged')),
+    unstaged: roots.flatMap((root) => prefixFiles(root, 'unstaged')),
+    outsideStaged: roots.reduce(
+      (sum, root) => sum + root.state.outsideStaged,
+      0,
+    ),
+    conflicts: commitRoots.some((root) => root.state.conflicts),
+  };
+  const snapshot = { time: Date.now(), roots, state, notice: catalog.notice };
+  if (reviewedWorkspaces.size >= 32)
+    reviewedWorkspaces.delete(reviewedWorkspaces.keys().next().value!);
+  reviewedWorkspaces.set(await fs.promises.realpath(folder), snapshot);
+  return snapshot;
+}
+async function workspaceGit(
+  folder: string,
+  request: ProjectGitRequest,
+  check: () => void,
+  ai?: Parameters<typeof projectGit>[3],
+): Promise<ProjectGitResult> {
+  // Read-only previews validate the selected repository, not every unrelated root.
+  check();
+  const reviewed = reviewedWorkspaces.get(await fs.promises.realpath(folder));
+  if (
+    (request.action === 'diff' || request.action === 'history') &&
+    reviewed &&
+    Date.now() - reviewed.time < 60000 &&
+    request.version === reviewed.state.version
+  ) {
+    const file = [...reviewed.state.staged, ...reviewed.state.unstaged].find(
+      (item) => item.path === request.path,
+    );
+    const root = reviewed.roots.find((item) => item.path === file?.repository);
+    if (file && root)
+      return projectGit(
+        folder,
+        {
+          ...request,
+          repository: root.path,
+          path: root.path
+            ? request.path.slice(root.path.length + 1)
+            : request.path,
+          version: root.state.version,
+        },
+        check,
+        ai,
+      );
+  }
+  const snapshot = await workspaceSnapshot(
+    folder,
+    check,
+    request.action === 'status' && request.refresh,
+  );
+  if (request.action === 'status')
+    return { state: snapshot.state, notice: snapshot.notice };
+  const indexOnly = ['commit', 'generate-message', 'last-commit'].includes(
+    request.action,
+  );
+  if (
+    !('version' in request) ||
+    (request.version !== snapshot.state.version &&
+      (!indexOnly || request.version !== snapshot.state.indexVersion))
+  )
+    throw new Error(
+      'Changes have moved since your last review. Refresh Git and try again.',
+    );
+  const rootFor = (file: string) => {
+    const owner = [...snapshot.state.staged, ...snapshot.state.unstaged].find(
+      (entry) => entry.path === file,
+    );
+    const root = snapshot.roots.find((root) => root.path === owner?.repository);
+    if (!root) throw new Error('File is outside the discovered repositories.');
+    return root;
+  };
+  const route = (root: WorkspaceRoot, operation: ProjectGitRequest) =>
+    projectGit(
+      folder,
+      {
+        ...operation,
+        repository: root.path,
+        ...('version' in operation
+          ? {
+              version: ['commit', 'generate-message', 'last-commit'].includes(
+                operation.action,
+              )
+                ? root.state.indexVersion || root.state.version
+                : root.state.version,
+            }
+          : {}),
+      },
+      check,
+      ai,
+    );
+  if ('path' in request) {
+    const root = rootFor(request.path);
+    return route(root, {
+      ...request,
+      path: root.path ? request.path.slice(root.path.length + 1) : request.path,
+    });
+  }
+  if ('paths' in request) {
+    const groups = new Map<WorkspaceRoot, string[]>();
+    for (const file of request.paths) {
+      const root = rootFor(file);
+      const paths = groups.get(root) || [];
+      paths.push(root.path ? file.slice(root.path.length + 1) : file);
+      groups.set(root, paths);
+    }
+    const finished: string[] = [];
+    for (const [root, paths] of groups) {
+      try {
+        await route(root, { ...request, paths });
+        finished.push(root.name);
+      } catch (error) {
+        throw new Error(
+          `${finished.length ? 'Updated ' + finished.join(', ') + '. ' : ''}${root.name}: ${gitError(error)}`,
+        );
+      }
+    }
+    return { state: (await workspaceSnapshot(folder, check)).state };
+  }
+  const targets = snapshot.roots.filter((root) => root.state.staged.length);
+  const amendTarget =
+    targets.length === 1
+      ? targets[0]
+      : snapshot.roots.length === 1
+        ? snapshot.roots[0]
+        : undefined;
+  if (
+    request.action === 'last-commit' ||
+    ('amend' in request && request.amend)
+  ) {
+    if (!amendTarget)
+      throw new Error('Amend requires changes in one repository.');
+    if (
+      request.action !== 'last-commit' &&
+      request.head !== amendTarget.state.head
+    )
+      throw new Error('HEAD changed. Select Amend again.');
+    if (request.action === 'last-commit') return route(amendTarget, request);
+  }
+  if (request.action === 'generate-message') {
+    if (!ai) throw new Error('AI generation is unavailable.');
+    const chosen = request.amend ? [amendTarget!] : targets;
+    if (!chosen.length)
+      throw new Error('Stage changes before generating a message.');
+    let remaining = 128 * 1024;
+    const parts: string[] = [];
+    const guard = () => {
+      check();
+      ai.signal.throwIfAborted();
+    };
+    chosen.forEach((root) => checkCommitScope(root.state));
+    for (const root of chosen) {
+      const repo = await selectedRepository(folder, root.path, guard);
+      if (request.amend) await checkAmend(repo, root.state, request.head!);
+      if (remaining > 0) {
+        const input = `Repository: ${root.path}\n${await commitInput(repo, root.state, !!request.amend, guard)}`;
+        const bytes = Buffer.from(input);
+        parts.push(bytes.subarray(0, Math.max(0, remaining)).toString('utf8'));
+        remaining -= bytes.length;
+      } else {
+        parts.push(
+          '[Remaining repository details omitted to keep the request bounded.]',
+        );
+        break;
+      }
+    }
+    if (
+      (await workspaceSnapshot(folder, guard)).state.indexVersion !==
+      snapshot.state.indexVersion
+    )
+      throw new Error('Staged changes changed. Generate again.');
+    const message = generatedCommitMessage(
+      await ai.requestText(COMMIT_SYSTEM, parts.join('\n\n')),
+    );
+    guard();
+    if (
+      (await workspaceSnapshot(folder, guard)).state.indexVersion !==
+      snapshot.state.indexVersion
+    )
+      throw new Error(
+        'Staged changes or HEAD changed during generation. Generate again.',
+      );
+    return { message };
+  }
+  if (request.action === 'commit' || request.action === 'push') {
+    const chosen =
+      request.action === 'push'
+        ? snapshot.roots.filter(
+            (root) => root.state.remote && root.state.branch,
+          )
+        : request.amend
+          ? [amendTarget!]
+          : targets;
+    if (!chosen.length)
+      throw new Error(
+        request.action === 'commit'
+          ? 'Stage changes before committing.'
+          : 'No repository has a configured upstream.',
+      );
+    if (request.action === 'commit')
+      chosen.forEach((root) => checkCommitScope(root.state));
+    const results: { root: WorkspaceRoot; result: ProjectGitResult }[] = [];
+    // Repositories are independent; keep completed commits if a later one fails.
+    for (const root of chosen) {
+      try {
+        results.push({ root, result: await route(root, request) });
+      } catch (error) {
+        throw new Error(
+          `${results.length ? 'Completed ' + results.map((entry) => entry.root.name).join(', ') + '. ' : ''}${root.name}: ${gitError(error)}`,
+        );
+      }
+    }
+    const errors = results
+      .filter((entry) => entry.result.pushError)
+      .map((entry) => `${entry.root.name}: ${entry.result.pushError}`);
+    return {
+      state: (await workspaceSnapshot(folder, check)).state,
+      commit: results.find((entry) => entry.result.commit)?.result.commit,
+      pushed: results.every((entry) => entry.result.pushed),
+      pushError: errors.length ? errors.join('; ') : undefined,
+      notice: `${request.action === 'commit' ? 'Committed' : 'Pushed'} ${results.map((entry) => entry.root.name).join(', ')}${request.action === 'commit' && request.push && !errors.length ? ' and pushed' : ''}.`,
+    };
+  }
+  throw new Error('Invalid Git workspace request.');
+}
+function generatedCommitMessage(generated: string) {
+  const message = generated
+    .trim()
+    .replace(/^```(?:text)?\s*\n([\s\S]*?)\n```$/, '$1')
+    .trim();
+  if (
+    !message ||
+    message.length > 10000 ||
+    message.includes('\0') ||
+    message.split('\n')[0].length > 200
+  )
+    throw new Error('AI returned an invalid commit message.');
+  return message;
+}
+function invalidateDiscoveryOnTopology(
+  linked: string,
+  event: string,
+  filename: string | Buffer | null,
+) {
+  const name = String(filename || '')
+    .split(path.sep)
+    .join('/');
+  if (
+    !name ||
+    /(^|\/)(node_modules|objects|dist|build|\.next)(\/|$)/.test(name)
+  )
+    return;
+  if (name === '.git' || name.endsWith('/.git')) {
+    discoveryCache.delete(linked);
+    return;
+  }
+  if (event !== 'rename' || name.includes('/.git/') || name.startsWith('.git/'))
+    return;
+  const known = discoveryCache.get(linked)?.result.repositories || [];
+  if (
+    known.some(
+      (root) =>
+        root.path && (root.path === name || root.path.startsWith(name + '/')),
+    )
+  )
+    discoveryCache.delete(linked);
+  void fs.promises
+    .lstat(path.join(linked, name))
+    .then((stat) => {
+      if (stat.isDirectory() && !stat.isSymbolicLink())
+        discoveryCache.delete(linked);
+    })
+    .catch(() => {});
+}
+async function watchGitWorkspace(
+  folder: string,
+  listener: () => void,
+  check: () => void,
+): Promise<() => void> {
+  const linked = await fs.promises.realpath(folder);
+  const catalog = await discoverRepositories(folder, check);
+  const closes: (() => void)[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const notify = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      listener();
+    }, 200);
+  };
+  try {
+    const watcher = fs.watch(linked, { recursive: true }, (event, filename) => {
+      invalidateDiscoveryOnTopology(linked, event, filename);
+      if (
+        !/(^|[/\\])(node_modules|objects|dist|build|\.next)([/\\]|$)/.test(
+          String(filename || ''),
+        )
+      )
+        notify();
+    });
+    watcher.on('error', notify);
+    closes.push(() => watcher.close());
+    for (const root of catalog.repositories || [])
+      closes.push(await watchProjectGit(folder, notify, check, root.path));
+  } catch (error) {
+    closes.forEach((close) => close());
+    if (timer) clearTimeout(timer);
+    throw error;
+  }
+  return () => {
+    closes.forEach((close) => close());
+    if (timer) clearTimeout(timer);
+  };
+}
 export async function projectGit(
   folder: string,
   request: ProjectGitRequest,
@@ -642,7 +1375,25 @@ export async function projectGit(
     request.action === 'cancel-generation'
   )
     throw new Error('Invalid Git request.');
-  const repo = await repository(folder, ensureAccess);
+  if (request.action === 'repositories')
+    return discoverRepositories(folder, ensureAccess, request.refresh);
+  if (request.repository === undefined) {
+    const catalog = await discoverRepositories(
+      folder,
+      ensureAccess,
+      request.action === 'status' && request.refresh,
+    );
+    if (
+      catalog.repositories?.length !== 1 ||
+      catalog.repositories[0].path !== ''
+    )
+      return workspaceGit(folder, request, ensureAccess, ai);
+  }
+  const repo = await selectedRepository(
+    folder,
+    request.repository,
+    ensureAccess,
+  );
   const changing = [
     'stage',
     'unstage',
@@ -657,7 +1408,7 @@ export async function projectGit(
     );
   if (changing) mutations.add(repo.root);
   try {
-    const state = await status(repo);
+    const state = await previewState(repo, request) || await status(repo);
     if (request.action === 'status') return { state };
     const indexOnly = ['commit', 'last-commit', 'generate-message'].includes(
       request.action,
@@ -708,17 +1459,7 @@ export async function projectGit(
         throw new Error(
           'Staged changes or HEAD changed during generation. Generate again.',
         );
-      const message = generated
-        .trim()
-        .replace(/^```(?:text)?\s*\n([\s\S]*?)\n```$/, '$1')
-        .trim();
-      if (
-        !message ||
-        message.length > 10000 ||
-        message.includes('\0') ||
-        message.split('\n')[0].length > 200
-      )
-        throw new Error('AI returned an invalid commit message.');
+      const message = generatedCommitMessage(generated);
       return { message };
     }
     if (request.action === 'history') {
@@ -951,8 +1692,11 @@ export async function watchProjectGit(
   folder: string,
   listener: () => void,
   ensureAccess: () => void,
+  selected?: string,
 ): Promise<() => void> {
-  const repo = await repository(folder, ensureAccess);
+  if (selected === undefined)
+    return watchGitWorkspace(folder, listener, ensureAccess);
+  const repo = await selectedRepository(folder, selected, ensureAccess);
   const key = `${repo.linked}\0${repo.gitDir}`;
   let shared = watchers.get(key);
   if (!shared) {
@@ -960,6 +1704,7 @@ export async function watchProjectGit(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const notify = (_event: string, filename: string | Buffer | null) => {
       const name = String(filename || '');
+      invalidateDiscoveryOnTopology(repo.linked, _event, filename);
       if (
         /(^|[/\\])(node_modules|objects|\.next|dist|build)([/\\]|$)/.test(name)
       )

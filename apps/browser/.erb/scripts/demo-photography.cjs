@@ -10,6 +10,7 @@ const runtimeDir = fs.mkdtempSync(
   '/tmp/kudium-showcase-'
 );
 const out = path.resolve('../web/public/product/demo');
+const designOnly = process.env.KUDIUM_PHOTO_DESIGN_ONLY === '1';
 fs.mkdirSync(out, { recursive: true });
 for (const [source, target] of [
   ['src/main/browser.ts', 'browser.js'],
@@ -265,8 +266,8 @@ fs.writeFileSync(
   path.join(runtimeDir, 'demo.html'),
   '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="demo.css"><body><div id="root"></div><script src="demo.js"></script></body></html>'
 );
-const featuresOnly=process.env.KUDIUM_PHOTO_FEATURES_ONLY==='1';
-const featureImages=['focus-workspace.png','today-workspace.png','email-workspace.png','custom-panels-workspace.png','external-ai-workspace.png'];
+const featuresOnly=process.env.KUDIUM_PHOTO_FEATURES_ONLY==='1' || designOnly;
+const featureImages=designOnly ? ['appearance-aurora.png','appearance-dusk.png','appearance-sand.png','horizontal-previews.png','developer-git.png'] : ['focus-workspace.png','today-workspace.png','email-workspace.png','custom-panels-workspace.png','external-ai-workspace.png'];
 const previous=featuresOnly?JSON.parse(fs.readFileSync(path.join(out,'manifest.json'),'utf8')):undefined;
 if(previous && (!previous.checks?.length || previous.checks.some(check=>!check.verified)))throw Error('Feature refresh requires a verified full capture manifest.');
 const checks = previous ? previous.checks.filter(check=>!featureImages.includes(check.image)).map(check=>({...check,retainedCaptureAt:check.retainedCaptureAt||previous.createdAt})) : [];
@@ -282,7 +283,7 @@ const reloadMain = async () => {
 async function photograph(contents) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await contents.capturePage();
+      return await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
     } catch (error) {
       if (attempt === 2) throw error;
       await wait(700);
@@ -335,6 +336,10 @@ app
     demoWindows.register(main);
     registerBrowser(main);
     const production = require(path.join(runtimeDir,'electronBrowser.js'));
+    if (designOnly) {
+      build({entryPoints:['src/main/appTheme.ts'],bundle:true,platform:'node',external:['electron','./dialogs'],outfile:path.join(runtimeDir,'appTheme.js')});
+      require(path.join(runtimeDir,'appTheme.js')).registerAppThemeWindow(main,{producer:true});
+    }
     await production.initializeLocalStorage();
     production.registerPasswordManager(contents => Object.values(windows).some(win => !win.isDestroyed() && win.webContents===contents));
     production.registerSidebarPanelWindow(main);
@@ -396,7 +401,14 @@ app
       ],
     ];
     const { net } = require('electron');
-    const entries = [
+    const entries = designOnly ? [...[
+      ['Stripe','https://stripe.com/'],['MDN','https://developer.mozilla.org/en-US/'],
+      ['Apple','https://www.apple.com/ca/macbook-air/'],['React','https://react.dev/learn'],
+      ['Bun','https://bun.sh/'],['Tailwind CSS','https://tailwindcss.com/docs'],
+    ].map(([name,url])=>({group:'Design & development',name,url,favorite:false})),
+      ...[['Inspiration','https://www.apple.com/ca/'],['Documentation','https://react.dev/'],['Tools','https://bun.sh/']].map(([group,url])=>({group,name:group,url,favorite:false})),
+      ...[['Figma','https://www.figma.com/'],['GitHub','https://github.com/'],['Bun','https://bun.sh/']].map(([name,url])=>({group:name,name,url,favorite:true})),
+    ] : [
       ...groups.flatMap(([group, pages]) =>
         pages.map(([name, url]) => ({ group, name, url, favorite: false }))
       ),
@@ -412,15 +424,15 @@ app
       entries.map(async ({ group, name, url, favorite }, index) => {
         const host = new URL(url).hostname;
         const iconHost = host === '127.0.0.1' ? 'bun.sh' : host;
-        const response = await net.fetch(
+        const response = (!designOnly || host !== '127.0.0.1') && await net.fetch(
           'https://www.google.com/s2/favicons?domain=' + iconHost + '&sz=64'
         );
-        if (!response.ok) throw Error('Could not load favicon for ' + name);
+        if (response && !response.ok) throw Error('Could not load favicon for ' + name);
         const icon =
-          'data:' +
+          response ? 'data:' +
           (response.headers.get('content-type') || 'image/png') +
           ';base64,' +
-          Buffer.from(await response.arrayBuffer()).toString('base64');
+          Buffer.from(await response.arrayBuffer()).toString('base64') : '';
         return {
           id: 'demo-' + index,
           name,
@@ -437,7 +449,7 @@ app
           sessionId: group.toLowerCase(),
           spaceId: 'default',
           folderId: ['Work','Design'].includes(group) ? 'product-studio' : group === 'Development' ? 'engineering' : undefined,
-          groupDisplay: ['Work','Development'].includes(group) ? 'stack' : 'folder',
+          groupDisplay: designOnly || ['Work','Development'].includes(group) ? 'stack' : 'folder',
           pinned: true,
           favorite,
         };
@@ -467,6 +479,7 @@ app
     fs.mkdirSync(videoFrames);
     const capture = async (win, name, expected, recording = false) => {
       const targetDir = recording ? videoFrames : out;
+      if (!recording) { win.show(); win.moveTop(); await wait(250); }
       if (win === main && !recording) {
         const selected = ['workspace-light','workspace-dark'].includes(name) ? 'demo-13' : ['design-workspace','sidebar-expanded','sidebar-collapsed','folder-group'].includes(name) ? 'demo-11' : name === 'social-workspace' ? 'demo-1' : null;
         if (selected) {
@@ -527,7 +540,7 @@ app
           config,
           JSON.stringify({
             target: path.join(targetDir, name + '.png'),
-            width: 1440,
+            width: win.getContentBounds().width,
             layers,
           })
         );
@@ -781,9 +794,74 @@ app
     );
     await wait(600);
     await capture(main, 'address-group-picker', 'Search switch group');
-    } else {component=createComponent();component.setContentSize(1100,620);}
+    } else if (!designOnly) {component=createComponent();component.setContentSize(1100,620);}
+    if (designOnly) {
+      const until = async expression => {for(let i=0;i<200;i++){if(await evaluate(main,expression))return;await wait(50)}throw Error('Design capture timeout: '+expression);};
+      const prefs = require(path.join(runtimeDir,'preferences.js'));
+      prefs.updateBrowserPreferences({horizontalTabPreviews:true,tabDisplayMode:'horizontal-only',addressBarPlacement:'header',writeBrowserInstructions:false});
+      await evaluate(main,`localStorage.setItem('user_last_app_id','demo-0');localStorage.setItem('kudiumbrowser-appearance','dark');localStorage.setItem('kudiumbrowser-sidebar-width','240');localStorage.setItem('kudium-browser-recommendations-v1',JSON.stringify({started:Date.now()-4*86400000,hiddenUntil:Date.now()+86400000,done:[]}));const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-0';spaces[0].name='Atlas Studio';spaces[0].folders=[];localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined`);
+      await reloadMain();
+      await until(`!!document.querySelector('[data-tab-motion="horizontal-main-demo-0"]')`);
+      const appearance = (colors,panel) => ({version:1,appearances:[{target:'frame',background:{gradient:{angle:135,colors}}},...(panel?[{target:'panels',background:{color:panel}}]:[])],hooks:[],allowPageOverrides:false});
+      prefs.updateBrowserPreferences({workspaceAppearance:appearance(['#254b48','#314965','#57445b'],'#1e3431')});
+      await evaluate(main,"window.electron.siteDeveloper.project('demo-0','link')");
+      await evaluate(main,"localStorage.setItem('kudiumbrowser-ai-sidebar-width','400');localStorage.setItem('kudiumbrowser-ai-page-open','true');localStorage.setItem('kudiumbrowser-ai-page-pane','\"developer\"');undefined");
+      await reloadMain();await until(`!!document.querySelector('[aria-label="Files"]')`);
+      // Visit after the final renderer reload, which deliberately clears its in-memory cache.
+      for(let i=0;i<6;i++){
+        main.webContents.send('browser-tab-request',{action:'select',id:'demo-'+i});
+        const deadline=Date.now()+45000;
+        while(Date.now()<deadline){
+          const view=main.contentView.children.find(view=>view.webContents&&view.getVisible()&&view.getBounds().width>0);
+          if(view&&!view.webContents.isLoading()&&view.webContents.getURL().startsWith(entries[i].url)){
+            // Dismiss optional cookies through the site's real control in this disposable profile.
+            await view.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(el=>/^Reject all$/i.test(el.textContent.trim()))?.click();undefined`);
+            break;
+          }
+          await wait(200);
+        }
+        await wait(2200);
+      }
+      for(let i=0;i<6;i++){
+        main.webContents.send('browser-tab-request',{action:'select',id:'demo-'+i});
+        await wait(6000);
+      }
+      main.webContents.send('browser-tab-request',{action:'select',id:'demo-0'});await wait(1000);
+      const previews=await evaluate(main,`document.querySelectorAll('.horizontal-tab-preview[data-captured] img').length`);
+      if(previews<5)throw Error('Expected real cached thumbnails, got '+previews);
+      await capture(main,'appearance-aurora','README.md');
+      checks.at(-1).cachedPagePreviews=previews;
+      await evaluate(main,"document.querySelector('[aria-label=\"Toggle Developer sidebar\"]').click();undefined");await wait(700);
+      await capture(main,'horizontal-previews','Stripe');checks.at(-1).cachedPagePreviews=previews;
+      prefs.updateBrowserPreferences({workspaceAppearance:appearance(['#40364f','#644452','#3e3d5b'])});
+      main.webContents.send('browser-tab-request',{action:'select',id:'demo-2'});await wait(800);
+      await capture(main,'appearance-dusk','Apple');
+      prefs.updateBrowserPreferences({workspaceAppearance:appearance(['#dccbb4','#cdb6a5','#c7beb4'])});
+      await evaluate(main,"localStorage.setItem('kudiumbrowser-appearance','light');window.dispatchEvent(new Event('storage'));undefined");
+      main.webContents.send('browser-tab-request',{action:'select',id:'demo-4'});await wait(800);
+      await capture(main,'appearance-sand','Bun');
+      // Real Git repository and index in the copied Atlas fixture; no personal repository is touched.
+      const git=(...args)=>require('child_process').execFileSync('git',args,{cwd:demoProject,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+      git('init','-b','main');git('config','user.name','Atlas Studio');git('config','user.email','studio@atlas.example');git('add','.');git('commit','-m','feat: create Coastal collection workspace');
+      const sourcePath=path.join(demoProject,'src/app.ts');
+      fs.writeFileSync(sourcePath,fs.readFileSync(sourcePath,'utf8')+'\n// Keep collection progress within its visible range.\nexport const progressLabel = (completed: number, total: number) =>\n  `${Math.min(100, Math.round(completed / total * 100))}% complete`;\n');
+      git('add','src/app.ts');
+      fs.appendFileSync(path.join(demoProject,'docs/launch-plan.md'),'\n## Handoff checklist\n\n- Confirm the Coastal collection preview before publishing.\n');
+      fs.writeFileSync(path.join(demoProject,'docs/accessibility-review.md'),'# Accessibility review\n\nCheck visible focus, descriptive labels and mobile navigation.\n');
+      prefs.updateBrowserPreferences({horizontalTabPreviews:false,workspaceAppearance:appearance(['#203f36','#2e4e4c','#344358'],'#1d2d2a')});
+      main.setContentSize(1680,1000);
+      await evaluate(main,"localStorage.setItem('kudiumbrowser-appearance','dark');localStorage.setItem('kudiumbrowser-ai-sidebar-width','1040');localStorage.setItem('kudiumbrowser-ai-page-open','true');localStorage.setItem('kudiumbrowser-ai-page-pane','\"developer\"');localStorage.setItem('user_last_app_id','demo-4');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-4';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));localStorage.setItem('kudiumbrowser-git-diff-mode','split');undefined");
+      await reloadMain();await until(`!!document.querySelector('[aria-label="Git changes"]')`);
+      await evaluate(main,"document.querySelector('[aria-label=\"Git changes\"]').click();undefined");
+      await until(`!!document.querySelector('[aria-label="Unstage app.ts"]')`);
+      await evaluate(main,"[...document.querySelectorAll('.developer-git-tree-label')].find(el=>el.textContent.includes('app.ts')).click();undefined");
+      await until(`!!document.querySelector('.developer-git-diff-code')`);
+      await evaluate(main,"(()=>{const el=document.querySelector('[aria-label=\"Commit message\"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'feat(collection): show launch progress');el.dispatchEvent(new Event('input',{bubbles:true}));})();undefined");
+      await wait(500);await capture(main,'developer-git','Unstaged');
+      checks.at(-1).git={branch:'main',staged:['src/app.ts'],unstaged:['docs/launch-plan.md','docs/accessibility-review.md'],diff:'split',draftOnly:true};
+    } else {
     await evaluate(main, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");
-    await evaluate(main, "localStorage.setItem('user_last_app_id','demo-13');localStorage.setItem('kudiumbrowser-ai-page-open','false');localStorage.setItem('kudiumbrowser-sidebar-hidden','false');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-15';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined");
+    await evaluate(main, "localStorage.setItem('user_last_app_id','demo-13');localStorage.setItem('kudiumbrowser-ai-page-open','false');localStorage.setItem('kudiumbrowser-sidebar-hidden','false');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-13';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined");
     await reloadMain();await wait(2500);
     await evaluate(main, "document.querySelector('button[aria-label=\"Filter groups and collections\"]').click();undefined");await wait(250);
     await evaluate(main, "[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Development')).click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");await wait(500);
@@ -804,18 +882,18 @@ app
     }});
     await evaluate(main, "localStorage.setItem('kudiumbrowser-ai-page-pane','\"panels\"');undefined");await reloadMain();await wait(1500);
     await evaluate(main, "window.electron.browser.sidebarPanels({action:'activate',id:'atlas-dashboard'})");await wait(700);
-    await evaluate(main, `document.querySelector('[data-sidebar-page="panels"] button[aria-label="Close sidebar panel"]')?.click();undefined`);await wait(600);
     await capture(main,'custom-panels-workspace','Coastal dashboard');
     await component.loadFile(path.join(runtimeDir,'demo.html'),{query:{view:'external',theme:'light'}});await wait(900);
     await capture(component,'external-ai-workspace','Connect your coding agent');
-    demoTerminals.dispose();
+    }
+    demoTerminals?.dispose();
     fs.writeFileSync(
       path.join(out, 'manifest.json'),
       JSON.stringify(
         {
           createdAt: new Date().toISOString(),
           source:
-            'Production React components in Electron; real projectFiles service and real WebContentsView pages. Public popular websites with five groups of four tabs and fetched site favicons. Atlas Studio is a fictional linked local project. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled, without client installation or authentication. Focus mode is an upcoming-release preview. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.',
+            'Production React components in Electron; real projectFiles service and real WebContentsView pages. Atlas Studio is a fictional linked local project. Appearance scenarios show real public Stripe, MDN, Apple, React, Bun and Tailwind CSS websites using saved production theme settings and native cached page thumbnails. Git uses a real disposable repository, staged index and working changes; its commit message is an unsent draft. Email aliases are illustrative .example addresses and the custom dashboard is demo-authored sandboxed HTML. External control is shown disabled. Script list and hook activity are seeded fixtures. AI shows an unsent draft with a real reference attachment; no fabricated assistant answer. Terminal output is from a real demo test run. Browser page layers are captured and placed at their actual native view bounds.',
           checks,
         },
         null,
@@ -825,7 +903,7 @@ app
     console.log(
       'Captured ' + checks.length + ' verified screenshots in ' + out
     );
-    component.destroy();
+    component?.destroy();
     main.destroy();
     server.close();
     app.quit();

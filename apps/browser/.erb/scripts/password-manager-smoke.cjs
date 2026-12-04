@@ -9,7 +9,7 @@ const assert = require('assert');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-password-smoke-'));
 app.setPath('userData', root);
 require('esbuild').buildSync({
-  stdin: { contents: "export * from './src/main/passwordManager/index'; export { initializeLocalStorage } from './src/main/localStorage'; export {updateBrowserPreferences} from './src/main/preferences'; export { installPersonalDataAutofill } from './src/browser/personalDataAutofill'; export { createPersonalDataMatching } from './src/browser/personalDataMatching';", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export * from './src/main/passwordManager/index'; export { initializeLocalStorage } from './src/main/localStorage'; export {updateBrowserPreferences} from './src/main/preferences'; export { installPersonalDataAutofill } from './src/browser/personalDataAutofill'; export { createPersonalDataMatching } from './src/browser/personalDataMatching'; export { createAutofillPopupPlacement } from './src/browser/autofillPopupPlacement';", resolveDir: process.cwd(), loader: 'ts' },
   bundle: true,
   minify: true,
   platform: 'node',
@@ -40,7 +40,7 @@ contextBridge.exposeInMainWorld('autofillFixture', {
   login:id=>ipcRenderer.invoke('personal-data-autofill-login',id),
 });
 contextBridge.exposeInMainWorld('vault',request=>ipcRenderer.invoke('password-manager',request));
-(${manager.installPersonalDataAutofill.toString()})(ipcRenderer,(${manager.createPersonalDataMatching.toString()})().score);
+(${manager.installPersonalDataAutofill.toString()})(ipcRenderer,(${manager.createPersonalDataMatching.toString()})().score, (${manager.createAutofillPopupPlacement.toString()})());
 `);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
@@ -84,6 +84,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   });
   let activeScope;
   manager.registerPasswordPage(page.webContents, () => activeScope);
+  // This portion exercises manual triggers; automatic focus has no extra button.
+  manager.updateBrowserPreferences({ personalDataAutofillOnFocus: false });
   await ui.loadURL('data:text/html,Password Manager');
   await page.loadURL('https://vault.test/login');
   const invoke = (request) =>
@@ -91,7 +93,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       `window.vault(${JSON.stringify(request)})`
     );
   await invoke({ action: 'create', password: 'long smoke master password' });
-  page.webContents.send('personal-data-autofill-enabled', true);
+  page.webContents.send('personal-data-autofill-enabled', true, false);
   await page.webContents.executeJavaScript("document.activeElement.blur(); document.querySelector('#email').focus()");
   await wait(200);
   assert.equal(await page.webContents.executeJavaScript('window.autofillFixture.quick()'), null, 'Empty vault hides the quick-fill button');
@@ -150,14 +152,14 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await invoke({action:'save',item:{id:'other-account',title:'Other',origin:'https://vault.test',kind:'login',username:'other',password:'other-password',fields:[],allowAI:false}});
   for (const transition of ['navigation', 'same-page']) {
     await page.loadURL('https://vault.test/username');
-    page.webContents.send('personal-data-autofill-enabled', true);
+    page.webContents.send('personal-data-autofill-enabled', true, false);
     await page.webContents.executeJavaScript("window.fixtureSubmits=0;document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();window.fixtureSubmits++});document.querySelector('#email').focus();undefined");
     await wait(150); await clickPicker(false); await clickPicker(true); await wait(150);
     assert.equal(await page.webContents.executeJavaScript("document.querySelector('#email').value"),'person');
     assert.equal(await page.webContents.executeJavaScript('window.fixtureSubmits'),0);
     if (transition === 'navigation') await page.loadURL('https://vault.test/password');
     else await page.webContents.executeJavaScript("document.querySelector('form').innerHTML='<input id=password type=password autocomplete=current-password><button>Sign in</button>';undefined");
-    page.webContents.send('personal-data-autofill-enabled', true);
+    page.webContents.send('personal-data-autofill-enabled', true, false);
     await page.webContents.executeJavaScript("window.fixtureSubmits=0;document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();window.fixtureSubmits++});document.querySelector('#password').focus();undefined");
     await wait(200);
     const records = await page.webContents.executeJavaScript('window.autofillFixture.records()');
@@ -268,13 +270,24 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   assert.equal(manager.passwordVault().status().locked,true);
   osConfigured = false;
   await page.loadURL('https://different.test');
-  page.webContents.send('personal-data-autofill-enabled', true);
+  page.webContents.send('personal-data-autofill-enabled', true, false);
   await page.webContents.executeJavaScript("document.activeElement.blur(); document.querySelector('#email').focus()");
   await wait(200);
   assert.equal(await page.webContents.executeJavaScript('window.autofillFixture.quick()'), null, 'Unrelated website hides the shortcut');
   await assert.rejects(manager.fillSavedItem(page.webContents, 'login'));
+  session.defaultSession.protocol.handle('http', () => new Response('<form><input id="email" autocomplete="username"><input type="password" autocomplete="current-password"></form>', { headers: { 'content-type': 'text/html' } }));
+  await invoke({ action: 'unlock', password: 'long smoke master password' });
+  await page.loadURL('http://localhost:8989/login');
+  await invoke({ action: 'save', item: { id: 'http-login', title: 'Local HTTP app', origin: 'http://localhost:8989', kind: 'login', username: 'local-person', password: 'local-fixture-secret', fields: [], allowAI: true } });
+  assert.equal((await page.webContents.executeJavaScript('window.autofillFixture.availability()')).length, 1, 'HTTP pages can use authenticated autofill');
+  const httpResult = await invoke({ action: 'fill', id: 'http-login', pageId: page.webContents.id });
+  assert.equal(httpResult.filled, 2);
+  assert.equal(await page.webContents.executeJavaScript("document.querySelector('#email').value"), 'local-person');
+  assert(!JSON.stringify(httpResult).includes('local-fixture-secret'));
+  await page.loadURL('http://localhost:8990/login');
+  await assert.rejects(manager.fillSavedItem(page.webContents, 'http-login'));
   await invoke({ action: 'lock' });
-  await assert.rejects(manager.fillSavedItem(page.webContents, 'login'));
+  await assert.rejects(manager.fillSavedItem(page.webContents, 'http-login'));
   ui.destroy();
   page.destroy();
   console.log(

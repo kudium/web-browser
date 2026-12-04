@@ -50,6 +50,17 @@ test('hover previews are an independent opt-in Appearance preference', () => {
   updateBrowserPreferences({hoverTabPreviews:false});
 });
 
+test('link nesting defaults on and persists the user choice through shared preferences', () => {
+  expect(defaultPreferences.nestedLinkTabs).toBe(true);
+  expect(preferenceControls.find(control => control.key === 'nestedLinkTabs')).toEqual(
+    expect.objectContaining({ section: 'appearance', title: 'Nest opened links', kind: 'toggle' }),
+  );
+  expect(() => validatePreferences({ nestedLinkTabs: 'yes' } as any)).toThrow('Invalid preference');
+  updateBrowserPreferences({ nestedLinkTabs: false });
+  expect(getBrowserPreferences().nestedLinkTabs).toBe(false);
+  updateBrowserPreferences({ nestedLinkTabs: true });
+});
+
 it('validates and persists compact group and folder-preview preferences', () => {
   expect(() =>
     validatePreferences({ tabDisplayMode: 'floating' } as any)

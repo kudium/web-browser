@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { projectFolderAccessNotice } from '../browser/developerProject';
 import type {
   DeveloperProject,
   ProjectAction,
@@ -37,8 +38,8 @@ function read(): Record<string, string> {
       return Object.fromEntries(
         Object.entries(value).filter(
           (entry): entry is [string, string] =>
-            typeof entry[1] === 'string' && path.isAbsolute(entry[1])
-        )
+            typeof entry[1] === 'string' && path.isAbsolute(entry[1]),
+        ),
       );
   } catch (error) {
     if ((error as { code?: string }).code !== 'ENOENT')
@@ -52,14 +53,34 @@ export function linkedProjectFolder(key: string) {
 export function linkProjectFolder(
   key: string,
   folder: string,
-  group: BrowserProjectGroup
+  group: BrowserProjectGroup,
 ) {
   const previous = read()[key];
   const next = { ...read(), [key]: folder };
-  if (getBrowserPreferences().writeBrowserInstructions)
-    updateBrowserProjectContext(folder, key, group);
-  if (previous && previous !== folder && fs.existsSync(previous))
-    updateBrowserProjectContext(previous, key, null);
+  if (getBrowserPreferences().writeBrowserInstructions) {
+    try {
+      updateBrowserProjectContext(folder, key, group);
+    } catch (error) {
+      if (
+        !['EPERM', 'EACCES'].includes(
+          (error as NodeJS.ErrnoException).code || '',
+        )
+      )
+        throw error;
+    }
+  }
+  if (previous && previous !== folder && fs.existsSync(previous)) {
+    try {
+      updateBrowserProjectContext(previous, key, null);
+    } catch (error) {
+      if (
+        !['EPERM', 'EACCES'].includes(
+          (error as NodeJS.ErrnoException).code || '',
+        )
+      )
+        throw error;
+    }
+  }
   writePrivateFile(filename(), JSON.stringify(next));
   notifyProjectChanged(key);
 }
@@ -67,7 +88,7 @@ export function repositoryURL(remote: string): string | undefined {
   try {
     const value = remote.trim().replace(/^git@([^:]+):(.+)$/, 'https://$1/$2');
     const url = new URL(
-      value.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\//, 'https://$1/')
+      value.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\//, 'https://$1/'),
     );
     if (!['https:', 'http:'].includes(url.protocol)) return undefined;
     url.username = '';
@@ -113,6 +134,21 @@ async function describe(folder: string): Promise<DeveloperProject> {
   } catch {
     /* Folder may have moved. */
   }
+  let folderAccessBlocked = false;
+  if (available) {
+    try {
+      const directory = await fs.promises.opendir(folder);
+      try {
+        await directory.read();
+      } finally {
+        await directory.close();
+      }
+    } catch (error) {
+      folderAccessBlocked = ['EPERM', 'EACCES'].includes(
+        (error as NodeJS.ErrnoException).code || '',
+      );
+    }
+  }
   let repository: string | undefined;
   if (available) {
     try {
@@ -127,7 +163,7 @@ async function describe(folder: string): Promise<DeveloperProject> {
           '--get',
           'remote.origin.url',
         ],
-        { timeout: 3000, maxBuffer: 8192 }
+        { timeout: 3000, maxBuffer: 8192 },
       );
       repository = repositoryURL(result.stdout);
     } catch {
@@ -138,8 +174,28 @@ async function describe(folder: string): Promise<DeveloperProject> {
     name: path.basename(folder),
     path: folder,
     available,
+    ...(folderAccessBlocked
+      ? {
+          folderAccessBlocked: true,
+          permissionsSettingsAvailable: process.platform === 'darwin',
+          instructionsNotice: projectFolderAccessNotice(
+            process.platform === 'darwin',
+          ),
+        }
+      : {}),
     repository,
-    links: repository ? [{ id: 'repository', label: new URL(repository).hostname === 'github.com' ? 'GitHub repository' : 'Repository', url: repository }] : [],
+    links: repository
+      ? [
+          {
+            id: 'repository',
+            label:
+              new URL(repository).hostname === 'github.com'
+                ? 'GitHub repository'
+                : 'Repository',
+            url: repository,
+          },
+        ]
+      : [],
     breadcrumbs: projectBreadcrumbs(folder),
   };
 }
@@ -151,7 +207,7 @@ export async function projectAction(
   editorId?: string,
   folderPath?: string,
   group?: BrowserProjectGroup,
-  beforeLink?: (folder: string) => Promise<BrowserProjectGroup | undefined>
+  beforeLink?: (folder: string) => Promise<BrowserProjectGroup | undefined>,
 ): Promise<DeveloperProject | null> {
   ensureAccess();
   if (action === 'link' || action === 'choose-folder') {
@@ -175,7 +231,7 @@ export async function projectAction(
       linkProjectFolder(
         key,
         folder,
-        restoredGroup || group || { name: path.basename(folder), slug: '' }
+        restoredGroup || group || { name: path.basename(folder), slug: '' },
       );
     }
   }
@@ -183,8 +239,18 @@ export async function projectAction(
   if (action === 'unlink') {
     const next = read();
     const previous = next[key];
-    if (previous && fs.existsSync(previous))
-      updateBrowserProjectContext(previous, key, null);
+    if (previous && fs.existsSync(previous)) {
+      try {
+        updateBrowserProjectContext(previous, key, null);
+      } catch (error) {
+        if (
+          !['EPERM', 'EACCES'].includes(
+            (error as NodeJS.ErrnoException).code || '',
+          )
+        )
+          throw error;
+      }
+    }
     delete next[key];
     writePrivateFile(filename(), JSON.stringify(next));
     notifyProjectChanged(key);
@@ -194,24 +260,42 @@ export async function projectAction(
   const project = await describe(folder);
   ensureAccess();
   if (
-    action === 'get' &&
+    (action === 'get' || action === 'link') &&
     project.available &&
+    !project.folderAccessBlocked &&
     group &&
     getBrowserPreferences().writeBrowserInstructions
   ) {
     try {
       updateBrowserProjectContext(folder, key, group, { preserveGroup: true });
     } catch (reason) {
-      const permissionDenied = ['EPERM', 'EACCES'].includes((reason as NodeJS.ErrnoException).code || '');
+      const permissionDenied = ['EPERM', 'EACCES'].includes(
+        (reason as NodeJS.ErrnoException).code || '',
+      );
+      if (permissionDenied) {
+        project.folderAccessBlocked = true;
+        project.permissionsSettingsAvailable = process.platform === 'darwin';
+      }
       project.instructionsNotice = permissionDenied
-        ? 'Project linked. Kudium could not update its AI instruction files because folder access is blocked. Check folder permissions or turn off Project browser instructions in AI settings.'
+        ? projectFolderAccessNotice(process.platform === 'darwin')
         : 'Project linked. Its AI instruction files could not be updated. Check kudium.workspace.json and AGENTS.md, or turn off Project browser instructions in AI settings.';
     }
+  }
+  if (action === 'folder-permissions') {
+    if (process.platform !== 'darwin')
+      throw new Error(
+        'Check this folder’s permissions in your system settings.',
+      );
+    ensureAccess();
+    await shell.openExternal(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+    );
+    return project;
   }
   if (['get', 'link', 'unlink'].includes(action)) return project;
   if (!project.available)
     throw new Error(
-      'This folder is unavailable. Choose a new folder from the project menu.'
+      'This folder is unavailable. Choose a new folder from the project menu.',
     );
   if (action === 'folder') {
     let target = folder;

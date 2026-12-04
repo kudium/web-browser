@@ -42,7 +42,7 @@ it('navigates folders, previews escaped text and returns to its folder', async (
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   const folder = await screen.findByRole('button', { name: 'src' });
   files.mockResolvedValueOnce({
@@ -63,7 +63,7 @@ it('navigates folders, previews escaped text and returns to its folder', async (
   fireEvent.click(file);
   expect(
     ((await screen.findByLabelText('Editor for app.ts')) as HTMLTextAreaElement)
-      .value
+      .value,
   ).toBe('<script>hello</script>');
   const wrap = screen.getByRole('button', { name: 'Wrap' });
   expect(wrap.getAttribute('aria-pressed')).toBe('false');
@@ -84,17 +84,17 @@ it('ignores a result after closing and displays actionable failures', async () =
   const rendered = render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   expect((await screen.findByRole('alert')).textContent).toContain(
-    'Folder unavailable'
+    'Folder unavailable',
   );
   let finish!: (value: any) => void;
   files.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
-      })
+      }),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
   rendered.unmount();
@@ -109,7 +109,7 @@ it('loads an expanded folder once and retries a failed branch without replacing 
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   files.mockRejectedValueOnce(new Error('Folder unavailable.'));
   fireEvent.click(await screen.findByRole('button', { name: 'src' }));
@@ -147,7 +147,7 @@ it('supports multiple selection and filters loaded descendants without previewin
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   fireEvent.click(await screen.findByRole('button', { name: 'file-0.ts' }), {
     ctrlKey: true,
@@ -156,7 +156,7 @@ it('supports multiple selection and filters loaded descendants without previewin
     ctrlKey: true,
   });
   expect(
-    document.querySelectorAll('[role="treeitem"][aria-selected="true"]').length
+    document.querySelectorAll('[role="treeitem"][aria-selected="true"]').length,
   ).toBe(2);
   expect(files).toHaveBeenCalledTimes(1);
   files.mockResolvedValueOnce({
@@ -185,14 +185,14 @@ it('discards an unfinished folder load after refresh and fetches fresh children'
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   let finish!: (value: any) => void;
   files.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
-      })
+      }),
   );
   fireEvent.click(await screen.findByRole('button', { name: 'src' }));
   await screen.findByRole('button', { name: 'Loading…' });
@@ -207,7 +207,7 @@ it('discards an unfinished folder load after refresh and fetches fresh children'
     finish({
       path: 'src',
       entries: [{ name: 'stale.ts', path: 'src/stale.ts', kind: 'file' }],
-    })
+    }),
   );
   await screen.findByRole('button', { name: 'fresh.ts' });
   expect(screen.queryByRole('button', { name: 'stale.ts' })).toBeNull();
@@ -222,7 +222,7 @@ it('keeps unsaved edits on save failure, confirms closing and saves the expected
   render(
     <Theme>
       <DeveloperFiles sourceId="editable" projectName="Editing" />
-    </Theme>
+    </Theme>,
   );
   const original = {
     name: 'edit.ts',
@@ -234,16 +234,22 @@ it('keeps unsaved edits on save failure, confirms closing and saves the expected
   files.mockResolvedValueOnce({ path: 'edit.ts', file: original });
   fireEvent.click(await screen.findByRole('button', { name: 'edit.ts' }));
   const editor = (await screen.findByLabelText(
-    'Editor for edit.ts'
+    'Editor for edit.ts',
   )) as HTMLTextAreaElement;
-  expect(screen.getByRole('button', { name: 'Save' }).closest('.developer-files-toolbar')).toBe(
-    screen.getByRole('button', { name: 'Back to folder' }).closest('.developer-files-toolbar')
+  expect(
+    screen
+      .getByRole('button', { name: 'Save' })
+      .closest('.developer-files-toolbar'),
+  ).toBe(
+    screen
+      .getByRole('button', { name: 'Back to folder' })
+      .closest('.developer-files-toolbar'),
   );
   fireEvent.change(editor, { target: { value: 'my edits' } });
   files.mockRejectedValueOnce(Error('This file changed on disk.'));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect((await screen.findByRole('alert')).textContent).toContain(
-    'changed on disk'
+    'changed on disk',
   );
   expect(editor.value).toBe('my edits');
   fireEvent.click(screen.getByRole('button', { name: 'Back to folder' }));
@@ -281,13 +287,13 @@ it('recovers an unsaved draft after changing views and permits explicit discard'
           path: '',
           entries: [{ name: 'draft.ts', path: 'draft.ts', kind: 'file' }],
         }
-      : { path: 'draft.ts', file: original }
+      : { path: 'draft.ts', file: original },
   );
   const show = () =>
     render(
       <Theme>
         <DeveloperFiles sourceId="draft-recovery" projectName="Drafts" />
-      </Theme>
+      </Theme>,
     );
   const first = show();
   fireEvent.click(await screen.findByRole('button', { name: 'draft.ts' }));
@@ -297,7 +303,7 @@ it('recovers an unsaved draft after changing views and permits explicit discard'
   first.unmount();
   show();
   const editor = (await screen.findByLabelText(
-    'Editor for draft.ts'
+    'Editor for draft.ts',
   )) as HTMLTextAreaElement;
   expect(editor.value).toBe('draft edits');
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -333,7 +339,7 @@ it('restores expanded folders, selected file and open editor after reopening Fil
           projectName="Remember"
           projectPath="/remember"
         />
-      </Theme>
+      </Theme>,
     );
   const first = show();
   fireEvent.click(await screen.findByRole('button', { name: 'src' }));
@@ -345,7 +351,7 @@ it('restores expanded folders, selected file and open editor after reopening Fil
   show();
   expect(
     ((await screen.findByLabelText('Editor for app.ts')) as HTMLTextAreaElement)
-      .value
+      .value,
   ).toBe('hello');
   const restoredFile = await screen.findByRole('button', { name: 'app.ts' });
   await waitFor(() => expect(restoredFile.className).toContain('selected'));
@@ -353,14 +359,19 @@ it('restores expanded folders, selected file and open editor after reopening Fil
     screen
       .getByRole('button', { name: 'src' })
       .querySelector('.tree-chevron')
-      ?.getAttribute('class')
+      ?.getAttribute('class'),
   ).toContain('open');
 });
 
 it('falls back to the project root when the remembered folder was removed', async () => {
   localStorage.setItem(
     'kudiumbrowser-file-position:removed:/removed',
-    JSON.stringify({ folder: 'deleted', expanded: [], selected: [], scroll: 0 })
+    JSON.stringify({
+      folder: 'deleted',
+      expanded: [],
+      selected: [],
+      scroll: 0,
+    }),
   );
   files.mockRejectedValueOnce(Error('Folder was removed.'));
   files.mockResolvedValueOnce({
@@ -374,7 +385,7 @@ it('falls back to the project root when the remembered folder was removed', asyn
         projectName="Removed"
         projectPath="/removed"
       />
-    </Theme>
+    </Theme>,
   );
   await screen.findByRole('button', { name: 'current.ts' });
   expect(files).toHaveBeenNthCalledWith(1, 'removed', {
@@ -404,17 +415,17 @@ it('offers contextual file actions, copies the clicked path and creates files fr
           entries: [{ name: 'app.ts', path: 'app.ts', kind: 'file' }],
         }
       : request.action === 'create-file'
-      ? { path: 'new.ts' }
-      : {
-          path: 'new.ts',
-          file: {
-            name: 'new.ts',
+        ? { path: 'new.ts' }
+        : {
             path: 'new.ts',
-            text: '',
-            size: 0,
-            version: 'e'.repeat(64),
+            file: {
+              name: 'new.ts',
+              path: 'new.ts',
+              text: '',
+              size: 0,
+              version: 'e'.repeat(64),
+            },
           },
-        }
   );
   render(
     <Theme>
@@ -423,16 +434,16 @@ it('offers contextual file actions, copies the clicked path and creates files fr
         projectName="Context"
         projectPath="/project"
       />
-    </Theme>
+    </Theme>,
   );
   const file = await screen.findByRole('button', { name: 'app.ts' });
   nativeMenu.mockImplementationOnce(
     async (items) =>
-      items.find((item: any) => item.label === 'Copy absolute path').id
+      items.find((item: any) => item.label === 'Copy absolute path').id,
   );
   fireEvent.contextMenu(file);
   await waitFor(() =>
-    expect(writeText).toHaveBeenCalledWith('/project/app.ts')
+    expect(writeText).toHaveBeenCalledWith('/project/app.ts'),
   );
   const labels = nativeMenu.mock.calls[0][0].map((item: any) => item.label);
   expect(labels).toEqual(
@@ -443,13 +454,13 @@ it('offers contextual file actions, copies the clicked path and creates files fr
       'Duplicate file…',
       'Move to Trash',
       'Open system terminal here',
-    ])
+    ]),
   );
   const referenced = jest.fn();
   window.addEventListener('kudiumbrowser-reference-project-file', referenced);
   nativeMenu.mockImplementationOnce(
     async (items) =>
-      items.find((item: any) => item.label === 'Reference in AI').id
+      items.find((item: any) => item.label === 'Reference in AI').id,
   );
   fireEvent.contextMenu(file);
   await waitFor(() => expect(referenced).toHaveBeenCalledTimes(1));
@@ -459,12 +470,12 @@ it('offers contextual file actions, copies the clicked path and creates files fr
   });
   window.removeEventListener(
     'kudiumbrowser-reference-project-file',
-    referenced
+    referenced,
   );
   expect(labels).not.toContain('Cut');
   expect(screen.queryByRole('button', { name: 'Close files' })).toBeNull();
   nativeMenu.mockImplementationOnce(
-    async (items) => items.find((item: any) => item.label === 'New file…').id
+    async (items) => items.find((item: any) => item.label === 'New file…').id,
   );
   fireEvent.contextMenu(screen.getByLabelText('Files and folders'));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Item name' }), {
@@ -483,13 +494,13 @@ it('opens a folder in a new inbuilt terminal tab and reveals the terminal', asyn
   const onOpenTerminal = jest.fn();
   const nativeMenu = jest.fn(
     async (items) =>
-      items.find((item: any) => item.label === 'Open in new terminal tab').id
+      items.find((item: any) => item.label === 'Open in new terminal tab').id,
   );
   Object.assign(window.electron, { browser: { nativeMenu } });
   files.mockImplementation(async (_source, request) =>
     request.action === 'list'
       ? { path: '', entries: [{ name: 'src', path: 'src', kind: 'folder' }] }
-      : { path: 'src', terminal: { open: true } }
+      : { path: 'src', terminal: { open: true } },
   );
   render(
     <Theme>
@@ -498,7 +509,7 @@ it('opens a folder in a new inbuilt terminal tab and reveals the terminal', asyn
         projectName="Project"
         onOpenTerminal={onOpenTerminal}
       />
-    </Theme>
+    </Theme>,
   );
   fireEvent.contextMenu(await screen.findByRole('button', { name: 'src' }));
   await waitFor(() => expect(onOpenTerminal).toHaveBeenCalledTimes(1));
@@ -516,7 +527,7 @@ it('cancels HTML dragging and hands the file to the native drag bridge', async (
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   const row = await screen.findByRole('button', { name: 'buy.png' });
   const cancelUnknownSource = jest.fn((event: Event) => event.preventDefault());
@@ -524,10 +535,17 @@ it('cancels HTML dragging and hands the file to the native drag bridge', async (
   const setData = jest.fn();
   files.mockResolvedValue({ path: 'buy.png' });
   fireEvent.pointerEnter(row);
-  await waitFor(() => expect(files).toHaveBeenCalledWith('one', { action: 'prepare-drag', path: 'buy.png' }));
+  await waitFor(() =>
+    expect(files).toHaveBeenCalledWith('one', {
+      action: 'prepare-drag',
+      path: 'buy.png',
+    }),
+  );
   try {
     expect(
-      fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } })
+      fireEvent.dragStart(row, {
+        dataTransfer: { setData, effectAllowed: '' },
+      }),
     ).toBe(false);
     expect(setData).not.toHaveBeenCalled();
     expect(files).toHaveBeenCalledWith('one', {
@@ -549,7 +567,7 @@ it('keeps the tree enabled and cached while loading a file preview', async () =>
   render(
     <Theme>
       <DeveloperFiles sourceId="one" projectName="Project" />
-    </Theme>
+    </Theme>,
   );
   const file = await screen.findByRole('button', { name: 'image.png' });
   let finish!: (value: any) => void;
@@ -557,7 +575,7 @@ it('keeps the tree enabled and cached while loading a file preview', async () =>
     () =>
       new Promise((resolve) => {
         finish = resolve;
-      })
+      }),
   );
   fireEvent.click(file);
   expect((file as HTMLButtonElement).disabled).toBe(false);
@@ -571,17 +589,17 @@ it('keeps the tree enabled and cached while loading a file preview', async () =>
         size: 10,
         imageURL: 'data:image/png;base64,AA==',
       },
-    })
+    }),
   );
   expect(screen.getByRole('button', { name: 'image.png' })).toBe(file);
   expect(document.activeElement).toBe(
-    screen.getByLabelText('Preview of image.png')
+    screen.getByLabelText('Preview of image.png'),
   );
   expect(document.activeElement).not.toBe(
-    screen.getByRole('button', { name: 'Back to folder' })
+    screen.getByRole('button', { name: 'Back to folder' }),
   );
   expect(
-    files.mock.calls.filter(([, request]) => request.action === 'list')
+    files.mock.calls.filter(([, request]) => request.action === 'list'),
   ).toHaveLength(1);
 });
 
@@ -613,7 +631,7 @@ it('keeps file browsing and wrap controls usable when preference storage is unav
     render(
       <Theme>
         <DeveloperFiles sourceId="blocked-storage" projectName="Project" />
-      </Theme>
+      </Theme>,
     );
     const file = await screen.findByRole('button', { name: 'app.ts' });
     files.mockResolvedValue({
@@ -630,7 +648,7 @@ it('keeps file browsing and wrap controls usable when preference storage is unav
     await screen.findByRole('textbox', { name: 'Editor for app.ts' });
     fireEvent.click(screen.getByRole('button', { name: 'Wrap' }));
     expect(
-      screen.getByRole('button', { name: 'Wrap' }).getAttribute('aria-pressed')
+      screen.getByRole('button', { name: 'Wrap' }).getAttribute('aria-pressed'),
     ).toBe('true');
   } finally {
     read.mockRestore();
@@ -639,14 +657,172 @@ it('keeps file browsing and wrap controls usable when preference storage is unav
 });
 
 it('uses one compact filter toolbar at the project root and keeps folder expansion', async () => {
-  files.mockResolvedValue({ path: '', entries: [{ name: 'src', path: 'src', kind: 'folder' }] });
-  render(<Theme><DeveloperFiles sourceId="compact" projectName="Example" compactHeader /></Theme>);
+  files.mockResolvedValue({
+    path: '',
+    entries: [{ name: 'src', path: 'src', kind: 'folder' }],
+  });
+  render(
+    <Theme>
+      <DeveloperFiles sourceId="compact" projectName="Example" compactHeader />
+    </Theme>,
+  );
   await screen.findByRole('textbox', { name: 'Filter files' });
-  expect(screen.queryByRole('navigation', { name: 'Browse project folders' })).toBeNull();
-  expect(screen.getAllByRole('textbox', { name: 'Filter files' })).toHaveLength(1);
+  expect(
+    screen.queryByRole('navigation', { name: 'Browse project folders' }),
+  ).toBeNull();
+  expect(screen.getAllByRole('textbox', { name: 'Filter files' })).toHaveLength(
+    1,
+  );
   files.mockResolvedValue({ path: 'src', entries: [] });
   fireEvent.click(await screen.findByRole('button', { name: 'src' }));
   await screen.findByText('Empty folder');
-  expect(files).toHaveBeenCalledWith('compact', { action: 'list', path: 'src', hidden: false });
-  expect(screen.getAllByRole('textbox', { name: 'Filter files' })).toHaveLength(1);
+  expect(files).toHaveBeenCalledWith('compact', {
+    action: 'list',
+    path: 'src',
+    hidden: false,
+  });
+  expect(screen.getAllByRole('textbox', { name: 'Filter files' })).toHaveLength(
+    1,
+  );
+});
+
+it('edits a Git-selected working file without scanning folders, using versioned Save', async () => {
+  files.mockResolvedValue({
+    path: 'nested/src/edit.ts',
+    file: {
+      name: 'edit.ts',
+      path: 'nested/src/edit.ts',
+      text: 'const value = 1;',
+      size: 16,
+      version: 'reviewed',
+    },
+  });
+  render(
+    <Theme>
+      <DeveloperFiles
+        sourceId="git-edit"
+        projectName="Project"
+        previewOnly
+        openFileRequest={{ path: 'nested/src/edit.ts', token: 1 }}
+      />
+    </Theme>,
+  );
+  const editor = await screen.findByLabelText('Editor for edit.ts');
+  expect(
+    files.mock.calls.every(([, request]) => request.action === 'preview'),
+  ).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Back to folder' })).toBeNull();
+  expect(screen.queryByLabelText('Files and folders')).toBeNull();
+  fireEvent.change(editor, { target: { value: 'const value = 2;' } });
+  fireEvent.keyDown(editor, { key: 's', metaKey: true });
+  await waitFor(() =>
+    expect(files).toHaveBeenCalledWith(
+      'git-edit',
+      expect.objectContaining({
+        action: 'save',
+        path: 'nested/src/edit.ts',
+        version: 'reviewed',
+        text: 'const value = 2;',
+      }),
+    ),
+  );
+});
+
+it('reveals and focuses Git source requests through collapsed parents, including repeated requests', async () => {
+  const listings: Record<string, any[]> = {
+    '': [
+      { name: 'src', path: 'src', kind: 'folder' },
+      { name: 'other', path: 'other', kind: 'folder' },
+      { name: '.gitignore', path: '.gitignore', kind: 'file' },
+    ],
+    src: [{ name: 'nested', path: 'src/nested', kind: 'folder' }],
+    'src/nested': ['first.ts', 'second.ts'].map(name => ({
+      name, path: `src/nested/${name}`, kind: 'file',
+    })),
+  };
+  files.mockImplementation(async (_source, request) => request.action === 'preview'
+    ? { path: request.path, file: {
+      name: request.path.split('/').pop(), path: request.path,
+      text: 'source', size: 6, version: 'reviewed',
+    } }
+    : { path: request.path, entries: (listings[request.path] || [])
+      .filter(entry => request.hidden || !entry.name.startsWith('.')) });
+  const show = (request?: { path: string; token: number }) => (
+    <Theme><DeveloperFiles sourceId="jump-source" projectName="Project"
+      openFileRequest={request} /></Theme>
+  );
+  const view = render(show());
+  await screen.findByRole('button', { name: 'src' });
+  const verify = async (name: string) => {
+    await screen.findByRole('button', { name });
+    await waitFor(() => {
+      const row = screen.getByRole('button', { name });
+      expect(row.className).toContain('selected');
+      expect(row.className).toContain('tree-focused');
+      expect(row.closest('[role="treeitem"]')?.contains(document.activeElement)).toBe(true);
+    });
+    await screen.findByLabelText(`Editor for ${name}`);
+    expect(document.querySelector('.developer-files-content')?.getAttribute('data-source-reveal')).toBe('true');
+  };
+  view.rerender(show({ path: 'src/nested/first.ts', token: 1 }));
+  await verify('first.ts');
+  view.rerender(show({ path: 'src/nested/second.ts', token: 2 }));
+  await verify('second.ts');
+  view.rerender(show({ path: 'src/nested/first.ts', token: 3 }));
+  await verify('first.ts');
+  view.rerender(show({ path: '.gitignore', token: 4 }));
+  await verify('.gitignore');
+  expect(files).toHaveBeenCalledWith('jump-source', expect.objectContaining({
+    action: 'list', path: '', hidden: true,
+  }));
+  expect(files.mock.calls.some(([, request]) => request.path === 'other')).toBe(false);
+});
+
+it('ignores an older source jump when its directory load completes after a newer request', async () => {
+  let completeOld!: (result: any) => void;
+  files.mockImplementation(async (_source, request) => {
+    if (request.action === 'preview') return { path: request.path, file: {
+      name: request.path, path: request.path, text: 'source', size: 6, version: 'reviewed',
+    } };
+    return { path: '', entries: ['old.ts', 'new.ts'].map(name => ({ name, path: name, kind: 'file' })) };
+  });
+  files.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve; }));
+  const show = (path: string, token: number) => <Theme>
+    <DeveloperFiles sourceId="cancel-jump" projectName="Project" openFileRequest={{ path, token }} />
+  </Theme>;
+  const view = render(show('old.ts', 1));
+  view.rerender(show('new.ts', 2));
+  await screen.findByLabelText('Editor for new.ts');
+  await act(async () => { completeOld({ path: '', entries: [] }); });
+  expect(screen.queryByLabelText('Editor for old.ts')).toBeNull();
+  expect(files.mock.calls.some(([, request]) => request.action === 'preview' && request.path === 'old.ts')).toBe(false);
+});
+
+it('retries the current directory after same-folder relinking without remounting', async () => {
+  files.mockRejectedValueOnce(new Error('EPERM: blocked'));
+  const view = render(
+    <Theme>
+      <DeveloperFiles
+        sourceId="retry-same-folder"
+        projectName="Downloads"
+        refreshToken={0}
+      />
+    </Theme>,
+  );
+  await screen.findByRole('alert');
+  files.mockResolvedValue({
+    path: '',
+    entries: [{ name: 'restored.ts', path: 'restored.ts', kind: 'file' }],
+  });
+  view.rerender(
+    <Theme>
+      <DeveloperFiles
+        sourceId="retry-same-folder"
+        projectName="Downloads"
+        refreshToken={1}
+      />
+    </Theme>,
+  );
+  await screen.findByRole('button', { name: 'restored.ts' });
+  expect(screen.queryByRole('alert')).toBeNull();
 });

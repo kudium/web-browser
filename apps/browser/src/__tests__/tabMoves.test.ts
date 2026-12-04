@@ -102,7 +102,7 @@ it('copies open group tabs with fresh sessions and remapped opener identities', 
       sessionSlug: 'personal',
       protectionGroupId: 'protected',
     },
-    { ...tabs[1], openerTabId: 'a', customName: 'Messages', tabPinned: true },
+    { ...tabs[1], openerTabId: 'a', parentTabId: 'a', customName: 'Messages', tabPinned: true },
     tabs[2],
     { ...tabs[0], id: 'archived', archived: true },
     { ...tabs[0], id: 'other-space', spaceId: 'other' },
@@ -128,6 +128,7 @@ it('copies open group tabs with fresh sessions and remapped opener identities', 
   expect(copies[0].protectionGroupId).toBeUndefined();
   expect(copies[0].sessionSlug).toBeUndefined();
   expect(copies[1].openerTabId).toBe(copies[0].id);
+  expect(copies[1].parentTabId).toBe(copies[0].id);
   expect(copies[1].customName).toBe('Messages');
   expect(copies[1].tabPinned).toBe(true);
   expect(source[0].sessionProfileId).toBe('shared');

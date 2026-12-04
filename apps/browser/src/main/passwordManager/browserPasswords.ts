@@ -58,7 +58,7 @@ export function parseBrowserPasswords(text: string) {
       const username = values[userIndex] || '';
       const password = values[passIndex] || '';
       if (
-        url.protocol !== 'https:' ||
+        !['http:', 'https:'].includes(url.protocol) ||
         url.username ||
         url.password ||
         !password ||
@@ -79,7 +79,7 @@ export function parseBrowserPasswords(text: string) {
   });
   if (!items.length)
     throw new Error(
-      'No supported website passwords found. Only HTTPS logins can be imported.'
+      'No supported website passwords found. Only HTTP or HTTPS logins can be imported.'
     );
   return { items, skipped };
 }

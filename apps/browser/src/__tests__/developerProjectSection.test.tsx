@@ -69,10 +69,13 @@ it('links on demand, opens the project terminal and displays actionable errors',
       "Error invoking remote method 'site-developer-project': Error: Terminal is unavailable.",
     ),
   );
-  fireEvent.pointerDown(screen.getByRole('button', { name: 'Project options' }), {
-    button: 0,
-    ctrlKey: false,
-  });
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'Project options' }),
+    {
+      button: 0,
+      ctrlKey: false,
+    },
+  );
   fireEvent.click(
     await screen.findByRole('menuitem', { name: 'Open system terminal' }),
   );
@@ -110,16 +113,15 @@ it('lists installed editors and opens the chosen editor instead of assuming VS C
   project.mockResolvedValue(linked);
   render(
     <Theme>
-      <DeveloperProjectSection sourceId="one" active />
+      <DeveloperProjectSection sourceId="one" active view="files" />
     </Theme>,
   );
   const button = await screen.findByRole('button', { name: 'Editor' });
-  fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
   expect(editors).not.toHaveBeenCalled();
-  fireEvent.click(
-    await screen.findByRole('menuitem', { name: 'Find installed editors' }),
-  );
+  expect(button.closest('.developer-files-toolbar')).not.toBeNull();
+  expect(screen.getByText('Example').closest('.developer-files-toolbar')).toBe(button.closest('.developer-files-toolbar'));
   fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  await waitFor(() => expect(editors).toHaveBeenCalledTimes(1));
   fireEvent.click(
     await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' }),
   );
@@ -339,4 +341,69 @@ it('keeps project warnings compact and offers the existing folder review action'
     expect(project).toHaveBeenLastCalledWith('one', 'link', undefined),
   );
   expect(screen.getByRole('region', { name: 'Project files' })).toBeTruthy();
+});
+
+it('offers system privacy settings and Retry for blocked folder access', async () => {
+  const blocked = {
+    ...linked,
+    folderAccessBlocked: true,
+    permissionsSettingsAvailable: true,
+    instructionsNotice: 'Folder access is blocked.',
+  };
+  project.mockResolvedValue(blocked);
+  render(
+    <Theme>
+      <DeveloperProjectSection sourceId="access-recovery" active />
+    </Theme>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Project needs attention' }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Open System Settings' }),
+  );
+  await waitFor(() =>
+    expect(project).toHaveBeenCalledWith(
+      'access-recovery',
+      'folder-permissions',
+      undefined,
+    ),
+  );
+  project.mockResolvedValue(linked);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Project needs attention' }),
+    ).toBeNull(),
+  );
+  expect(project).not.toHaveBeenCalledWith(
+    'access-recovery',
+    'link',
+    undefined,
+  );
+});
+
+it('keeps the editor chooser inside Files and reuses loaded editors on reopening', async () => {
+  project.mockResolvedValue(linked);
+  const view = render(
+    <Theme>
+      <DeveloperProjectSection sourceId="files-editor" active view="pages" />
+    </Theme>,
+  );
+  await screen.findByRole('button', { name: 'Terminal' });
+  expect(screen.queryByRole('button', { name: 'Editor' })).toBeNull();
+  expect(editors).not.toHaveBeenCalled();
+  view.rerender(
+    <Theme>
+      <DeveloperProjectSection sourceId="files-editor" active view="files" />
+    </Theme>,
+  );
+  const button = await screen.findByRole('button', { name: 'Editor' });
+  fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' });
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' });
+  expect(editors).toHaveBeenCalledTimes(1);
 });

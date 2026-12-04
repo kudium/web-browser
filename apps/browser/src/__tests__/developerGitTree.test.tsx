@@ -45,6 +45,7 @@ it('collapses each section once, preserves it on refresh, and does not toggle wh
     'false',
   );
   fireEvent.click(screen.getByRole('button', { name: /^Staged/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^src/ }));
   expect(screen.getByRole('button', { name: /^a.ts/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Unstage Staged' }));
   expect(move).toHaveBeenCalledWith('staged', ['src/a.ts']);
@@ -78,6 +79,7 @@ it('constructs native context menus only on request, with section, folder and fi
   expect(menu.mock.calls[1][0].map((item: any) => item.label)).toContain(
     'Unstage folder',
   );
+  fireEvent.click(screen.getByRole('button', { name: /^src/ }));
   fireEvent.contextMenu(screen.getByRole('button', { name: /^a.ts/ }));
   expect(
     menu.mock.calls[2][0]
@@ -126,8 +128,69 @@ it('routes Jump to source without loading files or constructing menus until requ
     />,
   );
   expect(menu).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /^src/ }));
   fireEvent.contextMenu(screen.getByRole('button', { name: /^a.ts/ }));
   await waitFor(() =>
     expect(action).toHaveBeenCalledWith('source', 'staged', [state.staged[0]]),
   );
+});
+it('groups repositories under exactly one Staged and one Unstaged section', () => {
+  const move = jest.fn();
+  const select = jest.fn();
+  const grouped: ProjectGitState = {
+    ...state,
+    staged: [
+      {
+        path: 'frontend/src/a.ts',
+        repository: 'frontend',
+        side: 'staged',
+        status: 'M',
+      },
+      {
+        path: 'backend/a.ts',
+        repository: 'backend',
+        side: 'staged',
+        status: 'M',
+      },
+    ],
+    unstaged: [
+      {
+        path: 'backend/b.ts',
+        repository: 'backend',
+        side: 'unstaged',
+        status: '?',
+      },
+    ],
+  };
+  render(
+    <DeveloperGitTree
+      state={grouped}
+      busy={false}
+      onSelect={select}
+      onMove={move}
+    />,
+  );
+  expect(screen.getAllByRole('button', { name: /^Staged/ })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: /^Unstaged/ })).toHaveLength(1);
+  const frontend = screen.getByRole('button', { name: /^frontend/ });
+  expect(frontend.closest('.developer-git-tree-row')).toHaveClass(
+    'developer-git-tree-section',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Unstage frontend' }));
+  expect(move).toHaveBeenCalledWith('staged', ['frontend/src/a.ts']);
+  fireEvent.click(screen.getByRole('button', { name: 'Unstage Staged' }));
+  expect(move).toHaveBeenCalledWith('staged', [
+    'frontend/src/a.ts',
+    'backend/a.ts',
+  ]);
+  expect(frontend).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    screen.queryByRole('button', { name: /^b.ts/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: /^backend/ })[1]);
+  fireEvent.click(screen.getByRole('button', { name: /^b.ts/ }));
+  expect(select).toHaveBeenCalledWith(grouped.unstaged[0]);
+  fireEvent.click(frontend);
+  fireEvent.click(screen.getByRole('button', { name: /^src/ }));
+  expect(screen.getAllByRole('button', { name: /^a.ts/ })).toHaveLength(1);
 });

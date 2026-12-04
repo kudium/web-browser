@@ -218,6 +218,7 @@ if (check === 'storage-migration') {
   run(require('electron'), ['.erb/scripts/ai-activity-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/ai-activity-lifecycle-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/password-manager-smoke.cjs']);
+  run(require('electron'), ['.erb/scripts/website-certificate-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/password-auth-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/personal-data-documents-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/personal-data-ai-smoke.cjs']);

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Globe2 } from 'lucide-react';
+import { decodedSiteIcon, siteIconFallback } from '../../../browser/siteIcons';
 import { iconSymbols, imageSymbol } from '../iconSymbols';
 import { Props } from './types';
 
-export function AppIcon({ icon, title }: Props) {
+export function AppIcon({ icon, title, url }: Props) {
   const [loadedIcon, setLoadedIcon] = useState<string>();
+  const [failedIcon, setFailedIcon] = useState<string>();
   useEffect(() => {
-    if (!icon || imageSymbol(icon)) {
+    if (!icon || imageSymbol(icon) || decodedSiteIcon(icon)) {
       setLoadedIcon(undefined);
       return undefined;
     }
@@ -30,15 +31,11 @@ export function AppIcon({ icon, title }: Props) {
     );
   return (
     <span className="app-icon">
-      {icon && loadedIcon === icon ? (
-        <img src={loadedIcon} alt={title || ''} />
+      {icon && failedIcon !== icon && (loadedIcon === icon || decodedSiteIcon(icon)) ? (
+        <img src={icon} alt={title || ''} onError={() => setFailedIcon(icon)} />
       ) : (
         <span className="app-icon-fallback-mark" aria-hidden="true">
-          <Globe2
-            size={22}
-            strokeWidth={1.8}
-            style={{ width: '70%', height: '70%', color: 'inherit', borderRadius: 0 }}
-          />
+          {siteIconFallback(url, title)}
         </span>
       )}
     </span>

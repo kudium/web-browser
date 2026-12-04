@@ -1,7 +1,16 @@
+import { SidebarResizeHandle } from './SidebarResizeHandle';
+import { frameResizeObserver } from '../../utils/frameResizeObserver';
 import { DeveloperImagePreview } from './DeveloperImagePreview';
 /* Scrollable read-only previews need keyboard focus for scrolling. */
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions, react/require-default-props, no-restricted-syntax, no-await-in-loop */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CSSProperties,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Button, Dialog, IconButton, TextField } from '@radix-ui/themes';
 import {
   ChevronRight,
@@ -47,11 +56,19 @@ export function DeveloperFiles({
   compactHeader = false,
   onOpenTerminal = () => {},
   openFileRequest,
+  previewOnly = false,
+  refreshToken = 0,
+  toolbarActions,
+  toolbarHeading,
 }: {
   sourceId: string;
   projectName: string;
   projectPath?: string;
   compactHeader?: boolean;
+  previewOnly?: boolean;
+  refreshToken?: number;
+  toolbarActions?: ReactNode;
+  toolbarHeading?: ReactNode;
   onOpenTerminal?: () => void;
   openFileRequest?: { path: string; token: number };
 }) {
@@ -66,6 +83,33 @@ export function DeveloperFiles({
     [positionKey],
   );
   const root = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
+  const [editorRatio, setEditorRatio] = useState(() => {
+    const saved = Number(
+      LocalStorage.get('kudium-developer-files-editor-ratio'),
+    );
+    return saved >= 0.2 && saved <= 0.8 ? saved : 0.65;
+  });
+  useEffect(() => {
+    const update = () => {
+      const node = content.current;
+      if (node)
+        setContentSize((previous) =>
+          previous.width === node.clientWidth &&
+          previous.height === node.clientHeight
+            ? previous
+            : { width: node.clientWidth, height: node.clientHeight },
+        );
+    };
+    update();
+    const observer = frameResizeObserver(update);
+    if (content.current) observer.observe(content.current);
+    return () => observer.disconnect();
+  }, []);
+  const stacked = contentSize.width > 0 && contentSize.width <= 580;
+  const splitSize = stacked ? contentSize.height : contentSize.width;
+
   const hadPreview = useRef(false);
   const [listing, setListing] = useState<ProjectFilesResult>({
     path: position.current.folder,
@@ -104,6 +148,10 @@ export function DeveloperFiles({
   const [query, setQuery] = useState(position.current.query);
   const [entryCount, setEntryCount] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [readySource, setReadySource] = useState<{
+    path: string;
+    token: number;
+  }>();
   const revision = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -114,6 +162,14 @@ export function DeveloperFiles({
     };
   }, []);
   useEffect(() => {
+    if (
+      !previewOnly &&
+      openFileRequest &&
+      preview?.path === openFileRequest.path
+    ) {
+      hadPreview.current = !!preview;
+      return;
+    }
     if (preview) {
       const target =
         root.current?.querySelector<HTMLElement>('.cm-content') ||
@@ -172,6 +228,7 @@ export function DeveloperFiles({
   pathRef.current = listing.path;
   const firstLoad = useRef(true);
   useEffect(() => {
+    let cancelled = false;
     const initial = firstLoad.current;
     firstLoad.current = false;
     const openFile =
@@ -179,21 +236,38 @@ export function DeveloperFiles({
       (initial ? position.current.openFile : undefined);
     remember({ hidden });
     const restore = async () => {
-      const folder = openFileRequest
-        ? openFileRequest.path.split('/').slice(0, -1).join('/')
-        : pathRef.current;
+      if (
+        !previewOnly &&
+        openFileRequest &&
+        !hidden &&
+        openFileRequest.path.split('/').some((part) => part.startsWith('.'))
+      ) {
+        setHidden(true);
+        return;
+      }
+      const folder = openFileRequest ? '' : pathRef.current;
       if (openFileRequest) {
         setQuery('');
         remember({ selected: [openFileRequest.path], query: '', scroll: 0 });
       }
-      const ok = await loadRef.current(folder);
-      if (!mounted.current) return;
-      if (!ok && pathRef.current) await loadRef.current('');
-      if (openFile && mounted.current)
+      if (previewOnly && openFile) {
         await loadRef.current(openFile, 'preview');
+        return;
+      }
+      const ok = await loadRef.current(folder);
+      if (cancelled || !mounted.current) return;
+      if (!ok && pathRef.current) await loadRef.current('');
+      if (openFile && !cancelled && mounted.current) {
+        const opened = await loadRef.current(openFile, 'preview');
+        if (opened && openFileRequest && !cancelled && mounted.current)
+          setReadySource(openFileRequest);
+      }
     };
     restore();
-  }, [hidden, remember, openFileRequest]);
+    return () => {
+      cancelled = true;
+    };
+  }, [hidden, remember, openFileRequest, previewOnly, refreshToken]);
   const external = async (
     action: 'editor' | 'reveal' | 'terminal' | 'terminal-tab',
     path: string,
@@ -628,6 +702,7 @@ export function DeveloperFiles({
   return (
     <section
       className="developer-files"
+      data-preview-only={previewOnly}
       ref={root}
       aria-label="Project files"
       aria-busy={loading || busy}
@@ -655,8 +730,15 @@ export function DeveloperFiles({
         }
       }}
     >
-      <div className="developer-files-toolbar" data-preview={!!preview}>
-        {preview ? (
+      <div
+        className="developer-files-toolbar"
+        data-preview={!!preview}
+        data-project-heading={!!toolbarHeading || undefined}
+      >
+        {toolbarHeading}
+        {preview && previewOnly ? (
+          <span className="developer-inline-editor-spacer" aria-hidden="true" />
+        ) : preview ? (
           <button
             type="button"
             className="developer-files-back"
@@ -754,6 +836,7 @@ export function DeveloperFiles({
           </div>
         )}
 
+        {toolbarActions}
         <IconButton
           size="1"
           color="gray"
@@ -838,7 +921,23 @@ export function DeveloperFiles({
           </Button>
         </div>
       )}
-      <div className="developer-files-content" data-preview={!!preview}>
+      <div
+        ref={content}
+        className="developer-files-content"
+        data-stacked={stacked || undefined}
+        style={
+          {
+            '--files-editor-size':
+              splitSize > 0
+                ? `${splitSize * editorRatio}px`
+                : `${editorRatio * 100}%`,
+          } as CSSProperties
+        }
+        data-preview={!!preview}
+        data-source-reveal={
+          !!openFileRequest && preview?.path === openFileRequest.path
+        }
+      >
         {preview ? (
           <div
             onContextMenu={(event) => {
@@ -912,43 +1011,80 @@ export function DeveloperFiles({
               )}
           </div>
         ) : null}
-        <div
-          className="developer-files-browser"
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            fileMenu([]);
-          }}
-        >
-          {!compactHeader && (entryCount > 8 || query) && filterField}
-          <div className="developer-files-list" aria-label="Files and folders">
-            <DeveloperFileTree
-              sourceId={sourceId}
-              entries={listing.entries || []}
-              hidden={hidden}
-              query={query}
-              disabled={listingLoading || busy}
-              refreshKey={refreshKey}
-              onOpen={open}
-              onError={setError}
-              onEntryCount={setEntryCount}
-              position={position.current}
-              onPositionChange={remember}
-              onFileMenu={fileMenu}
-            />
-            {!loading && !error && !listing.entries?.length && (
-              <p className="developer-files-feedback">{emptyMessage}</p>
+        {preview && !previewOnly && (
+          <SidebarResizeHandle
+            width={splitSize * editorRatio}
+            axis={stacked ? 'vertical' : 'horizontal'}
+            side="right"
+            label="Resize file directory and editor"
+            className={`developer-files-divider ${stacked ? 'vertical' : 'horizontal'}`}
+            minWidth={splitSize * 0.2}
+            maxWidth={splitSize * 0.8}
+            resetWidth={splitSize * 0.65}
+            liveResize={{ target: content, property: '--files-editor-size' }}
+            onResizingChange={() => {}}
+            onChange={(next) => {
+              if (!splitSize) return;
+              const ratio = next / splitSize;
+              setEditorRatio(ratio);
+              LocalStorage.set(
+                'kudium-developer-files-editor-ratio',
+                String(ratio),
+              );
+            }}
+          />
+        )}
+        {!previewOnly && (
+          <div
+            className="developer-files-browser"
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              fileMenu([]);
+            }}
+          >
+            {!compactHeader && (entryCount > 8 || query) && filterField}
+            <div
+              className="developer-files-list"
+              aria-label="Files and folders"
+            >
+              <DeveloperFileTree
+                sourceId={sourceId}
+                entries={listing.entries || []}
+                hidden={hidden}
+                query={query}
+                disabled={listingLoading || busy}
+                refreshKey={refreshKey}
+                onOpen={open}
+                onError={setError}
+                onEntryCount={setEntryCount}
+                position={position.current}
+                revealRequest={
+                  readySource?.token === openFileRequest?.token &&
+                  readySource?.path === openFileRequest?.path
+                    ? readySource
+                    : undefined
+                }
+                onPositionChange={remember}
+                onFileMenu={fileMenu}
+              />
+              {!loading && !error && !listing.entries?.length && (
+                <p className="developer-files-feedback">{emptyMessage}</p>
+              )}
+            </div>
+            {query && (
+              <p className="developer-files-feedback">
+                Filters loaded folders.
+              </p>
+            )}
+            {listing.truncated && (
+              <p className="developer-files-feedback">
+                Showing the first 2,000 entries. Open a folder to browse
+                further.
+              </p>
             )}
           </div>
-          {query && (
-            <p className="developer-files-feedback">Filters loaded folders.</p>
-          )}
-          {listing.truncated && (
-            <p className="developer-files-feedback">
-              Showing the first 2,000 entries. Open a folder to browse further.
-            </p>
-          )}
-        </div>
+        )}
       </div>
       <Dialog.Root
         open={!!operation}

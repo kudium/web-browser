@@ -16,6 +16,7 @@ const png = Buffer.from(
 );
 let server;
 let window;
+const extraWindows = [];
 let resolver;
 let documents = 0;
 let icons = 0;
@@ -24,6 +25,7 @@ let frameStarted;
 function finish(code) {
   resolver?.clear();
   if (window && !window.isDestroyed()) window.destroy();
+  extraWindows.forEach(candidate => { if (!candidate.isDestroyed()) candidate.destroy(); });
   server?.close();
   fs.rmSync(directory, { recursive: true, force: true });
   app.exit(code);
@@ -120,6 +122,24 @@ function finish(code) {
     contents.session.fetch = originalFetch;
   }
   assert(icons >= 2, 'Expected actual page-context icon requests');
+  const sibling = new BrowserWindow({ show: false, webPreferences: {
+    sandbox: true, contextIsolation: true, nodeIntegration: false, session: contents.session,
+  } });
+  extraWindows.push(sibling);
+  const siblingURL = url.replace('/page', '/another');
+  const cached = resolver.cached(sibling.webContents, siblingURL);
+  assert(cached.startsWith('data:image/png;base64,'), 'A new same-session tab should have a cached logo before loading');
+  await sibling.loadURL(siblingURL);
+  let immediate;
+  const refreshed = resolver.resolve('sibling', sibling.webContents, [], icon => { immediate = icon; });
+  assert.equal(immediate, cached, 'The logo must publish synchronously before refresh finishes');
+  await refreshed;
+  const isolated = new BrowserWindow({ show: false, webPreferences: {
+    sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'isolated-site-icon-test',
+  } });
+  extraWindows.push(isolated);
+  assert.equal(resolver.cached(isolated.webContents, siblingURL), '', 'Isolated profiles cannot borrow site logos');
+  assert.equal(resolver.cached(sibling.webContents, siblingURL.replace('http:', 'https:')), '', 'Different origins cannot borrow logos');
   await contents.executeJavaScript(`
     const frame = document.createElement('iframe');
     frame.src = '/late-frame';
@@ -135,7 +155,7 @@ function finish(code) {
   console.log(
     JSON.stringify({
       passed: true,
-      cases: ['403 response', '200 HTML challenge', 'late iframe loading'],
+      cases: ['403 response', '200 HTML challenge', 'late iframe loading', 'cached logo before loading', 'synchronous cache publication', 'profile and origin isolation'],
       documents,
       navigations,
       loadingStarts,

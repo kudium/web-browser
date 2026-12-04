@@ -60,6 +60,7 @@ import {
 } from './groupRemoval';
 import { faviconSiteChanged } from './faviconLoader';
 import { FaviconResolver } from './faviconResolver';
+import { cachedWebsiteIcon, siteIconOrigin } from '../browser/siteIcons';
 import { hookNotifications } from './hookNotifications';
 import {
   authenticatePersonalData,
@@ -513,6 +514,11 @@ export function registerElectronBrowser(
   const themeColors = new WeakMap<WebContents, string>();
   const primaryColorCache = createWebsitePrimaryColorCache();
   const faviconResolver = new FaviconResolver();
+  const cachedIconFor = (source: IApp, url: string, contents?: WebContents) =>
+    (contents && faviconResolver.cached(contents, url)) || cachedWebsiteIcon(
+      [...configurations.values()].map(tab => ({ ...tab, icon: icons.get(tab.id) || tab.icon })),
+      url, loginProfileKey(source),
+    );
   const publish = (id: string, view: WebContentsView, error?: string) => {
     const contents = view.webContents;
     if (window.isDestroyed() || !contents || contents.isDestroyed()) return;
@@ -851,7 +857,7 @@ export function registerElectronBrowser(
         });
         let faviconPageURL = item.url;
         contents.on('did-navigate', (_, url) => {
-          if (faviconSiteChanged(faviconPageURL, url)) icons.set(item.id, '');
+          if (faviconSiteChanged(faviconPageURL, url)) icons.set(item.id, cachedIconFor(item, url, contents));
           faviconPageURL = url;
         });
         allowWebsiteCertificateErrors(contents, () =>
@@ -1171,7 +1177,9 @@ export function registerElectronBrowser(
                 background: disposition === 'background-tab',
                 app: {
                   ...newPageTab(configurations.get(item.id) || item, url, id),
+                  icon: cachedIconFor(item, url, contents),
                   openerTabId: item.id,
+                  parentTabId: item.id,
                 },
               });
               // Chromium owns the child load, window.opener and form body. Adoption
@@ -1226,8 +1234,12 @@ export function registerElectronBrowser(
               const source = configurations.get(item.id) || item;
               window.webContents.send('browser-tab-request', {
                 action: 'create',
+                sourceId: source.id,
                 app: {
                   ...newPageTab(source, url, randomUUID()),
+                  icon: newSession ? '' : cachedIconFor(source, url, contents),
+                  openerTabId: newSession ? undefined : source.id,
+                  parentTabId: newSession ? undefined : source.id,
                   sessionId: newSession ? randomUUID() : source.sessionId,
                   groupDisplay: newSession ? 'folder' : source.groupDisplay,
                   sessionMode: newSession ? 'separate' : source.sessionMode,
@@ -1389,6 +1401,8 @@ export function registerElectronBrowser(
             mediaSession.reset();
             playingMedia.delete(item.id);
             faviconResolver.cancel(item.id);
+            if (siteIconOrigin(faviconPageURL) !== siteIconOrigin(url))
+              icons.set(item.id, cachedIconFor(item, url, contents));
             useCachedTheme(url);
             failures.delete(item.id);
             publish(item.id, browserView);
@@ -1453,6 +1467,7 @@ export function registerElectronBrowser(
           // eslint-disable-next-line no-void
           void faviconResolver
             .resolve(item.id, contents, urls, (icon) => {
+              if (icons.get(item.id) === icon) return;
               icons.set(item.id, icon);
               publish(item.id, browserView);
             })

@@ -619,6 +619,7 @@ export class AccountSyncClient {
         url: open.get(tab.id)?.url || tab.homeUrl, tabDefaultURL: tab.tabDefaultURL || tab.homeUrl,
         sessionHomeURL: tab.sessionHomeURL, sessionSlug: tab.sessionSlug, customName: tab.customName,
         groupDisplay: tab.groupDisplay, sessionMode: tab.sessionMode, tabPinned: tab.tabPinned,
+        parentTabId: tab.parentTabId, tabLinksCollapsed: tab.tabLinksCollapsed,
         icon: previous?.icon || '', favorite: tab.favorite, pinned: tab.pinned, archived: tab.archived,
         // Shared identity is independent of device-local login storage.
         sessionProfileId: previous?.sessionProfileId || profiles.get(profileKey),

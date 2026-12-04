@@ -109,11 +109,16 @@ it('honors cancellation, target changes, saved value changes and vault revocatio
   await expect(fillActionPersonalData(changed)).rejects.toThrow('Page changed');
   expect(fillActionField).not.toHaveBeenCalled();
 });
-it('rejects insecure destinations before opening saved data', async () => {
+it('rejects non-web destinations before opening saved data', async () => {
   await expect(
-    fillActionPersonalData({ ...options(), url: 'http://example.com' })
-  ).rejects.toThrow('HTTPS');
+    fillActionPersonalData({ ...options(), url: 'file:///example' })
+  ).rejects.toThrow('HTTP or HTTPS');
   expect(authenticatePersonalData).not.toHaveBeenCalled();
+});
+it('allows a user-selected saved field on a local HTTP form', async () => {
+  await fillActionPersonalData({ ...options(), url: 'http://localhost:8989/login' });
+  expect(authenticatePersonalData).toHaveBeenCalled();
+  expect(fillActionField).toHaveBeenCalled();
 });
 it('matches input labels, aliases and autocomplete hints', () => {
   expect(
@@ -181,7 +186,7 @@ it('returns null on Cancel and rejects changed or protected saved choices', asyn
     'saved field changed'
   );
 });
-it('stops requests on vault lock/navigation and allows custom input on insecure sites without reading saved data', async () => {
+it('stops requests on vault lock/navigation and allows custom input on non-web pages without reading saved data', async () => {
   (showBrowserDialog as jest.Mock).mockImplementationOnce(async () => {
     mockRevoked();
     mockRevision++;
@@ -206,7 +211,7 @@ it('stops requests on vault lock/navigation and allows custom input on insecure 
   expect(
     await requestActionPersonalData({
       ...requestOptions(),
-      url: 'http://example.com',
+      url: 'file:///example',
     })
   ).toEqual(sharedAnswer().inputValues);
   expect(authenticatePersonalData).toHaveBeenCalledTimes(calls);

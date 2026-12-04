@@ -140,6 +140,39 @@ const views = new Map();
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
   }
+  if(process.argv.includes('--upload-permissions-only')) {
+    await ipcMain._invokeHandlers.get('ai-permissions')({sender:host.webContents,senderFrame:host.webContents.mainFrame},'standard');
+    const file=path.join(root,'upload-fixture.txt');fs.writeFileSync(file,'Disposable upload');
+    await first.webContents.executeJavaScript(`document.body.innerHTML='<input type="file" aria-label="Attach fixture">';undefined`);
+    const target=content(await client.callTool({name:'find_element',arguments:{tabId:'first',label:'Attach fixture'}}));
+    const args={tabId:'first',elementId:target.elementId,snapshotId:target.snapshotId,paths:[file]};
+    let approvals=0;
+    dialog.showMessageBox=async(_host,options)=>{approvals++;assert(options.checkboxLabel.includes('Allow future uploads'));return {response:1,checkboxChecked:true};};
+    const firstUpload=await client.callTool({name:'upload_files',arguments:args});assert(!firstUpload.isError,JSON.stringify(firstUpload));
+    assert.equal(approvals,1);
+    dialog.showMessageBox=async()=>{approvals++;return {response:0};};
+    const repeated=await client.callTool({name:'upload_files',arguments:args});assert(!repeated.isError,JSON.stringify(repeated));
+    assert.equal(approvals,1,'Remembered folder/site approval removes repeated dialogs');
+    assert.equal(await first.webContents.executeJavaScript('document.querySelector("input").files.length'),1);
+    await ipcMain._invokeHandlers.get('ai-permissions')({sender:host.webContents,senderFrame:host.webContents.mainFrame},'ask');
+    assert((await client.callTool({name:'upload_files',arguments:args})).isError,'Ask-first retains explicit review');
+    assert.equal(approvals,2);
+    await ipcMain._invokeHandlers.get('ai-permissions')({sender:host.webContents,senderFrame:host.webContents.mainFrame},'full');
+    const freshFolder=path.join(root,'unapproved');fs.mkdirSync(freshFolder);
+    const freshFile=path.join(freshFolder,'full-access.txt');fs.writeFileSync(freshFile,'Full access fixture');
+    const fullUpload=await client.callTool({name:'upload_files',arguments:{...args,paths:[freshFile]}});
+    assert(!fullUpload.isError,JSON.stringify(fullUpload));
+    assert.equal(approvals,2,'Full access uploads from an unapproved folder without a dialog');
+    await first.webContents.executeJavaScript(`(()=>{const input=document.createElement('input');input.type='file';input.id='hidden-upload';input.hidden=true;const button=document.createElement('button');button.textContent='Choose upload';button.onclick=()=>input.showPicker();document.body.append(input,button);})()`);
+    const chooser=content(await client.callTool({name:'find_element',arguments:{tabId:'first',label:'Choose upload'}}));
+    const fullChooser=await client.callTool({name:'upload_files',arguments:{tabId:'first',elementId:chooser.elementId,snapshotId:chooser.snapshotId,paths:[freshFile]}});
+    assert(!fullChooser.isError,JSON.stringify(fullChooser));
+    assert.equal(approvals,2,'Full access button-opened file pickers do not ask either');
+    assert.equal(await first.webContents.executeJavaScript('document.querySelector("#hidden-upload").files.length'),1);
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+    console.log('PASS: native MCP upload, remembered consent, Ask-first review, Full access direct and button-opened uploads without approval.');app.exit(0);return;
+  }
   if(process.argv.includes('--ai-downloads-only')) {
     await require('./ai-download-acceptance.cjs')({client,host,first,url,root,content,downloadManager});
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();

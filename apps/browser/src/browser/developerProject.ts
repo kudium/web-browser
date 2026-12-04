@@ -7,6 +7,7 @@ export type ProjectAction =
   | 'editor'
   | 'repository'
   | 'open-link'
+  | 'folder-permissions'
   | 'folder';
 export interface DeveloperProject {
   name: string;
@@ -15,6 +16,8 @@ export interface DeveloperProject {
   links?: { id: string; label: string; url: string }[];
   available: boolean;
   instructionsNotice?: string;
+  folderAccessBlocked?: boolean;
+  permissionsSettingsAvailable?: boolean;
   breadcrumbs?: { name: string; path: string }[];
 }
 export interface ProjectEditor {
@@ -83,7 +86,7 @@ export function projectErrorMessage(reason: unknown) {
   return message
     .replace(
       /^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/,
-      ''
+      '',
     )
     .replace(/^Error: /, '');
 }
@@ -160,4 +163,10 @@ export interface ProjectFilesResult {
     version?: string;
     notice?: string;
   };
+}
+
+export function projectFolderAccessNotice(macOS: boolean) {
+  return macOS
+    ? 'Folder access is blocked. Allow Kudium Browser in System Settings > Privacy & Security > Files and Folders, then retry. Relinking does not override a macOS privacy denial.'
+    : 'Folder access is blocked. Check this folder’s permissions, then retry.';
 }

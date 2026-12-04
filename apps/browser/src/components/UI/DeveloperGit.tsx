@@ -16,6 +16,7 @@ import {
 } from '@radix-ui/themes';
 import {
   Columns2,
+  FilePenLine,
   GitBranch,
   RefreshCw,
   GitCommitHorizontal,
@@ -39,20 +40,47 @@ import {
   PanelDialogHeader,
 } from './PanelDialog';
 import { EmptyState } from './EmptyState';
+const FileEditor = lazy(() =>
+  import('./DeveloperFiles').then((module) => ({
+    default: module.DeveloperFiles,
+  })),
+);
 const Diff = lazy(() => import('./DeveloperGitDiff'));
 const drafts = new Map<string, string>();
 const amendDrafts = new Map<string, { head: string; original: string }>();
 const diffModeKey = 'kudiumbrowser-git-diff-mode';
-export function DeveloperGit({
+type GitProps = {
+  sourceId: string;
+  projectPath: string;
+  active: boolean;
+  onSource?: (path: string) => void;
+};
+export function DeveloperGit(props: GitProps) {
+  const requestGit = useCallback(
+    (request: ProjectGitRequest) =>
+      window.electron.siteDeveloper.git(props.sourceId, request),
+    [props.sourceId],
+  );
+  return (
+    <RepositoryGit
+      key={`${props.sourceId}:${props.projectPath}`}
+      {...props}
+      requestGit={requestGit}
+    />
+  );
+}
+function RepositoryGit({
   sourceId,
   projectPath,
   active,
   onSource = () => {},
+  requestGit,
 }: {
   sourceId: string;
   projectPath: string;
   active: boolean;
   onSource?: (path: string) => void;
+  requestGit: (request: ProjectGitRequest) => Promise<ProjectGitResult>;
 }) {
   const draftKey = `${sourceId}:${projectPath}`;
   const [state, setState] = useState<ProjectGitState>();
@@ -72,11 +100,11 @@ export function DeveloperGit({
     const requestId = generation.current;
     generation.current = undefined;
     if (requestId)
-      void window.electron.siteDeveloper
-        .git(sourceId, { action: 'cancel-generation', requestId })
-        .catch(() => {});
+      void requestGit({ action: 'cancel-generation', requestId }).catch(
+        () => {},
+      );
     setGenerating(false);
-  }, [sourceId]);
+  }, [requestGit]);
   useEffect(
     () => () => {
       textRevision.current += 1;
@@ -97,7 +125,13 @@ export function DeveloperGit({
   }, [active]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<ProjectGitFile>();
+  const editorRequest = useMemo(
+    () => (selected ? { path: selected.path, token: 0 } : undefined),
+    [selected?.path],
+  );
+  useEffect(() => setEditing(false), [selected?.path, selected?.side]);
   const [diff, setDiff] = useState('');
   const [notice, setNotice] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
@@ -110,55 +144,66 @@ export function DeveloperGit({
   );
   const revision = useRef(0);
   const diffRevision = useRef(0);
+  const diffIdentity = useRef('');
   const acting = useRef(false);
   const refreshing = useRef(false);
   const refreshAgain = useRef(false);
-  const refresh = useCallback(async () => {
-    if (!active) return;
-    if (refreshing.current || acting.current) {
-      refreshAgain.current = true;
-      return;
-    }
-    const current = revision.current;
-    refreshing.current = true;
-    setLoading(true);
-    try {
-      const result = await window.electron.siteDeveloper.git(sourceId, {
-        action: 'status',
-      });
-      if (current === revision.current) {
-        setState((previous) =>
-          previous?.version === result.state?.version ? previous : result.state,
-        );
-        setError('');
+  const forceRefreshAgain = useRef(false);
+  const refresh = useCallback(
+    async (force = false) => {
+      if (!active) return;
+      if (refreshing.current || acting.current) {
+        refreshAgain.current = true;
+        forceRefreshAgain.current ||= force;
+        return;
       }
-    } catch (reason) {
-      if (current === revision.current) setError(projectErrorMessage(reason));
-    } finally {
-      if (current === revision.current) {
-        refreshing.current = false;
-        setLoading(false);
-        if (refreshAgain.current) {
-          refreshAgain.current = false;
-          void refresh();
+      const current = revision.current;
+      refreshing.current = true;
+      setLoading(true);
+      try {
+        const result = await requestGit({
+          action: 'status',
+          ...(force ? { refresh: true } : {}),
+        });
+        if (current === revision.current) {
+          setState((previous) =>
+            previous?.version === result.state?.version
+              ? previous
+              : result.state,
+          );
+          setError('');
+          if (result.notice) setReceipt(result.notice);
+        }
+      } catch (reason) {
+        if (current === revision.current) setError(projectErrorMessage(reason));
+      } finally {
+        if (current === revision.current) {
+          refreshing.current = false;
+          setLoading(false);
+          if (refreshAgain.current) {
+            refreshAgain.current = false;
+            const nextForce = forceRefreshAgain.current;
+            forceRefreshAgain.current = false;
+            void refresh(nextForce);
+          }
         }
       }
-    }
-  }, [active, sourceId]);
+    },
+    [active, requestGit],
+  );
   useEffect(() => {
     revision.current += 1;
     refreshing.current = false;
     refreshAgain.current = false;
+    forceRefreshAgain.current = false;
     if (!active) return undefined;
     void refresh();
     const off = window.electron.siteDeveloper.onGitChanged((id) => {
       if (id === sourceId) void refresh();
     });
-    void window.electron.siteDeveloper
-      .git(sourceId, { action: 'watch', enabled: true })
-      .catch(() => {
-        /* Refresh and focus remain available when native watching is unavailable. */
-      });
+    void requestGit({ action: 'watch', enabled: true }).catch(() => {
+      /* Refresh and focus remain available when native watching is unavailable. */
+    });
     const focus = () => void refresh();
     window.addEventListener('focus', focus);
     return () => {
@@ -166,9 +211,7 @@ export function DeveloperGit({
       diffRevision.current += 1;
       off();
       window.removeEventListener('focus', focus);
-      void window.electron.siteDeveloper
-        .git(sourceId, { action: 'watch', enabled: false })
-        .catch(() => {});
+      void requestGit({ action: 'watch', enabled: false }).catch(() => {});
     };
   }, [sourceId, projectPath, active, refresh]);
   const select = useCallback((file: ProjectGitFile) => {
@@ -176,7 +219,9 @@ export function DeveloperGit({
   }, []);
   useEffect(() => {
     const current = ++diffRevision.current;
-    setDiff('');
+    const identity = selected ? `${selected.side}:${selected.path}` : '';
+    if (diffIdentity.current !== identity) setDiff('');
+    diffIdentity.current = identity;
     setNotice('');
     if (!selected || !state || !active) {
       setDiffLoading(false);
@@ -193,7 +238,7 @@ export function DeveloperGit({
     setDiffLoading(true);
     void (async () => {
       try {
-        const result = await window.electron.siteDeveloper.git(sourceId, {
+        const result = await requestGit({
           action: 'diff',
           path: file.path,
           side: file.side,
@@ -213,7 +258,7 @@ export function DeveloperGit({
     return () => {
       diffRevision.current += 1;
     };
-  }, [selected, state, active, sourceId]);
+  }, [selected, state, active, requestGit]);
   const execute = async (request: ProjectGitRequest) => {
     if (acting.current) return;
     // A user action takes priority over a background status read. Ignore that
@@ -229,7 +274,7 @@ export function DeveloperGit({
     setError('');
     setReceipt('');
     try {
-      const result = await window.electron.siteDeveloper.git(sourceId, request);
+      const result = await requestGit(request);
       if (request.action === 'commit' && result.commit) {
         drafts.delete(draftKey);
         amendDrafts.delete(draftKey);
@@ -242,9 +287,11 @@ export function DeveloperGit({
         setAmend(false);
         setAmendHead(undefined);
         setReceipt(
-          `Committed ${result.commit.slice(0, 7)}${result.pushed ? ' and pushed' : ''}`,
+          result.notice ||
+            `Committed ${result.commit.slice(0, 7)}${result.pushed ? ' and pushed' : ''}`,
         );
-      } else if (result.pushed) setReceipt('Pushed successfully');
+      } else if (result.pushed)
+        setReceipt(result.notice || 'Pushed successfully');
       if (result.pushError)
         setError(`Commit saved. Push failed: ${result.pushError}`);
     } catch (reason) {
@@ -291,7 +338,7 @@ export function DeveloperGit({
     setAmendLoading(true);
     setError('');
     try {
-      const result = await window.electron.siteDeveloper.git(sourceId, {
+      const result = await requestGit({
         action: 'last-commit',
         version: state.indexVersion || state.version,
       });
@@ -315,7 +362,7 @@ export function DeveloperGit({
     setGenerating(true);
     setError('');
     try {
-      const result = await window.electron.siteDeveloper.git(sourceId, {
+      const result = await requestGit({
         action: 'generate-message',
         requestId,
         version: state.indexVersion || state.version,
@@ -390,7 +437,7 @@ export function DeveloperGit({
         });
         if (current === operationRevision.current) void refresh();
       } else {
-        const result = await window.electron.siteDeveloper.git(sourceId, {
+        const result = await requestGit({
           action: action === 'history' ? 'history' : 'diff',
           side,
           path: files[0].path,
@@ -463,7 +510,7 @@ export function DeveloperGit({
           disabled={disabled}
           title="Refresh Git"
           aria-label="Refresh Git"
-          onClick={() => void refresh()}
+          onClick={() => void refresh(true)}
         >
           <RefreshCw size={15} className={loading ? 'spinning' : ''} />
         </IconButton>
@@ -514,7 +561,7 @@ export function DeveloperGit({
           action={
             loading
               ? undefined
-              : { label: 'Retry', onClick: () => void refresh() }
+              : { label: 'Retry', onClick: () => void refresh(true) }
           }
         />
       ) : (
@@ -542,8 +589,27 @@ export function DeveloperGit({
                       <header>
                         <span title={selected.path}>{selected.path}</span>
                         <small>
-                          {selected.side === 'staged' ? 'Staged' : 'Unstaged'}
+                          {editing
+                            ? 'Working file'
+                            : selected.side === 'staged'
+                              ? 'Staged'
+                              : 'Unstaged'}
                         </small>
+                        {selected.status !== 'D' && !selected.restricted && (
+                          <IconButton
+                            size="1"
+                            variant="ghost"
+                            color="gray"
+                            aria-label={
+                              editing ? 'Show diff' : 'Edit working file'
+                            }
+                            title={editing ? 'Show diff' : 'Edit working file'}
+                            aria-pressed={editing}
+                            onClick={() => setEditing((value) => !value)}
+                          >
+                            <FilePenLine size={15} />
+                          </IconButton>
+                        )}
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger>
                             <IconButton
@@ -587,7 +653,21 @@ export function DeveloperGit({
                           <X size={14} />
                         </IconButton>
                       </header>
-                      {diffLoading ? (
+                      {editing ? (
+                        <Suspense
+                          fallback={<p role="status">Opening editor…</p>}
+                        >
+                          <FileEditor
+                            sourceId={sourceId}
+                            projectName={
+                              projectPath.split('/').pop() || 'Project'
+                            }
+                            projectPath={projectPath}
+                            previewOnly
+                            openFileRequest={editorRequest}
+                          />
+                        </Suspense>
+                      ) : diffLoading && !diff ? (
                         <p role="status">Loading diff…</p>
                       ) : notice ? (
                         <p role="status">{notice}</p>

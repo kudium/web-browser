@@ -2,6 +2,22 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { AddressBar } from '../components/UI/AddressBar';
+it('keeps the domain prominent, renders page context and preserves native editing', () => {
+  const view = render(<Theme><AddressBar {...props}
+    url="https://github.com/kudium/browser/pull/12?q=fix#discussion"
+    pageTitle="Fix email delivery" /></Theme>);
+  expect(document.querySelector('.address-domain')).toHaveTextContent('github.com');
+  expect(document.querySelector('.address-page-title')).toHaveTextContent('/ Fix email delivery');
+  expect(document.querySelector('.address-url-suffix')).toHaveTextContent('/kudium/browser/pull/12?q=fix#discussion');
+  expect(document.querySelector('.address-display')).toHaveAttribute('aria-hidden', 'true');
+  fireEvent.focus(screen.getByRole('combobox'));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'new query' } });
+  view.rerender(<Theme><AddressBar {...props} url="https://github.com/kudium/browser" fullUrl pageTitle="Fix" /></Theme>);
+  expect(document.querySelector('.address-page-title')).toBeNull();
+  expect(document.querySelector('.address-value')).toHaveAttribute('data-full-url', 'true');
+  view.rerender(<Theme><AddressBar {...props} url="about:blank" /></Theme>);
+  expect(document.querySelector('.address-display')).toBeNull();
+});
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({browser:{history:jest.fn(),onHistory:jest.fn(()=>()=>{}),preferences:jest.fn(()=>Promise.resolve({searchEngines:[]}))}}));

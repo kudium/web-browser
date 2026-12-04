@@ -11,6 +11,8 @@ export function extensionCreatedTab(
     id,
     url,
     openerTabId: source.id,
+    parentTabId: source.id,
+    tabLinksCollapsed: undefined,
     restorationId: undefined,
     tabDefaultURL: undefined,
     favorite: false,

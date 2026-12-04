@@ -1,3 +1,4 @@
+import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
 import { todosChanged } from '../todoEvents';
 import { validateTodo } from '../../browser/todos';
 import { autofillMetadata, AutofillMetadataCache } from './autofillMetadata';
@@ -69,10 +70,7 @@ interface Envelope {
   summary?: Summary | { osEncrypted: string };
 }
 export function secureOrigin(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password)
-    throw new Error('Use an HTTPS website without embedded credentials.');
-  return url.origin;
+  return personalDataWebsiteOrigin(value);
 }
 /** Independent encrypted store. No renderer, Electron, or AI dependencies. */
 export class PasswordVault {

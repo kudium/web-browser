@@ -42,7 +42,7 @@ export function SpaceSearchResults({
             }
           }}
         >
-          <AppIcon icon={tab.icon} title={tab.customName || tab.name} />
+          <AppIcon icon={tab.icon} title={tab.customName || tab.name} url={tab.url} />
           <span className="space-search-result-copy">
             <span>{tab.customName || tab.name}</span>
             <small>{tab.sessionName || tab.url}</small>

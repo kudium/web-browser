@@ -42,13 +42,33 @@ jest.mock('../components/UI/DeveloperGitTree', () => ({
   DeveloperGitTree: ({
     state,
     onSelect,
+    onAction,
   }: {
     state: ProjectGitState;
+    onAction: (
+      action: string,
+      side: 'staged',
+      files: ProjectGitState['staged'],
+    ) => void;
     onSelect: (file: unknown) => void;
   }) => (
-    <button type="button" onClick={() => onSelect(state.staged[0])}>
-      Select staged file
-    </button>
+    <>
+      <button type="button" onClick={() => onSelect(state.staged[0])}>
+        Select staged file
+      </button>
+      <button
+        type="button"
+        onClick={() => onAction('source', 'staged', state.staged)}
+      >
+        Jump to source
+      </button>
+      <button
+        type="button"
+        onClick={() => onAction('reveal', 'staged', state.staged)}
+      >
+        Reveal file
+      </button>
+    </>
   ),
 }));
 jest.mock('../components/UI/DeveloperGitDiff', () => ({
@@ -102,7 +122,12 @@ beforeEach(() => {
   Object.assign(window, {
     electron: {
       siteDeveloper: {
-        git,
+        git: async (id: string, request: ProjectGitRequest) => {
+          const result = await git(id, request);
+          return request.action === 'repositories'
+            ? { repositories: [{ path: '', name: 'fixture' }], ...result }
+            : result;
+        },
         onGitChanged: jest.fn((listener: typeof changed) => {
           changed = listener;
           return off;
@@ -252,6 +277,28 @@ it('loads diffs only on selection and avoids refetching an unchanged diff after 
     git.mock.calls.filter(([, request]) => request.action === 'diff'),
   ).toHaveLength(1);
 });
+it('keeps the selected diff mounted while its refreshed version is loading', async () => {
+  let newer = false;
+  let complete!: (result: any) => void;
+  git.mockImplementation(async (_id, request) => {
+    if (request.action === 'status') return { state: newer
+      ? { ...snapshot, version: 'b'.repeat(64) } : snapshot };
+    if (request.action === 'diff') return newer
+      ? new Promise(resolve => { complete = resolve; })
+      : { diff: 'reviewed diff' };
+    return {};
+  });
+  render(<Theme><DeveloperGit sourceId="retained-diff" projectPath="/fixture" active /></Theme>);
+  await screen.findByText('main');
+  fireEvent.click(screen.getByRole('button', { name: 'Select staged file' }));
+  const original = await screen.findByText('reviewed diff');
+  newer = true;
+  await act(async () => changed('retained-diff'));
+  await waitFor(() => expect(complete).toBeDefined());
+  expect(screen.getByText('reviewed diff')).toBe(original);
+  await act(async () => complete({ diff: 'new diff' }));
+  await screen.findByText('new diff');
+});
 
 it('lets an explicit commit take priority over an in-flight background refresh', async () => {
   render(
@@ -286,4 +333,124 @@ it('lets an explicit commit take priority over an in-flight background refresh',
   expect(
     git.mock.calls.filter(([, request]) => request.action === 'commit'),
   ).toHaveLength(1);
+});
+
+it('uses one shared commit message and no repository picker for grouped repositories', async () => {
+  const grouped = {
+    ...snapshot,
+    branch: 'Git',
+    head: undefined,
+    repositories: [
+      { path: 'frontend', name: 'frontend' },
+      { path: 'backend', name: 'backend' },
+    ],
+    staged: [
+      {
+        path: 'frontend/a.ts',
+        repository: 'frontend',
+        side: 'staged',
+        status: 'M',
+      },
+      {
+        path: 'backend/a.ts',
+        repository: 'backend',
+        side: 'staged',
+        status: 'M',
+      },
+    ],
+  };
+  git.mockResolvedValue({ state: grouped });
+  render(
+    <Theme>
+      <DeveloperGit sourceId="grouped" projectPath="/fixture" active />
+    </Theme>,
+  );
+  const input = await screen.findByRole('textbox', { name: 'Commit message' });
+  expect(
+    screen.getAllByRole('textbox', { name: 'Commit message' }),
+  ).toHaveLength(1);
+  expect(screen.queryByLabelText('Git repository')).not.toBeInTheDocument();
+  expect(
+    screen.getByLabelText('0 added, 2 modified, 0 removed files'),
+  ).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: 'feat: update both apps' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Commit$/ }));
+  await waitFor(() =>
+    expect(git).toHaveBeenCalledWith(
+      'grouped',
+      expect.objectContaining({
+        action: 'commit',
+        message: 'feat: update both apps',
+        version: snapshot.version,
+      }),
+    ),
+  );
+  expect(
+    git.mock.calls.find(([, request]) => request.action === 'commit')[1]
+      .repository,
+  ).toBeUndefined();
+});
+it('ignores delayed workspace status when the linked project changes', async () => {
+  let resolve: (result: unknown) => void = () => {};
+  git.mockImplementation(async (id, request) =>
+    request.action === 'status'
+      ? id === 'old'
+        ? new Promise((done) => {
+            resolve = done;
+          })
+        : { state: { ...snapshot, branch: 'new-workspace' } }
+      : {},
+  );
+  const view = render(
+    <Theme>
+      <DeveloperGit sourceId="old" projectPath="/old" active />
+    </Theme>,
+  );
+  view.rerender(
+    <Theme>
+      <DeveloperGit sourceId="new" projectPath="/new" active />
+    </Theme>,
+  );
+  await screen.findByText('new-workspace');
+  await act(async () =>
+    resolve({ state: { ...snapshot, branch: 'old-workspace' } }),
+  );
+  expect(screen.queryByText('old-workspace')).not.toBeInTheDocument();
+});
+it('opens and reveals grouped files using their full linked-folder path', async () => {
+  git.mockResolvedValue({
+    state: {
+      ...snapshot,
+      staged: [
+        {
+          path: 'apps/frontend/a.ts',
+          repository: 'apps/frontend',
+          side: 'staged',
+          status: 'M',
+        },
+      ],
+    },
+  });
+  const files = jest.fn().mockResolvedValue({});
+  window.electron.siteDeveloper.files = files;
+  const source = jest.fn();
+  render(
+    <Theme>
+      <DeveloperGit
+        sourceId="grouped-source"
+        projectPath="/fixture"
+        active
+        onSource={source}
+      />
+    </Theme>,
+  );
+  fireEvent.click(await screen.findByText('Jump to source'));
+  expect(source).toHaveBeenCalledWith('apps/frontend/a.ts');
+  fireEvent.click(screen.getByText('Reveal file'));
+  await waitFor(() =>
+    expect(files).toHaveBeenCalledWith('grouped-source', {
+      action: 'reveal',
+      path: 'apps/frontend/a.ts',
+    }),
+  );
 });

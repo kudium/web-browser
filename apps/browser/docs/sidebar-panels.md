@@ -544,6 +544,13 @@ remote email or AI operations.
 
 ## Responsive panel headers
 
+Empty frame margins and header surfaces are native window drag regions. Header
+controls, content surfaces and popup overlays remain excluded. HorizontalTabList
+keeps one viewport-wide exclusion for scrolling controls, then restores only
+visible empty rectangles through tabStripDragRegions. Reuse its animation-frame
+measurement for resize and scroll updates; individual offscreen tab exclusions
+can otherwise disable dragging in neighboring headers.
+
 The shared header keeps More and Close in a nonshrinking controls section, outside
 its flexible picker/action area. Feature panels supply `closeAction` to reuse this
 slot instead of putting a second close button beside percentage-width pickers.
@@ -603,3 +610,14 @@ owns Open system terminal; opening that menu performs no process or filesystem
 work. New-group forms prefix generated AI aliases with the selected collection
 name, separated by a hyphen. Editing an existing or explicitly entered alias does
 not regenerate it when the group/collection name changes.
+
+Developer Files reuses `SidebarResizeHandle` for its directory/editor split.
+The separator saves the editor proportion on release and supports arrow keys,
+Shift for larger steps, and Enter or double-click to reset. Widths above 580px
+show adjacent panes; narrower panels stack the directory above the editor.
+Both panes stay mounted during resizing, preserving tree selection and unsaved
+editor text. Layout observation and live drag updates are coalesced to animation
+frames. Preview-only Git editors retain their full-width layout.
+Run `.erb/scripts/developer-files-resize-smoke.cjs` with Electron from
+`apps/browser` for a disposable production-component check of both orientations,
+keyboard resizing, reset, saved proportions and retained editor/tree state.

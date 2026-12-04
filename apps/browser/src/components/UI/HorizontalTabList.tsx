@@ -5,6 +5,7 @@ import { DropdownMenu } from '@radix-ui/themes';
 import { PanelDropdownContent } from './PanelDialog';
 import { TabIcon, type TabAppearance } from './TabIcon';
 import { ChromeIconButton } from './ChromeIconButton';
+import { tabStripDragRegions, type DragRect } from '../../browser/windowDragRegions';
 
 
 export function HorizontalTabList({
@@ -20,6 +21,7 @@ export function HorizontalTabList({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [overflowIds, setOverflowIds] = useState<string[]>([]);
+  const [dragRegions, setDragRegions] = useState<DragRect[]>([]);
   useLayoutEffect(() => {
     const element = list.current;
     if (!element) return undefined;
@@ -27,6 +29,11 @@ export function HorizontalTabList({
       const bounds = element.getBoundingClientRect();
       const nodes = element.querySelectorAll<HTMLElement>('.horizontal-tab');
       const rects = Array.from(nodes, (node) => node.getBoundingClientRect());
+      const gaps = tabStripDragRegions(bounds.width, bounds.height, rects.map(rect => ({
+        left: rect.left - bounds.left, top: rect.top - bounds.top,
+        width: rect.width, height: rect.height,
+      }))).map(rect => ({ ...rect, left: rect.left + element.scrollLeft, top: rect.top + element.scrollTop }));
+      setDragRegions(previous => JSON.stringify(previous) === JSON.stringify(gaps) ? previous : gaps);
       element.dataset.fadeLeft = String(mode === 'scroll' && rects.some(rect => rect.left < bounds.left - 1));
       element.dataset.fadeRight = String(mode === 'scroll' && rects.some(rect => rect.right > bounds.right + 1));
       const hidden = tabs
@@ -67,6 +74,9 @@ export function HorizontalTabList({
     <>
       <div {...props} ref={list} data-overflow={mode}>
         {children}
+        {dragRegions.map((region, index) => (
+          <span key={index} className="tab-strip-drag-gap" aria-hidden="true" style={region} />
+        ))}
       </div>
       {mode === 'dropdown' && overflowIds.length > 0 && (
         <DropdownMenu.Root>

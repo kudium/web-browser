@@ -15,6 +15,9 @@ export interface IApp {
   position?: number;
   sessionId?: string;
   openerTabId?: string;
+  /** Saved visual hierarchy. Null explicitly detaches a live opener's tab. */
+  parentTabId?: string | null;
+  tabLinksCollapsed?: boolean;
   restorationId?: string;
   sessionProfileId?: string;
   protectionGroupId?: string;

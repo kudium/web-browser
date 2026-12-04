@@ -76,7 +76,7 @@ export function TabSwitcher({
                   )}
                 </div>
                 <span className="tab-switcher-label">
-                  <AppIcon icon={tab.icon} title="" />
+                  <AppIcon icon={tab.icon} title={tab.name} url={tab.url} />
                   <span>{tab.name || tab.url}</span>
                 </span>
               </button>

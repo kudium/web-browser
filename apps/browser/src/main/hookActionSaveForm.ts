@@ -1,3 +1,4 @@
+import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import type { BrowserWindow, WebContents } from 'electron';
 import { personalDataMatching } from '../browser/personalDataMatching';
 import { isProtectedField, type VaultItem } from '../browser/passwordManager';
@@ -144,9 +145,7 @@ export async function saveActionForm(options: {
   page?: boolean;
 }) {
   const { owner, contents, token, url, scope, check } = options;
-  const origin = new URL(url).origin;
-  if (new URL(url).protocol !== 'https:')
-    throw new Error('Saving form data requires an HTTPS website.');
+  const origin = personalDataWebsiteOrigin(url);
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal.addEventListener('abort', abort, { once: true });

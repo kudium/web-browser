@@ -1,13 +1,11 @@
-A more capable Developer workspace and dependable AI workflows.
+Smoother project tools, clearer nested tabs and safer form workflows.
 
-- Review staged and unstaged changes, resize unified or side-by-side diffs, amend commits, generate commit messages with the selected AI, and commit or push from Developer. Compact file trees and context menus keep source, patches and Git actions close together.
-- Use the compact Developer tool rail, open the built-in terminal directly, duplicate terminal tabs, and open the system terminal from More.
-- Keep independent AI conversations and work on multiple tabs. The Chat activity list uses shared page previews and focuses the matching tab and internal conversation.
-- Let AI manage permitted downloads and uploads through the shared browser file tools while keeping path, origin and approval protections.
-- Restore synced spaces, groups, collections and open tabs on another computer. Local sessions, credentials and machine-specific project paths remain protected.
-- Copy stable tab and group references from the address bar and Add to AI menus. MCP can resolve these references to their exact local targets without granting additional access.
-- Remember website permission choices for their origin and profile, handle normal email links in the browser, and coalesce duplicate requests into one prompt.
-- Keep browser and space backgrounds across navigation and restart. Compact appearance controls support gradients and images; the shared Hook Editor's Workspace stage runs reviewed, sandboxed visual setup independently of webpage loads.
-- Improve tab context-menu wording, collection-prefixed AI aliases, project aliases and copy controls, sidebar alignment and header dragging.
+- Keep links opened from a tab in a subtle one-level branch. Move tabs into or out of the branch, restore collapse state after restart and sync the hierarchy across computers. Expand and close controls share quiet hover styling.
+- Combine project context, filename and file actions in one toolbar. Resize the directory and editor, including stacked narrow layouts, while preserving unsaved edits and tree selection.
+- Discover nested Git repositories and worktrees under one Staged and Unstaged tree. Repository groups start collapsed, diff previews retain their state, and Jump to Source reveals the file in the Files tree.
+- Reuse cached website icons for matching origins and login profiles. Readable domain marks and space-colored fallbacks appear while real icons load.
+- Fix a native certificate callback crash affecting Microsoft Teams events. Explicit form actions support HTTP sites, including localhost, with existing origin and profile checks.
+- Avoid redundant upload approvals in Full AI access while retaining blocked-access and file-path checks.
+- Reveal complete URLs on address-bar hover with muted paths. Improve empty-header window dragging and the dedicated browser start page.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

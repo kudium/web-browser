@@ -1,3 +1,5 @@
+import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
+import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
 import { AIControllerSessions } from './aiControllerSessions';
 import { authorizeAIDownloads, authorizeAIDownloadURL, releaseAIDownloads, deleteManagedDownload } from './downloads';
 import { readAIDownloadFile } from './aiDownloadFiles';
@@ -1633,7 +1635,7 @@ return function registerScopedAI(
     forceReview = false,
     forcePrivateReview = false,
     forceScopeReview = false,
-    context: { hardFloor?: boolean } = {}
+    context: { hardFloor?: boolean; uploadPermission?: boolean } = {}
   ) => {
     options.signal?.throwIfAborted();
     const allowed = () => {
@@ -1661,6 +1663,15 @@ return function registerScopedAI(
       (context.hardFloor === true || aiHardFloor(name)) && !trustedGroup();
     const actionClass = aiActionClass(name);
     const origin = scopeOrigin();
+    // Full access is the human's authorization to attach selected local files,
+    // including outside the linked project. Scope and file/target validation
+    // still run; a persisted Block is checked before reaching this decision.
+    if (name === 'upload_files' && mode === 'full' && !forceScopeReview)
+      return allowed();
+    // Explicit human consent covers only these canonical files' folder and
+    // destination. Ask-first and private-data reviews still take precedence.
+    if (name === 'upload_files' && context.uploadPermission && mode !== 'ask' &&
+        !privateReview && !forceReview && !forceScopeReview) return allowed();
     if (
       executionState().workspaceApproval > 0 &&
       !privateReview &&
@@ -3476,6 +3487,8 @@ return function registerScopedAI(
             pinned: false,
             customName: undefined,
             openerTabId: undefined,
+            parentTabId: undefined,
+            tabLinksCollapsed: undefined,
             restorationId: undefined,
           };
           await access.createTab(item, signal);
@@ -3583,6 +3596,8 @@ return function registerScopedAI(
         sessionId: tab?.sessionId || randomUUID(),
         customName: undefined,
         openerTabId: undefined,
+        parentTabId: undefined,
+        tabLinksCollapsed: undefined,
         restorationId: undefined,
       };
       if (creatingGroup) Object.assign(item, newGroupFields);
@@ -4230,9 +4245,7 @@ return function registerScopedAI(
             throw new Error('Private input authorization changed.');
         };
         const expectedURL = contents.getURL();
-        const { origin } = new URL(expectedURL);
-        if (!expectedURL.startsWith('https://'))
-          throw new Error('Secure input requires HTTPS.');
+        const origin = personalDataWebsiteOrigin(expectedURL);
         const title = String(args.title || '').trim();
         const reason = aiHandoffReason(args.reason);
         if (
@@ -5584,6 +5597,25 @@ return function registerScopedAI(
       const upload = await prepareAIUpload(filePaths as string[], signal);
       privateBinding?.check();
       const { files } = upload;
+      const permissionFolder = uploadPermissionFolder(files.map(file => file.path), upload.directory ? upload.paths[0] : undefined);
+      const uploadProfile = loginProfileKey(tab);
+      const approveUpload = async (options: MessageBoxOptions) => {
+        const answer = await approve(name, {
+          ...options,
+          ...(permissionFolder ? { checkboxLabel: `Allow future uploads from ${path.basename(permissionFolder)} to ${new URL(fileDestination).hostname}`, checkboxChecked: false } : {}),
+        }, false, false, false, false, {
+          hardFloor: uploadOutsideProject,
+          uploadPermission: hasUploadPermission(uploadProfile, fileDestination, permissionFolder),
+        });
+        signal.throwIfAborted();
+        if (answer.response === 1 && answer.checkboxChecked && permissionFolder) {
+          if (contents.isDestroyed() || contents.getURL() !== url) throw new Error('Page changed during file approval.');
+          await upload.validate();
+          privateBinding?.check();
+          rememberUploadPermission(uploadProfile, fileDestination, permissionFolder);
+        }
+        return answer;
+      };
       // Uploading from outside the linked project folder is a hard-floor action.
       const linkedProject = await aiDeveloperProjectInfo(host, tab.id);
       const uploadOutsideProject =
@@ -5627,7 +5659,7 @@ return function registerScopedAI(
           privateBinding?.check();
         };
         try {
-          const approval = await approve(name, {
+          const approval = await approveUpload({
             type: 'question',
             signal,
             message: `Open “${observed.label}” and attach ${files.length} file${
@@ -5637,7 +5669,7 @@ return function registerScopedAI(
             buttons: ['Cancel', 'Open and attach'],
             defaultId: 0,
             cancelId: 0,
-          }, false, false, false, false, { hardFloor: uploadOutsideProject });
+          });
           signal.throwIfAborted();
           if (approval.response !== 1)
             throw new Error('User declined attaching these files.');
@@ -5803,7 +5835,7 @@ return function registerScopedAI(
             )
           : locateMain();
       const backendNodeId = await locate();
-      const approval = await approve(name, {
+      const approval = await approveUpload({
         type: 'question',
         signal,
         message: `Attach ${files.length} file${
@@ -5813,7 +5845,7 @@ return function registerScopedAI(
         buttons: ['Cancel', 'Attach files'],
         defaultId: 0,
         cancelId: 0,
-      }, false, false, false, false, { hardFloor: uploadOutsideProject });
+      });
       signal.throwIfAborted();
       if (approval.response !== 1)
         throw new Error('User declined attaching these files.');

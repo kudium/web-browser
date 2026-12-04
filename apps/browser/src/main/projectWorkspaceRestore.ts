@@ -159,6 +159,8 @@ export async function restoreProjectWorkspace(
           tabDefaultURL: undefined,
           restorationId: undefined,
           openerTabId: undefined,
+          parentTabId: undefined,
+          tabLinksCollapsed: undefined,
           customIconImage: undefined,
           customIconEmoji: undefined,
         }));

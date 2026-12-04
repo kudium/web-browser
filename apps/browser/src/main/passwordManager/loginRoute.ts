@@ -2,12 +2,12 @@
 export function preferredLoginURL(value: string, origin: string): string {
   const url = new URL(value);
   if (
-    url.protocol !== 'https:' ||
+    !['http:', 'https:'].includes(url.protocol) ||
     url.origin !== new URL(origin).origin ||
     url.username ||
     url.password
   )
-    throw new Error('The login page must belong to the saved HTTPS website.');
+    throw new Error('The login page must belong to the saved HTTP or HTTPS website.');
   url.search = '';
   url.hash = '';
   return url.href;

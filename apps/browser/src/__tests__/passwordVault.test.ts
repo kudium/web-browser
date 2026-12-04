@@ -91,7 +91,7 @@ describe('Password Manager vault', () => {
     expect(() => vault.forFill(id, 'https://example.com:444')).toThrow(
       'not authorized'
     );
-    expect(() => vault.forFill(id, 'http://example.com')).toThrow('HTTPS');
+    expect(() => vault.forFill(id, 'http://example.com')).toThrow('not authorized');
     vault.settings(true, true, false);
     expect(() => vault.forFill(id, 'https://example.com', true)).toThrow(
       'disabled'

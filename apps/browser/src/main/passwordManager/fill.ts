@@ -8,7 +8,7 @@ export function fillDocument(
 ) {
   if (
     window.location.origin !== item.origin ||
-    window.location.protocol !== 'https:'
+    !['http:', 'https:'].includes(window.location.protocol)
   )
     return { filled: 0 };
   const inputs = Array.from(
