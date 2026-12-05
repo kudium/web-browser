@@ -3,6 +3,7 @@ import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
 import { isProtectedField } from '../../browser/passwordManager';
 import type { VaultField } from '../../browser/passwordManager';
 import type { PasswordVault } from './vault';
+import { loginCredentials } from './loginCredentials';
 
 /** Related websites are suggestions, never an automatic credential grant. */
 export function relatedAutofillOrigin(saved: string, target: string) {
@@ -21,17 +22,20 @@ export function autofillItems(vault: PasswordVault, url: string, scope?: string)
   const records = vault.records(scope);
   const exact = records.filter(item => !item.origin || item.origin === target);
   const ids = new Set(exact.map(item => item.id));
-  return [...exact, ...records.filter(item => !ids.has(item.id) &&
-    item.kind === 'login' && !!item.password && relatedAutofillOrigin(item.origin, url))];
+  return [...exact, ...records.flatMap(item => {
+    if (ids.has(item.id) || !relatedAutofillOrigin(item.origin, url)) return [];
+    const credentials = loginCredentials(item, true);
+    return credentials ? [{ ...item, kind: 'login' as const, ...credentials, fields: [] }] : [];
+  })];
 }
 
 export function selectedAutofillLogin(vault: PasswordVault, id: string, url: string, scope?: string, related = false) {
   if (!vault.status().enabled || !vault.status().autofill) throw new Error('Personal Data is disabled.');
   if (!related) return vault.forFill(id, url, false, scope);
-  const item = vault.records(scope).find(item => item.id === id && item.kind === 'login' &&
-    !!item.password && relatedAutofillOrigin(item.origin, url));
-  if (!item) throw new Error('This account is not available for this website.');
-  return { ...item, origin: personalDataWebsiteOrigin(url) };
+  const item = vault.records(scope).find(item => item.id === id && relatedAutofillOrigin(item.origin, url));
+  const credentials = item && loginCredentials(item, true);
+  if (!item || !credentials) throw new Error('This account is not available for this website.');
+  return { ...item, kind: 'login' as const, ...credentials, fields: [], origin: personalDataWebsiteOrigin(url) };
 }
 
 const passwordField = (field: VaultField) => !!field.value && isProtectedField(field) &&

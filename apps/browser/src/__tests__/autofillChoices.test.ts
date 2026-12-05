@@ -30,14 +30,23 @@ it('keeps related logins optional, scope-bound and unavailable to automatic or A
     }, scope);
     save('exact', 'https://login.example.com'); save('related', 'https://example.com');
     save('other-group', 'https://example.com', 'group:other'); save('unrelated', 'https://unrelated.com');
+    vault.save({ id: 'saved-form', title: 'Form account', kind: 'knowledge', origin: 'https://example.com', username: '', password: '', allowAI: true, fields: [
+      { name: 'Email', value: 'form-user@example.com', secret: false },
+      { name: 'Password', value: 'form-password', secret: true },
+      { name: 'Phone', value: 'unrelated-field', secret: false },
+    ] });
     const url = 'https://login.example.com';
-    expect(autofillItems(vault, url, 'group:current').map(item => item.id)).toEqual(['exact', 'related']);
+    expect(autofillItems(vault, url, 'group:current').map(item => item.id)).toEqual(['exact', 'related', 'saved-form']);
+    expect(selectedAutofillLogin(vault, 'saved-form', url, undefined, true)).toMatchObject({ kind: 'login', username: 'form-user@example.com', password: 'form-password', fields: [] });
+    expect(() => vault.forFill('saved-form', url, true)).toThrow('not authorized');
     expect(() => vault.forFill('related', url, true)).toThrow('not authorized');
     expect(() => vault.forFill('related', url, false)).toThrow('not authorized');
     expect(selectedAutofillLogin(vault, 'related', url, 'group:current', true).origin).toBe(url);
     expect(() => selectedAutofillLogin(vault, 'other-group', url, 'group:current', true)).toThrow('not available');
     expect(() => selectedAutofillLogin(vault, 'unrelated', url, undefined, true)).toThrow('not available');
     expect(vault.records().find(item => item.id === 'related')?.origin).toBe('https://example.com');
+    vault.save({ id: 'password-only', title: 'Password only', kind: 'login', origin: 'https://example.com', username: '', password: 'only-password', fields: [], allowAI: false });
+    expect(selectedAutofillLogin(vault, 'password-only', url, undefined, true)).toMatchObject({ username: '', password: 'only-password' });
   } finally { vault.lock(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

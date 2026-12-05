@@ -1,8 +1,8 @@
 import { isProtectedField } from '../../browser/passwordManager';
 import type { VaultItem } from '../../browser/passwordManager';
 
-export function loginCredentials(item: VaultItem) {
-  if (item.kind === 'login' && item.username && item.password)
+export function loginCredentials(item: VaultItem, allowPasswordOnly = false) {
+  if (item.kind === 'login' && item.password && (item.username || allowPasswordOnly))
     return { username: item.username, password: item.password };
   if (!['knowledge', 'login'].includes(item.kind)) return undefined;
   const users = item.fields.filter(
@@ -19,11 +19,11 @@ export function loginCredentials(item: VaultItem) {
         /^(password|current-password)$/i.test(name),
       ),
   );
-  return users.length === 1 &&
+  return (users.length === 1 || (allowPasswordOnly && !users.length)) &&
     passwords.length === 1 &&
-    users[0].value &&
+    (users[0]?.value || allowPasswordOnly) &&
     passwords[0].value
-    ? { username: users[0].value, password: passwords[0].value }
+    ? { username: users[0]?.value || '', password: passwords[0].value }
     : undefined;
 }
 
