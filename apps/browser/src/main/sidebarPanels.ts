@@ -4,6 +4,7 @@ import { capturePagePNG } from './aiScreenshot';
 import { presentSnapshots, withinSnapshotDeadline } from './snapshotPresentation';
 import type { BrowserSnapshot } from '../browser/contracts';
 import { clipSidebarPanelBounds } from '../browser/sidebarPanels';
+import { isWebsiteFullscreen } from './websiteFullscreen';
 import type {
   SidebarPanelInfo,
   SidebarPanelRequest,
@@ -588,14 +589,19 @@ export function sidebarPanelHostFor(window: BrowserWindow) {
   return hosts.get(window);
 }
 const overlayTokens = new WeakMap<BrowserWindow, number | undefined>();
+const requestedSuspensions = new WeakMap<BrowserWindow, boolean>();
+export function refreshSidebarPanelVisibility(window: BrowserWindow) {
+  void hosts.get(window)?.setSuspended(requestedSuspensions.get(window) === true || isWebsiteFullscreen(window));
+}
 export function suspendSidebarPanels(
   window: BrowserWindow,
   suspended: boolean,
   token?: number,
 ) {
   overlayTokens.set(window, token);
+  requestedSuspensions.set(window, suspended);
   const host = hosts.get(window);
-  const work = host?.setSuspended(suspended, token !== undefined) ?? Promise.resolve();
+  const work = host?.setSuspended(suspended || isWebsiteFullscreen(window), token !== undefined) ?? Promise.resolve();
   if (suspended && token !== undefined) void work.then(() => {
     if (!window.isDestroyed() && overlayTokens.get(window) === token && hosts.get(window) === host)
       window.webContents.send('browser-native-overlay-ready', {surface:'panel', token});

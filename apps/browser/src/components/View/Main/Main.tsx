@@ -129,6 +129,7 @@ import {
   terminalLinkTab,
 } from '../../../browser/terminalLinks';
 import { commandDestination } from '../../../utils/commandNavigation';
+import { newPageTab } from '../../../utils/tabMetadata';
 import {
   rememberGroupTab,
   rememberedGroupTab,
@@ -1812,6 +1813,17 @@ export function Main() {
     select(item);
     return true;
   };
+  const selectStartSite = (id: string) => {
+    const item = appList.find(tab => tab.id === id && !tab.archived);
+    if (item && !lockedGroup(item)) select(item);
+  };
+  const navigateStartPage = (url: string, target: IApp | undefined) => {
+    if (!target) return openDiscoveryLink(url);
+    const item = AppManager.getBy('id', target.id);
+    if (!item || item.archived || lockedGroup(item)) return false;
+    browser.command({ id: item.id, action: 'navigate', url });
+    return true;
+  };
   const nativeOverlay = useNativeOverlayPresentation('.browser-viewport', 'page', browser.onNativeOverlayReady);
   const nativeOverlayOpen = nativeOverlay.open;
   const panelOverlay = useNativeOverlayPresentation('.sidebar-feature-content', 'panel', browser.onNativeOverlayReady);
@@ -1844,6 +1856,7 @@ export function Main() {
     return () => setSpaceTheme(undefined);
   }, [setSpaceTheme, active.id, spaceThemeColor]);
   const theme = resolveAppTheme(active, spaceThemeColor, browserAppearance);
+  const startPageAccent = resolveAppTheme(active).primary;
 
   useEffect(() => {
     if (state?.pictureInPicture?.error)
@@ -3576,6 +3589,16 @@ export function Main() {
                   {folderTabBranches(groupPreviewTabs, nestedLinkTabs).map(branch => (
                     <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderFolderTab}
                       color={states[branch.tab.id]?.themeColor}
+                      onAddTab={id => {
+                        const parent = AppManager.getBy('id', id);
+                        if (!nestedLinkTabs || !parent || parent.archived || lockedGroup(parent)) return;
+                        try {
+                          const child = { ...newPageTab(parent, 'about:blank', crypto.randomUUID()), parentTabId: parent.id };
+                          closePreview();
+                          AppManager.add(child, parent.id);
+                          select(child);
+                        } catch (error) { setMoveMessage(String(error)); }
+                      }}
                       onCollapsedChange={(id, collapsed) => {
                         const current = AppManager.getBy('id', id);
                         if (current && !current.archived) AppManager.update('id', id, { ...current, tabLinksCollapsed: collapsed });
@@ -5750,7 +5773,7 @@ export function Main() {
                         <span aria-hidden="true" />
                       </GroupAccessGate>
                     ) : showsBrowserStartPage(item, states[split[side]]) ? (
-                      <BrowserWelcome passive onNavigate={openDiscoveryLink} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
+                      <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? groupTabs(appList, item) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
                     ) : (
                       <PageStatus
                         state={states[split[side]]}
@@ -5865,7 +5888,7 @@ export function Main() {
               </GroupAccessGate>
             )}
             {!split && (!selected || (!lockedGroup(selected) && showsBrowserStartPage(selected, state))) && (
-              <BrowserWelcome passive onNavigate={openDiscoveryLink} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
+              <BrowserWelcome passive accentColor={startPageAccent} groupSites={selected ? activeGroupTabs : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, selected)} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
             )}
           </div>
           {aiMounted && (

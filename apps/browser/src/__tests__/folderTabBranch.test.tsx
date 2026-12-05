@@ -1,6 +1,8 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import FolderTabBranch from '../components/UI/FolderTabBranch';
 import { tabBranches, folderTabBranches } from '../browser/tabBranches';
+import { newPageTab } from '../utils/tabMetadata';
+import { insertTabAfter } from '../utils/tabNeighbors';
 it('collapses temporary child links while keeping the original tab visible', () => {
   const branch = tabBranches(['source','child'].map((id,index)=>({id, openerTabId:index?'source':undefined, sessionId:'group', name:id, url:'https://example.com', icon:''})))[0];
   render(<FolderTabBranch branch={branch} renderTab={node=><span>{node.tab.name}</span>} />);
@@ -45,4 +47,23 @@ it('uses a normalized parent website accent and respects persisted collapse stat
   rerender(<FolderTabBranch branch={{ ...branch, tab: { ...branch.tab, tabLinksCollapsed: false } }} color="url(javascript:bad)" onCollapsedChange={change} renderTab={node => <span>{node.tab.name}</span>} />);
   expect(screen.getByText('Child')).toBeTruthy();
   expect((container.firstElementChild as HTMLElement).style.getPropertyValue('--website-color')).toBe('');
+});
+
+it('adds a child from the parent control and reveals a collapsed branch', () => {
+  const parent = { id: 'root', name: 'Root', url: 'https://example.com', icon: '', sessionId: 'group', sessionProfileId: 'profile', spaceId: 'work', tabLinksCollapsed: true };
+  let tabs = [parent, { ...parent, id: 'child', name: 'Child', parentTabId: parent.id }];
+  const add = jest.fn((id: string) => {
+    const child = { ...newPageTab(parent, 'about:blank', 'new'), parentTabId: id };
+    tabs = insertTabAfter(tabs, id, child) as typeof tabs;
+  });
+  const { rerender } = render(<FolderTabBranch branch={folderTabBranches(tabs)[0]} onAddTab={add} renderTab={node => <span>{node.tab.name}</span>} />);
+  expect(screen.queryByText('Child')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Add nested tab to Root' }));
+  expect(add).toHaveBeenCalledWith('root');
+  expect(screen.getByText('Child')).toBeTruthy();
+  expect(tabs[1]).toMatchObject({ id: 'new', parentTabId: 'root', sessionId: 'group', sessionProfileId: 'profile', spaceId: 'work', name: 'New tab', url: 'about:blank' });
+  const restored = JSON.parse(JSON.stringify(tabs));
+  rerender(<FolderTabBranch branch={folderTabBranches(restored)[0]} onAddTab={add} renderTab={node => <span>{node.tab.name}</span>} />);
+  expect(screen.getByText('New tab')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /Add nested tab/ })).toHaveLength(1);
 });

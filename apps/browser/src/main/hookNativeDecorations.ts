@@ -13,6 +13,7 @@ import { HookDecorationView } from './hookDecorationView';
 import { decorationDocument } from './hookDecorationDocument';
 import { getHookTheme } from './hookTheme';
 import { onAppThemeChanged } from './appTheme';
+import { isWebsiteFullscreen } from './websiteFullscreen';
 interface Bounds {
   x: number;
   y: number;
@@ -358,6 +359,9 @@ export function layoutNativeDecoration(
     })
     .catch(fail);
 }
+export function refreshNativeDecorationsForWindow(owner: BrowserWindow) {
+  for (const scene of scenes.values()) if (scene.owner === owner) update(scene);
+}
 function update(s: Scene) {
   if (
     s.window.isDestroyed() ||
@@ -369,6 +373,7 @@ function update(s: Scene) {
     return;
   }
   if (
+    isWebsiteFullscreen(s.owner) ||
     !s.layoutValid ||
     !s.owner.isVisible() ||
     !s.owner.isFocused() ||

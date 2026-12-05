@@ -1,5 +1,7 @@
 import 'webpack-dev-server';
 import path from 'path';
+import fs from 'fs';
+import { buildSync } from 'esbuild';
 import webpack from 'webpack';
 import HtmlWebpackPlugin from 'html-webpack-plugin';
 import { mergeWithRules } from 'webpack-merge';
@@ -175,6 +177,38 @@ const configuration: webpack.Configuration = {
       publicPath: '/',
     },
     historyApiFallback: true,
+    // Preview the actual working start page instead of the deployed website.
+    // This is development-only; released browsers retain the hosted page.
+    setupMiddlewares(middlewares) {
+      const assets = path.resolve(__dirname, '../../../web/public');
+      const source = path.resolve(__dirname, '../../../web/src/new-tab.ts');
+      let cachedPage: { modified: number; render: () => string } | undefined;
+      middlewares.unshift({
+        name: 'kudium-start-page', path: '/kudium-new-tab',
+        middleware: (_request, response) => {
+          const modified = fs.statSync(source).mtimeMs;
+          if (cachedPage?.modified !== modified) {
+            // The web package is ESM, while the desktop dev runner is CommonJS.
+            // Bundle its trusted local template without changing either package.
+            const result = buildSync({ entryPoints: [source], bundle: true, platform: 'node', format: 'cjs', write: false });
+            const template = { exports: {} as { newTabPage?: () => string } };
+            new Function('module', result.outputFiles[0].text)(template);
+            cachedPage = { modified, render: template.exports.newTabPage! };
+          }
+          response.setHeader('Cache-Control', 'no-store');
+          response.type('html').send(cachedPage.render());
+        },
+      });
+      for (const extension of ['css', 'js']) middlewares.unshift({
+        name: `kudium-start-page-${extension}`, path: `/assets/new-tab.${extension}`,
+        middleware: (_request, response) => {
+          response.setHeader('Cache-Control', 'no-store');
+          response.type(extension === 'css' ? 'text/css' : 'application/javascript')
+            .send(fs.readFileSync(path.join(assets, `new-tab.${extension}`), 'utf8'));
+        },
+      });
+      return middlewares;
+    },
   },
 };
 

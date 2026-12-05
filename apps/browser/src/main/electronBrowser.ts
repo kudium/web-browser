@@ -1,4 +1,6 @@
 import {registerHookVisualWindow} from './hookVisuals';
+import { WebsiteFullscreen } from './websiteFullscreen';
+import { refreshNativeDecorationsForWindow } from './hookNativeDecorations';
 import { observeSidebarHoverEdge } from './sidebarHoverEdge';
 import { TabThumbnailCache, captureTabThumbnail } from './tabThumbnails';
 import { tabThumbnailIdentity, type TabThumbnail } from '../browser/tabThumbnails';
@@ -10,7 +12,7 @@ import { savePageSelection } from './pageSelection';
 import { registerTranslationPage, translationMenu, pageTranslationState, translationAction } from './pageTranslation';
 import { readFormContextState } from './formContextMenu';
 import { PageDevTools } from './pageDevTools';
-import { showAppToast } from './appToast';
+import { showAppToast, dismissAppToast } from './appToast';
 import { registerStoragePressure } from './storagePressure';
 import { registerEnergySaver } from './energySaver';
 import { NativeTooltip } from './nativeTooltip';
@@ -47,7 +49,7 @@ import { registerTabReferences, openTabReference } from './tabReferences';
 import { aiGroupId } from '../browser/aiGroups';
 import { projectFileNavigation } from './projectFileNavigation';
 import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
-import { suspendSidebarPanels, setSidebarPanelSession, sidebarPanelHostFor } from './sidebarPanels';
+import { suspendSidebarPanels, refreshSidebarPanelVisibility, setSidebarPanelSession, sidebarPanelHostFor } from './sidebarPanels';
 import { extensionDocumentId, assertExtensionDocument } from './extensionDocuments';
 import { extensionCreatedTab } from '../browser/extensionTabs';
 import { extensionActiveTab } from './extensionSidePanels';
@@ -225,6 +227,23 @@ export function registerElectronBrowser(
   const approvedAIClose = new WeakSet<WebContents>();
   const tabWaiters = new Map<string, (tab: WebContents) => void>();
   const views = new Map<string, WebContentsView>();
+  const fullscreen = new WebsiteFullscreen((owner, active, contents) => {
+    refreshSidebarPanelVisibility(owner);
+    refreshNativeDecorationsForWindow(owner);
+    hideLinkPreview();
+    if (active) {
+      for (const [id, view] of views) if (hostFor(id) === owner) pageDevTools.hide(view.webContents);
+      const origin = !contents.isDestroyed() && siteOrigin(contents.getURL());
+      if (origin) void showAppToast(owner, {
+        id: `website-fullscreen-${owner.id}`, title: `${new URL(origin).hostname.slice(0, 90)} is full screen`,
+        message: 'Press Esc to exit full screen.', durationMs: 3500,
+      }).catch(() => {});
+    } else {
+      dismissAppToast(`website-fullscreen-${owner.id}`);
+    }
+    activityLayoutChanges.emit('change');
+  });
+  fullscreen.watch(window);
   const websiteTabs = new Map<
     string,
     {
@@ -598,6 +617,7 @@ export function registerElectronBrowser(
     websiteTabRecovery.close(id, configurations.get(id)?.restorationId);
     const view = views.get(id);
     if (view) {
+      fullscreen.exitContents(view.webContents);
       removeView(view);
       retiringTabs.add(view.webContents.id);
       getExtensionProfile(
@@ -824,7 +844,8 @@ export function registerElectronBrowser(
         if (!adopted) window.contentView.addChildView(view);
         const browserView = view;
         const contents = view.webContents;
-        observeSidebarHoverEdge(view, () => hostFor(item.id), host => windows ? windows.isSidebarHidden(host) : sidebarHidden && !suspended);
+        fullscreen.observe(view, () => hostFor(item.id));
+        observeSidebarHoverEdge(view, () => hostFor(item.id), host => !fullscreen.active(host) && (windows ? windows.isSidebarHidden(host) : sidebarHidden && !suspended));
         contents.on('update-target-url', (_event, url) => {
           if (!url || !getBrowserPreferences().showLinkPreview || url.length > 65536 ||
               !visible.has(item.id) || suspended || isGroupLocked(configurations.get(item.id) || item)) {
@@ -1319,7 +1340,10 @@ export function registerElectronBrowser(
             websitePermissionHandler(
               target ? hostFor(target) : window,
               permissionProfile
-            )(requesting, permission, callback, details);
+            )(requesting, permission, allowed => {
+              if (allowed && permission === 'fullscreen') fullscreen.prepare(requesting);
+              callback(allowed);
+            }, details);
           }
         );
         const applySiteMute = () => {
@@ -1557,6 +1581,10 @@ export function registerElectronBrowser(
       else if (!hiddenSince.has(item.id)) hiddenSince.set(item.id, Date.now());
       if (!slot || suspended) pageDevTools.hide(view.webContents);
       const showing = Boolean(slot) && !suspended && !failures.has(item.id) && loaded.has(item.id) && !showsBrowserStartPage(item, lastStates.get(item.id));
+      if (fullscreen.retain(hostFor(item.id), view, slot && {
+        x: Math.max(0, Math.round(slot.x)), y: Math.max(0, Math.round(slot.y)),
+        width: Math.max(0, Math.round(slot.width)), height: Math.max(0, Math.round(slot.height)),
+      }, showing)) return;
       if (view.getVisible() !== showing) view.setVisible(showing);
       if (slot) {
         const profileId = loginProfileKey(item);
@@ -1595,6 +1623,7 @@ export function registerElectronBrowser(
       }
       publish(item.id, view);
     });
+    fullscreen.refresh();
     workspaceSync?.refresh();
     if (!windows && layout.suspended && layout.nativeOverlayToken !== undefined && !window.isDestroyed())
       window.webContents.send('browser-native-overlay-ready', {surface:'page', token:layout.nativeOverlayToken});
@@ -2900,6 +2929,7 @@ export function registerElectronBrowser(
     developerWindows.update();
   });
   const resizeViews = (source: BrowserWindow, layout: BrowserLayout) => {
+    if (fullscreen.active(source)) { fullscreen.present(source); return; }
     if (layout.suspended || suspended || pendingOverlay) return;
     const slots = windows ? windows.resize(source, layout.visible) : layout.visible;
     if (!slots || (!windows && (slots.length !== visible.size || slots.some(slot => !visible.has(slot.id))))) return;
@@ -2931,6 +2961,7 @@ export function registerElectronBrowser(
         ? window
         : undefined);
     if (!source || !isBrowserLayout(layout)) return;
+    if (!layout.geometryOnly && fullscreen.active(source) && (layout.suspended || layout.sidebarOverlay || layout.focusedId !== [...views].find(([, view]) => view.webContents === fullscreen.contents(source))?.[0])) fullscreen.exit(source);
     if (layout.geometryOnly) { resizeViews(source, layout); return; }
     suspendSidebarPanels(source, Boolean(layout.sidebarSuspended ?? layout.suspended), layout.panelOverlayToken);
     const chromeFocused = source.webContents.isFocused();
@@ -2972,6 +3003,7 @@ export function registerElectronBrowser(
     },
     state: (id) => lastStates.get(id),
     chrome: (host) => {
+      fullscreen.watch(host);
       watchClosing(host);
       const stopGestures = registerSpaceGestures(host);
       gestureCleanup.add(stopGestures);
@@ -3074,6 +3106,7 @@ export function registerElectronBrowser(
     workspaceSync?.dispose();
     if (disposed) return;
     disposed = true;
+    fullscreen.dispose();
     thumbnails.dispose();
     thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
     thumbnailSubscribers.forEach(subscription => subscription.cleanup());

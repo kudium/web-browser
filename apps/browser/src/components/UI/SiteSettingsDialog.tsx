@@ -315,7 +315,7 @@ export function SiteSettingsDialog({
                     </span>
                     <Select.Root
                       value={
-                        site?.permissions[permission] ||
+                        (permission === 'fullscreen' && site?.permissions[permission] !== 'block' ? 'allow' : site?.permissions[permission]) ||
                         (['camera', 'microphone'].includes(permission)
                           ? site?.permissions.media
                           : undefined) ||
@@ -333,7 +333,7 @@ export function SiteSettingsDialog({
                         aria-labelledby={`site-permission-${permission}`}
                       />
                       <Select.Content>
-                        <Select.Item value="ask">Ask</Select.Item>
+                        {permission !== 'fullscreen' && <Select.Item value="ask">Ask</Select.Item>}
                         <Select.Item value="allow">Allow</Select.Item>
                         <Select.Item value="block">Block</Select.Item>
                       </Select.Content>

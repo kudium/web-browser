@@ -1,9 +1,16 @@
 /* Optional callbacks retain standalone start-page behavior. */
 /* eslint-disable react/require-default-props */
-import { lazy, Suspense, useEffect, useState, useRef } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import kudiumLogo from '../../../assets/app-icon.png';
 import { browser } from '../../browser/client';
 import type { OnboardingAction } from '../../browser/onboarding';
+import type { IApp } from '../../types';
+import { normalizeFocusColor } from '../../utils/focusColor';
+import { resolveAddress } from '../../utils/navigation';
+const hostedStartPage = 'https://browser.kudium.com/new-tab';
+const defaultStartPage = process.env.NODE_ENV === 'development' && ['http:', 'https:'].includes(window.location.protocol)
+  ? new URL('/kudium-new-tab?v=7', window.location.origin).href : hostedStartPage;
+const startPageOrigin = new URL(defaultStartPage).origin;
 const BrowserOnboarding = lazy(() =>
   import('./BrowserOnboarding').then((module) => ({
     default: module.BrowserOnboarding,
@@ -71,45 +78,82 @@ export function BrowserWelcome({
   onShowTour,
   onAction,
   onNavigate,
+  groupSites,
+  onSelectSite,
+  accentColor,
 }: {
   privateMode?: boolean;
   preview?: boolean;
   passive?: boolean;
   onNavigate?: (url: string) => void;
+  groupSites?: Pick<IApp, 'id' | 'url' | 'name' | 'icon'>[];
+  onSelectSite?: (id: string) => void;
+  accentColor?: string;
   onShowTour?: () => void;
   onAction?: (action: OnboardingAction) => Promise<void> | void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [inheritedAccent, setInheritedAccent] = useState<string>();
   useEffect(() => {
-    if (preview || privateMode || !onNavigate) return undefined;
+    if (accentColor || privateMode) return undefined;
+    const bridge = window.electron?.appTheme;
+    if (!bridge) return undefined;
+    let live = true, updated = false;
+    const off = bridge.onChanged(theme => { updated = true; if (live) setInheritedAccent(theme?.primary); });
+    void bridge.get().then(theme => { if (live && !updated) setInheritedAccent(theme?.primary); }).catch(() => {});
+    return () => { live = false; off(); };
+  }, [accentColor, privateMode]);
+  const spaceAccent = normalizeFocusColor(accentColor ?? inheritedAccent);
+  const sites = useMemo(() => groupSites?.flatMap(site => {
+    try {
+      const url = new URL(site.url);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return [];
+      return [{ id: site.id, url: url.href, title: site.name || url.hostname,
+        // Only cached raster icons, no new remote requests or local file access.
+        icon: /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd.microsoft.icon);base64,/i.test(site.icon || '') ? site.icon : undefined }];
+    } catch { return []; }
+  }), [groupSites]);
+  const sendSites = useCallback(() => {
+    if (privateMode || frame.current?.src !== defaultStartPage) return;
+    frame.current.contentWindow?.postMessage({ type: 'kudium-new-tab-appearance', accent: spaceAccent ?? null }, startPageOrigin);
+    if (preview) return;
+    frame.current.contentWindow?.postMessage({ type: 'kudium-new-tab-sites', sites: sites ?? null }, startPageOrigin);
+  }, [sites, spaceAccent, preview, privateMode]);
+  useEffect(sendSites, [sendSites]);
+  useEffect(() => {
+    if (preview || privateMode) return undefined;
     const open = (event: MessageEvent) => {
       if (
         event.source !== frame.current?.contentWindow ||
-        event.origin !== 'https://browser.kudium.com' ||
-        frame.current?.src !== 'https://browser.kudium.com/new-tab'
+        event.origin !== startPageOrigin ||
+        frame.current?.src !== defaultStartPage
       )
         return;
       const data = event.data;
-      if (
-        !data ||
-        data.type !== 'kudium-new-tab-open' ||
-        typeof data.url !== 'string' ||
-        data.url.length > 8192
-      )
+      if (data?.type === 'kudium-new-tab-ready') { sendSites(); return; }
+      if (data?.type === 'kudium-new-tab-select') {
+        if (typeof data.id === 'string' && sites?.some(site => site.id === data.id)) onSelectSite?.(data.id);
         return;
+      }
+      const searching = data?.type === 'kudium-new-tab-search';
+      if (!searching && data?.type !== 'kudium-new-tab-open') return;
+      const value = searching ? data.query : data.url;
+      if (typeof value !== 'string' || !value.trim() || value.length > (searching ? 2048 : 8192)) return;
       try {
-        const url = new URL(data.url);
+        // The browser resolves raw input using the same cached, validated
+        // search-engine preference as its address bar. The page owns no engine.
+        const url = new URL(searching ? resolveAddress(value) : value);
         if (
           ['http:', 'https:'].includes(url.protocol) &&
           !url.username &&
           !url.password
         )
-          onNavigate(url.href);
+          onNavigate?.(url.href);
       } catch {}
     };
     window.addEventListener('message', open);
     return () => window.removeEventListener('message', open);
-  }, [onNavigate, preview, privateMode]);
+  }, [onNavigate, onSelectSite, sites, sendSites, preview, privateMode]);
   const [startPage, setStartPage] = useState<'kudium' | 'blank' | 'custom'>(
     'kudium',
   );
@@ -202,21 +246,22 @@ export function BrowserWelcome({
       ) : (
         <iframe
           ref={frame}
+          onLoad={sendSites}
           className="browser-showcase"
           title="Start page website"
           src={
-            startPage === 'custom' && customURL
+            startPage === 'custom' && customURL && customURL !== hostedStartPage
               ? customURL
-              : 'https://browser.kudium.com/new-tab'
+              : defaultStartPage
           }
-          sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+          sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
         />
       )}
       {!preview && completed && (
         <WelcomeShortcuts
           floating
-          compact={startPage === 'kudium'}
+          compact={startPage === 'kudium' || customURL === hostedStartPage}
           onTour={onShowTour || (() => setReplay(true))}
         />
       )}

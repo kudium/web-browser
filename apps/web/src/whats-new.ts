@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.35', date: '2026-12-05', title: 'A better start page and standard website fullscreen',
+    highlights: [
+      ['A start page that fits your space', 'A quieter landscape, clock and compact shortcuts blend with the space accent. Group tabs appear as shortcuts when available, with their cached website icons.'],
+      ['Search in the current tab', 'Enter and Go use your selected search engine, including custom engines, and replace the blank tab with results. Split panes navigate their own tab.'],
+      ['Standard website fullscreen', 'Website fullscreen no longer asks for redundant permission or expands the entire browser window. The page fills the content area, with Escape to exit and explicit website blocks respected.'],
+      ['Add nested tabs directly', 'A quiet plus control on parent tabs creates a new child in the same group. Nested tabs and their expanded state remain saved across restarts.'],
+    ],
+  },
+  {
     version: '1.0.34', date: '2026-12-04', title: 'Smoother project tools and nested tabs',
     highlights: [
       ['A clearer tab hierarchy', 'Links opened from a tab can appear together beneath it at one level. Move tabs into or out of the branch, restore the layout after restarting, and sync the hierarchy across computers. Quiet containers and matching hover controls keep the sidebar clean.'],

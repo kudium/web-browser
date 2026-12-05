@@ -15,10 +15,13 @@ type CheckHandler = NonNullable<
   Parameters<Session['setPermissionCheckHandler']>[0]
 >;
 
-const storagePermissions = new Set([
+const silentPermissions = new Set([
   'persistent-storage',
   'storage-access',
   'top-level-storage-access',
+  // Chromium still requires user activation and the document's Permissions Policy.
+  // Automatic fullscreen is a separate permission and does not inherit this grant.
+  'fullscreen',
 ]);
 
 const mediaKeys = (types?: string[]) => {
@@ -73,10 +76,10 @@ export function websitePermissionCheckHandler(profile: string): CheckHandler {
       return keys.every(allowed);
     }
     const choice = permissions[permission];
-    // Website storage access is granted silently unless explicitly blocked.
+    // Normal fullscreen and website storage access are silent unless blocked.
     return (
       allowed(permission) ||
-      (storagePermissions.has(permission) && choice !== 'block')
+      (silentPermissions.has(permission) && choice !== 'block')
     );
   };
 }
@@ -122,7 +125,7 @@ export function websitePermissionHandler(
       callback(true);
       return;
     }
-    if (storagePermissions.has(permission)) {
+    if (silentPermissions.has(permission)) {
       callback(true);
       return;
     }

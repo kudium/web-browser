@@ -53,6 +53,7 @@ describe.each([
   'persistent-storage',
   'storage-access',
   'top-level-storage-access',
+  'fullscreen',
 ])('%s', (permission) => {
   it.each([
     [undefined, 'ask', true],
@@ -62,7 +63,7 @@ describe.each([
     ['allow', 'block', false],
     [undefined, 'block', false],
   ])(
-    'handles storage access silently with site %s and global %s',
+    'handles access silently with site %s and global %s',
     async (choice, globalChoice, allowed) => {
       (getBrowserPreferences as jest.Mock).mockReturnValue({
         permissions: globalChoice,
@@ -88,7 +89,7 @@ describe.each([
     },
   );
 
-  it('denies storage access without a valid requesting origin', async () => {
+  it('denies access without a valid requesting origin', async () => {
     const check = websitePermissionCheckHandler('profile');
     expect(check(null, permission as any, 'null', {} as any)).toBe(false);
     const callback = jest.fn();
@@ -101,6 +102,20 @@ describe.each([
     expect(callback).toHaveBeenCalledWith(false);
     expect(showBrowserDialog).not.toHaveBeenCalled();
   });
+});
+
+it('does not extend normal fullscreen access to automatic fullscreen', async () => {
+  (getSiteSettings as jest.Mock).mockReturnValue({ permissions: { fullscreen: 'allow' } });
+  expect(websitePermissionCheckHandler('profile')(null, 'automatic-fullscreen' as any, 'https://example.com', {} as any)).toBe(false);
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
+  const requester = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    getURL: () => 'https://example.com',
+  });
+  const callback = jest.fn();
+  await websitePermissionHandler({} as any, 'profile')(requester as any, 'automatic-fullscreen' as any, callback, { requestingUrl: 'https://example.com' } as any);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  expect(callback).toHaveBeenCalledWith(false);
 });
 
 it('global blocking overrides an open permission prompt without saving approval', async () => {

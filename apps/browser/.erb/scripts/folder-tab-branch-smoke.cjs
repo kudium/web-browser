@@ -14,6 +14,7 @@ import FolderTabBranch from './src/components/UI/FolderTabBranch';
 import {TabIcon} from './src/components/UI/TabIcon';
 import {AppManager} from './src/utils/AppManager';
 import {folderTabBranches,setTabParent} from './src/browser/tabBranches';
+import {newPageTab} from './src/utils/tabMetadata';
 window.electron={ipcRenderer:{sendMessage(){},on(){return ()=>{}}}};
 if(!localStorage.getItem('user_apps')) AppManager.set([
  {id:'apple',name:'Apple',url:'https://apple.com',sessionId:'group',icon:''},
@@ -32,6 +33,7 @@ function Fixture(){
  return <div className="workspace"><aside className="workspace-sidebar"><div className="sidebar-apps"><div className="sidebar-group-tabs">
  {folderTabBranches(tabs).map(branch=><FolderTabBranch key={branch.tab.id} branch={branch} renderTab={row} color="#3178c6"
   onCollapsedChange={(id,collapsed)=>commit(AppManager.getAll().map(tab=>tab.id===id?{...tab,tabLinksCollapsed:collapsed}:tab))}
+  onAddTab={id=>{const parent=AppManager.getBy('id',id);AppManager.add({...newPageTab(parent,'about:blank','new-child'),parentTabId:id},id);refresh(AppManager.getAll())}}
   onDragOver={event=>event.preventDefault()} onDrop={event=>drop(event,branch.tab.id)}/>)}
  </div><div id="main-drop" onDragOver={event=>event.preventDefault()} onDrop={event=>drop(event,null)}>Main tabs</div></div></aside></div>
 }
@@ -88,6 +90,23 @@ const drag = async (source, target) => {
   await window.loadFile(document);
   await wait(100);
   assert.equal(await evaluate(`document.querySelectorAll('.folder-tab-branch-children [data-tab-id]').length`), 3);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.folder-tab-branch-add')).opacity`), '0', 'Add control stays quiet at rest');
+  const addMetrics = await evaluate(`(()=>{const add=document.querySelector('.folder-tab-branch-add').getBoundingClientRect();const toggle=document.querySelector('.folder-tab-branch-toggle').getBoundingClientRect();return {width:add.width,height:add.height,right:add.right,toggleLeft:toggle.left}})()`);
+  assert.equal(addMetrics.height, 22, 'Add control matches the close and collapse controls');
+  assert(addMetrics.right <= addMetrics.toggleLeft, 'Add and collapse controls must not overlap');
+  await evaluate(`document.querySelector('.folder-tab-branch-toggle').click()`);
+  await wait(50);
+  await evaluate(`document.querySelector('.folder-tab-branch-add').focus();document.querySelector('.folder-tab-branch-add').click()`);
+  await wait(50);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.folder-tab-branch-add')).opacity`), '1', 'Keyboard focus reveals the add control');
+  assert.equal(await evaluate(`document.querySelectorAll('.folder-tab-branch-children [data-tab-id]').length`), 4, 'Adding a child expands its collapsed parent');
+  await window.loadFile(document);
+  await wait(100);
+  const child = await evaluate(`JSON.parse(localStorage.getItem('user_apps')).find(tab=>tab.id==='new-child')`);
+  assert.equal(child.parentTabId, 'apple');
+  assert.equal(child.sessionId, 'group');
+  assert.equal(child.url, 'about:blank');
+  assert.equal(await evaluate(`document.querySelectorAll('.folder-tab-branch-children [data-tab-id]').length`), 4, 'New nested tabs survive reload');
   fs.writeFileSync(path.join(directory,'container.png'),(await window.capturePage()).toPNG());
-  console.log(JSON.stringify({passed:true,metrics,screenshot:path.join(directory,'container.png'),checks:['row-height alignment','borderless container','single level','reload persistence','nest and unnest drag handlers']}));
+  console.log(JSON.stringify({passed:true,metrics,addMetrics,screenshot:path.join(directory,'container.png'),checks:['row-height alignment','borderless container','single level','reload persistence','nest and unnest drag handlers','compact add control','new child persistence']}));
 })().then(()=>{window.destroy();app.exit(0)}).catch(error=>{console.error(error);if(window&&!window.isDestroyed())window.destroy();app.exit(1)});
