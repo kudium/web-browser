@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { createHash } from "node:crypto";
+import { releaseFileDigests } from "./release-file-digests.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(
   new URL("../../apps/browser/package.json", import.meta.url)
@@ -47,20 +47,19 @@ for (const name of fs.readdirSync(build))
   if (name.endsWith(".dmg") || name.endsWith(".blockmap")) names.add(name);
 const files = [];
 for (const name of names) {
-  const bytes = fs.readFileSync(new URL(name, build));
-  const sha512 = createHash("sha512").update(bytes).digest("base64");
+  const { size, sha512 } = releaseFileDigests(new URL(name, build));
   const advertised = feed.files.find((f) => path.basename(f.url) === name);
   if (
     advertised &&
-    (advertised.sha512 !== sha512 || advertised.size !== bytes.length)
+    (advertised.sha512 !== sha512 || advertised.size !== size)
   )
     throw new Error("Installer differs from its updater metadata");
-  fs.copyFileSync(new URL(name, build), new URL(name, out));
+  fs.copyFileSync(new URL(name, build), new URL(name, out), fs.constants.COPYFILE_FICLONE);
   if (!name.endsWith(".blockmap"))
     files.push({
       url: `https://browser.kudium.com/downloads/${version}/${platform}/${arch}/${name}`,
       sha512,
-      size: bytes.length,
+      size,
     });
 }
 // macOS needs ZIP first for auto-updates; DMG is preferred by the manual download route.

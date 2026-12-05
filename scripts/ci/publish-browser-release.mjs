@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { releaseFileDigests } from './release-file-digests.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateManifests } from './browser-release-targets.mjs';
@@ -27,8 +27,8 @@ for (const entry of await fs.readdir(root, { withFileTypes: true })) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.(?:zip|dmg|exe|AppImage|blockmap)$/.test(name) || names.has(name))
       throw new Error('Invalid or duplicate release asset name');
     names.add(name);
-    const file = path.resolve(directory, name), bytes = await fs.readFile(file);
-    const asset = { file, name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), sha512: createHash('sha512').update(bytes).digest('base64') };
+    const file = path.resolve(directory, name);
+    const asset = { file, name, ...releaseFileDigests(file) };
     assets.set(name, asset); uploads.push(asset);
   }
   manifest.files = manifest.files.map(advertised => {

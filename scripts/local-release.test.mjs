@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { options, buildSteps, verifyArtifacts, releaseEnvironment } from './local-release.mjs';
+import { options, buildSteps, verifyArtifacts, releaseEnvironment, cleanupPublishedArtifacts } from './local-release.mjs';
+import { releaseFileDigests } from './ci/release-file-digests.mjs';
+import { pruneReleaseApplication } from './ci/prune-release-application.mjs';
 import { verifyMacRelease } from './ci/verify-macos-release.mjs';
 
 test('publication retry does not read an unavailable notarization key, but still requires publication credentials', () => {
@@ -40,12 +42,74 @@ test('commands validate channels, version options and matching retry tags', () =
   for (const args of [['production'], ['test', '--bump', 'major'], ['beta', '--retry'], ['stable', '--retry', 'v1.2.3-beta.1'], ['beta', '--bump', 'typo'], ['beta', '--unknown']]) assert.throws(() => options(args));
 });
 
+test('installer digests use bounded reads and match both checksums across chunk boundaries', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-digest-test-'));
+  const bytes = Buffer.alloc(3 * 1024 * 1024 + 37, 91);
+  try {
+    const file = path.join(directory, 'installer.zip'); fs.writeFileSync(file, bytes);
+    const read = fs.readSync;
+    const spy = t.mock.method(fs, 'readSync', (...args) => {
+      assert.ok(args[3] <= 1024 * 1024);
+      return read(...args);
+    });
+    assert.deepEqual(releaseFileDigests(file), { size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha512: createHash('sha512').update(bytes).digest('base64') });
+    assert.ok(spy.mock.callCount() > 3);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('published cleanup retains source, logs and installer retry pairs and refuses incomplete releases', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-cleanup-test-'));
+  try {
+    for (const arch of ['arm64', 'x64']) {
+      const target = path.join(directory, 'installers', `darwin-${arch}`); fs.mkdirSync(target, { recursive: true });
+      const files = ['zip', 'dmg'].map(extension => {
+        const name = `Kudium-Browser-1.2.3-${arch}.${extension}`;
+        const file = path.join(target, name); fs.writeFileSync(file, 'verified fixture');
+        return { url: `https://browser.kudium.com/${name}`, ...releaseFileDigests(file) };
+      });
+      fs.writeFileSync(path.join(target, 'manifest.json'), JSON.stringify({ version: '1.2.3', channel: 'stable', platform: 'darwin', arch, files }));
+    }
+    for (const relative of ['builds/arm64', 'source/apps/browser/node_modules', 'source/apps/browser/release/app/node_modules']) fs.mkdirSync(path.join(directory, relative), { recursive: true });
+    fs.mkdirSync(path.join(directory, 'builds/arm64/mac-arm64'));
+    fs.writeFileSync(path.join(directory, 'builds/arm64/mac-arm64/notarization.json'), '{"submissionId":"fixture"}');
+    fs.writeFileSync(path.join(directory, 'build.log'), 'verification evidence');
+    fs.writeFileSync(path.join(directory, 'source/apps/browser/package.json'), '{}');
+    fs.writeFileSync(path.join(directory, 'release.json'), JSON.stringify({ tag: 'v1.2.3', channel: 'stable', verified: true }));
+    assert.throws(() => cleanupPublishedArtifacts(directory, 'v1.2.3', 'stable'));
+    assert.ok(fs.existsSync(path.join(directory, 'builds')));
+    const build = path.join(directory, 'builds/arm64');
+    const installers = path.join(directory, 'installers/darwin-arm64');
+    for (const suffix of ['zip', 'dmg']) {
+      const name = `Kudium-Browser-1.2.3-arm64.${suffix}`;
+      fs.copyFileSync(path.join(installers, name), path.join(build, name));
+    }
+    fs.writeFileSync(path.join(build, 'Kudium-Browser-1.2.3-arm64.zip'), 'corrupt');
+    assert.throws(() => pruneReleaseApplication(build, installers), /checksum mismatch/);
+    assert.ok(fs.existsSync(path.join(build, 'mac-arm64')));
+    fs.copyFileSync(path.join(installers, 'Kudium-Browser-1.2.3-arm64.zip'), path.join(build, 'Kudium-Browser-1.2.3-arm64.zip'));
+    pruneReleaseApplication(build, installers);
+    assert.ok(!fs.existsSync(path.join(build, 'mac-arm64')));
+    assert.ok(fs.existsSync(path.join(build, 'notarization.json')));
+    fs.writeFileSync(path.join(directory, 'publication.json'), JSON.stringify({ version: '1.2.3', channel: 'stable', verifiedAt: new Date().toISOString() }));
+    cleanupPublishedArtifacts(directory, 'v1.2.3', 'stable');
+    assert.ok(!fs.existsSync(path.join(directory, 'builds')));
+    assert.ok(!fs.existsSync(path.join(directory, 'source/apps/browser/node_modules')));
+    assert.ok(fs.existsSync(path.join(directory, 'source/apps/browser/package.json')));
+    assert.ok(fs.existsSync(path.join(directory, 'build.log')));
+    assert.ok(fs.existsSync(path.join(directory, 'notarization-arm64.json')));
+    verifyArtifacts(directory, 'v1.2.3', 'stable');
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('builds both architectures with separate output, verification and collection', () => {
   const steps = buildSteps('/checkout with spaces', '/output with spaces', 'v1.2.3-beta.1');
   assert.deepEqual(steps.slice(0, 8).map(([command, args]) => [command, args[0]]), [['npm', 'ci'], ['node', 'node_modules/electron/install.js'], ['node', '--test'], ['npx', 'tsc'], ['npm', 'test'], ['npm', 'run'], ['npm', 'run'], ['node', 'scripts/ci/prepare-browser-release.mjs']]);
   assert.deepEqual(steps[5][1], ['run', 'test:extension-side-panels']);
-  assert.deepEqual(steps[4][1], ['test', '--', '--maxWorkers=1', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs']);
+  assert.deepEqual(steps[4][1], ['test', '--', '--maxWorkers=2', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs']);
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-extension-side-panel-smoke.cjs' && args.includes('--ui') && cwd === '/checkout with spaces/apps/browser'));
+  assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-autofill-password-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs']);
   assert.equal(steps[2][2], '/checkout with spaces');
   for (const arch of ['arm64', 'x64']) {
@@ -58,6 +122,7 @@ test('builds both architectures with separate output, verification and collectio
     assert.ok(steps[index][1].includes(`-c.directories.output=/output with spaces/builds/${arch}`));
     assert.equal(steps[index + 1][1][0], 'scripts/ci/verify-macos-release.mjs');
     assert.deepEqual(steps[index + 2][1], ['scripts/ci/collect-browser-release.mjs', 'darwin', arch, 'beta']);
+    assert.equal(steps[index + 3][1][0], 'scripts/ci/prune-release-application.mjs');
   }
   const secondSubmission = steps.findIndex(([, args]) => args.includes('--dir') && args.includes('--x64'));
   const firstWait = steps.findIndex(([, args]) => args[0] === '.erb/scripts/notarize.js');

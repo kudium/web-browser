@@ -1,12 +1,12 @@
-Smoother project tools, clearer nested tabs and safer form workflows.
+Stable page panels, a better start page and more useful autofill.
 
-- Keep links opened from a tab in a subtle one-level branch. Move tabs into or out of the branch, restore collapse state after restart and sync the hierarchy across computers. Expand and close controls share quiet hover styling.
-- Combine project context, filename and file actions in one toolbar. Resize the directory and editor, including stacked narrow layouts, while preserving unsaved edits and tree selection.
-- Discover nested Git repositories and worktrees under one Staged and Unstaged tree. Show completed repositories immediately while the remaining discovery and status reads run in the background. Repository groups start collapsed, diff previews retain their state, and Jump to Source reveals the file in the Files tree.
-- Reuse cached website icons for matching origins and login profiles. Readable domain marks and space-colored fallbacks appear while real icons load.
-- Fix a native certificate callback crash affecting Microsoft Teams events. Explicit form actions support HTTP sites, including localhost, with existing origin and profile checks.
-- Avoid redundant upload approvals in Full AI access while retaining blocked-access and file-path checks.
-- Use one kudium.workspace.json file for group exports and linked projects. Import or drag the file or its folder into a space, resolve the project relative to the file, and keep older group exports readable. Imported hooks remain disabled for review.
-- Reveal complete URLs on address-bar hover with muted paths. Improve empty-header window dragging and the dedicated browser start page.
+- Keep page hooks in one stable panel area, retaining each tab's views and selection. Matching navigation updates preserve presentation while blocking stale page actions.
+- Search from the start page with Enter or Go using the selected default or custom search engine, replacing the current blank tab. Group shortcuts and space accents keep the start page personal.
+- Use standard website content fullscreen without redundant prompts, with Escape to exit and explicit blocks respected.
+- Browse existing Personal Data passwords on any password field, including signup forms. Related subdomain logins appear as optional choices below exact matches. Authenticated selection fills locally, with group and page checks retained.
+- Reopen autofill by clicking an already focused input, including fields whose pages stop focus events from bubbling. Saving offers Done instead of Back.
+- Copy text without a clipboard-write permission dialog; clipboard reads remain protected.
+- Add nested tabs directly with a quiet parent plus control.
+- Bound release test-worker memory, report stage durations, hash installers in chunks and discard rebuildable files after verified publication.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

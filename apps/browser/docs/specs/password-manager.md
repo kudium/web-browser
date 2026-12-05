@@ -53,3 +53,22 @@ Opening autofill suggestions or browsing saved data does not request biometric a
 Focusing a recognized usable input opens its suggestion dropdown automatically while retaining input focus for typing. The trigger can reopen the dropdown; the lightning shortcut explicitly switches to whole-form filling. Returning focus after choosing a value or dismissing the dropdown does not reopen it automatically.
 
 The browser-wide **Open suggestions on focus** preference defaults on and is available in Personal Data’s **Autofill & access** controls. Turning it off disables automatic dropdown opening while preserving manual trigger and whole-form shortcut actions; existing pages receive changes immediately.
+
+Password fields include a lazy **Browse passwords** action, including new-password
+fields. The list contains titles, account names, source websites and password-field
+labels only. Selection uses the shared authentication and target freshness checks,
+fills only that field, and does not submit or change the saved website grant.
+Group boundaries and overrides still apply; unrelated API keys and payment secrets
+are excluded. Save confirmation offers **Done** rather than returning to suggestions.
+
+Related login origins are optional suggestions below exact matches. Matching uses
+the registrable domain with private suffixes included, equal transport and port,
+and no IP/localhost widening. These accounts require explicit selection. Automatic
+form shortcuts and AI filling retain exact-origin authorization. Focus listeners
+run in capture phase, and a native click on an already focused password field can
+reopen its dropdown after typing dismissed it.
+
+Validation: `autofillChoices.test.ts`, `personalDataAutofill.test.ts`, existing
+vault/fill regressions, and `.erb/scripts/autofill-password-choices-smoke.cjs`.
+The native fixture runs the real isolated UI with redacted test IPC data, not a
+live vault or system authentication dialog.

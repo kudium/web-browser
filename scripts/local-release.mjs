@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { releaseFileDigests } from './ci/release-file-digests.mjs';
 import { selectRelease } from './ci/select-browser-release.mjs';
 import { validateManifests } from './ci/browser-release-targets.mjs';
 
@@ -40,14 +40,15 @@ export function buildSteps(checkout, artifacts, tag) {
     ['node', ['node_modules/electron/install.js'], browser],
     ['node', ['--test', 'scripts/release-update-metadata.test.cjs'], checkout],
     ['npx', ['tsc', '--noEmit'], browser],
-    // A single recyclable worker bounds transform-cache memory across the full
+    // Recyclable workers bound transform-cache memory across the full
     // suite. In-band execution retains it until exit and can exhaust Mac swap.
-    ['npm', ['test', '--', '--maxWorkers=1', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs'], browser],
+    ['npm', ['test', '--', '--maxWorkers=2', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs'], browser],
     ['npm', ['run', 'test:extension-side-panels'], browser],
     ['npm', ['run', 'test:migrations'], browser],
     ['node', ['scripts/ci/prepare-browser-release.mjs', tag], checkout],
     ['npm', ['run', 'build'], browser],
     ['node', ['.erb/scripts/run-extension-side-panel-smoke.cjs', '--ui'], browser],
+    ['node', ['.erb/scripts/run-autofill-password-smoke.cjs'], browser],
   ];
   for (const arch of ['arm64', 'x64']) {
     const build = path.join(artifacts, 'builds', arch);
@@ -64,6 +65,7 @@ export function buildSteps(checkout, artifacts, tag) {
       ['npx', ['electron-builder', 'build', '--config', '.erb/configs/electron-builder.web.cjs', '--publish', 'never', '--prepackaged', application, '--mac', `--${arch}`, `-c.directories.output=${build}`], browser],
       ['node', ['scripts/ci/verify-macos-release.mjs', build], checkout],
       ['node', ['scripts/ci/collect-browser-release.mjs', 'darwin', arch, tag.includes('-beta.') ? 'beta' : 'stable'], checkout, { RELEASE_BUILD_DIR: build, RELEASE_ARTIFACTS_DIR: path.join(artifacts, 'installers') }],
+      ['node', ['scripts/ci/prune-release-application.mjs', build, path.join(artifacts, 'installers', `darwin-${arch}`)], checkout],
     );
   }
   return steps;
@@ -71,7 +73,9 @@ export function buildSteps(checkout, artifacts, tag) {
 
 function run(command, args, cwd = root, env = process.env, log) {
   console.log(`→ ${command} ${args.join(' ')}`);
+  const started = Date.now();
   const result = spawnSync(command, args, { cwd, env, stdio: log ? ['inherit', log, log] : 'inherit' });
+  console.log(`  ${result.status === 0 ? 'Completed' : 'Failed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   if (result.error || result.status !== 0) throw new Error(`${command} failed${log ? '; see the retained build.log' : ''}`);
 }
 function git(...args) {
@@ -116,12 +120,29 @@ export function verifyArtifacts(directory, tag, channel) {
     if (manifest.version !== tag.slice(1) || manifest.channel !== channel || manifest.platform !== 'darwin' || manifest.arch !== arch) throw new Error('Artifacts do not match the requested release');
     if (!Array.isArray(manifest.files) || !['.zip', '.dmg'].every((suffix) => manifest.files.some((file) => new URL(file.url).pathname.endsWith(suffix)))) throw new Error('Release requires both the update ZIP and DMG installer');
     for (const file of manifest.files) {
-      const content = fs.readFileSync(path.join(target, path.basename(new URL(file.url).pathname)));
-      if (content.length !== file.size || createHash('sha512').update(content).digest('base64') !== file.sha512) throw new Error('Artifact checksum mismatch; publication blocked');
+      const digest = releaseFileDigests(path.join(target, path.basename(new URL(file.url).pathname)));
+      if (digest.size !== file.size || digest.sha512 !== file.sha512) throw new Error('Artifact checksum mismatch; publication blocked');
     }
     return manifest;
   });
   validateManifests(manifests, 'macos');
+}
+
+export function cleanupPublishedArtifacts(directory, tag, channel) {
+  const record = JSON.parse(fs.readFileSync(path.join(directory, 'release.json'), 'utf8'));
+  const publication = JSON.parse(fs.readFileSync(path.join(directory, 'publication.json'), 'utf8'));
+  if (!record.verified || record.tag !== tag || record.channel !== channel ||
+    publication.version !== tag.slice(1) || publication.channel !== channel || !publication.verifiedAt)
+    throw new Error('Only a verified, published release can discard rebuildable files');
+  // Installer pairs remain available for the full signature/metadata retry gate.
+  verifyArtifacts(directory, tag, channel);
+  for (const arch of ['arm64', 'x64']) {
+    const retained = path.join(directory, 'builds', arch, 'notarization.json');
+    const record = fs.existsSync(retained) ? retained : path.join(directory, 'builds', arch, arch === 'arm64' ? 'mac-arm64' : 'mac', 'notarization.json');
+    if (fs.existsSync(record)) fs.copyFileSync(record, path.join(directory, `notarization-${arch}.json`));
+  }
+  for (const relative of ['builds', 'source/apps/browser/node_modules', 'source/apps/browser/release/app/node_modules'])
+    fs.rmSync(path.join(directory, relative), { recursive: true, force: true });
 }
 
 export function main(args = process.argv.slice(2)) {
@@ -176,11 +197,13 @@ export function main(args = process.argv.slice(2)) {
   } else {
     const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'release.json'), 'utf8'));
     if (!record.verified || record.tag !== tag || record.channel !== opt.mode || git('rev-parse', `${tag}^{commit}`) !== record.commit) throw new Error('Retry requires retained verified artifacts matching the release tag');
-    for (const arch of ['arm64', 'x64']) run('node', ['scripts/ci/verify-macos-release.mjs', path.join(artifacts, 'builds', arch)], root, env);
+    for (const arch of ['arm64', 'x64']) run('node', ['scripts/ci/verify-macos-release.mjs', path.join(artifacts, 'installers', `darwin-${arch}`)], root, env);
     verifyArtifacts(artifacts, tag, opt.mode);
     pushRelease(record.commit, tag);
   }
   run('node', ['scripts/ci/publish-browser-release.mjs', path.join(artifacts, 'installers'), 'macos'], root, env);
+  try { cleanupPublishedArtifacts(artifacts, tag, opt.mode); }
+  catch (error) { console.warn(`Published installers retained; rebuildable-file cleanup failed: ${error.message}`); }
   console.log(`Published ${tag} to ${opt.mode}. Artifacts and build log: ${artifacts}`);
 }
 

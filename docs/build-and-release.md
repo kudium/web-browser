@@ -65,9 +65,16 @@ The isolated build explicitly runs Electron's runtime installer after `npm ci`,
 before tests. Electron 45 no longer performs that step automatically; its installer
 verifies the upstream distribution checksum and can reuse the local download cache.
 
-The complete browser unit suite runs in one recyclable Jest worker. Workers above
+The complete browser unit suite runs in at most two recyclable Jest workers. Workers above
 768 MiB are replaced between suites, limiting accumulated transform-cache memory
 and swap pressure without skipping tests or increasing test deadlines.
+Every release stage reports its duration. Installer checksums use one MiB reads
+rather than loading complete archives into memory; both SHA-512 and SHA-256 are
+computed in the same pass. Collection uses copy-on-write where supported.
+After each architecture's signed installer pair passes verification and checksum
+collection, its unpacked application and upload archive are removed. This reduces
+peak disk use before finalizing the next architecture; notarization records and
+the verified installer pairs remain available.
 
 Beta/stable builds also run `test:extension-side-panels` and its `--ui` native
 fixture before packaging. The UI gate verifies retained panel content beneath
@@ -127,8 +134,12 @@ build, push, upload, or credential checks. A real run fetches the latest tags,
 so its chosen version may differ from the preview.
 
 Test outputs are retained under `apps/browser/release/local-test-<timestamp>/`.
-Versioned releases retain installers, build outputs, the isolated source clone,
+Versioned releases retain installers, the isolated source clone,
 source commit metadata and `build.log` under `release-artifacts/local/<tag>/`.
+After verified publication, rebuildable application bundles and installed build
+dependencies are removed. Installers, source files and publication records remain.
+Incomplete or unpublished builds retain their outputs. Publication retry verifies
+the retained installer pairs directly, including signatures and updater metadata.
 Build tool output goes to that log; the terminal displays each release stage.
 Both architectures must pass type checks, tests, signing/notarization checks and
 checksum validation before a tag is pushed or any channel is published.

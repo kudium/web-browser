@@ -8,6 +8,7 @@ export const whatsNew = [
       ['Add nested tabs directly', 'A quiet plus control on parent tabs creates a new child in the same group. Nested tabs and their expanded state remain saved across restarts.'],
       ['Panels that stay in place', 'Page hooks share one stable panel area. Each tab keeps its own panel views and selection, and matching page transitions retain the previous content while the hook updates it. Background updates do not expand the sidebar; stale page actions are blocked during navigation.'],
       ['Copy without interruptions', 'Writing copied text to the clipboard no longer opens a website permission dialog. Clipboard reading remains separately protected.'],
+      ['More useful password suggestions', 'Browse existing passwords from Personal Data, including on signup forms. Related subdomains appear as optional choices with their source website; exact matches stay first. Clicking an already focused field reopens suggestions, and saving ends with Done.'],
     ],
   },
   {

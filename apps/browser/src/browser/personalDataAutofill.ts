@@ -39,8 +39,9 @@ export function installPersonalDataAutofill(
   });
   const recognized = (input: HTMLInputElement | HTMLTextAreaElement) =>
     input.type === 'password' || match('username', [], descriptor(input)) > 0 || ['name', 'given-name', 'family-name', 'email', 'tel', 'street-address', 'address-line1', 'address-line2', 'address-level1', 'address-level2', 'postal-code', 'country', 'organization'].some((name) => match(name, [], descriptor(input)) > 0);
-  type FormCandidate = { kind: string; canFillLogin?: boolean; fields: { name: string; aliases?: string[]; secret?: boolean; value?: string; fieldIndex?: number }[] };
+  type FormCandidate = { related?: boolean; kind: string; canFillLogin?: boolean; fields: { name: string; aliases?: string[]; secret?: boolean; value?: string; fieldIndex?: number }[] };
   const formMatches = (record: FormCandidate, controls: (HTMLInputElement | HTMLTextAreaElement)[]) => {
+    if (record.related) return false;
     if (record.kind === 'login' && record.canFillLogin !== false) return controls.filter((control) => control.type === 'password').length === 1 &&
       !controls.some((control) => control.autocomplete === 'new-password');
     return controls.some((control) => {
@@ -290,8 +291,8 @@ export function installPersonalDataAutofill(
           confirmation.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
           const message = document.createElement('span'); message.textContent = result?.updated ? 'Website data updated.' : (manual === 'save-form' || manual === 'save-page') ? 'Form values saved for this website.' : 'Input saved for this website.'; confirmation.append(message);
           const actions = document.createElement('div'); actions.className = 'confirmation-actions';
-          const back = button('Back', () => { feedback.remove(); content.hidden = false; save.focus(); });
-          actions.append(back); feedback.append(confirmation, actions); panel.append(feedback); back.focus();
+          const done = button('Done', () => finishInput(input));
+          actions.append(done); feedback.append(confirmation, actions); panel.append(feedback); done.focus();
         } catch (error) { if (generation === current) { content.hidden = false; content.querySelector('.message-error')?.remove(); content.append(notice(saveError(error), 'error')); } }
         finally { save.disabled = (manual === 'save-form' || manual === 'save-page') ? !Array.from(manual === 'save-form' && input.form ? input.form.elements : document.querySelectorAll('input,textarea')).filter(usable).some(control => !!control.value) : !input.value; save.removeAttribute('aria-busy'); }
       });
@@ -347,7 +348,7 @@ export function installPersonalDataAutofill(
         }));
       };
 
-      type FillRecord = { id: string; kind: string; canFillLogin?: boolean; website?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
+      type FillRecord = { id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
       const noMatches = () => {
         content.querySelector('.no-form-matches')?.remove();
         const message = notice('No matching fields available to fill.');
@@ -453,7 +454,7 @@ export function installPersonalDataAutofill(
         });
         // Website data always outranks a previously selected browser-wide profile.
         const records: FillRecord[] = (await Promise.race([bridge.invoke('personal-data-autofill-records'), timeout]) as FillRecord[])
-          .slice().sort((a, b) => Number(!!b.website) - Number(!!a.website) || Number(!!b.selected) - Number(!!a.selected));
+          .slice().sort((a, b) => Number(!!b.website) - Number(!!a.website) || Number(!!b.related) - Number(!!a.related) || Number(!!b.selected) - Number(!!a.selected));
         if (!enabled || generation !== current) return;
         if (!input.isConnected) { close(); return; }
         content.textContent = '';
@@ -503,8 +504,45 @@ export function installPersonalDataAutofill(
           }
           if (generation === current && search.isConnected) render();
         };
-        if (manual === 'pick' && input.type !== 'password') { await browse(); return; }
-        const addBrowse = () => { if (input.type !== 'password') content.append(button('Browse saved data', browse)); };
+        const browsePassword = async () => {
+          const previousTitle = title.textContent;
+          const previousContent = Array.from(content.childNodes);
+          title.textContent = 'Passwords';
+          const back = button('Back to suggestions', () => {
+            title.textContent = previousTitle; content.replaceChildren(...previousContent);
+          });
+          const search = document.createElement('input'); search.type = 'search'; search.className = 'saved-search';
+          search.placeholder = 'Search passwords'; search.setAttribute('aria-label', 'Search passwords');
+          const results = document.createElement('div'); results.append(notice('Loading passwords…'));
+          content.replaceChildren(back, search, results); search.focus();
+          try {
+            const saved = await bridge.invoke('personal-data-autofill-browse-passwords');
+            if (generation !== current || !search.isConnected) return;
+            const render = () => {
+              results.replaceChildren();
+              const query = search.value.trim().toLocaleLowerCase();
+              for (const record of Array.isArray(saved) ? saved : []) {
+                if (![record.title, record.username, record.origin, record.sourceLabel].join(' ').toLocaleLowerCase().includes(query)) continue;
+                for (const field of record.fields || []) {
+                  const entry = button(record.username || record.title, async () => {
+                    try {
+                      const value = await bridge.invoke('personal-data-autofill-password', { id: record.id, fieldIndex: field.fieldIndex });
+                      if (!enabled || generation !== current || !input.isConnected || input.type !== 'password') return;
+                      write(input, value); finishInput(input);
+                    } catch { if (generation === current && search.isConnected) results.append(notice('Unable to fill this password. Unlock Personal Data and try again.', 'error')); }
+                  });
+                  const source = document.createElement('span'); source.className = 'value';
+                  source.textContent = [record.origin || record.title, record.fields.length > 1 ? field.name : '', record.sourceLabel].filter(Boolean).join(' · ');
+                  entry.append(source); results.append(entry);
+                }
+              }
+              if (!results.childNodes.length) results.append(notice(query ? 'No matching passwords.' : 'No saved passwords in this group or browser.'));
+            };
+            search.addEventListener('input', render); render();
+          } catch { if (generation === current && search.isConnected) results.replaceChildren(notice('Unable to browse passwords. Unlock Personal Data and try again.', 'error')); }
+        };
+        if (manual === 'pick') { await (input.type === 'password' ? browsePassword() : browse()); return; }
+        const addBrowse = () => content.append(button(input.type === 'password' ? 'Browse passwords' : 'Browse saved data', input.type === 'password' ? browsePassword : browse));
         if (quick && input.form) {
           const controls = Array.from(input.form.elements).filter(usable);
           const matching = records.filter((record) => formMatches(record, controls));
@@ -521,7 +559,9 @@ export function installPersonalDataAutofill(
           (content.querySelector('button') || dismiss).focus();
           return;
         }
+        let relatedHeading = false;
         for (const record of records) {
+          if (record.related && !relatedHeading) { const heading = document.createElement('div'); heading.className = 'heading'; heading.textContent = 'Related websites'; content.append(heading); relatedHeading = true; }
           if (input.type === 'password') {
             const secrets = record.fields.filter((field) => field.secret && field.fieldIndex !== undefined);
             if (secrets.length) {
@@ -550,14 +590,16 @@ export function installPersonalDataAutofill(
               }));
             }
             if (input.type === 'password' && input.autocomplete !== 'new-password') {
-              content.append(button(`${record.title} · ${record.username || 'Saved login'}`, async () => {
+              const entry = button(`${record.title} · ${record.username || 'Saved login'}`, async () => {
                 try {
-                  const result = await bridge.invoke('personal-data-autofill-login', record.id);
+                  const result = await bridge.invoke('personal-data-autofill-login', record.related ? { id: record.id, related: true } : record.id);
                   if (generation !== current) return;
                   if (result.filled) { finishInput(input); }
                   else content.append(notice('No matching login fields.', 'error'));
                 } catch { if (generation === current) content.append(notice('Unlock Personal Data to fill this login.', 'error')); }
-              }));
+              });
+              if (record.sourceLabel) { const source = document.createElement('span'); source.className = 'value'; source.textContent = record.sourceLabel; entry.append(source); }
+              content.append(entry);
             }
             continue;
           }
@@ -795,13 +837,25 @@ export function installPersonalDataAutofill(
   };
   document.addEventListener('submit', onSubmit, true);
   const onFocus = (event: FocusEvent) => {
-    if (event.target === returningFocus) { returningFocus = undefined; return; }
+    const focused = (event.composedPath()[0] || event.target) as Element;
+    if (focused === returningFocus) { returningFocus = undefined; return; }
     returningFocus = undefined;
     if (event.target === host || loginPrompt) return;
-    if (enabled && !paused && usable(event.target as Element) && recognized(event.target as HTMLInputElement)) show(event.target as HTMLInputElement);
+    if (enabled && !paused && usable(focused) && recognized(focused)) show(focused);
     else close();
   };
-  const onPointer = (event: Event) => { if (!loginPrompt && event.target !== host && event.target !== target) close(); };
+  const onPointer = (event: Event) => {
+    if (loginPrompt || event.target === host) return;
+    const input = (event.composedPath?.()[0] || event.target) as Element;
+    const scope = input?.getRootNode?.();
+    if (event.isTrusted && enabled && !paused && autoOpenOnFocus && usable(input) &&
+      recognized(input) && (document.activeElement === input || (scope instanceof ShadowRoot && scope.activeElement === input))) {
+      if (target !== input || !host?.isConnected) show(input);
+      else if (!root?.querySelector('.panel')) void openCurrent?.(false, true);
+      return;
+    }
+    if (event.target !== target) close();
+  };
   const onTyping = (event: Event) => {
     if (event.isTrusted && event.target === target && !loginPrompt) {
       root?.querySelector('.panel')?.remove(); generation++;
@@ -814,7 +868,7 @@ export function installPersonalDataAutofill(
       event.preventDefault(); event.stopPropagation(); void openCurrent(event.key === 'Enter');
     } else if (event.key === 'Escape') close();
   };
-  document.addEventListener('focusin', onFocus);
+  document.addEventListener('focusin', onFocus, true);
   document.addEventListener('pointerdown', onPointer, true);
   document.addEventListener('keydown', onKey);
   const closeField = () => { if (!loginPrompt) close(); };
@@ -876,7 +930,7 @@ export function installPersonalDataAutofill(
     disposed = true; enabled = false; close();
     clearTimeout(loginTimer); clearTimeout(loginExpiry); loginObserver?.disconnect(); document.removeEventListener('submit', onSubmit, true);
     document.removeEventListener('click', onLoginClick, true); document.removeEventListener('keydown', onLoginEnter, true);
-    document.removeEventListener('input', onTyping); document.removeEventListener('focusin', onFocus);
+    document.removeEventListener('input', onTyping); document.removeEventListener('focusin', onFocus, true);
     document.removeEventListener('pointerdown', onPointer, true);
     document.removeEventListener('keydown', onKey);
     removeEventListener('scroll', closeField, true); removeEventListener('resize', closeField); removeEventListener('pagehide', close);

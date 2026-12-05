@@ -40,6 +40,7 @@ import { PasswordVault } from './vault';
 import { hasSavedWebsiteLogin } from './websiteLogin';
 import { saveWebsiteFields } from './websiteFields';
 import { browseSavedData } from './browse';
+import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, browsePasswords, selectedPassword } from './autofillChoices';
 import { fillDocumentScript } from './fill';
 import * as nativeAuthentication from './authentication';
 import { safeStorage } from '../localStorage';
@@ -666,8 +667,7 @@ export function registerPasswordManager(
     )
       throw new Error('The target page changed.');
     return withPersonalData((vault) =>
-      vault
-        .matchingItems(expected, false, scope)
+      autofillItems(vault, expected, scope)
         .filter(
           (record) =>
             record.kind === 'profile' ||
@@ -687,7 +687,9 @@ export function registerPasswordManager(
             id: saved.id,
             kind: saved.kind,
             canFillLogin: saved.kind === 'login' && !!saved.password,
-            website: !!record.origin,
+            website: record.origin === new URL(expected).origin,
+            related: !!record.origin && relatedAutofillOrigin(record.origin, expected),
+            sourceLabel: record.origin && relatedAutofillOrigin(record.origin, expected) ? new URL(record.origin).hostname : undefined,
             selected: record.id === loginIdentity(page)?.recordId,
             username: saved.kind === 'login' ? saved.username : undefined,
             title:
@@ -741,27 +743,43 @@ export function registerPasswordManager(
       ],
     });
   });
-  ipcMain.handle('personal-data-autofill-login', async (event, id) => {
+  // Shared authentication and freshness checks for human-selected protected data.
+  const authenticatedAutofill = async <T>(event: Electron.IpcMainInvokeEvent,
+    run: (vault: PasswordVault, page: WebContents, url: string, scope?: string) => T | Promise<T>) => {
     const page = autofillPage(event);
-    if (!autofillEnabled(page) || typeof id !== 'string')
-      throw new Error('Autofill is disabled.');
+    if (!autofillEnabled(page)) throw new Error('Autofill is disabled.');
     const expected = page.getURL();
     const scope = pageScopes.get(page.id)?.();
     const epoch = personalDataRevision();
     await authenticatePersonalData(page);
     autofillPage(event);
-    if (
-      page.getURL() !== expected ||
-      pageScopes.get(page.id)?.() !== scope ||
-      personalDataRevision() !== epoch ||
-      !autofillEnabled(page)
-    )
+    if (page.getURL() !== expected || pageScopes.get(page.id)?.() !== scope ||
+      personalDataRevision() !== epoch || !autofillEnabled(page))
       throw new Error('The target page changed.');
-    return withPersonalData((vault) => {
-      if (vault.forFill(id, expected, false, scope).kind !== 'login')
-        throw new Error('Choose a saved login.');
-      return fillSavedItem(page, id, false, scope);
+    return withPersonalData(vault => run(vault, page, expected, scope));
+  };
+  ipcMain.handle('personal-data-autofill-login', (event, request) => {
+    const id = typeof request === 'string' ? request : request?.id;
+    if (typeof id !== 'string' || (typeof request !== 'string' && request?.related !== true))
+      throw new Error('Choose a saved login.');
+    return authenticatedAutofill(event, (vault, page, url, scope) => {
+      const item = selectedAutofillLogin(vault, id, url, scope, request?.related === true);
+      if (item.kind !== 'login') throw new Error('Choose a saved login.');
+      // The destination is pinned after explicit selection, without widening saved grants.
+      return page.mainFrame.executeJavaScript(fillDocumentScript(item, false), true);
     });
+  });
+  ipcMain.handle('personal-data-autofill-browse-passwords', event => {
+    const page = autofillPage(event);
+    if (!autofillEnabled(page)) throw new Error('Autofill is disabled.');
+    return withPersonalData(vault => browsePasswords(vault, pageScopes.get(page.id)?.()));
+  });
+  ipcMain.handle('personal-data-autofill-password', (event, request) => {
+    if (typeof request?.id !== 'string' || (request.fieldIndex !== undefined &&
+      (!Number.isInteger(request.fieldIndex) || request.fieldIndex < 0)))
+      throw new Error('Choose an available password.');
+    return authenticatedAutofill(event, (vault, _page, _url, scope) =>
+      selectedPassword(vault, request.id, request.fieldIndex, scope));
   });
   ipcMain.handle('personal-data-autofill-manage', (event) => {
     const page = autofillPage(event);
@@ -824,33 +842,12 @@ export function registerPasswordManager(
       );
     });
   });
-  ipcMain.handle('personal-data-autofill-secret', async (event, input) => {
-    const page = autofillPage(event);
-    if (
-      !autofillEnabled(page) ||
-      typeof input?.id !== 'string' ||
-      !Number.isInteger(input.fieldIndex) ||
-      input.fieldIndex < 0
-    )
+  ipcMain.handle('personal-data-autofill-secret', (event, input) => {
+    if (typeof input?.id !== 'string' || !Number.isInteger(input.fieldIndex) || input.fieldIndex < 0)
       throw new Error('Choose a saved secret field.');
-    const expected = page.getURL();
-    const scope = pageScopes.get(page.id)?.();
-    const epoch = personalDataRevision();
-    await authenticatePersonalData(page);
-    autofillPage(event);
-    if (
-      page.getURL() !== expected ||
-      pageScopes.get(page.id)?.() !== scope ||
-      personalDataRevision() !== epoch ||
-      !autofillEnabled(page)
-    )
-      throw new Error('The target page changed.');
-    return withPersonalData((vault) => {
-      const field = vault.forFill(input.id, expected, false, scope).fields[
-        input.fieldIndex
-      ];
-      if (!field || !isProtectedField(field))
-        throw new Error('Choose a saved secret field.');
+    return authenticatedAutofill(event, (vault, _page, url, scope) => {
+      const field = vault.forFill(input.id, url, false, scope).fields[input.fieldIndex];
+      if (!field || !isProtectedField(field)) throw new Error('Choose a saved secret field.');
       return field.value;
     });
   });

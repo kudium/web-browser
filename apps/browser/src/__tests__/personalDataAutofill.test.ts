@@ -8,6 +8,72 @@ it('defaults the field picker to enabled', () => {
   expect(defaultPreferences.personalDataAutofill).toBe(true);
 });
 
+it.each(['fill', 'changed field'])('browses redacted passwords lazily and handles %s without filling another field', async mode => {
+  let shadow!: ShadowRoot;
+  const nativeAttach = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = nativeAttach.call(this, init); return shadow;
+  });
+  const clicks = new Map<EventTarget, Function>();
+  const nativeOn = HTMLButtonElement.prototype.addEventListener;
+  const on = jest.spyOn(HTMLButtonElement.prototype, 'addEventListener').mockImplementation(function (this: HTMLButtonElement, type, listener: any, options) {
+    if (type === 'click') clicks.set(this, listener);
+    nativeOn.call(this, type, listener, options);
+  });
+  const bridge = { invoke: jest.fn(async (channel: string) => {
+    if (channel.endsWith('enabled') || channel.endsWith('focus')) return true;
+    if (channel.endsWith('records')) return [];
+    if (channel === 'personal-data-autofill-browse-passwords') return [{ id: 'personal', title: 'Personal', username: 'user', origin: 'https://other.example', sourceLabel: 'Browser data', fields: [{ name: 'Password' }] }];
+    if (channel === 'personal-data-autofill-password') return 'selected-secret';
+    return null;
+  }), on: jest.fn() };
+  document.body.innerHTML = '<form><input type="email" value="original@example.com"><input type="password" autocomplete="new-password"><input type="password"></form>';
+  const inputs = Array.from(document.querySelectorAll('input'));
+  inputs.forEach(input => { input.getClientRects = () => [{ width: 200, height: 30 }] as any; });
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  try {
+    await settle(); inputs[1].focus(); await settle(); await settle();
+    expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-browse-passwords');
+    const browse = Array.from(shadow.querySelectorAll('button')).find(button => button.textContent === 'Browse passwords')!;
+    clicks.get(browse)!({ isTrusted: true }); await settle();
+    expect(shadow.textContent).toContain('https://other.example');
+    expect(shadow.textContent).not.toContain('selected-secret');
+    const password = Array.from(shadow.querySelectorAll('button')).find(button => button.textContent?.startsWith('user'))!;
+    clicks.get(password)!({ isTrusted: true });
+    if (mode === 'changed field') inputs[2].focus();
+    await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-password', { id: 'personal', fieldIndex: undefined });
+    expect(inputs[1].value).toBe(mode === 'fill' ? 'selected-secret' : ''); expect(inputs[2].value).toBe('');
+    expect(inputs[0].value).toBe('original@example.com');
+  } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
+});
+
+it('captures stopped focus events and reopens the picker on an already focused input', async () => {
+  let shadow!: ShadowRoot;
+  const nativeAttach = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = nativeAttach.call(this, init); return shadow;
+  });
+  let pointer!: Function;
+  const nativeOn = document.addEventListener;
+  const on = jest.spyOn(document, 'addEventListener').mockImplementation((type, callback, options) => {
+    if (type === 'pointerdown') pointer = callback as Function;
+    nativeOn.call(document, type, callback, options);
+  });
+  const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? [] : null), on: jest.fn() };
+  document.body.innerHTML = '<input type="password">';
+  const input = document.querySelector('input')!; input.getClientRects = () => [{ width: 200, height: 30 }] as any;
+  input.addEventListener('focusin', event => event.stopPropagation());
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  try {
+    await settle(); input.focus(); await settle();
+    expect(shadow.querySelector('.panel')).not.toBeNull();
+    shadow.querySelector('.panel')!.remove();
+    pointer({ isTrusted: true, target: input }); await settle();
+    expect(shadow.querySelector('.panel')).not.toBeNull(); expect(input.value).toBe('');
+  } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
+});
+
 it('saves a named password with its form account and explains a failed save before retry', async () => {
   let shadow!: ShadowRoot;
   const attachOriginal = HTMLElement.prototype.attachShadow;
@@ -51,6 +117,8 @@ it('saves a named password with its form account and explains a failed save befo
     expect(shadow.querySelectorAll('[role=alert]')).toHaveLength(1);
     await click('[aria-label="Save input for this website"]');
     expect(shadow.querySelector('.save-feedback')?.textContent).toContain('Input saved for this website.');
+    expect(shadow.querySelector('.save-feedback')?.textContent).not.toContain('Back');
+    expect(shadow.querySelector('.save-feedback')?.textContent).toContain('Done');
     expect(inputs[1].value).toBe('existing-secret');
   } finally {
     dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = '';
@@ -247,14 +315,17 @@ it.each(['Hide for now', 'Disable for this website', 'Close Personal Data'])('ge
     await click('Save input for this website');
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-save-field', { name: 'Password', aliases: [], value: fields[1].value, secret: true, username: 'sam@example.com' });
     expect(shadow!.querySelector('.save-feedback')?.textContent).toContain('Input saved for this website.');
-    await click('Back');
+    await click('Done');
+    expect(document.documentElement.querySelector('div[style*="2147483647"]')).toBeNull();
+    fields[0].focus(); fields[1].focus(); await settle();
+    clicks.get(shadow!.querySelector('.trigger')!)!({ isTrusted: true }); await settle();
     expect(shadow!.querySelector('.header .close')).not.toBeNull();
     if (action !== 'Close Personal Data') expect(Array.from(shadow!.querySelectorAll('button')).some((entry) => entry.textContent === action)).toBe(false);
     await click('Close Personal Data');
     expect(shadow!.querySelector('.dismissal')).not.toBeNull();
     await click('Cancel');
     expect(shadow!.querySelector('.dismissal')).toBeNull();
-    expect(shadow!.querySelector('.panel')?.textContent).toContain('Password saved.');
+    expect(shadow!.querySelector('.panel')?.textContent).toContain('Generate strong password');
     await click('Close Personal Data');
     await click(action);
     if (action === 'Disable for this website') expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-disable-site');
