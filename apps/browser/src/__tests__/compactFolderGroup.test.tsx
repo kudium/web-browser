@@ -7,6 +7,8 @@ import vm from 'vm';
 import ts from 'typescript';
 import { GroupIcon } from '../components/UI/GroupIcon';
 import { TabIcon } from '../components/UI/TabIcon';
+import FolderTabBranch from '../components/UI/FolderTabBranch';
+import { folderTabBranches } from '../browser/tabBranches';
 
 // Exercise Main's actual row and click handlers, isolating unrelated shell IPC.
 const source = fs.readFileSync(
@@ -65,6 +67,10 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     compact: true,
     GroupIcon,
     TabIcon,
+    FolderTabBranch,
+    folderTabBranches,
+    nestedLinkTabs: true,
+    states: {},
     ContextMenu: { Root: passthrough, Trigger: passthrough },
     ChevronDown: icon,
     Terminal: icon,

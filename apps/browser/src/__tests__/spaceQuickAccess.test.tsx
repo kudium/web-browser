@@ -70,7 +70,7 @@ test('opens lazily with ten recent tabs and no remote favicon work; cancelling p
     expect(
       screen
         .getAllByRole('menuitem')
-        .filter((item) => item.textContent?.startsWith('Page')),
+        .filter((item) => item.classList.contains('space-quick-access-tab')),
     ).toHaveLength(10);
     expect(screen.queryByText('Page 10')).toBeNull();
     expect(
