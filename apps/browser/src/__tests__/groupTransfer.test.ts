@@ -33,3 +33,12 @@ test.each([
 ])('rejects invalid group files', (value) => {
   expect(() => parsePortableGroup(value)).toThrow('valid Kudium Browser group');
 });
+
+it('normalizes legacy exports into the same workspace schema used for linked folders', () => {
+  const {parseGroupWorkspace} = require('../browser/groupTransfer');
+  const manifest = parseGroupWorkspace({...data,emoji:'📁',homeURL:'https://example.com/'});
+  expect(manifest.group).toMatchObject({name:'Work',emoji:'📁',homeURL:'https://example.com/'});
+  expect(manifest.tabs[0]).toMatchObject({url:data.pages[0].url,title:'Example',pinned:true});
+  expect(manifest.developer).toEqual(data.developer);
+  expect(parseGroupWorkspace(JSON.parse(JSON.stringify(manifest)))).toEqual(manifest);
+});

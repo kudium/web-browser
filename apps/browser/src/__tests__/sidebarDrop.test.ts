@@ -172,7 +172,7 @@ it('cleans up after the window and its webContents are destroyed', () => {
   expect(ipcMain.removeHandler).toHaveBeenCalledWith('sidebar-drop');
   expect(ipcMain.removeHandler).toHaveBeenCalledWith('sidebar-drop-create');
 });
-it('links a reviewed imported group to the containing directory of its dropped export', async () => {
+it('leaves project linking to the reviewed workspace import instead of treating every export folder as a project', async () => {
   const host = {
     webContents: { id: 81, mainFrame: {} },
     isDestroyed: () => false,
@@ -203,12 +203,18 @@ it('links a reviewed imported group to the containing directory of its dropped e
       'space'
     );
     expect(result.imported.reviewHooks).toBe(true);
-    expect(linkProjectFolder).toHaveBeenCalledWith(
-      JSON.stringify(['imported-profile', 'space']),
-      root,
-      { name: 'Website', slug: 'website' }
-    );
+    expect(linkProjectFolder).not.toHaveBeenCalled();
   } finally {
     cleanup();
   }
+});
+
+it('recognizes the canonical workspace by filename, content or its project directory', async () => {
+  const manifest={version:1,group:{name:'Unified'},tabs:[{url:'https://example.com/'}]};
+  const canonical=path.join(root,'kudium.workspace.json');
+  fs.writeFileSync(canonical,JSON.stringify(manifest));
+  expect(await inspectSidebarPath(canonical)).toEqual({kind:'import',file:canonical});
+  expect(await inspectSidebarPath(root)).toEqual({kind:'import',file:canonical});
+  const renamed=path.join(root,'renamed.json');fs.writeFileSync(renamed,JSON.stringify(manifest));
+  expect(await inspectSidebarPath(renamed)).toEqual({kind:'import',file:renamed});
 });

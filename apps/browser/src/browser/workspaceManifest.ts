@@ -5,6 +5,7 @@
  * apply it after one native diff review. Secrets never live here: a script
  * that needs one references a Personal Data record by name instead.
  */
+import { validDeveloperConfig, type SiteDeveloperConfig } from './siteDeveloper';
 import { aiOrigin } from './aiTaint';
 
 export const WORKSPACE_MANIFEST_FILE = 'kudium.workspace.json';
@@ -30,11 +31,14 @@ export interface WorkspaceGroup {
   slug?: string;
   display?: 'folder' | 'stack';
   sessionMode?: 'separate' | 'collection';
+  emoji?: string;
+  homeURL?: string;
 }
 export interface WorkspaceTab {
   url: string;
   title?: string;
   pinned?: boolean;
+  defaultURL?: string;
 }
 export interface WorkspaceScript {
   /** Stable id inside the file (`dev-web`); the browser keeps its own ids. */
@@ -64,10 +68,11 @@ export interface WorkspaceManifest {
   siteSettings?: Record<string, Partial<Record<WorkspacePermission, WorkspacePermissionChoice>>>;
   /** Skill files or folders inside the project (`.kudium/skills/qa`). */
   skills?: string[];
+  developer?: { origin: string; config: SiteDeveloperConfig }[];
   ai?: WorkspaceAI;
 }
 
-const TOP_LEVEL = ['version', 'group', 'project', 'tabs', 'scripts', 'terminals', 'siteSettings', 'skills', 'ai'];
+const TOP_LEVEL = ['version', 'group', 'project', 'tabs', 'scripts', 'terminals', 'siteSettings', 'skills', 'developer', 'ai'];
 const SECRET_KEY = /(password|passwd|secret|token|api[-_]?key|credential|private[-_]?key)/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -135,10 +140,12 @@ export function validateWorkspaceManifest(value: unknown): WorkspaceManifest {
   const manifest: WorkspaceManifest = { version: WORKSPACE_MANIFEST_VERSION };
   if (root.group !== undefined) {
     const group = record(root.group, 'group');
-    keys(group, ['name', 'slug', 'display', 'sessionMode'], 'group');
+    keys(group, ['name', 'slug', 'display', 'sessionMode', 'emoji', 'homeURL'], 'group');
     manifest.group = {
-      name: text(group.name, 'group.name', 100)!.trim(),
-      ...(group.slug !== undefined ? { slug: text(group.slug, 'group.slug', 100)! } : {}),
+      name: text(group.name, 'group.name', 200)!.trim(),
+      ...(group.slug !== undefined ? { slug: text(group.slug, 'group.slug', 200)! } : {}),
+      ...(group.emoji !== undefined ? { emoji: text(group.emoji, 'group.emoji', 200)! } : {}),
+      ...(group.homeURL !== undefined ? { homeURL: workspaceURL(group.homeURL, 'group.homeURL') } : {}),
       ...(group.display !== undefined ? { display: choice(group.display, ['folder', 'stack'], 'group.display') } : {}),
       ...(group.sessionMode !== undefined
         ? { sessionMode: choice(group.sessionMode, ['separate', 'collection'], 'group.sessionMode') }
@@ -154,13 +161,14 @@ export function validateWorkspaceManifest(value: unknown): WorkspaceManifest {
     };
   }
   if (root.tabs !== undefined) {
-    manifest.tabs = list(root.tabs, 'tabs', 64).map((entry, index) => {
+    manifest.tabs = list(root.tabs, 'tabs', 500).map((entry, index) => {
       const tab = record(entry, `tabs[${index}]`);
-      keys(tab, ['url', 'title', 'pinned'], `tabs[${index}]`);
+      keys(tab, ['url', 'title', 'pinned', 'defaultURL'], `tabs[${index}]`);
       if (tab.pinned !== undefined && typeof tab.pinned !== 'boolean') fail(`tabs[${index}].pinned must be boolean.`);
       return {
         url: workspaceURL(tab.url, `tabs[${index}].url`),
-        ...(tab.title !== undefined ? { title: text(tab.title, `tabs[${index}].title`, 200)! } : {}),
+        ...(tab.defaultURL !== undefined ? {defaultURL: workspaceURL(tab.defaultURL, `tabs[${index}].defaultURL`)} : {}),
+        ...(tab.title !== undefined ? { title: text(tab.title, `tabs[${index}].title`, 500)! } : {}),
         ...(tab.pinned !== undefined ? { pinned: tab.pinned as boolean } : {}),
       };
     });
@@ -215,6 +223,16 @@ export function validateWorkspaceManifest(value: unknown): WorkspaceManifest {
   }
   if (root.skills !== undefined)
     manifest.skills = list(root.skills, 'skills', 20).map((entry, index) => relativePath(entry, `skills[${index}]`));
+  if (root.developer !== undefined) {
+    manifest.developer = list(root.developer, 'developer', 500).map((entry, index) => {
+      const item = record(entry, `developer[${index}]`);
+      keys(item, ['origin','config'], `developer[${index}]`);
+      const origin = workspaceURL(item.origin, `developer[${index}].origin`);
+      if (new URL(origin).origin !== item.origin || !validDeveloperConfig(item.config)) fail('developer must contain valid origin-scoped hook configurations.');
+      if (!(manifest.tabs || []).some(tab => new URL(tab.url).origin === item.origin)) fail('developer origin must belong to a workspace tab.');
+      return {origin: item.origin as string, config: item.config as SiteDeveloperConfig};
+    });
+  }
   if (root.ai !== undefined) {
     const ai = record(root.ai, 'ai');
     keys(ai, ['mode', 'trusted', 'sessions'], 'ai');
@@ -273,6 +291,7 @@ export interface WorkspaceBrowserState {
   trusted?: boolean;
   /** Keys the browser does not model (skills, terminals, sessions) are kept from the file. */
   file?: WorkspaceManifest;
+  developer?: WorkspaceManifest['developer'];
 }
 
 export function workspaceScriptId(name: string, used = new Set<string>()) {
@@ -304,6 +323,7 @@ export function manifestFromBrowserState(state: WorkspaceBrowserState): Workspac
       url: tab.url,
       ...(tab.title ? { title: tab.title } : {}),
       ...(tab.pinned ? { pinned: true } : {}),
+      ...(tab.defaultURL ? {defaultURL:tab.defaultURL} : {}),
     })),
     scripts: state.scripts.map((script) => {
       const existing = fileScripts.find((entry) =>
@@ -317,6 +337,7 @@ export function manifestFromBrowserState(state: WorkspaceBrowserState): Workspac
       return { id, name: script.name, command: script.command };
     }),
   };
+  if (state.developer || state.file?.developer) manifest.developer = (state.developer || state.file?.developer)?.filter(item => state.tabs.some(tab => new URL(tab.url).origin === item.origin));
   if (state.file?.terminals) manifest.terminals = state.file.terminals;
   if (Object.keys(state.siteSettings).length) manifest.siteSettings = state.siteSettings;
   if (state.file?.skills) manifest.skills = state.file.skills;
@@ -367,7 +388,7 @@ export function diffWorkspaceManifest(
   };
   const before = current || { version: WORKSPACE_MANIFEST_VERSION };
   if (next.group) {
-    (['name', 'slug', 'display', 'sessionMode'] as const).forEach((field) => {
+    (['name', 'slug', 'display', 'sessionMode', 'emoji', 'homeURL'] as const).forEach((field) => {
       if (next.group![field] !== undefined && next.group![field] !== before.group?.[field])
         diff.group.push(`${field}: ${before.group?.[field] ?? '(unset)'} → ${next.group![field]}`);
     });

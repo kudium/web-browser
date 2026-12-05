@@ -142,6 +142,8 @@ export function workspaceGroupPatch(
       sessionNameGenerated: false,
     });
   if (changed('slug')) changes.sessionSlug = manifest.group.slug;
+  if (changed('emoji')) changes.sessionIconEmoji = manifest.group.emoji;
+  if (changed('homeURL')) changes.sessionHomeURL = manifest.group.homeURL;
   if (changed('display') && manifest.group.display)
     changes.groupDisplay = manifest.group.display;
   if (

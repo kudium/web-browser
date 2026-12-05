@@ -1,3 +1,4 @@
+import {validateWorkspaceManifest, type WorkspaceManifest} from './workspaceManifest';
 import { IApp } from '../types';
 import { SiteDeveloperConfig, validDeveloperConfig } from './siteDeveloper';
 
@@ -71,4 +72,16 @@ export function parsePortableGroup(value: unknown): PortableGroup {
   )
     throw new Error('Choose a valid Kudium Browser group export.');
   return group;
+}
+
+/** One canonical document, with read-only compatibility for earlier group exports. */
+export function parseGroupWorkspace(value: unknown): WorkspaceManifest {
+  if ((value as PortableGroup)?.format === 'kudiumbrowser-group') {
+    const legacy = parsePortableGroup(value);
+    return validateWorkspaceManifest({version:1,
+      group:{name:legacy.name,slug:legacy.slug,display:legacy.groupDisplay,emoji:legacy.emoji,homeURL:legacy.homeURL,sessionMode:'separate'},
+      tabs:legacy.pages.map(page => ({url:page.url,title:page.name,pinned:page.pinned,defaultURL:page.defaultURL})),
+      developer:legacy.developer,ai:{trusted:false}});
+  }
+  return validateWorkspaceManifest(value);
 }

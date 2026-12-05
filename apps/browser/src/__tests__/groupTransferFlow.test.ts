@@ -19,9 +19,11 @@ jest.mock('../main/siteSettings', () => ({
   siteOrigin: (url: string) => new URL(url).origin,
   updateSiteSettings: jest.fn(),
   getSiteSettings: () => ({
+    permissions: {},
     developer: { enabled: true, before: 'original()', after: '', css: '' },
   }),
 }));
+jest.mock('../main/developerProject',()=>({linkedProjectFolder:jest.fn(),linkProjectFolder:jest.fn()}));
 jest.mock('../main/groupLocks', () => ({ isGroupLocked: () => false }));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'group-transfer-test-'));
 const file = path.join(root, 'group.json');
@@ -121,8 +123,11 @@ test('export includes hooks without profile, cookies or local project paths', as
   await transferGroup(host, () => [source], 'export', source.id);
   const data = JSON.parse(fs.readFileSync(exported, 'utf8'));
   expect(data.developer[0].config.before).toBe('original()');
-  expect(data.pages[0].url).toBe(source.url);
+  expect(data.tabs[0].url).toBe(source.url);
   expect(data.sessionProfileId).toBeUndefined();
+  expect(data.group.name).toBe('Work');
+  expect(data.format).toBeUndefined();
+  expect((dialog.showSaveDialog as jest.Mock).mock.calls[0][1].defaultPath).toBe('kudium.workspace.json');
 });
 
 it('imports a dropped file without reopening the chooser and preserves hooks review', async () => {
@@ -143,4 +148,26 @@ it('imports a dropped file without reopening the chooser and preserves hooks rev
   );
   expect(result?.tabs[0].spaceId).toBe('space');
   expect(result?.reviewHooks).toBe(true);
+});
+
+it('imports a workspace and links its relative project without cookies or enabled hooks', async () => {
+  const {linkProjectFolder} = require('../main/developerProject');
+  fs.writeFileSync(file,JSON.stringify({version:1,group:{name:'Unified',slug:'unified',emoji:'📁'},project:{path:'.'},tabs:[{title:'Example',url:source.url,defaultURL:'https://example.com/home'}],scripts:[{id:'build',name:'Build',command:'npm run build'}],developer:[{origin:'https://example.com',config:{enabled:true,before:'review()',after:'',css:''}}]}));
+  (showBrowserDialog as jest.Mock).mockResolvedValue({response:0});
+  const result = await transferGroup(host,()=>[source],'import','space',file);
+  expect(result?.tabs[0]).toMatchObject({sessionName:'Unified',sessionSlug:'unified',sessionIconEmoji:'📁',tabDefaultURL:'https://example.com/home',sessionMode:'separate'});
+  expect(linkProjectFolder).toHaveBeenCalledWith(expect.any(String),fs.realpathSync(root),{name:'Unified',slug:'unified'});
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'kudium.workspace.json'),'utf8'));
+  expect(manifest.scripts[0].command).toBe('npm run build');
+  expect(manifest.developer[0].config.enabled).toBe(false);
+  expect(manifest.ai.trusted).toBe(false);
+});
+
+it('never automatically links a portable export to the Downloads-like containing directory', async () => {
+  (showBrowserDialog as jest.Mock).mockResolvedValue({response:0});
+  fs.writeFileSync(file,JSON.stringify({version:1,group:{name:'Portable'},tabs:[{url:source.url}]}));
+  const result = await transferGroup(host,()=>[source],'import','space',file);
+  expect(result?.tabs).toHaveLength(1);
+  const {linkProjectFolder}=require('../main/developerProject');
+  expect(linkProjectFolder).not.toHaveBeenCalled();
 });

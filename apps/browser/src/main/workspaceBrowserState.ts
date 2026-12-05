@@ -49,6 +49,8 @@ export function workspaceFromBrowser(
       slug: group.slug,
       display: source.groupDisplay || 'stack',
       sessionMode: source.sessionMode || 'separate',
+      ...(source.sessionIconEmoji ? {emoji:source.sessionIconEmoji} : {}),
+      ...(source.sessionHomeURL ? {homeURL:source.sessionHomeURL} : {}),
     },
     tabs: members
       .filter((tab) => /^https?:/.test(tab.url))
@@ -56,6 +58,7 @@ export function workspaceFromBrowser(
         url: tab.url,
         title: tab.customName || tab.name,
         pinned: tab.tabPinned === true,
+        ...(tab.tabDefaultURL ? {defaultURL:tab.tabDefaultURL} : {}),
       })),
     scripts: folder
       ? projectScripts(groupId, folder, { action: 'list' })
@@ -63,6 +66,10 @@ export function workspaceFromBrowser(
           .map(({ name, command }) => ({ name, command }))
       : [],
     siteSettings,
+    developer: [...new Set(members.map(tab => siteOrigin(tab.url)).filter((origin): origin is string => !!origin))].flatMap(origin => {
+      const config = getSiteSettings(loginProfileKey(source), origin).developer;
+      return config ? [{origin,config}] : [];
+    }),
     trusted: source.aiTrusted === true,
     file,
   });

@@ -7,6 +7,7 @@ export const whatsNew = [
       ['Faster Git review', 'Discover nested repositories and worktrees under one Staged and Unstaged tree, with collapsed repository groups, progressive background loading and faster retained diff previews. Existing results remain visible while additional repositories load. Local file access errors are clearer.'],
       ['More consistent website icons', 'New tabs reuse cached icons from the same origin and login profile. Missing icons use readable domain marks and a tint from the space appearance while the real icon loads.'],
       ['Safer forms and native callbacks', 'Fixes a certificate callback crash affecting Microsoft Teams events. Explicit form actions support HTTP websites, including local development pages, while retaining exact-origin and profile checks. Full AI access avoids redundant upload approval dialogs.'],
+      ['One workspace file', 'Group exports and linked projects now share kudium.workspace.json. Import or drag the file, or its project folder, into a space. Relative project paths are reviewed, hooks remain disabled until enabled, and older group exports still import.'],
       ['Quieter navigation', 'Hovering the address bar reveals the complete URL with a muted path. Improved empty-header drag regions and a focused start page make everyday browsing smoother.'],
     ],
   },

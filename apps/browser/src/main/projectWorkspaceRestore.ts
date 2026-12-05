@@ -1,3 +1,5 @@
+import {getSiteSettings,updateSiteSettings} from './siteSettings';
+import {loginProfileKey} from '../utils/groups';
 import { linkedProjectFolder } from './developerProject';
 import { projectTerminalDefinitions } from './projectTerminal';
 import { randomUUID } from 'crypto';
@@ -80,17 +82,20 @@ export async function restoreProjectWorkspace(
     );
   current.ai = { ...current.ai, mode: access.mode() };
   const diff = diffWorkspaceManifest(current, manifest);
+  const hooks = (manifest.developer || []).filter(({origin,config}) =>
+    (config.before || config.after || config.css || config.hooks?.length) &&
+    JSON.stringify(config) !== JSON.stringify(getSiteSettings(loginProfileKey(source),origin).developer));
   const signal = new AbortController();
   const closed = () => signal.abort();
   host.once('closed', closed);
   try {
-    if (!workspaceDiffEmpty(diff)) {
+    if (!workspaceDiffEmpty(diff) || hooks.length) {
       const answer = await showBrowserDialog(host, {
         type: 'question',
         signal: signal.signal,
         title: 'Project configuration',
         message: `Restore “${manifest.group?.name || current.group?.name || 'Project'}”?`,
-        detail: `Restore this folder's saved setup into the selected group. Existing tabs are kept. Running terminals keep their current directories. Scripts are saved without running them.\n\n${describeWorkspaceDiff(diff, { includeAI: true })}`,
+        detail: `Restore this folder's saved setup into the selected group. Existing tabs are kept. Running terminals keep their current directories. Scripts are saved without running them.\n\n${describeWorkspaceDiff(diff, { includeAI: true })}${hooks.length ? `\n${hooks.length} hook configurations will be imported disabled for review.` : ''}`,
         technicalDetail: original,
         technicalDetailLabel: 'Review manifest',
         buttons: ['Cancel', 'Restore project'],
@@ -156,7 +161,7 @@ export async function restoreProjectWorkspace(
           icon: '',
           pinned: true,
           tabPinned: tab.pinned === true,
-          tabDefaultURL: undefined,
+          tabDefaultURL: tab.defaultURL,
           restorationId: undefined,
           openerTabId: undefined,
           parentTabId: undefined,
@@ -175,6 +180,8 @@ export async function restoreProjectWorkspace(
     };
     await applyAIBlock(context, groupId, manifest, diff);
     await applyWorkspace(context, groupId, manifest, diff, folder);
+    check();
+    hooks.forEach(({origin,config}) => updateSiteSettings(loginProfileKey(source),origin,{developer:{...config,enabled:false,hooks:config.hooks?.map(hook => ({...hook,enabled:false}))}}));
     const group = aiGroups(tabs()).find((entry) => entry.id === groupId);
     return group ? { name: group.name, slug: group.slug } : undefined;
   } finally {

@@ -10,6 +10,7 @@ import type {
 } from '../browser/sidebarDrop';
 import { aiGroups, aiGroupId, groupSlug } from '../browser/aiGroups';
 import { linkProjectFolder } from './developerProject';
+import {WORKSPACE_MANIFEST_FILE} from '../browser/workspaceManifest';
 import type { GroupTransferResult } from '../browser/groupTransfer';
 
 export async function inspectSidebarPath(filePath: string) {
@@ -23,13 +24,18 @@ export async function inspectSidebarPath(filePath: string) {
   const stat = await fs.promises.stat(real);
   if (!stat.isFile() && !stat.isDirectory())
     throw new Error('Drop a regular file or project folder.');
+  if (stat.isDirectory()) {
+    const manifest = path.join(real,WORKSPACE_MANIFEST_FILE);
+    try { if ((await fs.promises.stat(manifest)).isFile()) return {kind:'import' as const,file:manifest}; }
+    catch(error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  }
   if (stat.isFile() && /\.json$/i.test(real)) {
-    if (/\.kudiumbrowser-group\.json$/i.test(real))
+    if (/\.kudiumbrowser-group\.json$/i.test(real) || path.basename(real) === WORKSPACE_MANIFEST_FILE)
       return { kind: 'import' as const, file: real };
     if (stat.size <= 8 * 1024 * 1024) {
       try {
         const data = JSON.parse(await fs.promises.readFile(real, 'utf8'));
-        if (data?.format === 'kudiumbrowser-group')
+        if (data?.format === 'kudiumbrowser-group' || (data?.version === 1 && data.group && Array.isArray(data.tabs)))
           return { kind: 'import' as const, file: real };
       } catch {
         /* Ordinary JSON files can start a project too. */
@@ -89,15 +95,6 @@ export function registerSidebarDrop(
       if (host.isDestroyed()) throw new Error('Browser closed.');
       if (result.kind === 'import') {
         const imported = await importFile(space, result.file);
-        if (imported?.tabs.length) {
-          if (host.isDestroyed()) throw new Error('Browser closed.');
-          const first = imported.tabs[0];
-          linkProjectFolder(aiGroupId(first), path.dirname(result.file), {
-            name: first.sessionName || first.name,
-            slug:
-              first.sessionSlug || groupSlug(first.sessionName || first.name),
-          });
-        }
         return { kind: 'import', imported };
       }
       pending = { token: randomUUID(), folder: result.folder, space };

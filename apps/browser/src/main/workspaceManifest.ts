@@ -130,6 +130,7 @@ export function serializeWorkspaceManifest(manifest: WorkspaceManifest) {
       'terminals',
       'siteSettings',
       'skills',
+      'developer',
       'ai',
     ] as const
   ).forEach((key) => {
