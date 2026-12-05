@@ -65,6 +65,10 @@ The isolated build explicitly runs Electron's runtime installer after `npm ci`,
 before tests. Electron 45 no longer performs that step automatically; its installer
 verifies the upstream distribution checksum and can reuse the local download cache.
 
+The complete browser unit suite runs in one recyclable Jest worker. Workers above
+768 MiB are replaced between suites, limiting accumulated transform-cache memory
+and swap pressure without skipping tests or increasing test deadlines.
+
 Beta/stable builds also run `test:extension-side-panels` and its `--ui` native
 fixture before packaging. The UI gate verifies retained panel content beneath
 overlapping dialogs, restores the same live view on dismissal, and checks

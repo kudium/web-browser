@@ -40,7 +40,9 @@ export function buildSteps(checkout, artifacts, tag) {
     ['node', ['node_modules/electron/install.js'], browser],
     ['node', ['--test', 'scripts/release-update-metadata.test.cjs'], checkout],
     ['npx', ['tsc', '--noEmit'], browser],
-    ['npm', ['test', '--', '--runInBand', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs'], browser],
+    // A single recyclable worker bounds transform-cache memory across the full
+    // suite. In-band execution retains it until exit and can exhaust Mac swap.
+    ['npm', ['test', '--', '--maxWorkers=1', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs'], browser],
     ['npm', ['run', 'test:extension-side-panels'], browser],
     ['npm', ['run', 'test:migrations'], browser],
     ['node', ['scripts/ci/prepare-browser-release.mjs', tag], checkout],
