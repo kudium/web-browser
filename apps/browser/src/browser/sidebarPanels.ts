@@ -4,6 +4,8 @@ export interface SidebarPanelInfo {
   detail?: string;
   kind: 'extension' | 'hook' | 'feature';
   key?: string;
+  /** Page-owned hook panels share a stable area and follow this tab. */
+  sourceId?: string;
   canManage?: boolean;
 }
 export interface SidebarPanelBounds {

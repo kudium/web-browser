@@ -108,6 +108,12 @@ it('reorders from the header by keyboard or drag without losing drafts and build
   );
   expect(reset).toHaveBeenCalledTimes(1);
 });
+it('keeps page-owned hooks in one stable area while extensions retain independent columns', () => {
+  expect(nativeSidebarPage({ id: 'hook-a', kind: 'hook', sourceId: 'a', key: 'hook:a' })).toBe('panels');
+  expect(nativeSidebarPage({ id: 'hook-b', kind: 'hook', sourceId: 'b', key: 'hook:b' })).toBe('panels');
+  expect(nativeSidebarPage({ id: 'extension', kind: 'extension', key: 'extension' })).not.toBe('panels');
+});
+
 it('restores native page IDs, independent widths and docks in a new session and resets their preferences', () => {
   const page = nativeSidebarPage({
     id: 'extension:temporary',

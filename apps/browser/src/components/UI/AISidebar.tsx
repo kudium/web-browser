@@ -1526,9 +1526,12 @@ export function AISidebar({
       }}
     >
       <SidebarPageColumns pages={openedPages} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange}>
-      <SidebarPanels panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? { ...sidebarPanels, activeId: undefined, floating: false, snapshot: undefined, error: undefined } : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
+      <SidebarPanels panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+        const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
+        return { ...sidebarPanels, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
+      })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
       {sidebarPanels.panels
-        .filter(info => openedPages?.includes(nativeSidebarPage(info)))
+        .filter(info => !(info.kind === 'hook' && info.sourceId) && openedPages?.includes(nativeSidebarPage(info)))
         .map(info => {
           const page = nativeSidebarPage(info);
           const opened = sidebarPanels.openedPanels?.find(panel => panel.id === info.id);

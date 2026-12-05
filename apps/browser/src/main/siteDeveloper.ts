@@ -30,7 +30,7 @@ import {
 import { hookNotifications, hookScriptHash } from './hookNotifications';
 import { browserActivity } from './activity';
 import { sidebarPanelsFor } from './sidebarPanels';
-import { showHookPanel, closeHookPanel, removeHookPanels, respondHookPanel } from './hookPanels';
+import { showHookPanel, closeHookPanel, removeHookPanels, respondHookPanel, retainHookPanels, finishHookPanelRefresh } from './hookPanels';
 import { saveNoteWithActivity } from './noteActivity';
 import { getGroupLocks } from './groupLocks';
 import { validateActivity } from '../browser/activity';
@@ -52,16 +52,16 @@ if (window === window.top) {
   let generation = 0;
   let rerun;
   const owned = new Set();
-  const stop = () => {
+  const stop = (retainPanels = false) => {
     generation++;
     rerun = undefined;
-    for (const dispose of [...owned]) { try { dispose(); } catch (_) {} }
+    for (const dispose of [...owned]) { try { dispose(retainPanels); } catch (_) {} }
     owned.clear();
   };
-  ipcRenderer.on('site-developer-stop', stop);
-  addEventListener('pagehide', stop);
+  ipcRenderer.on('site-developer-stop', () => stop());
+  addEventListener('pagehide', () => stop(true));
   const start = async (route = false, onlyHook) => {
-    stop();
+    stop(true);
     const current = generation;
     const config = ipcRenderer.sendSync('site-developer-config');
     if (!config) return;
@@ -99,10 +99,10 @@ if (window === window.top) {
       const controller = new AbortController();
       const cleanups = new Set();
       let hasPanel = false;
-      const dispose = () => {
+      const dispose = (retainPanels = false) => {
         if (controller.signal.aborted) return;
         controller.abort();
-        if(hasPanel)ipcRenderer.invoke('site-developer-output',{token,kind:'panel-dispose',hookId:hook.id}).catch(()=>{});
+        if(hasPanel)ipcRenderer.invoke('site-developer-output',{token,kind:'panel-dispose',hookId:hook.id,input:retainPanels?'refresh':undefined}).catch(()=>{});
         for (const cleanup of [...cleanups].reverse()) { try { cleanup(); } catch (_) {} }
         cleanups.clear(); owned.delete(dispose);
       };
@@ -416,6 +416,18 @@ export function rerunDeveloperHook(contents: WebContents, origin: string, hookId
   contents.send(page.token ? 'site-developer-rerun' : 'site-developer-start-hook', hookId);
 }
 
+function refreshPagePanels(contents: WebContents, url: string) {
+  const page = pages.get(contents);
+  const scriptHash = page?.scriptHash;
+  retainHookPanels(contents, binding => {
+    if (!page || contents.isDestroyed()) return false;
+    const identity = page.scope();
+    const config = pageConfig(page, url);
+    return identity?.groupId === binding.groupId && !getGroupLocks().locked(binding.groupId) &&
+      !!config.enabled && hookScriptHash(config) === scriptHash &&
+      (!binding.hookId || !!config.hooks?.some(hook => hook.id === binding.hookId && hook.enabled && hookMatchesPath(hook.path, url)));
+  });
+}
 export function resetDeveloperState(contents: WebContents, origin: string) {
   const page = pages.get(contents);
   if (!page) return;
@@ -501,8 +513,8 @@ export function registerDeveloperPage(
     removeSuggestions(contents);
     pages.delete(contents);
   });
-  contents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
-    if (mainFrame) {removeHookPanels(contents);removeHookVisuals(contents);removeSuggestions(contents);}
+  contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) {refreshPagePanels(contents, url);removeHookVisuals(contents);removeSuggestions(contents);}
   });
   contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
     if (isMainFrame) contents.send('site-developer-route');
@@ -603,7 +615,11 @@ export function registerDeveloperPage(
         return hookPanelState({ profile: page.profile, groupId: identity.groupId, origin, hookId: hook?.id || '' }, String(data.kind).replace('panel-state-', ''), data.input);
       });
     }
-    if (data.kind === 'panel-dispose') {removeHookVisuals(event.sender,hook?.id || '');return removeHookPanels(event.sender,hook?.id || '');}
+    if (data.kind === 'panel-dispose') {
+      removeHookVisuals(event.sender,hook?.id || '');
+      if (data.input === 'refresh') return refreshPagePanels(event.sender, event.sender.getURL());
+      return removeHookPanels(event.sender,hook?.id || '');
+    }
     if (data.kind === 'panel-response')
       return respondHookPanel(event.sender, data.token, data.hookId, data.input);
     if (data.kind === 'os-subscribe' || data.kind === 'os-unsubscribe') {
@@ -860,10 +876,11 @@ export function registerDeveloperPage(
       (identity && getGroupLocks().locked(identity.groupId)) ||
       !config?.enabled
     ) {
+      removeHookPanels(event.sender);
       event.returnValue = null;
       return;
     }
-    removeHookPanels(event.sender);removeHookVisuals(event.sender);
+    refreshPagePanels(event.sender, frame.url);removeHookVisuals(event.sender);
     removeSuggestions(event.sender);
     page.token = randomUUID();
     page.scriptHash = hookScriptHash(config);
@@ -934,6 +951,7 @@ export function registerDeveloperPage(
       return;
     }
     page.events.push(Date.now());
+    if (kind === 'success' || kind === 'idle') finishHookPanelRefresh(event.sender);
     if (kind === 'control') {
       if (!['reload', 'back', 'forward', 'stop'].includes(value)) return;
       page.controls = page.controls.filter((time) => Date.now() - time < 10000);

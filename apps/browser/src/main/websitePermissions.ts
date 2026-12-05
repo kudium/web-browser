@@ -22,6 +22,9 @@ const silentPermissions = new Set([
   // Chromium still requires user activation and the document's Permissions Policy.
   // Automatic fullscreen is a separate permission and does not inherit this grant.
   'fullscreen',
+  // Writing copied text cannot read the user's clipboard. Chromium retains
+  // its secure-context rules; clipboard-read remains a separate permission.
+  'clipboard-sanitized-write',
 ]);
 
 const mediaKeys = (types?: string[]) => {
@@ -76,7 +79,7 @@ export function websitePermissionCheckHandler(profile: string): CheckHandler {
       return keys.every(allowed);
     }
     const choice = permissions[permission];
-    // Normal fullscreen and website storage access are silent unless blocked.
+    // Normal fullscreen, clipboard writes and storage access are silent unless blocked.
     return (
       allowed(permission) ||
       (silentPermissions.has(permission) && choice !== 'block')

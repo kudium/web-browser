@@ -1,11 +1,13 @@
 export const whatsNew = [
   {
-    version: '1.0.35', date: '2026-12-05', title: 'A better start page and standard website fullscreen',
+    version: '1.0.35', date: '2026-12-05', title: 'Stable hook panels and a better start page',
     highlights: [
       ['A start page that fits your space', 'A quieter landscape, clock and compact shortcuts blend with the space accent. Group tabs appear as shortcuts when available, with their cached website icons.'],
       ['Search in the current tab', 'Enter and Go use your selected search engine, including custom engines, and replace the blank tab with results. Split panes navigate their own tab.'],
       ['Standard website fullscreen', 'Website fullscreen no longer asks for redundant permission or expands the entire browser window. The page fills the content area, with Escape to exit and explicit website blocks respected.'],
       ['Add nested tabs directly', 'A quiet plus control on parent tabs creates a new child in the same group. Nested tabs and their expanded state remain saved across restarts.'],
+      ['Panels that stay in place', 'Page hooks share one stable panel area. Each tab keeps its own panel views and selection, and matching page transitions retain the previous content while the hook updates it. Background updates do not expand the sidebar; stale page actions are blocked during navigation.'],
+      ['Copy without interruptions', 'Writing copied text to the clipboard no longer opens a website permission dialog. Clipboard reading remains separately protected.'],
     ],
   },
   {

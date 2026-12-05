@@ -317,6 +317,7 @@ export function Main() {
   const restoredNativePanels = useRef(new Set<string>());
   useEffect(() => {
     for (const info of sidebarPanels.panels) {
+      if (info.kind === 'hook' && info.sourceId) continue;
       const page = nativeSidebarPage(info);
       if (!rightPages.pages.includes(page) || restoredNativePanels.current.has(info.id) || sidebarPanels.openedPanels?.some(panel => panel.id === info.id)) continue;
       restoredNativePanels.current.add(info.id);
@@ -330,6 +331,7 @@ export function Main() {
     for (const opened of sidebarPanels.openedPanels) {
       const info = sidebarPanels.panels.find(info => info.id === opened.id);
       if (!info) continue;
+      if (info.kind === 'hook' && info.sourceId) continue;
       const page = nativeSidebarPage(info);
       next.set(info.id, { page, floating: !!opened.floating });
       if (opened.floating) rightPages.closePage(page);

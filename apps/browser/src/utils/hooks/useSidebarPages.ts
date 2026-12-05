@@ -18,7 +18,10 @@ export const isSidebarPage = (value: unknown): value is SidebarPage =>
 export function nativeSidebarPage(panel: {
   id: string;
   key?: string;
+  kind?: string;
+  sourceId?: string;
 }): SidebarPage {
+  if (panel.kind === 'hook' && panel.sourceId) return 'panels';
   return `native-${Array.from(panel.key || panel.id)
     .map((char) => char.codePointAt(0)!.toString(16))
     .join('-')}`;

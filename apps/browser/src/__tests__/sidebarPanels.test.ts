@@ -51,6 +51,35 @@ function fixture(independent = false) {
   return { host, window, views, createView };
 }
 
+test('page-owned hooks share one area and restore each tab selection without rebuilding views', () => {
+  const { host, views, createView } = fixture(true);
+  const bounds = { x: 600, y: 50, width: 400, height: 650 };
+  host.setSession(undefined, 'work', 'a');
+  for (const [id, sourceId] of [['a-one', 'a'], ['a-two', 'a'], ['b-one', 'b']]) {
+    host.register({
+      info: { id, title: id, kind: 'hook', sourceId }, groupId: 'work', contentKey: 'v1', createView,
+      available: () => host.activeSourceId === sourceId,
+    });
+  }
+  host.activate('a-one'); host.layout('a-one', bounds);
+  host.activate('a-two'); host.layout('a-two', bounds);
+  expect(host.state().openedPanels?.map(panel => panel.id)).toEqual(['a-two']);
+  host.activate('b-one', true, 'work');
+  expect(host.state().openedPanels?.map(panel => panel.id)).toEqual(['a-two']);
+  expect(createView).toHaveBeenCalledTimes(2);
+  host.setSession(undefined, 'work', 'b');
+  host.layout('b-one', bounds);
+  expect(host.state().openedPanels?.map(panel => panel.id)).toEqual(['b-one']);
+  expect(host.state().panels.map(panel => panel.id)).toEqual(['b-one']);
+  host.setSession(undefined, 'work', 'a');
+  expect(host.state().openedPanels?.map(panel => panel.id)).toEqual(['a-two']);
+  host.layout('a-two', bounds);
+  expect(createView).toHaveBeenCalledTimes(3);
+  expect(views[1].getVisible()).toBe(true);
+  expect(views[2].getVisible()).toBe(false);
+  host.dispose();
+});
+
 test.each(['dispose', 'replace', 'layout', 'suspend'])(
   'a destroyed native panel with cleared webContents is safe during %s', async action => {
     const { host, views, createView } = fixture();

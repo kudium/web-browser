@@ -41,6 +41,8 @@ export class SidebarPanelRegistry {
   private suspensionWork: Promise<void> = Promise.resolve();
   activeSession?: Session;
   activeGroup?: string;
+  activeSourceId?: string;
+  private sourceSelections = new Map<string, string>();
   private activeId?: string;
   private history: string[] = [];
   private historyIndex = -1;
@@ -61,6 +63,7 @@ export class SidebarPanelRegistry {
   private laneKey(provider: SidebarPanelProvider) {
     // Tab-specific extension documents share their existing logical panel.
     // Separate extensions and individual hook outputs retain independent lanes.
+    if (provider.info.kind === 'hook' && provider.info.sourceId) return 'page-hooks';
     return provider.info.kind === 'extension' ? provider.info.key || provider.info.id : provider.info.id;
   }
   private laneFor(id: string) {
@@ -169,6 +172,8 @@ export class SidebarPanelRegistry {
     const entry = this.entries.get(id);
     if (!entry) return;
     if (this.activeId === id) entry.provider.closed?.();
+    for (const [source, selected] of this.sourceSelections)
+      if (selected === id) this.sourceSelections.delete(source);
     if (entry.view) this.destroyView(entry.view);
     this.entries.delete(id);
     this.refresh();
@@ -187,15 +192,20 @@ export class SidebarPanelRegistry {
       this.dock();
       current?.view?.setVisible(false);
       current?.provider.closed?.();
-      const next =
-        this.preferredGroup &&
+      const remembered = this.entries.get(this.sourceSelections.get(this.activeSourceId || '') || '');
+      const next = remembered?.provider.available?.() !== false && remembered
+        ? remembered
+        : this.preferredGroup &&
         [...this.entries.values()].find(
           ({ provider }) =>
             provider.groupId === this.preferredGroup &&
             provider.available?.() !== false,
         );
       this.activeId = next ? next.provider.info.id : undefined;
-      if (next) { this.remember(next.provider.info.id); next.provider.opened?.(); }
+      if (next) {
+        this.remember(next.provider.info.id); next.provider.opened?.();
+        if (next.provider.info.sourceId && this.lastBounds) this.layout(next.provider.info.id, this.lastBounds);
+      }
     }
     this.publish();
   }
@@ -218,7 +228,7 @@ export class SidebarPanelRegistry {
         lane = new SidebarPanelRegistry(this.window, false, () => this.publish());
         this.lanes.set(key, lane);
         for (const item of this.entries.values()) if (this.laneKey(item.provider) === key) lane.register(item.provider);
-        lane.setSession(this.activeSession, this.activeGroup);
+        lane.setSession(this.activeSession, this.activeGroup, this.activeSourceId);
         void lane.setSuspended(this.suspended, true);
       }
       lane.activate(id, false, undefined, false);
@@ -313,11 +323,15 @@ export class SidebarPanelRegistry {
     this.suspensionWork = Promise.resolve();
     return this.suspensionWork;
   }
-  setSession(session?: Session, groupId?: string) {
-    if (session === this.activeSession && groupId === this.activeGroup) return;
+  setSession(session?: Session, groupId?: string, sourceId?: string) {
+    if (session === this.activeSession && groupId === this.activeGroup && sourceId === this.activeSourceId) return;
+    const current = this.entries.get(this.activeId || '');
+    if (current?.provider.info.sourceId && this.activeId)
+      this.sourceSelections.set(current.provider.info.sourceId, this.activeId);
     this.activeSession = session;
     this.activeGroup = groupId;
-    this.lanes.forEach(lane => lane.setSession(session, groupId));
+    this.activeSourceId = sourceId;
+    this.lanes.forEach(lane => lane.setSession(session, groupId, sourceId));
     this.refresh();
   }
   setTargets(targets: SidebarPanelTarget[], onTarget: (id?: string) => void) {
@@ -516,6 +530,7 @@ export class SidebarPanelRegistry {
     if (notify) this.publish();
   }
   dispose() {
+    this.sourceSelections.clear();
     if (this.independent) { this.lanes.forEach(lane => lane.dispose()); this.lanes.clear(); this.entries.clear(); return; }
     this.captureController?.abort();
     ++this.suspensionRevision;
@@ -612,6 +627,7 @@ export function setSidebarPanelSession(
   window: BrowserWindow,
   session?: Session,
   groupId?: string,
+  sourceId?: string,
 ) {
-  hosts.get(window)?.setSession(session, groupId);
+  hosts.get(window)?.setSession(session, groupId, sourceId);
 }

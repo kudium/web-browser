@@ -40,6 +40,29 @@ views with context isolation and without Node integration for untrusted
 content. A changed `contentKey` replaces stale content; hiding a panel keeps its
 view available without remounting. Remove the provider when its feature ends.
 
+Page-owned hook outputs include their owning tab's `sourceId`. These share the
+existing Panels area rather than appending a column for every output. The shared
+picker selects among the current page's panels; each tab retains its native views
+and last selection. Switching tabs restores the cached view and the area's saved
+width and dock, while unrelated extension and app columns keep their identities.
+Background page output may update its cache but cannot reveal or expand the area.
+Closing or unloading a source tab releases its panels through the existing page
+lifecycle.
+
+During a matching navigation or route refresh, keep the old panel registration
+and presentation while the approved hook republishes its output. Reject old page
+actions and cancel pending requests immediately. Unmatched destinations, changed
+permissions, group locks, explicit disposal and source destruction remove the
+panel. Outputs not republished by hook completion are removed; a 30-second limit
+also bounds stalled refreshes. Stable HTML templates update their data in the same
+view through `kudiumHookPanel.onUpdate`, preserving local input and scroll state.
+Changing the template, CSS or script creates a new isolated document.
+
+Run `.erb/scripts/hook-panel-retention-smoke.cjs` with Electron from `apps/browser`
+for real retained views, draft preservation, per-tab selection, blocked stale
+actions and suppressed background reveal. Its unrelated theme and menu adapters
+are stubbed, and it uses disposable local sources.
+
 The shared registry handles selection, resize bounds, unavailable content,
 view cleanup, error reporting, and hiding behind workspace dialogs and the tab
 switcher. The `SidebarPanels` renderer component supplies the shared header,

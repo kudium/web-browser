@@ -54,6 +54,7 @@ describe.each([
   'storage-access',
   'top-level-storage-access',
   'fullscreen',
+  'clipboard-sanitized-write',
 ])('%s', (permission) => {
   it.each([
     [undefined, 'ask', true],
@@ -116,6 +117,25 @@ it('does not extend normal fullscreen access to automatic fullscreen', async () 
   await websitePermissionHandler({} as any, 'profile')(requester as any, 'automatic-fullscreen' as any, callback, { requestingUrl: 'https://example.com' } as any);
   expect(showBrowserDialog).toHaveBeenCalledTimes(1);
   expect(callback).toHaveBeenCalledWith(false);
+});
+
+it('allows copying on localhost without a prompt and keeps clipboard reads separate', async () => {
+  const requester = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    getURL: () => 'http://localhost:3001/',
+  });
+  const check = websitePermissionCheckHandler('profile');
+  expect(check(requester as any, 'clipboard-sanitized-write', requester.getURL(), {} as any)).toBe(true);
+  expect(check(requester as any, 'clipboard-read', requester.getURL(), {} as any)).toBe(false);
+  const callback = jest.fn();
+  await websitePermissionHandler({} as any, 'profile')(requester as any, 'clipboard-sanitized-write', callback, { requestingUrl: requester.getURL() } as any);
+  expect(callback).toHaveBeenCalledWith(true);
+  expect(showBrowserDialog).not.toHaveBeenCalled();
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
+  const read = jest.fn();
+  await websitePermissionHandler({} as any, 'profile')(requester as any, 'clipboard-read', read, { requestingUrl: requester.getURL() } as any);
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith(false);
 });
 
 it('global blocking overrides an open permission prompt without saving approval', async () => {

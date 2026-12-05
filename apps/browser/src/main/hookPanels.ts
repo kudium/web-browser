@@ -39,6 +39,8 @@ interface Entry {
   output: HookPanelOutput;
   id: string;
   view?: WebContentsView;
+  refreshing?: () => boolean;
+  refreshTimer?: ReturnType<typeof setTimeout>;
 }
 const entries = new Map<string, Entry>();
 const views = new Map<WebContents, Entry>();
@@ -62,7 +64,10 @@ const available = (e: Entry) =>
   entries.get(e.id) === e &&
   !e.binding.owner.isDestroyed() &&
   !e.binding.source.isDestroyed() &&
-  e.binding.authorized() &&
+  (e.refreshing ? e.refreshing() : e.binding.authorized()) &&
+  (!e.binding.sourceId || !sidebarPanelsFor(e.binding.owner).activeSourceId ||
+    !!sidebarPanelsFor(e.binding.owner).targetGroup ||
+    sidebarPanelsFor(e.binding.owner).activeSourceId === e.binding.sourceId) &&
   (!(
     sidebarPanelsFor(e.binding.owner).targetGroup ||
     sidebarPanelsFor(e.binding.owner).activeGroup
@@ -79,7 +84,7 @@ function initialize() {
   );
   ipcMain.handle('hook-panel-event', async (event, request) => {
     const e = views.get(event.sender);
-    if (!e || event.senderFrame !== event.sender.mainFrame || !available(e))
+    if (!e || event.senderFrame !== event.sender.mainFrame || !available(e) || e.refreshing)
       throw new Error(
         'This hook panel is no longer available in the selected group.',
       );
@@ -133,7 +138,7 @@ export function respondHookPanel(
     p.entry.binding.source !== source ||
     p.entry.binding.token !== token ||
     p.entry.binding.hookId !== (hookId || '') ||
-    !available(p.entry)
+    !available(p.entry) || p.entry.refreshing
   )
     throw new Error('Invalid or expired panel action response.');
   panelJSON(response);
@@ -144,6 +149,7 @@ export function respondHookPanel(
   else p.resolve(response.value ?? null);
 }
 function removeEntry(e: Entry) {
+  clearTimeout(e.refreshTimer);
   for (const [key, p] of pending)
     if (p.entry === e) {
       clearTimeout(p.timer);
@@ -154,6 +160,27 @@ function removeEntry(e: Entry) {
     sidebarPanelsFor(e.binding.owner).remove(e.id);
   if (e.view) views.delete(e.view.webContents);
   entries.delete(e.id);
+}
+/** Retain presentation only. Old document actions are cancelled immediately. */
+export function retainHookPanels(source: WebContents, authorized: (binding: Binding) => boolean) {
+  const owners = new Set<BrowserWindow>();
+  for (const e of entries.values()) {
+    if (e.binding.source !== source) continue;
+    if (!authorized(e.binding)) { removeEntry(e); continue; }
+    e.refreshing = () => authorized(e.binding);
+    clearTimeout(e.refreshTimer);
+    e.refreshTimer = setTimeout(() => { if (entries.get(e.id) === e && e.refreshing) removeEntry(e); }, 30000);
+    e.refreshTimer.unref?.();
+    for (const [id, p] of pending) if (p.entry === e) {
+      clearTimeout(p.timer); pending.delete(id);
+      p.reject(new Error('The source page is changing.'));
+    }
+    owners.add(e.binding.owner);
+  }
+  owners.forEach(owner => sidebarPanelsFor(owner).refresh());
+}
+export function finishHookPanelRefresh(source: WebContents) {
+  for (const e of entries.values()) if (e.binding.source === source && e.refreshing) removeEntry(e);
 }
 export function removeHookPanels(source: WebContents, hookId?: string) {
   for (const e of entries.values())
@@ -176,7 +203,7 @@ export function showHookPanel(binding: Binding, input: unknown) {
   for (const e of entries.values())
     if (
       e.binding.source === binding.source &&
-      (!e.binding.authorized() ||
+      ((!e.refreshing && !e.binding.authorized()) ||
         e.binding.owner !== binding.owner ||
         e.binding.groupId !== binding.groupId)
     )
@@ -188,9 +215,12 @@ export function showHookPanel(binding: Binding, input: unknown) {
       .length >= 10
   )
     throw new Error('A page may publish up to ten hook panels.');
-  const e = entries.get(id) || { id, binding, output };
+  const e: Entry = entries.get(id) || { id, binding, output };
   e.binding = binding;
   e.output = output;
+  clearTimeout(e.refreshTimer);
+  e.refreshing = undefined;
+  e.refreshTimer = undefined;
   entries.set(id, e);
   const c = output.content;
   const key =
@@ -203,6 +233,7 @@ export function showHookPanel(binding: Binding, input: unknown) {
       title: output.title,
       detail: `${binding.hookName} · ${binding.source.getTitle()}`,
       kind: 'hook',
+      sourceId: binding.sourceId,
       key: `hook:${binding.groupId}:${binding.sourceId || binding.source.id}:${binding.hookId}:${output.id}`,
     },
     manage: binding.sourceId ? () => import('./hookMarketplace').then(({ manageInstalledPanelHook }) => manageInstalledPanelHook(binding.owner, binding.sourceId!, binding.hookId)) : undefined,
