@@ -15,6 +15,11 @@ jest.mock('../browser/client', () => ({
     onPreferences: jest.fn(() => () => {}),
   },
 }));
+const startPageURL = process.env.NODE_ENV === 'development'
+  ? new URL('/kudium-new-tab?v=7', window.location.origin).href
+  : 'https://browser.kudium.com/new-tab';
+const startPageOrigin = new URL(startPageURL).origin;
+
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.removeItem('kudiumbrowser-search-engine');
@@ -72,7 +77,7 @@ it('starts browsing without changing optional settings', async () => {
   );
   expect(screen.getByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com/new-tab',
+    startPageURL,
   );
   expect(browser.preferenceAction).toHaveBeenCalledTimes(1);
 });
@@ -97,7 +102,7 @@ it('remembers completed onboarding', async () => {
   render(<BrowserWelcome />);
   expect(await screen.findByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com/new-tab',
+    startPageURL,
   );
   expect(
     screen.queryByRole('button', { name: 'Start browsing' }),
@@ -147,7 +152,7 @@ it('updates the open start page when its saved Preferences change', async () => 
   act(() => receive({ setupCompleted: true, startPage: 'kudium' }));
   expect(screen.getByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com/new-tab',
+    startPageURL,
   );
 });
 it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved data', async () => {
@@ -171,7 +176,7 @@ it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved d
   render(<BrowserWelcome />);
   expect(await screen.findByTitle('Start page website')).toHaveAttribute(
     'src',
-    'https://browser.kudium.com/new-tab',
+    startPageURL,
   );
 });
 
@@ -222,7 +227,7 @@ it('accepts navigation only from the hosted start frame and rejects unsafe URLs'
   )) as HTMLIFrameElement;
   const send = (
     url: string,
-    origin = 'https://browser.kudium.com',
+    origin = startPageOrigin,
     source = frame.contentWindow,
   ) =>
     act(() => {
@@ -240,7 +245,7 @@ it('accepts navigation only from the hosted start frame and rejects unsafe URLs'
   send('file:///etc/passwd');
   send('https://user:password@example.com/');
   send('https://example.com/', 'https://evil.example');
-  send('https://example.com/', 'https://browser.kudium.com', window);
+  send('https://example.com/', startPageOrigin, window);
   expect(navigate).toHaveBeenCalledTimes(1);
 });
 
@@ -255,11 +260,11 @@ it('shares only current group sites and selects an existing tab from the trusted
   const view = render(<BrowserWelcome groupSites={sites} onSelectSite={choose} />);
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   const post = jest.spyOn(frame.contentWindow!, 'postMessage');
-  const send = (data: unknown, source = frame.contentWindow, origin = 'https://browser.kudium.com') => act(() => {
+  const send = (data: unknown, source = frame.contentWindow, origin = startPageOrigin) => act(() => {
     window.dispatchEvent(new MessageEvent('message', { data, source, origin }));
   });
   send({ type: 'kudium-new-tab-ready' });
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-sites', sites: [{ id: 'tab-a', title: 'Project', url: 'https://example.com/project', icon: undefined }] }, 'https://browser.kudium.com');
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-sites', sites: [{ id: 'tab-a', title: 'Project', url: 'https://example.com/project', icon: undefined }] }, startPageOrigin);
   send({ type: 'kudium-new-tab-select', id: 'tab-a' });
   send({ type: 'kudium-new-tab-select', id: 'other-group' });
   send({ type: 'kudium-new-tab-select', id: 'tab-a' }, window);
@@ -267,7 +272,7 @@ it('shares only current group sites and selects an existing tab from the trusted
   expect(choose).toHaveBeenCalledTimes(1);
   expect(choose).toHaveBeenCalledWith('tab-a');
   view.rerender(<BrowserWelcome groupSites={[]} onSelectSite={choose} />);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-sites', sites: [] }, 'https://browser.kudium.com');
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-sites', sites: [] }, startPageOrigin);
   send({ type: 'kudium-new-tab-select', id: 'tab-a' });
   expect(choose).toHaveBeenCalledTimes(1);
 });
@@ -279,7 +284,7 @@ it('does not share group sites with a custom start page', async () => {
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   const post = jest.spyOn(frame.contentWindow!, 'postMessage');
   fireEvent.load(frame);
-  act(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'kudium-new-tab-ready' }, source: frame.contentWindow, origin: 'https://browser.kudium.com' })));
+  act(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'kudium-new-tab-ready' }, source: frame.contentWindow, origin: startPageOrigin })));
   expect(post).not.toHaveBeenCalled();
 });
 
@@ -287,7 +292,7 @@ it('recognizes the dedicated hosted start page saved as a custom URL', async () 
   (browser.preferences as jest.Mock).mockResolvedValue({ setupCompleted: true, startPage: 'custom', startPageURL: 'https://browser.kudium.com/new-tab' });
   render(<BrowserWelcome />);
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
-  expect(frame.src).toBe('https://browser.kudium.com/new-tab');
+  expect(frame.src).toBe(startPageURL);
   expect(screen.queryByText('Take a tour')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Change start page' })).toBeInTheDocument();
 });
@@ -298,11 +303,11 @@ it('updates the embedded accent when the space color changes, including settings
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   const post = jest.spyOn(frame.contentWindow!, 'postMessage');
   fireEvent.load(frame);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#568fe0' }, 'https://browser.kudium.com');
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#568fe0' }, startPageOrigin);
   view.rerender(<BrowserWelcome preview accentColor="#df6363" />);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#df6363' }, 'https://browser.kudium.com');
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#df6363' }, startPageOrigin);
   view.rerender(<BrowserWelcome preview accentColor="url(javascript:bad)" />);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: null }, 'https://browser.kudium.com');
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: null }, startPageOrigin);
   expect(post.mock.calls.some(([data]) => data.type === 'kudium-new-tab-sites')).toBe(false);
 });
 
@@ -312,7 +317,7 @@ it('resolves start-page searches with the current address-bar engine and custom 
   render(<BrowserWelcome onNavigate={navigate} />);
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   expect(frame.getAttribute('sandbox')?.split(' ')).toContain('allow-forms');
-  const search = (query: unknown, origin = 'https://browser.kudium.com') => act(() => window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin, data: { type: 'kudium-new-tab-search', query } })));
+  const search = (query: unknown, origin = startPageOrigin) => act(() => window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin, data: { type: 'kudium-new-tab-search', query } })));
   search('browser tips');
   expect(navigate).toHaveBeenLastCalledWith('https://duckduckgo.com/?q=browser%20tips');
   localStorage.setItem('kudiumbrowser-search-engine', 'bing');
