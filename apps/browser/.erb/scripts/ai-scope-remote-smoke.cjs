@@ -1,0 +1,234 @@
+// Real Electron + official MCP client. Disposable profile, no live account or provider.
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  dialog,
+} = require('electron');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const {
+  StreamableHTTPClientTransport,
+} = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+const fs = require('fs'),
+  os = require('os'),
+  path = require('path'),
+  http = require('http'),
+  net = require('net'),
+  assert = require('assert');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-group-scope-'));
+app.setPath('userData', root);
+require('esbuild').buildSync({
+  entryPoints: ['src/main/ai.ts'],
+  bundle: true,
+  platform: 'node',
+  external: ['electron'],
+  outfile: path.join(root, 'ai.cjs'),
+});
+fs.writeFileSync(
+  path.join(root, 'preload.cjs'),
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{permissions:m=>ipcRenderer.invoke('ai-permissions',m),groups:g=>ipcRenderer.invoke('ai-groups',g),mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),settings:p=>ipcRenderer.invoke('ai-settings',p),run:p=>ipcRenderer.invoke('ai-run',p),status:()=>ipcRenderer.invoke('ai-task-status'),resume:()=>ipcRenderer.invoke('ai-resume'),tasks:()=>ipcRenderer.invoke('ai-tasks','list'),activityLog:()=>ipcRenderer.invoke('ai-activity-log'),clearActivityLog:()=>ipcRenderer.invoke('ai-activity-log','clear')});`
+);
+let host, dispose, client, server;
+const views = new Map();
+let approval = 0, approved = false;
+(async () => {
+  await app.whenReady();
+  server = http.createServer((req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      req.resume();req.on('end',()=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'Fixture answer without tools'},finish_reason:'stop'}]}));});return;
+    }
+    res.end('<title>Fixture</title><button>Apply</button>');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const tabs = [
+    {
+      id: 'work-tab',
+      name: 'GitHub',
+      sessionId: 'work',
+      sessionName: 'Work',
+      sessionSlug: 'work',
+      url,
+      icon: '',
+    },
+    {
+      id: 'home-tab',
+      name: 'Mail',
+      sessionId: 'home',
+      sessionName: 'Home',
+      sessionSlug: 'home',
+      url,
+      icon: '',
+    },
+  ];
+  host = new BrowserWindow({
+    show: false,
+    webPreferences: { preload: path.join(root, 'preload.cjs') },
+  });
+  for (const tab of tabs) {
+    const view = new WebContentsView();
+    views.set(tab.id, view);
+    await view.webContents.loadURL(url);
+  }
+  await require(path.join(root, 'ai.cjs')).initializeLocalStorage();
+  dispose = require(path.join(root, 'ai.cjs')).registerAI(host, {
+    tabs: () => tabs,
+    focused: () => 'home-tab',
+    contents: (id) => views.get(id)?.webContents,
+    createTab: async (item) => {
+      tabs.push(item);
+      const view = new WebContentsView();
+      views.set(item.id, view);
+      return view.webContents;
+    },
+  });
+  dialog.showMessageBox = async () => {
+    approval++;
+    return { response: approved ? 1 : 0 };
+  };
+  await host.loadURL('data:text/html,fixture');
+  const evaluate = (code) => host.webContents.executeJavaScript(code);
+  const all = await evaluate('test.groups()');
+  assert.equal(all.groupId, null);
+  assert.equal(all.groups.length, 2);
+  const work = all.groups.find((g) => g.slug === 'work').id;
+  await evaluate(`test.groups(${JSON.stringify(work)})`);
+  const reserve = net.createServer();
+  await new Promise((r) => reserve.listen(0, '127.0.0.1', r));
+  const port = reserve.address().port;
+  await new Promise((r) => reserve.close(r));
+  await evaluate(`test.mcp('update',{enabled:true,port:${port}})`);
+  const connection = (await evaluate("test.mcp('connection')")).mcpServers
+    .kudiumbrowser;
+  client = new Client({ name: 'scope-fixture', version: '1' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(connection.url), {
+      requestInit: { headers: connection.headers },
+    })
+  );
+  const call = (name, args = {}) => client.callTool({ name, arguments: args });
+  const data = (result) =>
+    JSON.parse(result.content.find((c) => c.type === 'text').text);
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  ['list_groups', 'set_scope', 'resolve_reference'].forEach((t) =>
+    assert(tools.includes(t))
+  );
+  assert.equal(data(await call('set_scope', { groupId: work })).groupId, work);
+  assert.equal(data(await call('list_tabs')).length, 1);
+  assert.equal(
+    data(await call('read_page')).elements[0].label,
+    'Apply',
+    'Implicit targeting must stay within Work despite Home focus'
+  );
+  for (const name of [
+    'read_page',
+    'screenshot',
+    'select_tab',
+    'navigate',
+    'new_tab',
+    'close_tab',
+    'list_frames',
+    'list_downloads',
+  ])
+    assert(
+      (await call(name, { tabId: 'home-tab', url })).isError,
+      `${name} escaped scope`
+    );
+  assert(
+    (await call('resolve_reference', { reference: '@home/mail' })).isError
+  );
+  assert.equal(
+    data(await call('resolve_reference', { reference: '@work/github' })).tabId,
+    'work-tab'
+  );
+  assert((await call('set_scope', { groupId: null })).isError);
+  assert.equal(approval, 1);
+  assert.equal(data(await call('list_tabs')).length, 1);
+  approved = true;
+  assert.equal(data(await call('set_scope', { groupId: null })).groupId, null);
+  assert.equal(data(await call('list_tabs')).length, 2);
+  assert.equal(
+    (await evaluate('test.groups()')).groupId,
+    work,
+    'External scope must not change the built-in picker'
+  );
+  await evaluate(`test.groups(${JSON.stringify(work)})`);
+  await call('set_scope', { groupId: work });
+  await evaluate("test.permissions('full')");
+  approved = false;
+  const beforeFull = approval;
+  assert.equal(data(await call('get_access')).effectiveMode, 'full');
+  assert.equal(data(await call('set_scope', { groupId: null })).groupId, null);
+  assert.equal(data(await call('list_tabs')).length, 2);
+  const homeLink = 'kudium://group/home?space=default';
+  const home = all.groups.find(g => g.slug === 'home').id;
+  assert.equal(data(await call('set_scope', { groupId: homeLink })).groupId, home);
+  assert.equal(data(await call('resolve_reference', { reference: homeLink })).groupId, home);
+  assert.equal(data(await call('set_scope', { groupId: 'work' })).groupId, work);
+  assert((await call('set_scope', { groupId: 'missing-group' })).isError);
+  assert.equal(data(await call('list_tabs')).length, 1);
+  assert.equal(approval, beforeFull, 'Full scope changes must not open native approval');
+  const localFile = path.join(root, 'Local letter.html');
+  fs.writeFileSync(localFile, '<title>Local letter</title><h1>Attestation fixture</h1>');
+  const fileURL = require('url').pathToFileURL(localFile).href;
+  await evaluate("test.permissions('standard')");
+  assert((await call('new_tab', {tabId:'work-tab', url:fileURL})).isError, 'Standard cannot open unrelated local files');
+  await evaluate("test.permissions('full')");
+  const fileResult = await call('new_tab', {tabId:'work-tab', url:fileURL});
+  assert(!fileResult.isError, JSON.stringify(fileResult));
+  const fileTab = data(await call('list_tabs')).find(tab=>tab.url===fileURL);
+  assert(fileTab, 'Local file must be an ordinary scoped tab');
+  const fileRead = data(await call('read_page', {tabId:fileTab.id}));
+  assert(fileRead.text.includes('Attestation fixture'), 'AI must read the opened local document');
+  const nextFile = path.join(root, 'Next document.html');
+  fs.writeFileSync(nextFile, '<title>Next document</title><h1>Next local document</h1>');
+  const nextURL = require('url').pathToFileURL(nextFile).href + '#details';
+  const navigation = await call('navigate', {tabId:fileTab.id, url:nextURL});
+  assert(!navigation.isError, JSON.stringify(navigation));
+  assert.equal(data(navigation).url, nextURL, 'Local navigation preserves fragments');
+  assert(data(await call('read_page', {tabId:fileTab.id})).text.includes('Next local document'));
+  assert.equal(approval, beforeFull, 'Full file opening must not prompt');
+  await evaluate("test.permissions('standard')");
+  approved = true;
+  const foreign = new BrowserWindow({ show: false, webPreferences: { preload: path.join(root, 'preload.cjs') } });
+  await foreign.loadURL('data:text/html,foreign');
+  assert(await foreign.webContents.executeJavaScript('test.groups().then(()=>false,()=>true)'), 'Foreign windows cannot change scope');
+  foreign.destroy();
+  await evaluate(`test.settings({endpoint:${JSON.stringify(url+'/v1')},model:'fixture-model',key:'fixture-key',remember:false})`);
+  const beforeQuestions = (await evaluate('test.activityLog()')).at(-1)?.id || 0;
+  for (const question of ['What page is this?', 'Can you search one room?', 'There is a search input box']) {
+    await evaluate(`test.run(${JSON.stringify(question)})`);
+    for(let i=0;i<100;i++) { if(!(await evaluate('test.status()')).busy)break;await new Promise(resolve=>setTimeout(resolve,50)); }
+    assert(!(await evaluate('test.status()')).busy,'Each reply completes within the fixture deadline');
+  }
+  const questionLog = (await evaluate('test.activityLog()')).filter(entry=>entry.id>beforeQuestions);
+  assert.equal(questionLog.filter(entry=>entry.summary==='Chat request received').length,3,'All three questions are recorded');
+  assert.equal(questionLog.filter(entry=>entry.kind==='inference' && entry.status==='completed' && entry.toolCalls===0).length,3,'Replies without tool calls are visible');
+  assert(!JSON.stringify(questionLog).includes('What page is this?'),'Raw user requests stay out of diagnostic metadata');
+  const log = await evaluate('test.activityLog()');
+  assert(log.some(entry=>entry.source==='external' && entry.tool==='set_scope' && entry.status==='completed'), 'External scope calls are recorded');
+  assert(log.some(entry=>entry.tool==='new_tab' && entry.status==='failed'), 'Tool failures are visible');
+  assert(log.some(entry=>entry.tool==='read_page' && entry.status==='completed' && typeof entry.durationMs==='number'), 'Reads include outcome and timing');
+  assert(log.some(entry=>entry.tool==='read_page' && entry.tabName==='GitHub' && entry.groupName==='Work'), 'Target names are captured from the actual tab');
+  assert(log.filter(entry=>entry.tool==='set_scope').every(entry=>!entry.tabName), 'Global scope changes are not attributed to an unrelated tab');
+  assert(!JSON.stringify(log).includes('Next local document'), 'Page contents never enter the diagnostic log');
+  assert(log.every(entry=>!('args' in entry) && !('result' in entry)), 'Arguments and results stay out of the log');
+  const clearedThrough = await evaluate('test.clearActivityLog()');
+  assert.equal(clearedThrough, log.at(-1).id);
+  assert.deepEqual(await evaluate('test.activityLog()'), [], 'Clear removes the main-process log');
+  await call('list_tabs');
+  const freshLog = await evaluate('test.activityLog()');
+  assert(freshLog.length > 0 && freshLog.every(entry=>entry.id>clearedThrough), 'New activity continues after clear');
+  await client.close();
+  dispose();
+  host.destroy();
+  views.forEach(view => view.webContents.close());
+  server.close();
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log('PASS: real MCP prompt-free Full scope expansion and group links, Standard denial/approval, unavailable groups, controller isolation, Full local file opening/reading, Standard file denial and foreign IPC rejection.');
+  app.exit(0);
+})().catch(error => {
+  console.error(error);
+  dispose?.(); host?.destroy(); server?.close(); app.exit(1);
+});

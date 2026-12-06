@@ -1,5 +1,5 @@
 /* eslint jsx-a11y/label-has-associated-control: ["error", { "assert": "htmlFor" }] */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@radix-ui/themes';
 import type { MCPRelayStatus, RelayCeiling } from '../../../browser/mcpRelay';
 import { RELAY_CEILINGS, RELAY_DEFAULT_URL } from '../../../browser/mcpRelay';
@@ -33,9 +33,14 @@ export function MCPRelaySettings({
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const revision = useRef(0);
+  const acting = useRef(false);
   const apply = async (
     request: Parameters<typeof window.electron.ai.mcpRelay>[0]
   ) => {
+    if (acting.current) return undefined;
+    acting.current = true;
+    revision.current += 1;
     setBusy(true);
     setError('');
     try {
@@ -47,6 +52,7 @@ export function MCPRelaySettings({
       setError(message(reason));
       return undefined;
     } finally {
+      acting.current = false;
       setBusy(false);
     }
   };
@@ -76,23 +82,26 @@ export function MCPRelaySettings({
       typeof window.electron.ai.onMCPRelay !== 'function'
     )
       return undefined;
-    window.electron.ai
-      .mcpRelay({ action: 'status' })
-      .then((value) => {
-        if (alive) {
-          setStatus(value);
-          setRelayUrl(value.relayUrl);
-        }
-        return undefined;
-      })
-      .catch((reason) => {
-        if (alive) setError(message(reason));
-      });
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || acting.current) return;
+      refreshing = true;
+      const current = revision.current;
+      try {
+        const value = await window.electron.ai.mcpRelay({ action: 'status' });
+        if (alive && current === revision.current) { setStatus(value); setRelayUrl(value.relayUrl); }
+      } catch (reason) {
+        if (alive && current === revision.current) setError(message(reason));
+      } finally { refreshing = false; }
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
     const stop = window.electron.ai.onMCPRelay((value) => {
       if (alive) setStatus(value);
     });
     return () => {
       alive = false;
+      window.removeEventListener('focus', refresh);
       stop();
     };
   }, []);
@@ -142,6 +151,9 @@ export function MCPRelaySettings({
           {(error || status?.error) && (
             <p className="ai-model-help" role="alert">
               {error || status?.error}
+              {onOpenAccount && /session expired|sign in|unauthorized/i.test(error || status?.error || '') && (
+                <Button variant="ghost" disabled={busy} onClick={onOpenAccount}>Sign in again</Button>
+              )}
             </p>
           )}
         </div>
@@ -165,7 +177,7 @@ export function MCPRelaySettings({
                 ? 'Sign in to Kudium to link this browser. Encrypted sync can stay off.'
                 : !externalEnabled
                   ? 'Enable external control to let a cloud assistant connect to this browser.'
-                  : 'Connect this browser to your Kudium account. Its device credential is created and stored privately.'}
+                  : 'Connect using your Kudium account. No device token is needed.'}
           </p>
           {!accountUnavailable && (
             <Button
@@ -192,7 +204,7 @@ export function MCPRelaySettings({
           )}
           {apiAvailable && (
             <details className="ai-relay-advanced">
-              <summary>Pair with an existing device token</summary>
+              <summary>Manual pairing</summary>
               <div className="ai-relay-pairing">
                 <div className="ai-relay-field">
                   <label htmlFor="ai-relay-url">Relay</label>
@@ -231,10 +243,10 @@ export function MCPRelaySettings({
                   Pair
                 </Button>
                 <p className="ai-model-help">
-                  For a custom relay, use the device token returned by its
-                  administrator or device-creation API. It stays private on this
-                  Mac. For Kudium’s relay, use Connect cloud relay above; no
-                  token is needed.
+                  Create a token in the{' '}
+                  <a href="https://browser.kudium.com/account#devices" target="_blank" rel="noreferrer">account dashboard</a>
+                  {' '}under Devices → Browser connections. Custom relay tokens
+                  come from its administrator. Never share device tokens with AI.
                 </p>
               </div>
             </details>

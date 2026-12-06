@@ -19,6 +19,7 @@ import { getBrowserWindows } from './browserWindows';
 import { showAboutDialog } from './about';
 import { checkForAppUpdates } from './appUpdates';
 import { createPrivateWindow } from './privateBrowsing';
+import { openLocalDocuments } from './localDocuments';
 
 export default class MenuBuilder {
   mainWindow: BrowserWindow;
@@ -54,7 +55,11 @@ export default class MenuBuilder {
         accelerator && action in bindings
           ? menuAccelerator(bindings[action as keyof typeof bindings][0])
           : undefined,
-      ...(action === 'sidebar' ? { registerAccelerator: false } : {}),
+      // before-input-event owns these keys. A native accelerator dispatches
+      // next-tab as an immediate commit, cancelling the held MRU chooser.
+      ...(['sidebar', 'next-tab', 'previous-tab'].includes(action)
+        ? { registerAccelerator: false }
+        : {}),
       click: () => {
         const focused = BrowserWindow.getFocusedWindow();
         const host =
@@ -122,6 +127,10 @@ export default class MenuBuilder {
       ),
       click: () => showBrowserPreferences(this.mainWindow),
     };
+    const storage: MenuItemConstructorOptions = {
+      label: 'Storage…',
+      click: () => showBrowserPreferences(this.mainWindow, 'storage'),
+    };
     const file: MenuItemConstructorOptions = {
       label: 'File',
       submenu: [
@@ -139,6 +148,11 @@ export default class MenuBuilder {
         this.action('Export Current Group…', 'export-group', false),
         separator,
         this.action('Open Location…', 'command'),
+        { label: 'Open File…', accelerator: 'CommandOrControl+O', click: () => {
+          const focused = BrowserWindow.getFocusedWindow();
+          const host = focused && getBrowserWindows()?.contains(focused) ? focused : this.mainWindow;
+          if (!host.isDestroyed()) openLocalDocuments(host).catch(() => {});
+        } },
         this.action('Unload Tab', 'close-tab'),
         this.action('Remove Tab', 'remove-tab'),
         {
@@ -152,6 +166,7 @@ export default class MenuBuilder {
           ? [
               separator,
               preferences,
+              storage,
               separator,
               { label: 'Exit', role: 'quit' as const },
             ]
@@ -339,6 +354,7 @@ export default class MenuBuilder {
                 },
                 separator,
                 preferences,
+                storage,
                 separator,
                 { role: 'services' as const },
                 separator,

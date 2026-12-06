@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom';
 import {
   act,
   fireEvent,
@@ -118,9 +119,10 @@ it('lists installed editors and opens the chosen editor instead of assuming VS C
   );
   const button = await screen.findByRole('button', { name: 'Editor' });
   expect(editors).not.toHaveBeenCalled();
-  expect(button.closest('.developer-files-toolbar')).not.toBeNull();
-  expect(screen.getByText('Example').closest('.developer-files-toolbar')).toBe(button.closest('.developer-files-toolbar'));
+  expect(button.closest('.developer-project-launchers')).not.toBeNull();
   fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  expect(editors).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Find editors' }));
   await waitFor(() => expect(editors).toHaveBeenCalledTimes(1));
   fireEvent.click(
     await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' }),
@@ -383,7 +385,7 @@ it('offers system privacy settings and Retry for blocked folder access', async (
   );
 });
 
-it('keeps the editor chooser inside Files and reuses loaded editors on reopening', async () => {
+it('keeps the editor chooser in the rail and reuses loaded editors on reopening', async () => {
   project.mockResolvedValue(linked);
   const view = render(
     <Theme>
@@ -391,7 +393,7 @@ it('keeps the editor chooser inside Files and reuses loaded editors on reopening
     </Theme>,
   );
   await screen.findByRole('button', { name: 'Terminal' });
-  expect(screen.queryByRole('button', { name: 'Editor' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Editor' }).closest('.developer-files-toolbar')).toBeNull();
   expect(editors).not.toHaveBeenCalled();
   view.rerender(
     <Theme>
@@ -400,10 +402,32 @@ it('keeps the editor chooser inside Files and reuses loaded editors on reopening
   );
   const button = await screen.findByRole('button', { name: 'Editor' });
   fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+  expect(editors).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Find editors' }));
   await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' });
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
   await screen.findByRole('menuitemcheckbox', { name: 'WebStorm' });
   expect(editors).toHaveBeenCalledTimes(1);
+});
+
+it('keeps folder management in the Files options without eager project actions', async () => {
+  project.mockResolvedValue(linked);
+  const nativeMenu = jest.fn().mockResolvedValue(null);
+  Object.assign(window.electron, { browser: { nativeMenu } });
+  const view = render(<Theme><DeveloperProjectSection sourceId="files-menu" active view="files" /></Theme>);
+  await screen.findByRole('button', { name: 'File options' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'File options' })).not.toBeDisabled());
+  project.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'File options' }));
+  await waitFor(() => expect(nativeMenu).toHaveBeenCalled());
+  const menu = nativeMenu.mock.calls[0][0];
+  for (const label of ['Show folder', 'Change folder…', 'Unlink project']) expect(menu.some((item: { label: string }) => item.label === label)).toBe(true);
+  expect(project).not.toHaveBeenCalled();
+  view.rerender(<Theme><DeveloperProjectSection sourceId="files-menu" active view="pages" /></Theme>);
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Project options' }), { button: 0, ctrlKey: false });
+  expect(await screen.findByRole('menuitem', { name: 'Open system terminal' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: 'Change folder…' })).toBeNull();
+  expect(screen.queryByRole('menuitem', { name: 'Unlink project' })).toBeNull();
 });

@@ -1,3 +1,4 @@
+import type { DeveloperMenuItem } from './developerContextMenu';
 /* eslint-disable react/require-default-props */
 import {
   KeyboardEvent,
@@ -18,6 +19,7 @@ import {
   Code2,
   FilePenLine,
   GitBranch,
+  GitPullRequest,
   Link as LinkIcon,
   ArrowUpRight,
   MoreHorizontal,
@@ -33,6 +35,7 @@ import type {
   ProjectEditors,
 } from '../../browser/developerProject';
 import { DeveloperGit } from './DeveloperGit';
+import { DeveloperPullRequests } from './DeveloperPullRequests';
 import { DeveloperFiles } from './DeveloperFiles';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { DeveloperScripts } from './DeveloperScripts';
@@ -56,8 +59,8 @@ export function DeveloperProjectSection({
   onOpenTerminal?: () => void;
   onProjectChange?: () => void;
   onProjectLinked?: () => void;
-  view?: 'pages' | 'files' | 'git';
-  onViewChange?: (next: 'pages' | 'files' | 'git') => void;
+  view?: 'pages' | 'files' | 'git' | 'pulls';
+  onViewChange?: (next: 'pages' | 'files' | 'git' | 'pulls') => void;
   settingsOnly?: boolean;
   onOpenDeveloper?: () => void;
   aiAlias?: string;
@@ -66,11 +69,17 @@ export function DeveloperProjectSection({
   const pagesButton = useRef<HTMLButtonElement>(null);
   const filesButton = useRef<HTMLButtonElement>(null);
   const gitButton = useRef<HTMLButtonElement>(null);
-  const [localView, setLocalView] = useState<'pages' | 'files' | 'git'>(
-    'pages',
-  );
+  const [localView, setLocalView] = useState<
+    'pages' | 'files' | 'git' | 'pulls'
+  >('pages');
   const currentView = view ?? localView;
   const filesOpen = currentView === 'files';
+  const pullsButton = useRef<HTMLButtonElement>(null);
+  const pullsOpen = currentView === 'pulls';
+  const [pullsVisited, setPullsVisited] = useState(false);
+  useEffect(() => {
+    if (pullsOpen) setPullsVisited(true);
+  }, [pullsOpen]);
   const gitOpen = currentView === 'git';
   const [gitVisited, setGitVisited] = useState(false);
   const [sourceRequest, setSourceRequest] = useState<{
@@ -80,7 +89,7 @@ export function DeveloperProjectSection({
   useEffect(() => {
     if (gitOpen) setGitVisited(true);
   }, [gitOpen]);
-  const selectView = (next: 'pages' | 'files' | 'git') => {
+  const selectView = (next: 'pages' | 'files' | 'git' | 'pulls') => {
     if (onViewChange) onViewChange(next);
     else setLocalView(next);
   };
@@ -124,7 +133,11 @@ export function DeveloperProjectSection({
     };
   }, [sourceId, active]);
   useEffect(() => {
-    if (!loading && !project && (view === 'files' || view === 'git'))
+    if (
+      !loading &&
+      !project &&
+      (view === 'files' || view === 'git' || view === 'pulls')
+    )
       onViewChange?.('pages');
   }, [loading, project, view, onViewChange]);
   const navigateViews = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -141,19 +154,21 @@ export function DeveloperProjectSection({
     )
       return;
     event.preventDefault();
-    const choices = ['files', 'pages', 'git'] as const;
+    const choices = ['files', 'pages', 'git', 'pulls'] as const;
     const index = choices.indexOf(currentView);
     const nextIndex =
       event.key === 'Home'
         ? 0
         : event.key === 'End'
-          ? 2
-          : (index + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? 2 : 1)) %
-            3;
+          ? 3
+          : (index + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? 3 : 1)) %
+            4;
     const next = choices[nextIndex];
     if (next !== 'pages' && (busy || !project?.available)) return;
     selectView(next);
-    [filesButton, pagesButton, gitButton][nextIndex].current?.focus();
+    [filesButton, pagesButton, gitButton, pullsButton][
+      nextIndex
+    ].current?.focus();
   };
   const refreshEditors = async (choose?: true) => {
     if (editorsPending.current) return;
@@ -223,11 +238,7 @@ export function DeveloperProjectSection({
     }
   };
   const editorControl = project && (
-    <DropdownMenu.Root
-      onOpenChange={(open) => {
-        if (open && !editorsLoaded.current) void refreshEditors();
-      }}
-    >
+    <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         <Button
           type="button"
@@ -247,9 +258,12 @@ export function DeveloperProjectSection({
         <DropdownMenu.Label>Open project in</DropdownMenu.Label>
         <DropdownMenu.Item
           disabled={editorLoading}
-          onSelect={() => refreshEditors()}
+          onSelect={(event) => {
+            event.preventDefault();
+            void refreshEditors();
+          }}
         >
-          Refresh editors
+          {editorsLoaded.current ? 'Refresh editors' : 'Find editors'}
         </DropdownMenu.Item>
         {editorLoading && (
           <DropdownMenu.Item disabled>Finding editors…</DropdownMenu.Item>
@@ -364,22 +378,9 @@ export function DeveloperProjectSection({
         <PanelDropdownContent size="1">
           <DropdownMenu.Item
             disabled={busy || !project.available}
-            onSelect={() => perform('folder')}
-          >
-            Show folder
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            disabled={busy || !project.available}
             onSelect={() => perform('terminal')}
           >
             Open system terminal
-          </DropdownMenu.Item>
-          <DropdownMenu.Item disabled={busy} onSelect={() => perform('link')}>
-            Change folder…
-          </DropdownMenu.Item>
-          <DropdownMenu.Separator />
-          <DropdownMenu.Item disabled={busy} onSelect={() => perform('unlink')}>
-            Unlink project
           </DropdownMenu.Item>
         </PanelDropdownContent>
       </DropdownMenu.Root>
@@ -507,6 +508,22 @@ export function DeveloperProjectSection({
           <GitBranch size={14} aria-hidden="true" />
           <span className="developer-project-action-label">Git</span>
         </Button>
+        <Button
+          type="button"
+          size="1"
+          variant={pullsOpen ? 'soft' : 'ghost'}
+          color="gray"
+          disabled={busy || !project.available}
+          ref={pullsButton}
+          onKeyDown={navigateViews}
+          onClick={() => selectView('pulls')}
+          title="Pull requests"
+          aria-label="Pull requests"
+          aria-pressed={pullsOpen}
+        >
+          <GitPullRequest size={14} aria-hidden="true" />
+          <span className="developer-project-action-label">PRs</span>
+        </Button>
       </div>
       <div className="developer-project-launchers">
         <Button
@@ -568,6 +585,7 @@ export function DeveloperProjectSection({
           </PanelDropdownContent>
         </DropdownMenu.Root>
 
+        {editorControl}
         {projectControls}
       </div>
     </>
@@ -576,7 +594,7 @@ export function DeveloperProjectSection({
     <section
       className={`developer-project${
         settingsOnly ? ' group-project-folder' : ''
-      }${filesOpen ? ' developer-project-files-open' : ''}${gitOpen ? ' developer-project-git-open' : ''}`}
+      }${filesOpen ? ' developer-project-files-open' : ''}${gitOpen ? ' developer-project-git-open' : ''}${pullsOpen ? ' developer-project-pulls-open' : ''}`}
       aria-label="Linked project"
       aria-busy={busy || loading}
     >
@@ -607,7 +625,7 @@ export function DeveloperProjectSection({
             {settingsOnly && projectHeading}
             {!settingsOnly && (
               <div className="developer-project-actions">
-                {!filesOpen && projectHeading}
+                {!filesOpen && !gitOpen && !pullsOpen && projectHeading}
                 {railHost ? createPortal(navigation, railHost) : navigation}
               </div>
             )}
@@ -621,6 +639,8 @@ export function DeveloperProjectSection({
                 <DeveloperGit
                   sourceId={sourceId}
                   projectPath={project.path}
+                  toolbarHeading={projectHeading}
+                  onPullRequests={() => selectView('pulls')}
                   active={active && gitOpen}
                   onSource={(path) => {
                     setSourceRequest((previous) => ({
@@ -629,6 +649,17 @@ export function DeveloperProjectSection({
                     }));
                     selectView('files');
                   }}
+                />
+              </RenderErrorBoundary>
+            </div>
+          )}
+          {!settingsOnly && (pullsVisited || pullsOpen) && (
+            <div id="developer-project-pulls" hidden={!pullsOpen}>
+              <RenderErrorBoundary label="Pull requests">
+                <DeveloperPullRequests
+                  sourceId={sourceId}
+                  active={active && pullsOpen}
+                  toolbarHeading={projectHeading}
                 />
               </RenderErrorBoundary>
             </div>
@@ -646,7 +677,26 @@ export function DeveloperProjectSection({
               >
                 <DeveloperFiles
                   toolbarHeading={projectHeading}
-                  toolbarActions={editorControl}
+                  projectMenu={() =>
+                    [
+                      {
+                        label: 'Show folder',
+                        disabled: busy || !project.available,
+                        run: () => perform('folder'),
+                      },
+                      {
+                        label: 'Change folder…',
+                        disabled: busy,
+                        run: () => perform('link'),
+                      },
+                      { separator: true },
+                      {
+                        label: 'Unlink project',
+                        disabled: busy,
+                        run: () => perform('unlink'),
+                      },
+                    ] satisfies DeveloperMenuItem[]
+                  }
                   refreshToken={fileRefreshToken}
                   sourceId={sourceId}
                   compactHeader

@@ -118,7 +118,7 @@ it('includes saved passwords in new sync setups and exposes the unlock action', 
     </Theme>
   );
   const syncNow = await screen.findByRole('button', { name: 'Sync now' });
-  fireEvent.click(screen.getByText('Backup, restore and account options'));
+  fireEvent.click(screen.getByText('Backups and recovery'));
   expect(
     screen.getByRole('button', { name: 'Unlock & sync passwords' })
   ).toBeEnabled();
@@ -150,4 +150,40 @@ it('does not show the recovery prompt for an automatically unlocked account', as
   await screen.findByText('fixture@example.com');
   expect(screen.queryByLabelText('Sync recovery key')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Reset cloud sync…' })).not.toBeInTheDocument();
+});
+
+
+it('shows failed sync honestly with visible retry and sign out', async () => {
+  const { AccountSyncSettings } = await import('../components/View/Settings/AccountSyncSettings');
+  (browser.accountSync as jest.Mock).mockClear().mockResolvedValue({ phase: 'error', connected: true, email: 'fixture@example.com', message: 'Could not reach Kudium. Check your connection and retry.', errorCode: 'network', lastSyncedAt: 1, remote: [] });
+  render(<Theme><AccountSyncSettings enabled onEnabled={jest.fn()} passwordsEnabled={false} /></Theme>);
+  const retry = await screen.findByRole('button', { name: 'Retry sync' });
+  expect(screen.getByText('Sync failed')).toBeInTheDocument();
+  expect(screen.queryByText('Synced')).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Check your connection');
+  expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  fireEvent.click(retry);
+  await waitFor(() => expect(browser.accountSync).toHaveBeenCalledWith('sync', undefined));
+});
+
+it('offers sign in again for expired sessions and account controls while sync is paused', async () => {
+  const { AccountSyncSettings } = await import('../components/View/Settings/AccountSyncSettings');
+  (browser.accountSync as jest.Mock).mockClear().mockResolvedValue({ phase: 'error', connected: true, email: 'fixture@example.com', message: 'Your session expired. Sign in again.', errorCode: 'session-expired', remote: [] });
+  render(<Theme><AccountSyncSettings enabled={false} onEnabled={jest.fn()} passwordsEnabled={false} /></Theme>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in again' }));
+  await waitFor(() => expect(browser.accountSync).toHaveBeenCalledWith('connect', { authMode: 'sign-in' }));
+  expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible();
+});
+
+it('ignores a stale status response after the user reconnects', async () => {
+  const { AccountSyncSettings } = await import('../components/View/Settings/AccountSyncSettings');
+  let resolve!: (value: any) => void;
+  const pending = new Promise(resolvePromise => { resolve = resolvePromise; });
+  (browser.accountSync as jest.Mock).mockClear().mockImplementation((action: string) => action === 'status' ? pending : Promise.resolve({ phase: 'ready', connected: true, email: 'fixture@example.com', message: '', remote: [] }));
+  render(<Theme><AccountSyncSettings enabled={false} onEnabled={jest.fn()} passwordsEnabled={false} /></Theme>);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in to Kudium' }));
+  await screen.findByRole('button', { name: 'Sign out' });
+  resolve({ phase: 'off', connected: false, message: '', remote: [] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible());
+  expect(screen.queryByRole('button', { name: 'Sign in to Kudium' })).not.toBeInTheDocument();
 });

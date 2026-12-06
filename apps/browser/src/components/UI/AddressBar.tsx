@@ -2,6 +2,7 @@ import { PageTranslationButton } from './PageTranslationButton';
 import type { BrowserState } from '../../browser/contracts';
 import { matchNavigationTabs, navigationSuggestionTitle } from '../../utils/navigationSuggestions';
 import { cachedSearchEngines } from '../../utils/navigation';
+import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { matchSearchEngines, searchUrl, validateSearchEngines, type SearchEngine } from '../../browser/searchEngines';
 /* The shared address input forwards its native editing handlers. */
 /* eslint-disable react/jsx-props-no-spreading */
@@ -14,6 +15,7 @@ import {
   Link,
   SlidersHorizontal,
   LockOpen,
+  FileText,
 } from 'lucide-react';
 import { DropdownMenu, Popover } from '@radix-ui/themes';
 import { PanelDropdownContent } from './PanelDialog';
@@ -127,7 +129,7 @@ export function AddressBar({
     const tabs = engine ? [] : matchNavigationTabs(suggestionTabs, query, 4);
     const records = privateMode || engine ? [] : historySuggestions(history, query, { excludedURLs: tabs.map(tab => tab.url), hiddenProfiles: hiddenHistoryProfiles });
     return [
-      { id:'typed', title:engine ? `Search ${engine.name} for “${query}”` : navigationSuggestionTitle(query), detail:engine ? engine.name : 'Current tab', icon:Search, run:() => onSuggestionNavigate?.(engine ? searchUrl(engine, query) : query) },
+      { id:'typed', title:engine ? `Search ${engine.name} for “${query}”` : navigationSuggestionTitle(query), detail:engine ? engine.name : 'Current tab', icon:!engine && (isLocalFileURL(query.trim()) || localPathURL(query.trim())) ? FileText : Search, run:() => onSuggestionNavigate?.(engine ? searchUrl(engine, query) : query) },
       ...tabs.map(tab => ({ id:`tab-${tab.id}`, title:tab.customName || tab.name, detail:`${tab.favorite ? 'Bookmark' : 'Open tab'} · ${tab.url}`, icon:Globe, run:() => onSuggestionTab?.(tab) })),
       ...(!engine ? matchSearchEngines(engines, query).slice(0,2).map(item => ({ id:`engine-${item.id}`, title:`Search ${item.name}`, detail:`${item.keyword || item.name} · Tab to search`, icon:Search, run:() => { setEngine(item); setQuery(''); onEditValue?.(''); setSuggestionsOpen(false); } })) : []),
       ...records.map(record => ({ id:`history-${record.id}`, title:record.title || record.url, detail:`History · ${record.url}`, icon:History, run:() => onSuggestionNavigate?.(record.url) })),

@@ -1,3 +1,4 @@
+import { AIActivityLogStore, aiTransferLogMetadata } from '../browser/aiActivityLog';
 import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
 import { AIControllerSessions } from './aiControllerSessions';
@@ -115,6 +116,10 @@ import { AI_AUDIT_FILE, AIAuditApproval, AIAuditLog, aiAuditSince } from './aiAu
 import { MCPClientContext, mcpCappedMode } from './mcpClients';
 import { getBrowserPreferences } from './preferences';
 import { linkedProjectFolder } from './developerProject';
+import { projectFileNavigation } from './projectFileNavigation';
+import { localDocumentURL } from './localDocuments';
+import { isLocalFileURL, documentTitle, sameLocalDocument } from '../utils/localFileURL';
+import { fileURLToPath } from 'url';
 import { projectScripts } from './projectScripts';
 import { cachedWorkspaceManifest, loadWorkspaceSkills } from './workspaceManifest';
 import { workspaceOwnOrigins } from '../browser/workspaceManifest';
@@ -145,12 +150,14 @@ import {
   requiresAIApproval,
   requiresAIPrivateReview,
   requiresAINavigationApproval,
+  aiScopeNeedsReview,
 } from '../browser/aiPermissions';
 import { compactAIPage } from '../browser/aiSnapshot';
 import {
   aiGroups,
   aiGroupId,
   scopedAITabs,
+  resolveAIScope,
   resolveAIReference,
   promptAIReferences,
 } from '../browser/aiGroups';
@@ -247,7 +254,7 @@ import { AIExecutionTracker } from './aiExecution';
 import { validAITaskMemory } from '../browser/aiTaskMemory';
 import { aiToolProgress } from '../browser/aiProgress';
 import { compactAIToolContext } from './aiContextBudget';
-import { aiProviderTools, aiToolParameters } from '../browser/aiToolSchemas';
+import { AI_TOOL_FIELDS, aiProviderTools, aiToolParameters } from '../browser/aiToolSchemas';
 import { validateHookSchema } from '../browser/aiHookSchemas';
 import { aiKey } from '../browser/aiKeys';
 import { attachAIInputGuard } from './aiInterrupt';
@@ -1521,7 +1528,7 @@ return function registerScopedAI(
   const scopeChanged = () => {
     if (!controllers.current() || controllers.current()?.state.conversationId === conversationStore!.current().id) sendUI('ai-scope-changed', executionState().groupId);
   };
-  const setScope = (next: unknown) => {
+  const setScope = (next: unknown, options: { preserveTaint?: boolean } = {}) => {
     if (next !== null && typeof next !== 'string')
       throw new Error('Choose a group ID or null for All groups.');
     const available = scopedAITabs(access.tabs(), next);
@@ -1530,7 +1537,7 @@ return function registerScopedAI(
     executionState().externalAccessReview.cancel();
     executionState().authorityRevision += 1;
     clearPrivateInputs();
-    executionState().taint.reset();
+    if (!options.preserveTaint) executionState().taint.reset();
     if (!available.some((tab) => tab.id === executionState().workingTabId))
       executionState().workingTabId = undefined;
     scopeChanged();
@@ -1732,6 +1739,7 @@ return function registerScopedAI(
             throw new Error(
               'Private-data access changed during action review.'
             );
+          recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: answer.response === 1 ? 'completed' : 'cancelled', summary: answer.response === 1 ? 'Action approved' : 'Action declined' });
           executionState().activeRun?.approvals.push({
             tool: name,
             answer: answer.response === 1 ? 'allowed' : 'declined',
@@ -2027,6 +2035,40 @@ return function registerScopedAI(
     });
   };
   const inputAttention = new AIInputAttention(browserActivity);
+  const activityLog = new AIActivityLogStore();
+  const recordActivity = (value: Parameters<AIActivityLogStore['append']>[0]) => {
+    if (configurationDisposed) return;
+    // Capture display names once from in-scope cached metadata, never page probes.
+    const tabId = value.tabId || (['lifecycle', 'inference'].includes(value.kind) ? scopeTab() : undefined);
+    const tabs = scopedAITabs(access.tabs(), executionState().groupId);
+    const tab = tabId ? tabs.find((item) => item.id === tabId) : undefined;
+    const groupId = tab ? aiGroupId(tab) : value.groupId;
+    const group = tab || (groupId ? tabs.find((item) => aiGroupId(item) === groupId) : undefined);
+    const displayName = (name: string | undefined) => name?.replace(/[\u0000-\u001f]/g, '').slice(0, 180) || undefined;
+    const entry = activityLog.append({ ...value, ...(tab ? { tabId: tab.id, tabName: displayName(tab.customName || tab.name) } : {}),
+      groupId, groupName: displayName(group?.sessionName) || (!groupId ? 'All groups' : undefined) });
+    if (!host.isDestroyed()) sendUI('ai-activity-log', entry);
+    return entry;
+  };
+  const finishActivity = (id: number | undefined, value: Parameters<AIActivityLogStore['append']>[0]) => {
+    if (configurationDisposed) return;
+    const entry = id === undefined ? undefined : activityLog.update(id, value);
+    if (!entry) {
+      // Finishing an action that was cleared must not restore its old log row.
+      if (id !== undefined && id <= activityLog.clearedThrough) return;
+      recordActivity(value); return;
+    }
+    if (!host.isDestroyed()) sendUI('ai-activity-log', entry);
+  };
+  const activityIdentity = () => {
+    const owner = controllers.current();
+    return {
+      source: owner && !owner.state.conversationId ? 'external' as const : 'internal' as const,
+      agent: owner?.state.agentName || (owner?.state.conversationId ? currentConversation().title : 'Kudium AI') || 'Kudium AI',
+      conversationId: owner?.state.conversationId || (!owner ? currentConversation().id : undefined),
+      groupId: executionState().groupId || undefined,
+    };
+  };
   const emit = (event: AIEvent) => {
     if (configurationDisposed) return;
     const owner = controllers.current();
@@ -2039,6 +2081,12 @@ return function registerScopedAI(
       executionState().composerQueue?.pause();
     if (event.type === 'done') setImmediate(() => executionState().composerQueue?.pump());
     rememberEvent(event);
+    if (['error', 'feedback', 'handoff'].includes(event.type)) recordActivity({
+      ...activityIdentity(), tabId: event.tabId,
+      kind: event.type === 'feedback' ? 'approval' : event.type === 'error' ? 'error' : 'lifecycle',
+      status: event.type === 'error' ? 'failed' : 'completed',
+      summary: event.type === 'feedback' ? 'User response requested' : event.type === 'error' ? 'AI reported an error, see the conversation for details' : 'Control handed back',
+    });
     // Planning and discovery must not reserve or block the human's focused page.
     // Only a tool status with a resolved target starts tab activity.
     if (event.type === 'status' && event.tabId) {
@@ -2689,7 +2737,7 @@ return function registerScopedAI(
       return { result: outcome, observation: { error: (error as Error).message } };
     }
   };
-  const tool = async (
+  const executeTool = async (
     name: AITool,
     args: Record<string, unknown>,
     signal: AbortSignal,
@@ -2998,7 +3046,7 @@ return function registerScopedAI(
         check: () => signal.throwIfAborted(),
         sessionsFor,
         activeRun: executionState().activeRun,
-        setScope: (next) => setScope(next),
+        setScope: (next) => setScope(next, { preserveTaint: true }),
         lastRunTrace: executionState().lastRunTrace,
         skills,
         folder: scopeFolder(),
@@ -3032,10 +3080,14 @@ return function registerScopedAI(
       return aiProjectReference(access.tabs(), args.reference, executionState().groupId);
     }
     if (name === 'set_scope') {
-      scopedAITabs(access.tabs(), args.groupId as string | null);
-      if (executionState().groupId !== null && args.groupId !== executionState().groupId) {
+      const next = resolveAIScope(access.tabs(), args.groupId);
+      const current = executionState().groupId;
+      if (current === next) return { groupId: current, changed: false };
+      const revision = executionState().authorityRevision;
+      const mode = executionState().taskAccessMode ?? accessMode;
+      if (aiScopeNeedsReview(current, next, mode)) {
         const selected = aiGroups(access.tabs()).find(
-          (entry) => entry.id === args.groupId
+          (entry) => entry.id === next
         );
         const approval = await dialog.showMessageBox(host, {
           type: 'question',
@@ -3050,8 +3102,10 @@ return function registerScopedAI(
         if (approval.response !== 1)
           throw new Error('User declined changing AI scope.');
       }
-      setScope(args.groupId);
-      return { groupId: executionState().groupId, changed: true };
+      if (executionState().authorityRevision !== revision || (executionState().taskAccessMode ?? accessMode) !== mode)
+        throw new Error('AI access changed while selecting scope. Retry with the current access mode.');
+      setScope(next, { preserveTaint: true });
+      return { groupId: executionState().groupId, changed: current !== next };
     }
     if (name === 'get_email_context') {
       const email = emailService().status();
@@ -3332,6 +3386,21 @@ return function registerScopedAI(
     )
       throw new Error('Tab is unavailable or outside AI scope.');
     const tab = tabs.find((item) => item.id === id);
+    const navigationDestination = async (value: unknown) => {
+      if (typeof value !== 'string' || !isLocalFileURL(value)) return aiURL(value);
+      const revision = executionState().authorityRevision;
+      const mode = executionState().taskAccessMode ?? accessMode;
+      const url = new URL(value).href;
+      const allowed = () => mode === 'full' || tabs.some(item => sameLocalDocument(item.url, url) || sameLocalDocument(access.contents(item.id)?.getURL() || '', url)) || Boolean(tab && projectFileNavigation(url, tab));
+      if (!allowed()) throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
+      await localDocumentURL(fileURLToPath(url));
+      signal.throwIfAborted();
+      if (revision !== executionState().authorityRevision || mode !== (executionState().taskAccessMode ?? accessMode))
+        throw new Error('AI file access changed. Retry with the current scope.');
+      if (!allowed())
+        throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
+      return url;
+    };
     if (tab && !['list_tabs', 'list_groups', 'find_tabs'].includes(name)) {
       controllers.claim(tab.id);
     }
@@ -3525,7 +3594,7 @@ return function registerScopedAI(
     if (creatingGroup && !access.createTab)
       throw new Error('Group creation requires native tab creation.');
     const newDestination =
-      name === 'new_tab' || creatingGroup ? aiURL(args.url) : undefined;
+      name === 'new_tab' || creatingGroup ? await navigationDestination(args.url) : undefined;
     const needsEarlyReview = newDestination
       ? (creatingGroup && executionState().groupId !== null) ||
         privateBrowserContext() ||
@@ -3578,7 +3647,7 @@ return function registerScopedAI(
     };
     if (name !== 'new_tab' && !creatingGroup) await reviewEarly();
     if (name === 'new_tab' || creatingGroup) {
-      const url = aiURL(args.url);
+      const url = newDestination!;
       const newId = randomUUID();
       if (executionState().groupId !== null && !tab)
         throw new Error('Choose an available group before creating a tab.');
@@ -3587,7 +3656,7 @@ return function registerScopedAI(
       const item: IApp = {
         ...(tab || {}),
         id: newId,
-        name: new URL(url).hostname,
+        name: documentTitle(url),
         url,
         icon: '',
         archived: false,
@@ -5437,7 +5506,7 @@ return function registerScopedAI(
       }
     };
     if (name === 'navigate') {
-      const destination = aiURL(args.url);
+      const destination = await navigationDestination(args.url);
       const requestedWait =
         args.waitUntil === undefined ? 'load' : String(args.waitUntil);
       if (!(AI_NAVIGATION_WAITS as readonly string[]).includes(requestedWait))
@@ -6352,6 +6421,24 @@ return function registerScopedAI(
     });
     return observeAfterAction(name, args, id, outcome, signal);
   };
+  // Every internal, external and nested tool uses this same diagnostic boundary.
+  const tool = async (...parameters: Parameters<typeof executeTool>): Promise<any> => {
+    const [name, args, signal] = parameters;
+    const identity = activityIdentity();
+    const tabId = typeof args.tabId === 'string' ? args.tabId : AI_TOOL_FIELDS[name]?.includes('tabId') ? scopeTab() : undefined;
+    const started = Date.now();
+    const kind = name === 'set_scope' || name === 'switch_group' ? 'scope' as const : 'tool' as const;
+    const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
+    try {
+      const result = await executeTool(...parameters);
+      const failed = result && typeof result === 'object' && (result.ok === false || result.isError === true || typeof result.error === 'string');
+      finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
+      return result;
+    } catch (error) {
+      finishActivity(log?.id, { ...identity, tabId, tool: name, kind, status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
+      throw error;
+    }
+  };
   const execute = async (
     prompt: string,
     controller: AbortController,
@@ -6367,6 +6454,7 @@ return function registerScopedAI(
     // Sending a message continues an existing chat with its current recipient.
     // Older chats have no recipient binding; establish one on explicit send.
     const currentChat = currentConversation();
+    recordActivity({ ...activityIdentity(), model: settings.model, kind: 'lifecycle', status: 'completed', summary: recovery ? 'Chat request resumed' : taskId ? 'Scheduled task started' : 'Chat request received' });
     if (!taskId && prompt && !currentChat.privateRecipient) {
       currentChat.privateRecipient = aiRecipient();
       conversationStore!.save();
@@ -6436,6 +6524,8 @@ return function registerScopedAI(
       recovery || taskId ? new AIRecoveryObservation() : undefined;
     let handoffReason: string | undefined;
     let inferencePending = false;
+    let inferenceLog: ReturnType<typeof recordActivity>;
+    let inferenceStarted = 0;
     const execution = new AIExecutionTracker(messages);
     const loopGuard = new AILoopGuard(aiModelTier(settings.endpoint));
     // Model tiers (spec 4.10): classify by request shape before any model call,
@@ -6497,6 +6587,8 @@ return function registerScopedAI(
           });
         emit({ type: 'status', text: 'Thinking…' });
         inferencePending = true;
+        inferenceStarted = Date.now();
+        inferenceLog = recordActivity({ ...activityIdentity(), model: settings.model, kind: 'inference', status: 'running', summary: isAppleAIEndpoint(settings.endpoint) ? 'Apple on-device response in progress' : 'AI response in progress' });
         compactAIToolContext(messages);
         const runtimeGuide = catalog.guidance();
         if (
@@ -6597,7 +6689,12 @@ return function registerScopedAI(
             'Provider returned an empty reply. Continue to retry.'
           );
         if (isAppleAIEndpoint(settings.endpoint)) loopGuard.check(message);
+        finishActivity(inferenceLog?.id, { ...activityIdentity(), model: settings.model, kind: 'inference', status: 'completed', durationMs: Date.now() - inferenceStarted,
+          toolCalls: message.tool_calls?.length || 0,
+          requestedTools: (message.tool_calls || []).map((call: any) => /^[a-z0-9_]{1,80}$/i.test(call.function?.name) ? call.function.name : 'invalid tool'),
+          summary: message.tool_calls?.length ? `AI requested ${message.tool_calls.length} tool call${message.tool_calls.length === 1 ? '' : 's'}` : 'AI replied without calling a tool' });
         inferencePending = false;
+        inferenceLog = undefined;
         messages.push(message);
         if (
           !message.tool_calls?.length &&
@@ -6657,6 +6754,8 @@ return function registerScopedAI(
           signal.throwIfAborted();
           let output: unknown;
           let receiptArgs: Record<string, unknown> = {};
+          let localToolLog: ReturnType<typeof recordActivity>;
+          const localStarted = Date.now();
           try {
             if (handoffReason)
               throw new Error(
@@ -6685,6 +6784,7 @@ return function registerScopedAI(
               text: aiToolProgress(call.function.name),
             });
             usage.tool();
+            if (['discover_tools', 'update_task_memory'].includes(call.function.name)) localToolLog = recordActivity({ ...activityIdentity(), tabId, tool: call.function.name, kind: 'tool', status: 'running', summary: call.function.name.replace(/_/g, ' ') });
             if (call.function.name === 'discover_tools') {
               output = catalog.discover(args);
             } else if (call.function.name === 'update_task_memory') {
@@ -6735,9 +6835,12 @@ return function registerScopedAI(
             if (call.function.name !== 'discover_tools')
               recoveryObservation?.completed(call.function.name, tabId);
           } catch (error) {
+            if (localToolLog) finishActivity(localToolLog.id, { ...activityIdentity(), tool: call.function.name, kind: 'tool', status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - localStarted, summary: call.function.name.replace(/_/g, ' ') });
+            localToolLog = undefined;
             signal.throwIfAborted();
             output = capabilityFailure(call.function.name, (error as Error).message);
           }
+          if (localToolLog) finishActivity(localToolLog.id, { ...activityIdentity(), tool: call.function.name, kind: 'tool', status: 'completed', durationMs: Date.now() - localStarted, summary: call.function.name.replace(/_/g, ' ') });
           execution.record(call.function.name, receiptArgs, output);
           completion.record(call.function.name, output);
           messages.push({
@@ -6787,6 +6890,7 @@ return function registerScopedAI(
       });
       return { state: 'paused', summary };
     } catch (error) {
+      if (inferencePending) finishActivity(inferenceLog?.id, { ...activityIdentity(), model: settings.model, kind: 'inference', status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - inferenceStarted, summary: signal.aborted ? 'AI response cancelled' : 'AI response failed, see chat for details' });
       // A refused or unavailable review must not consume the original paused
       // context. Only an explicit later resume may retry; Stop still discards it.
       if (reviewingRecovery && !signal.aborted) executionState().activeCheckpoint = recovery;
@@ -7616,6 +7720,15 @@ return function registerScopedAI(
     } finally {
       request.dispose();
     }
+  });
+  ipcMain.handle('ai-activity-log', (event, action) => {
+    trusted(event);
+    if (action === 'clear') {
+      const through = activityLog.clear();
+      if (!host.isDestroyed()) sendUI('ai-activity-log-cleared', through);
+      return through;
+    }
+    return activityLog.read();
   });
   ipcMain.handle('ai-composer-context', (event, reference) => {
     trusted(event);
@@ -8513,6 +8626,7 @@ return function registerScopedAI(
       'ai-composer-files',
       'ai-composer-clear',
       'ai-composer-context',
+      'ai-activity-log',
       'ai-skills',
       'ai-tasks',
       'ai-task-status',

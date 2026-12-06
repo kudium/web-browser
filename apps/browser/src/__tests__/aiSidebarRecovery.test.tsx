@@ -1223,3 +1223,19 @@ it('keeps the New Chat toolbar button enabled while another conversation runs', 
   await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',draft:'Draft in the running chat'}));
   expect(mock.ai.takeOver).not.toHaveBeenCalled();
 });
+
+it('toggles a resizable log below chat without resetting the composer', async () => {
+  const mock = mockAI();
+  Object.assign(mock.ai, { activityLog: jest.fn().mockResolvedValue([]), onActivityLog: jest.fn(() => () => {}) });
+  render(<AISidebar />);
+  await screen.findByText('test');
+  const composer = screen.getByRole('textbox', { name: 'Task for AI' });
+  fireEvent.change(composer, { target: { value: 'Keep this draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Activity log' }));
+  expect(await screen.findByRole('separator', { name: 'Resize activity log' })).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Task for AI' })).toBe(composer);
+  expect(composer).toHaveValue('Keep this draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Hide activity log' }));
+  expect(screen.queryByRole('region', { name: 'AI activity log' })).toBeNull();
+  expect(composer).toHaveValue('Keep this draft');
+});

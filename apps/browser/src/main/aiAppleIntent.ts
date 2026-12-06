@@ -29,7 +29,8 @@ function command(query: string, action: RegExp): boolean {
     /^(?:log[ -]?in|sign[ -]?in)\s+(?:is|was|means|does|works|page|screen|button|error|failed|problem|issue)\b/i.test(
       instruction,
     ) ||
-    /^fill\s+me\s+in\b/i.test(instruction)
+    /^fill\s+me\s+in\b/i.test(instruction) ||
+    /^search\s+(?:is|was|means|does|works|button|field|box|error|problem|issue)\b/i.test(instruction)
   )
     return false;
   return action.test(instruction);
@@ -44,7 +45,7 @@ export const appleFillRequested = (query: string) =>
 export const appleActionRequested = (query: string) =>
   command(
     query,
-    /^(?:fill|autofill|click|type|enter|select|open|navigate|close|create|save|send|submit|delete|change|set|configure|enable|disable|download|upload|scroll|back|forward|reload|sign[ -]?in|log[ -]?in)\b/i,
+    /^(?:fill|autofill|click|type|enter|select|open|navigate|close|create|save|send|submit|delete|change|set|configure|enable|disable|search|download|upload|scroll|back|forward|reload|sign[ -]?in|log[ -]?in)\b/i,
   );
 
 export const appleCredentialLookupRequested = (query: string) =>

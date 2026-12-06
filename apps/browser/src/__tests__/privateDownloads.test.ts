@@ -44,7 +44,8 @@ it('isolates private lists, broadcasts and controls without writing history or d
   });
   const hosts = [host(regular), host(first), host(second)];
   (BrowserWindow.getAllWindows as jest.Mock).mockReturnValue(hosts);
-  registerDownloadLibrary(jest.fn(), () => true);
+  const publicDocument = jest.fn();
+  registerDownloadLibrary(jest.fn(), () => true, publicDocument);
   [regular, first, second].forEach(trackDownloads);
   const contents = { id: 1, session: first };
   const download = (session: any, name: string, source?: any) => {
@@ -123,6 +124,10 @@ it('isolates private lists, broadcasts and controls without writing history or d
     await expect(handler(event, 'cancel', record.id)).rejects.toThrow(
       'no longer in history',
     );
+    const privateSend = jest.fn();
+    await handler({sender:{session:first,mainFrame:frame,send:privateSend},senderFrame:frame}, 'open-browser', record.id);
+    expect(privateSend).toHaveBeenCalledWith('browser-tab-request', {action:'open-external',url: new URL('file://' + record.path).href});
+    expect(publicDocument).not.toHaveBeenCalled();
     await expect(performDownloadAction('open-file', record.id)).rejects.toThrow(
       'no longer in history',
     );

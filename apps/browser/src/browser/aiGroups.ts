@@ -80,6 +80,23 @@ export function aiGroups(tabs: IApp[]): AIGroup[] {
   return [...groups.values()];
 }
 
+/** Normalize an explicitly requested scope, without changing the live controller. */
+export function resolveAIScope(tabs: IApp[], value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !value) throw new Error('Choose a group ID, group link or null for All groups.');
+  const groups = aiGroups(tabs);
+  if (groups.some(group => group.id === value)) return value;
+  const deep = parseTabReference(value);
+  if (deep || value.startsWith('@')) {
+    if (deep?.tab) throw new Error('Use a group link to select scope, not a tab link.');
+    return resolveAIReference(tabs, value, null).groupId;
+  }
+  const matches = [...new Set(tabs.filter(tab => !tab.archived && groupKey(tab) === value).map(aiGroupId))];
+  if (matches.length > 1) throw new Error('Group ID is ambiguous. Use its kudium://group link with space.');
+  if (matches.length === 1) return matches[0];
+  throw new Error('Selected group is unavailable. Use a group ID from list_groups or its kudium://group link.');
+}
+
 export function scopedAITabs(tabs: IApp[], groupId: string | null) {
   if (groupId !== null && !aiGroups(tabs).some((group) => group.id === groupId))
     throw new Error('Selected group is unavailable. Choose an AI scope again.');

@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.36', date: '2026-12-05', title: 'Compact Developer tools and website storage',
+    highlights: [
+      ['Review pull requests in Developer', 'A dedicated pull request tab brings lists, details and failed checks into the workspace. Open the pull request in your browser from either view, and reach branch and repository actions beside your project.'],
+      ['More room for your code', 'Cleaner Git, file and terminal headers reduce repeated controls. Resize the commit message, follow committing and pushing beside the footer buttons, or stop an operation while preserving any commit already saved locally.'],
+      ['Manage website storage', 'Open Storage from Settings or the app menu. Progressive background measurements show website data separately from shared profile files and HTTP cache, with search and scoped cache or data clearing.'],
+      ['Open local documents', 'Local HTML and PDF files can open in browser tabs through system file associations, using existing local file access protections.'],
+      ['Clearer assistant and connection activity', 'Improved AI activity, remote sessions, group access, Apple local-model handling, account sync and connection management make ongoing work easier to follow.'],
+      ['Steadier everyday navigation', 'Holding Control with Ctrl+Tab reliably opens recent tabs, while quick presses switch directly. Address hover reveals the path without shifting the hostname, and copying includes the complete URL. Downloads and file navigation also receive reliability improvements.'],
+    ],
+  },
+  {
     version: '1.0.35', date: '2026-12-05', title: 'Stable hook panels and a better start page',
     highlights: [
       ['A start page that fits your space', 'A quieter landscape, clock and compact shortcuts blend with the space accent. Group tabs appear as shortcuts when available, with their cached website icons.'],

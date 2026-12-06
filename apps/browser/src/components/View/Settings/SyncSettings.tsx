@@ -47,8 +47,7 @@ export function SyncSettings({
             <div>
               <strong>Kudium Browser Account</strong>
               <p className="preference-note">
-                Sync across devices after signing in. Older encrypted backups
-                may need a recovery key once.
+                Keep your spaces, tabs and preferences in sync across devices.
               </p>
             </div>
             <Switch
@@ -62,9 +61,9 @@ export function SyncSettings({
               }
             />
           </div>
-          {settings.enabled && settings.provider === 'kudiumbrowser' && (
+          {(
             <AccountSyncSettings
-              enabled
+              enabled={settings.enabled && settings.provider === 'kudiumbrowser'}
               passwordsEnabled={Boolean(settings.categories.passwords)}
               notesEnabled={Boolean(settings.categories.notes)}
               personalDataEnabled={Boolean(settings.categories.personalData)}

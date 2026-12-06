@@ -16,6 +16,12 @@ const label = (value: string) => {
     throw new Error('Invalid sync label');
   return value;
 };
+// Website titles are unbounded locally. Keep portable metadata within the
+// existing wire limit without changing local names or splitting an emoji.
+const portableLabel = (value: string) => {
+  if (typeof value !== 'string') return label(value);
+  return label(value.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ''));
+};
 function webUrl(value: string): string | undefined {
   if (typeof value !== 'string' || value.length > 8192) return undefined;
   try {
@@ -65,7 +71,7 @@ export function buildSyncSnapshot(input: {
             throw new Error('Too many sync folders');
           return {
             id: id(space.id),
-            name: label(space.name),
+            name: portableLabel(space.name),
             color: space.color,
             useWebsiteColors:
               space.useWebsiteColors === true ? true : undefined,
@@ -76,7 +82,7 @@ export function buildSyncSnapshot(input: {
               : undefined,
             folders: space.folders.map((folder) => ({
               id: id(folder.id),
-              name: label(folder.name),
+              name: portableLabel(folder.name),
             })),
           };
         }),
@@ -85,11 +91,11 @@ export function buildSyncSnapshot(input: {
           sessionId: id(app.sessionId || 'legacy'),
           spaceId: id(app.spaceId || 'default'),
           folderId: app.folderId ? id(app.folderId) : undefined,
-          name: label(app.name),
-          sessionName: app.sessionName ? label(app.sessionName) : undefined,
+          name: portableLabel(app.name),
+          sessionName: app.sessionName ? portableLabel(app.sessionName) : undefined,
           ...(input.continuity ? {
-            sessionSlug: app.sessionSlug ? label(app.sessionSlug) : undefined,
-            customName: app.customName ? label(app.customName) : undefined,
+            sessionSlug: app.sessionSlug ? portableLabel(app.sessionSlug) : undefined,
+            customName: app.customName ? portableLabel(app.customName) : undefined,
             tabPinned: app.tabPinned === true,
             parentTabId: app.parentTabId === undefined ? app.openerTabId : app.parentTabId,
             tabLinksCollapsed: app.tabLinksCollapsed,
@@ -116,7 +122,7 @@ export function buildSyncSnapshot(input: {
                   id: id(app.id),
                   sessionId: id(app.sessionId || 'legacy'),
                   spaceId: id(app.spaceId || 'default'),
-                  title: label(app.customName || app.name),
+                  title: portableLabel(app.customName || app.name),
                   url,
                 },
               ]

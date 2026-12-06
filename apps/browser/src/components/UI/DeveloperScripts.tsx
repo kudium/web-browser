@@ -11,6 +11,7 @@ import {
 } from '@radix-ui/themes';
 import {
   Play,
+  LoaderCircle,
   ChevronDown,
   Plus,
   Pencil,
@@ -720,19 +721,20 @@ export function DeveloperScripts({
               <Dialog.Description size="2" className="developer-script-hint">
                 Run saved commands in a new project terminal.
               </Dialog.Description>
-              {importMessage && (
-                <p role="status" className="developer-script-hint">
-                  {importMessage}
-                </p>
-              )}
               <div className="developer-script-list" aria-busy={loading}>
-                {loading && (
-                  <p className="developer-script-hint">Loading scripts…</p>
-                )}
                 <div className="developer-script-toolbar">
-                  <span>
-                    {scripts.length} saved{' '}
-                    {scripts.length === 1 ? 'script' : 'scripts'}
+                  <span
+                    role={loading || importMessage ? 'status' : undefined}
+                    className="developer-script-status"
+                  >
+                    {loading ? (
+                      <>
+                        <LoaderCircle size={12} className="loading-spinner" aria-hidden="true" />
+                        Loading scripts…
+                      </>
+                    ) : (
+                      <>{importMessage || `${scripts.length} saved ${scripts.length === 1 ? 'script' : 'scripts'}`}</>
+                    )}
                   </span>
                   <div>
                     <Button
@@ -778,7 +780,10 @@ export function DeveloperScripts({
                                 : 'This project'}
                             </span>
                           </div>
-                          <code title={script.command}>{script.command}</code>
+                          <details className="developer-script-command-details">
+                            <summary>Command</summary>
+                            <code>{script.command}</code>
+                          </details>
                         </div>
                         <Button
                           size="1"

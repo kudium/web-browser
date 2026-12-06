@@ -93,6 +93,10 @@ shifted bracket aliases are supported. Common editing/window controls are reserv
 Customizing an action replaces its default aliases; resetting restores them. Native
 menus show the first binding, and the input dispatcher recognizes all configured
 bindings. Current registered browser shortcuts take priority over website handlers.
+Ctrl+Tab uses the native input dispatcher as its sole keyboard route. Native Next
+Tab and Previous Tab items display the shortcut without registering a competing
+accelerator. Quick release commits immediately; holding Control for 200ms opens
+the MRU chooser. Releasing Control commits, and Escape cancels.
 
 ## Verification
 

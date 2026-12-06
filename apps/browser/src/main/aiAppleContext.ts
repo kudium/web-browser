@@ -21,10 +21,28 @@ function compactSchema(value: any, propertyMap = false): any {
       ]),
   );
 }
-function observation(value: any): string {
+function observation(value: any, query = '', limit = 1100): string {
   const raw = text(value);
   try {
     const parsed = JSON.parse(raw);
+    // Search controls must survive a long listing description in the small model's budget.
+    if (/\bsearch\b/i.test(query) && parsed && !Array.isArray(parsed) && Array.isArray(parsed.elements)) {
+      const controls = parsed.elements.map((element: any, index: number) => ({
+        element, index, score: (/search/i.test(`${element.label || ''} ${element.name || ''} ${element.type || ''}`) ? 20 : 0) + (/textbox|combobox|button|searchbox/i.test(element.role || '') ? 5 : 0),
+      })).sort((a: any, b: any) => b.score - a.score || a.index - b.index).slice(0, 5);
+      const focused = {
+        snapshotId: parsed.snapshotId,
+        title: String(parsed.title || '').slice(0, 80),
+        elements: controls.map(({element}: any) => ({ id: element.id, role: element.role, label: String(element.label || element.name || '').slice(0, 80), ...(element.frameId ? {frameId:element.frameId} : {}) })),
+        text: String(parsed.text || '').slice(0, 160),
+        abridged: true,
+      };
+      while (JSON.stringify(focused).length > limit && focused.elements.length > 1) focused.elements.pop();
+      if (JSON.stringify(focused).length > limit) focused.text = '';
+      if (JSON.stringify(focused).length > limit) focused.title = '';
+      if (JSON.stringify(focused).length > limit) return JSON.stringify({snapshotId:focused.snapshotId,elements:focused.elements});
+      return JSON.stringify(focused);
+    }
     if (Array.isArray(parsed) && raw.length > 1000) {
       const focused = parsed.filter((item) => item?.focused === true);
       const rest = parsed.filter((item) => item?.focused !== true);
@@ -178,6 +196,7 @@ export function appleAIContext(request: any, tight: boolean | number = false) {
     }
   }
   const actionRequested = appleActionRequested(query);
+  const searching = actionRequested && /\bsearch\b/i.test(query);
   const tools = (request.tools ?? [])
     .filter(
       (tool: any) =>
@@ -202,6 +221,7 @@ export function appleAIContext(request: any, tight: boolean | number = false) {
       );
       const score =
         (name === 'discover_tools' ? 1000 : 0) +
+        (searching && ['type', 'press_key', 'find_element'].includes(name) ? 180 : 0) +
         (name === 'list_saved_logins' && appleFillRequested(query)
           ? 150
           : 0) +
@@ -349,7 +369,7 @@ export function appleAIContext(request: any, tight: boolean | number = false) {
     const isLatest = index === latestUser;
     const content =
       message.role === 'tool'
-        ? observation(message.content)
+        ? observation(message.content, query, budget(1100, 600))
         : text(message.content);
     const limit = isLatest
       ? content.length

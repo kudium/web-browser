@@ -10,6 +10,7 @@ import { whatsNew } from "./whats-new";
 import type { groupReleaseHistory, ReleaseHistoryEntry } from "./releases";
 const radixStylesheetVersion = createHash("sha256").update(readFileSync(new URL("../node_modules/@radix-ui/themes/styles.css", import.meta.url))).digest("hex").slice(0, 12);
 const stylesheetVersion = createHash("sha256").update(readFileSync(new URL("../public/site.css", import.meta.url))).digest("hex").slice(0, 12);
+const accountRelayVersion = createHash("sha256").update(readFileSync(new URL("../public/account-relay.js", import.meta.url))).digest("hex").slice(0, 12);
 const accountDataVersion = createHash("sha256").update(readFileSync(new URL("../public/account-data.js", import.meta.url))).digest("hex").slice(0, 12);
 const authScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/auth.js", import.meta.url))).digest("hex").slice(0, 12);
 const passkeyScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/passkeys.ts", import.meta.url))).digest("hex").slice(0, 12);
@@ -1147,6 +1148,18 @@ export function accountPage(
               <div className="account-section-heading"><h2 id="devices-heading">Signed-in devices</h2><span className="account-device-count" data-account-session-count /></div>
               <p className="account-section-description">Manage where you're signed in.</p>
               <div className="account-session-list" data-account-sessions aria-busy="true"><p className="account-session-status" role="status">Loading your devices…</p></div>
+              <section data-account-relay className="account-sign-in-methods" aria-labelledby="relay-devices-heading">
+                <div className="account-section-heading"><h2 id="relay-devices-heading">Browser connections</h2><button type="button" className="account-button" data-relay-refresh>Refresh</button></div>
+                <p className="account-section-description">Connect automatically in Browser Preferences → External AI, or create a token to pair manually.</p>
+                <div data-relay-list className="account-session-list" />
+                <form data-relay-create className="passkey-create"><label>Device name<input name="name" maxLength={80} placeholder="My Mac" autoComplete="off" required /></label><button type="submit" className="account-button">Create device token</button></form>
+                <div data-relay-secret hidden>
+                  <div className="passkey-create"><label>Device token<input data-relay-token type="password" readOnly autoComplete="off" aria-label="Device token" /></label>
+                  <button type="button" className="account-button" data-relay-copy>Copy</button><button type="button" className="account-button" data-relay-done>Done</button></div>
+                  <p className="account-caption">Shown once. Paste into Browser Preferences → External AI → Manual pairing. Never share this token with an AI.</p>
+                </div>
+                <p data-relay-feedback className="account-session-status" role="status" />
+              </section>
               <div className="account-sign-in-methods" data-sign-in-methods>
                 <div className="account-section-heading"><h2>Sign-in methods</h2></div>
                 <p className="account-section-description">Use a passkey to sign in with Touch ID, Face ID, or your device screen lock.</p>
@@ -1166,6 +1179,7 @@ export function accountPage(
         <script src={`/assets/auth.js?v=${authScriptVersion}`} defer />
         <script src={`/assets/passkeys.js?v=${passkeyScriptVersion}`} type="module" />
         <script src="/assets/sessions.js?v=2" defer />
+        <script src={`/assets/account-relay.js?v=${accountRelayVersion}`} defer />
         <script src={`/assets/account-data.js?v=${accountDataVersion}`} defer />
       </Layout>
     )

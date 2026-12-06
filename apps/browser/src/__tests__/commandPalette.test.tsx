@@ -22,6 +22,7 @@ jest.mock('../browser/client', () => ({
     preferenceAction: jest.fn(() => Promise.resolve()),
     history: jest.fn(() => Promise.resolve([])),
     onHistory: jest.fn(() => () => {}),
+    command: jest.fn(),
   },
 }));
 Object.assign(global, {
@@ -71,6 +72,23 @@ const mount = (initialGroup?: IApp) => {
     }),
   };
 };
+
+it.each([
+  ['kudium://tab/6ffa6653-d165-4021-a85d-f88a1159fe35?group=3f7f8729-2d0e-495a-a284-2e8bd0f9505a&space=default', 'Focus tab', 'submit'],
+  ['kudium://group/3f7f8729-2d0e-495a-a284-2e8bd0f9505a?space=default', 'Focus group', 'submit'],
+  ['kudium://tab/6ffa6653-d165-4021-a85d-f88a1159fe35?group=3f7f8729-2d0e-495a-a284-2e8bd0f9505a&space=default', 'Focus tab', 'click'],
+  ['kudium://group/3f7f8729-2d0e-495a-a284-2e8bd0f9505a?space=default', 'Focus group', 'click'],
+])('routes %s through %s (%s) to native reference focus', (url, label, activation) => {
+  const {input, select}=mount();
+  const before=AppManager.getAll();
+  fireEvent.change(input,{target:{value:url}});
+  expect(screen.getByText(label)).toBeInTheDocument();
+  if (activation === 'click') fireEvent.click(screen.getByRole('option', {name: new RegExp(label)}));
+  else fireEvent.submit(input.closest('form')!);
+  expect(browser.command).toHaveBeenCalledWith({id:'',action:'open-reference',url});
+  expect(AppManager.getAll()).toEqual(before);
+  expect(select).not.toHaveBeenCalled();
+});
 
 it('places a new tab immediately after the triggering tab rather than at the end', () => {
   const later = { ...source, id: 'later', url: 'https://example.com/later', name: 'Later' };

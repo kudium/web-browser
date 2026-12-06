@@ -13,7 +13,7 @@ const mockOwner={webContents:mockContents,isDestroyed:()=>false,isVisible:()=>tr
 jest.mock('electron',()=>({app:{getPath:()=>'/tmp'},ipcMain:{handle:jest.fn()},BrowserWindow:{getAllWindows:()=>[mockOwner]},Notification:{isSupported:()=>false}}));
 jest.mock('fs',()=>({existsSync:()=>false,writeFileSync:jest.fn(),renameSync:jest.fn(),unlinkSync:jest.fn()}));
 jest.mock('../main/localStorage',()=>({safeStorage:{encryptString:(value:string)=>Buffer.from(value)}}));
-jest.mock('../main/preferences',()=>({getBrowserPreferences:()=>({activityToasts:mockEnabled,activitySound:mockSound,activitySoundName:'chime'}),onBrowserPreferencesChanged:(listener:()=>void)=>{mockPreferenceChange=listener}}));
+jest.mock('../main/preferences',()=>({getBrowserPreferences:()=>({activityToasts:mockEnabled,activitySound:mockSound,activitySoundName:'system'}),onBrowserPreferencesChanged:(listener:()=>void)=>{mockPreferenceChange=listener}}));
 jest.mock('../main/groupLocks',()=>({getGroupLocks:()=>({locked:()=>mockLocked,subscribe:(listener:()=>void)=>{mockLockChange=listener}})}));
 jest.mock('../main/appToast',()=>({showAppToast:jest.fn(async()=>{}),dismissAppToast:jest.fn()}));
 jest.mock('../main/activitySound',()=>({playActivitySound:jest.fn()}));
@@ -75,5 +75,5 @@ it('silent hook failures remain unread and visible without playing a sound',()=>
   expect(browserActivity().list().find(item=>item.id===entry.id)?.asRead).toBe(false);
   expect(browserActivity().list()[0]).not.toHaveProperty('silent');
   browserActivity().create({title:'Requested notification'},{source:'hook'});
-  expect(playActivitySound).toHaveBeenCalledWith('chime');
+  expect(playActivitySound).toHaveBeenCalledWith('system');
 });

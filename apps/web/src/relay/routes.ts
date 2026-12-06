@@ -12,6 +12,8 @@ export interface RelayOptions {
   service: RelayService;
   /** Account bearer check (the desktop sign-in credential); absent in tests without auth. */
   authenticate?: Authenticate;
+  /** Cookie session authentication for the account dashboard, with CSRF checks. */
+  authenticateWebRequest?: (request: Request) => Promise<string>;
   /** Public relay host such as `relay.kudium.com`; devices get `<id>.<host>` when set. */
   relayHost?: string;
   now?: () => number;
@@ -96,6 +98,7 @@ export function createRelay(options: RelayOptions) {
   };
   const accountFor = async (c: Ctx) => {
     const token = bearer(c);
+    if (!token && options.authenticateWebRequest) return options.authenticateWebRequest(c.req.raw);
     if (!token || !authenticate) throw new HTTPException(401, { message: 'unauthorized' });
     try {
       return await authenticate(token);
@@ -107,8 +110,7 @@ export function createRelay(options: RelayOptions) {
     const device = await store.getDevice(deviceId);
     if (!device) throw new HTTPException(404, { message: 'unknown_device' });
     const token = bearer(c);
-    if (!token) throw new HTTPException(401, { message: 'unauthorized' });
-    if (token.startsWith('kd_')) {
+    if (token?.startsWith('kd_')) {
       if (hash(token) !== device.tokenHash) throw new HTTPException(401, { message: 'unauthorized' });
       return device;
     }

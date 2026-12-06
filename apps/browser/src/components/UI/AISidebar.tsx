@@ -1,3 +1,4 @@
+import { AIActivityLog } from './AIActivityLog';
 import type { SidebarMenuRequest, NotesScopeRequest } from '../../browser/sidebarActions';
 import { nativeSidebarPage } from '../../utils/hooks/useSidebarPages';
 import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
@@ -22,6 +23,7 @@ import {
   Trash2,
   ListTodo,
   RotateCcw,
+  ScrollText,
 } from 'lucide-react';
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
 import { AIThinkingSlider } from './AIThinkingSlider';
@@ -1400,8 +1402,10 @@ export function AISidebar({
     }
   };
   const otherInternalBusy = workingTabs.some(tab => tab.conversationId && tab.conversationId !== chatState?.selectedId);
+  const [activityLogOpen, setActivityLogOpen] = useState(false);
   const assistantActions = (tasks = false) => (
     <div className="ai-compact-actions">
+      {!tasks && <button type="button" aria-label="Activity log" title="Activity log" aria-expanded={activityLogOpen} aria-controls="ai-chat-activity-log" onClick={() => setActivityLogOpen(value => !value)}><ScrollText size={17} /></button>}
       <button
         type="button"
         className="ai-history-toggle"
@@ -1656,6 +1660,7 @@ export function AISidebar({
             )}
             {assistantActions()}
           </AssistantPageHeader>
+          <div className="ai-chat-content">
           {chatState && historyOpen && (
             <div id="ai-chat-history-panel" className="ai-chat-history-panel">
               <AIChatSwitcher
@@ -2574,6 +2579,8 @@ export function AISidebar({
               </button>
             </div>
           </form>
+          </div>
+          <AIActivityLog open={activityLogOpen && pageOpen('assistant')} onClose={() => setActivityLogOpen(false)} onFocusTab={onFocusTab} />
         </div>
       </AssistantPanelHost>
       </SidebarPageColumns>

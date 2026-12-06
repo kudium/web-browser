@@ -4,7 +4,7 @@ import {
   validateSyncSettings,
   cloudSyncStatus,
 } from '../browser/cloudSync';
-import { buildSyncSnapshot } from '../main/sync/snapshot';
+import { buildSyncSnapshot, validateIncomingSnapshot } from '../main/sync/snapshot';
 import { encryptSyncRecord, decryptSyncRecord } from '../main/sync/encryption';
 import { defaultPreferences } from '../browser/preferences';
 
@@ -174,4 +174,14 @@ it('preserves legacy provider opt-outs and supports both choices independently',
   expect(() =>
     validateSyncSettings({ ...defaultSyncSettings(), icloud: 'yes' })
   ).toThrow('Invalid');
+});
+
+it('bounds exported labels without changing local titles or splitting surrogate pairs', () => {
+  const title = 'x'.repeat(255) + '🐈' + 'x'.repeat(300);
+  const app = { id: 'tab', sessionId: 'group', name: title, sessionName: title, sessionSlug: title, customName: title, url: 'https://example.com', icon: '' };
+  const snapshot = validateIncomingSnapshot(buildSyncSnapshot({ settings: defaultSyncSettings(), deviceId: 'device', apps: [app], spaces: [], preferences: defaultPreferences, now: 1 }));
+  expect(app.name).toBe(title);
+  expect(snapshot.workspace?.apps[0].name).toBe('x'.repeat(255));
+  expect(snapshot.workspace?.apps[0].sessionName).toBe('x'.repeat(255));
+  expect(snapshot.openTabs?.[0].title).toBe('x'.repeat(255));
 });

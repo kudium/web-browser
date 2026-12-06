@@ -40,8 +40,8 @@ export const browser: BrowserClient = {
     window.electron.browser.preferences(action, patch),
   appUpdates: (action) => window.electron.browser.appUpdates(action),
   onAppUpdates: (callback) => window.electron.browser.onAppUpdates(callback),
-  preferenceAction: (action, profileId) =>
-    window.electron.browser.preferenceAction(action, profileId),
+  preferenceAction: (action, profileId, storage) =>
+    window.electron.browser.preferenceAction(action, profileId, storage),
   onPreferences: (callback) => window.electron.browser.onPreferences(callback),
   onNativeOverlayReady: (callback) => window.electron.browser.onNativeOverlayReady(callback),
   onSidebarHoverEdge: (callback) => window.electron.browser.onSidebarHoverEdge(callback),

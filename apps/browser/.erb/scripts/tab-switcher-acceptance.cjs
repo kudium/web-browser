@@ -3,7 +3,8 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-module.exports = async ({ main, evaluate, out, url }) => {
+module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
+  new MenuBuilder({mainWindow:main}).buildMenu();
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const until = async (expression) => {
     for (let index = 0; index < 100; index++) {
@@ -49,6 +50,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
       if (contents) break;
       await wait(20);
     }
+    if (!contents) console.error('Switcher fixture state:', await evaluate(main, `({active:document.querySelector('.horizontal-tab.active')?.getAttribute('data-tab-motion'),apps:JSON.parse(localStorage.getItem('user_apps')||'[]').map(item=>({id:item.id,url:item.url,archived:item.archived}))})`), webContents.getAllWebContents().filter(item=>!item.isDestroyed()).map(item=>({id:item.id,url:item.getURL(),loading:item.isLoadingMainFrame()})));
     assert(contents, 'Visited page loaded: '+id);
     const original=contents.capturePage.bind(contents);
     contents.capturePage=(...args)=>{captures.push(id);return original(...args);};
@@ -118,6 +120,26 @@ module.exports = async ({ main, evaluate, out, url }) => {
     0,
     'Quick chords must never display the popup',
   );
+  // A physical modifier release follows the new first responder when the
+  // chooser moves focus from a webpage to chrome. Exercise both input sources
+  // repeatedly with the production application menu installed.
+  for (const origin of ['website', 'chrome', 'website']) {
+    const target = origin === 'chrome' ? main.webContents :
+      main.contentView.children.find(view => view instanceof WebContentsView && view.getVisible() && view.webContents.session !== main.webContents.session)?.webContents;
+    assert(target, 'Held shortcut source is available: ' + origin);
+    target.focus();
+    const started = Date.now();
+    begin(target);
+    await until(`!!document.querySelector('.tab-switcher-dialog')`);
+    assert(Date.now() - started < 700, 'Held chooser appears promptly from ' + origin);
+    assert.equal(await active(), 'one', 'Holding does not commit from ' + origin);
+    end(main.webContents);
+    await until(`!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-main-three"]').classList.contains('active')`);
+    begin(main.webContents);
+    end(main.webContents);
+    await until(`document.querySelector('[data-tab-motion="horizontal-main-one"]').classList.contains('active')`);
+    samples.push({origin, held:true, elapsedMs:Date.now()-started});
+  }
   main.webContents.focus();
   begin(main.webContents);
   await wait(100);
@@ -207,6 +229,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
           'Additional thumbnail consumers replay cached state and unsubscribe independently',
           'Quick Ctrl+Tab toggles last/current from chrome and websites without popup',
           'Holding Control after releasing Tab opens chooser promptly',
+          'Production native menu cannot prematurely commit held shortcuts from chrome or webpages',
           'Repeated Tab while held browses without activating',
           'Control release commits highlighted tab',
           'Reverse navigation and Escape cancellation',

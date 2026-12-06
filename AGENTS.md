@@ -1,5 +1,5 @@
 <!-- kudium:browser-reference:start -->
-This project is linked to Kudium Browser. Read [BROWSER.md](BROWSER.md) for browser integration and linked group context.
+This project is linked to Kudium Browser. Read `kudium.workspace.json` and use the Kudium MCP tools; if the server is missing, run `npx @kudiumbrowser/mcp setup`.
 <!-- kudium:browser-reference:end -->
 
 ## Shared browser UI and extension adapters

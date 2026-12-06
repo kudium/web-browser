@@ -6,6 +6,7 @@ import {
   resolveAIReference,
   promptAIReferences,
   scopedAITabs,
+  resolveAIScope,
 } from '../browser/aiGroups';
 import { updateGroupSettings } from '../utils/groupSettings';
 import { IApp } from '../types';
@@ -117,4 +118,18 @@ it('resolves Markdown prose mentions without treating code samples as context', 
       '**@work** how many tabs? _@home/mail_ `@literal` \n```\n@sample\n``` email@work'
     )
   ).toEqual(['work', 'home/mail']);
+});
+
+it('normalizes explicitly requested scopes across stable IDs, deep links, aliases and raw group IDs', () => {
+  const work = aiGroupId(tabs[0]);
+  expect(resolveAIScope(tabs, null)).toBeNull();
+  expect(resolveAIScope(tabs, work)).toBe(work);
+  expect(resolveAIScope(tabs, 'work')).toBe(work);
+  expect(resolveAIScope(tabs, '@work')).toBe(work);
+  expect(resolveAIScope(tabs, 'kudium://group/work?space=default')).toBe(work);
+  expect(() => resolveAIScope(tabs, 'kudium://tab/a?group=work&space=default')).toThrow('group link');
+  expect(() => resolveAIScope(tabs, 'kudium://group/work?space=other')).toThrow('unavailable');
+  expect(() => resolveAIScope([tabs[0], { ...tabs[0], id: 'other', spaceId: 'other' }], 'work')).toThrow('ambiguous');
+  expect(() => resolveAIScope([{ ...tabs[0], archived: true }], 'work')).toThrow('unavailable');
+  expect(() => resolveAIScope(tabs, undefined)).toThrow('Choose a group');
 });

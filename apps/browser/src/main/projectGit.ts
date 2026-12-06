@@ -1,5 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { repositoryLinks, githubPullRequest, githubPullRequests, githubPullRequestDetail, githubPullCheckLog } from './projectRepository';
+import { gitOperation, GitOperationStopped, runGitMutation } from './projectGitOperation';
 import { createHash } from 'crypto';
 import { simpleGit } from 'simple-git';
 import type {
@@ -60,9 +63,16 @@ export function validGitRequest(value: unknown): value is ProjectGitRequest {
       request.refresh === undefined || typeof request.refresh === 'boolean'
     );
   if (request.action === 'watch') return typeof request.enabled === 'boolean';
+  if (request.action === 'pull-requests') return ['open', 'closed', 'all'].includes(request.state) && (request.refresh === undefined || typeof request.refresh === 'boolean');
+  if (request.action === 'pull-request-detail') return Number.isSafeInteger(request.number) && request.number > 0 && (request.refresh === undefined || typeof request.refresh === 'boolean');
+  if (request.action === 'pull-check-log') return Number.isSafeInteger(request.number) && request.number > 0 && typeof request.head === 'string' && /^[a-f0-9]{40,64}$/.test(request.head) && typeof request.checkId === 'string' && /^job-[1-9]\d{0,15}$/.test(request.checkId) && Number.isSafeInteger(Number(request.checkId.slice(4)));
+  if (request.action === 'repository-info') return request.refresh === undefined || typeof request.refresh === 'boolean';
+  if (request.action === 'branches' || request.action === 'repository-history') return true;
+  if (request.action === 'open-repository-link') return ['pulls', 'branches', 'pull', 'checks'].includes(request.target) && (!['pull', 'checks'].includes(request.target) || (Number.isSafeInteger(request.number) && request.number! > 0));
   const validId = (id: unknown) =>
     typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id);
-  if (request.action === 'cancel-generation') return validId(request.requestId);
+  if (request.action === 'cancel-generation' || request.action === 'stop-operation') return validId(request.requestId);
+  if ('requestId' in request && request.requestId !== undefined && !validId(request.requestId)) return false;
   if (
     !('version' in request) ||
     typeof request.version !== 'string' ||
@@ -81,6 +91,7 @@ export function validGitRequest(value: unknown): value is ProjectGitRequest {
     (!value.amend ||
       (typeof value.head === 'string' && /^[a-f0-9]{40,64}$/.test(value.head)));
   if (request.action === 'last-commit') return true;
+  if (request.action === 'switch-branch') return typeof request.branch === 'string' && request.branch.length <= 1024 && !!request.branch && !request.branch.startsWith('-') && !/[\s\0]/.test(request.branch);
   if (request.action === 'generate-message')
     return validId(request.requestId) && validAmend(request);
   if (
@@ -108,7 +119,22 @@ export function validGitRequest(value: unknown): value is ProjectGitRequest {
   return request.action === 'push';
 }
 
-// Every process has a wall deadline and output ceiling, including noisy hooks.
+/** Finder launches omit common developer-tool paths needed by repository hooks. */
+export function projectGitEnvironment(env: NodeJS.ProcessEnv = process.env, home = os.homedir()) {
+  const inherited = Object.fromEntries(Object.entries(env).filter(([name]) =>
+    !name.startsWith('GIT_') && !['PAGER', 'EDITOR', 'VISUAL'].includes(name)));
+  const extra = process.platform === 'win32' ? [] : [
+    path.join(home, '.local/bin'), path.join(home, '.bun/bin'), path.join(home, '.volta/bin'),
+    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin',
+  ];
+  return {
+    ...inherited,
+    PATH: [...new Set([...(env.PATH || '').split(path.delimiter).filter(Boolean), ...extra])].join(path.delimiter),
+    GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_OPTIONAL_LOCKS: '0',
+  };
+}
+
+// Reads have wall deadlines. Commit and push use explicit cancellation; all output is bounded.
 async function run(
   root: string,
   args: string[],
@@ -118,7 +144,12 @@ async function run(
 ): Promise<string> {
   ensureAccess();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), network ? 60000 : 30000);
+  if (args[0] === 'commit' || args[0] === 'push') {
+    try { return await runGitMutation(root, args, projectGitEnvironment(), ensureAccess); }
+    catch (error) { if (error instanceof GitOperationStopped) throw error; throw new Error(gitError(error)); }
+  }
+  const timeoutMs = network ? 60000 : 30000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let overflow = false;
   let length = 0;
   const git = simpleGit({
@@ -134,19 +165,8 @@ async function run(
       'GIT_OPTIONAL_LOCKS',
       'GCM_INTERACTIVE',
     ],
-    timeout: { block: network ? 60000 : 30000, stdOut: false, stdErr: false },
-  }).env({
-    ...Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) =>
-          !name.startsWith('GIT_') &&
-          !['PAGER', 'EDITOR', 'VISUAL'].includes(name),
-      ),
-    ),
-    GIT_TERMINAL_PROMPT: '0',
-    GCM_INTERACTIVE: 'never',
-    GIT_OPTIONAL_LOCKS: '0',
-  });
+    timeout: { block: timeoutMs, stdOut: false, stdErr: false },
+  }).env(projectGitEnvironment());
   git.outputHandler((_command, stdout, stderr) => {
     const count = (chunk: Buffer) => {
       length += chunk.length;
@@ -1431,8 +1451,11 @@ async function workspaceGit(
     const results: { root: WorkspaceRoot; result: ProjectGitResult }[] = [];
     // Repositories are independent; keep completed commits if a later one fails.
     for (const root of chosen) {
+      if (gitOperation.getStore()?.signal.aborted) break;
       try {
-        results.push({ root, result: await route(root, request) });
+        const result = await route(root, request);
+        results.push({ root, result });
+        if (result.stopped) break;
       } catch (error) {
         throw new Error(
           `${results.length ? 'Completed ' + results.map((entry) => entry.root.name).join(', ') + '. ' : ''}${root.name}: ${gitError(error)}`,
@@ -1442,12 +1465,14 @@ async function workspaceGit(
     const errors = results
       .filter((entry) => entry.result.pushError)
       .map((entry) => `${entry.root.name}: ${entry.result.pushError}`);
+    const stopped = results.some(entry => entry.result.stopped) || results.length < chosen.length;
     return {
+      stopped,
       state: (await workspaceSnapshot(folder, check)).state,
       commit: results.find((entry) => entry.result.commit)?.result.commit,
-      pushed: results.every((entry) => entry.result.pushed),
+      pushed: !stopped && results.every((entry) => entry.result.pushed),
       pushError: errors.length ? errors.join('; ') : undefined,
-      notice: `${request.action === 'commit' ? 'Committed' : 'Pushed'} ${results.map((entry) => entry.root.name).join(', ')}${request.action === 'commit' && request.push && !errors.length ? ' and pushed' : ''}.`,
+      notice: stopped ? `${results.some(entry => entry.result.commit) ? 'Commit saved. ' : ''}Git operation stopped.` : `${request.action === 'commit' ? 'Committed' : 'Pushed'} ${results.map((entry) => entry.root.name).join(', ')}${request.action === 'commit' && request.push && !errors.length ? ' and pushed' : ''}.`,
     };
   }
   throw new Error('Invalid Git workspace request.');
@@ -1554,9 +1579,55 @@ export async function projectGit(
   if (
     !validGitRequest(request) ||
     request.action === 'watch' ||
-    request.action === 'cancel-generation'
+    request.action === 'cancel-generation' || request.action === 'stop-operation'
   )
     throw new Error('Invalid Git request.');
+  if (['repository-info', 'pull-requests', 'pull-request-detail', 'pull-check-log', 'branches', 'repository-history', 'switch-branch', 'open-repository-link'].includes(request.action)) {
+    let target = request.repository;
+    if (target === undefined) {
+      const catalog = await discoverRepositories(folder, ensureAccess);
+      if (catalog.repositories?.length !== 1) throw new Error('Choose a repository for this action.');
+      target = catalog.repositories[0].path;
+    }
+    const repo = await selectedRepository(folder, target, ensureAccess);
+    const switching = request.action === 'switch-branch';
+    if (mutations.has(repo.root)) throw new Error('Another Git action is running. Try again when it finishes.');
+    if (switching) mutations.add(repo.root);
+    try {
+      const snapshot = await status(repo);
+      const remote = snapshot.remote || 'origin';
+      const address = await run(repo.root, ['config', '--get', `remote.${remote}.url`], repo.check).catch(() => '');
+      repo.check();
+      const info = { branch: snapshot.branch, head: snapshot.head, ahead: snapshot.ahead, behind: snapshot.behind, version: snapshot.version, ...repositoryLinks(address) };
+      if (request.action === 'pull-requests') return { repositoryInfo: info, ...await githubPullRequests(repo.root, info, request.state, projectGitEnvironment(), repo.check, request.refresh) };
+      if (request.action === 'pull-request-detail') return { repositoryInfo: info, ...await githubPullRequestDetail(repo.root, info, request.number, projectGitEnvironment(), repo.check, request.refresh) };
+      if (request.action === 'pull-check-log') return await githubPullCheckLog(repo.root, info, request.number, request.head, request.checkId, projectGitEnvironment(), repo.check);
+      if (request.action === 'repository-info') return { repositoryInfo: { ...info, ...await githubPullRequest(repo.root, info, snapshot.head || '', projectGitEnvironment(), repo.check, request.refresh) } };
+      if (request.action === 'open-repository-link') {
+        const openUrl = ['pull', 'checks'].includes(request.target) && info.url?.startsWith('https://github.com/') ? `${info.url}/pull/${request.number}${request.target === 'checks' ? '/checks' : ''}` : request.target === 'pulls' ? info.pullsUrl : request.target === 'branches' ? info.branchesUrl : undefined;
+        if (!openUrl) throw new Error('No supported web repository was found.');
+        return { openUrl };
+      }
+      if (request.action === 'repository-history') {
+        if (!snapshot.head) return { history: [] };
+        const log = await run(repo.root, ['log', '-50', '--format=%H%x00%s%x00%aN%x00%aI', ...(repo.prefix ? ['--', literal(repo.prefix)] : [])], repo.check);
+        return { history: log.trim().split('\n').filter(Boolean).map(line => { const [hash, subject, author, date] = line.split('\0'); return { hash, subject, author, date }; }) };
+      }
+      const refs = await run(repo.root, ['for-each-ref', '--count=500', '--sort=refname', '--format=%(refname:lstrip=2)', 'refs/heads/'], repo.check);
+      const branches = refs.trim().split('\n').filter(Boolean).map(name => ({ name, current: name === snapshot.branch }));
+      if (request.action === 'branches') return { branches, repositoryInfo: info };
+      if (request.action !== 'switch-branch') throw new Error('Invalid repository action.');
+      if (repo.prefix) throw new Error('Link the repository root before switching branches.');
+      if (request.version !== snapshot.version) throw new Error('Changes have moved since your last review. Refresh branches and try again.');
+      if (!branches.some(branch => branch.name === request.branch)) throw new Error('This local branch no longer exists. Refresh branches.');
+      const dirty = await run(repo.root, ['status', '--porcelain', '-z', '--untracked-files=normal'], repo.check);
+      if (dirty) throw new Error('Commit or stash your changes before switching branches.');
+      await run(repo.root, ['switch', '--no-guess', '--', request.branch], repo.check);
+      return { state: await status(repo), notice: `Switched to ${request.branch}.` };
+    } finally {
+      if (switching) mutations.delete(repo.root);
+    }
+  }
   if (request.repository === undefined && 'version' in request) {
     ensureAccess();
     const reviewed = reviewedWorkspaces.get(await fs.promises.realpath(folder));
@@ -1613,6 +1684,7 @@ export async function projectGit(
   try {
     const state = (await previewState(repo, request)) || (await status(repo));
     if (request.action === 'status') return { state };
+    if (!('version' in request)) throw new Error('Invalid Git action.');
     const indexOnly = ['commit', 'last-commit', 'generate-message'].includes(
       request.action,
     );
@@ -1851,14 +1923,15 @@ export async function projectGit(
       return { state: await status(repo) };
     }
     if (request.action === 'push') {
-      await push(repo, state);
-      return { pushed: true, state: await status(repo) };
+      try { await push(repo, state); return { pushed: true, state: await status(repo) }; }
+      catch (error) { if (error instanceof GitOperationStopped) return { stopped:true, state:await status(repo) }; throw error; }
     }
     if (request.action !== 'commit') throw new Error('Invalid Git action.');
     if (!state.staged.length && !request.amend)
       throw new Error('Stage changes before committing.');
     checkCommitScope(state);
-    await run(
+    let stopped = false;
+    try { await run(
       repo.root,
       [
         'commit',
@@ -1868,20 +1941,24 @@ export async function projectGit(
       ],
       repo.check,
     );
+    } catch (error) { if (error instanceof GitOperationStopped) stopped = true; else throw error; }
     const commit = (
-      await run(repo.root, ['rev-parse', 'HEAD'], repo.check)
+      await run(repo.root, ['rev-parse', '--verify', 'HEAD'], repo.check).catch(error => { if (stopped && !state.head) return ''; throw error; })
     ).trim();
+    if (stopped && (!commit || commit === state.head)) return { stopped:true, state:await status(repo) };
     let pushError: string | undefined;
-    if (request.push) {
+    if (request.push && !stopped) {
       try {
         await push(repo, await status(repo));
       } catch (reason) {
-        pushError = gitError(reason);
+        if (reason instanceof GitOperationStopped) stopped = true;
+        else pushError = gitError(reason);
       }
     }
     return {
       commit,
-      pushed: !!request.push && !pushError,
+      stopped,
+      pushed: !!request.push && !pushError && !stopped,
       pushError,
       state: await status(repo),
     };

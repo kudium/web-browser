@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain, WebContents } from 'electron';
 import { HistoryAction, HistoryRecord } from '../browser/history';
 import { expiredRecord, retentionCutoff } from '../browser/systemSpaceRetention';
 import { HistoryPersistence } from './historyPersistence';
+import { isLocalFileURL } from '../utils/localFileURL';
 
 let persistence: HistoryPersistence | undefined;
 let loadError: Error | undefined;
@@ -17,7 +18,7 @@ function webAddress(value: string) {
     const url = new URL(value);
     return (
       value.length <= 8192 &&
-      ['https:', 'http:'].includes(url.protocol) &&
+      (['https:', 'http:'].includes(url.protocol) || isLocalFileURL(value)) &&
       !url.username &&
       !url.password
     );
@@ -124,7 +125,7 @@ export function recordVisit(url: string, title: string, profile: string) {
   } catch {
     return;
   }
-  if (!['http:', 'https:'].includes(address.protocol)) return;
+  if (!['http:', 'https:'].includes(address.protocol) && !isLocalFileURL(url)) return;
   address.username = '';
   address.password = '';
   if (!webAddress(address.href)) return;

@@ -38,6 +38,10 @@ import { restoreShortcuts, validateShortcuts } from '../browser/shortcuts';
 import { normalizeSleepSites } from '../browser/sleepingTabs';
 import { validateSearchEngines } from '../browser/searchEngines';
 import { clearSessionSiteData } from './siteData';
+import { workspaceStorageContext } from './extensionWorkspaceGroups';
+import { measureStorage, storageReview, storageMutations, invalidateStorage, measureStorageSite } from './siteStorage';
+import { websiteOrigin, type StorageClearRequest, type StorageReport, type StorageSiteRequest } from '../browser/siteStorage';
+import { installedExtensionOrigins } from './extensions';
 import { showBrowserDialog } from './dialogs';
 import {
   extensionMenu,
@@ -91,7 +95,7 @@ let openPage:
         | 'import'
         | 'passwords'
         | 'spaces'
-        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
       personalDataScope?: string
     ) => void)
@@ -263,6 +267,11 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
   let preferences: BrowserPreferences;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // Retire the old automatic chime. Users can opt into system sounds again.
+    if (saved.activitySoundName === 'chime') {
+      saved.activitySoundName = 'system';
+      saved.activitySound = false;
+    }
     // Earlier builds persisted an automatic-on default, not explicit consent.
     if(saved.usageDiagnosticsConsentVersion !== 1) saved.shareUsageDiagnostics=false;
     if (saved.shortcuts)
@@ -369,7 +378,7 @@ export function updateBrowserPreferences(patch: Partial<BrowserPreferences>) {
 }
 export function showBrowserPreferences(
   _owner: BrowserWindow,
-  section?: 'archive' | 'sync' | 'import' | 'passwords' | 'spaces' | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+  section?: 'archive' | 'sync' | 'import' | 'passwords' | 'spaces' | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
   personalDataScope?: string
 ) {
@@ -384,7 +393,7 @@ export function registerPreferences(
       | 'import'
       | 'passwords'
       | 'spaces'
-      | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+      | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
     personalDataScope?: string
   ) => void,
@@ -430,7 +439,7 @@ export function registerPreferences(
           | 'import'
           | 'passwords'
           | 'spaces'
-          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
           | 'updates';
       }
     ) => {
@@ -443,7 +452,7 @@ export function registerPreferences(
             patch?.section === 'import' ||
             patch?.section === 'passwords' ||
             patch?.section === 'spaces' ||
-            patch?.section === 'hooks' || patch?.section === 'updates' || ['appearance', 'shortcuts', 'performance', 'routing', 'ai', 'extensions'].includes(patch?.section || '')
+            patch?.section === 'hooks' || patch?.section === 'updates' || ['appearance', 'shortcuts', 'performance', 'routing', 'ai', 'extensions', 'storage'].includes(patch?.section || '')
             ? patch?.section
             : undefined
         );
@@ -462,10 +471,86 @@ export function registerPreferences(
   );
   ipcMain.handle(
     'browser-preference-action',
-    async (event, action: PreferenceAction, profileId?: string) => {
+    async (event, action: PreferenceAction, profileId?: string, storage?: StorageClearRequest | StorageSiteRequest | { refresh?: boolean }) => {
       const owner = ownerOf(event);
       const requestBinding = watchIPCRequest(event, isTrusted);
       try {
+        if (action === 'storage-list' || action === 'storage-clear' || action === 'storage-site') {
+          const available = getExtensionProfiles().filter(profile => profile.session.isPersistent() && !profile.owner.isDestroyed());
+          const unique = available.filter((profile, index) => available.findIndex(item => item.session === profile.session) === index);
+          if (typeof profileId !== 'string' || !profileId || (profileId !== 'all' && !available.some(profile => profile.id === profileId))) throw new Error('Choose an available browser profile.');
+          const selected = profileId === 'all' ? unique : available.filter(profile => profile.id === profileId);
+          const capture = (profile: typeof unique[number]) => {
+            const targetSession = profile.session, targetOwner = profile.owner;
+            const context = workspaceStorageContext(profile.session);
+            const stamp = JSON.stringify({ id: profile.id, revision: profile.revision, groups: context.groups });
+            const assert = () => {
+              requestBinding.assert();
+              const current = getExtensionProfile(profile.id);
+              if (current !== profile || current.session !== targetSession || current.owner !== targetOwner || targetOwner.isDestroyed() || stamp !== JSON.stringify({ id: profile.id, revision: profile.revision, groups: workspaceStorageContext(targetSession).groups })) throw new Error('This profile or its groups changed. Refresh storage and try again.');
+            };
+            return { context, stamp, assert };
+          };
+          if (action === 'storage-site') {
+            if (
+              profileId === 'all' || !storage || !('origin' in storage) ||
+              !('reviewId' in storage) || typeof storage.reviewId !== 'string' ||
+              typeof storage.origin !== 'string' || websiteOrigin(storage.origin) !== storage.origin
+            ) throw new Error('Invalid storage detail request.');
+            const profile = selected[0];
+            const { assert } = capture(profile);
+            assert();
+            const site = await measureStorageSite(profile.session, storage.reviewId, storage.origin);
+            assert();
+            return { kind: 'storage-site', site };
+          }
+          if (action === 'storage-list') {
+            if (storage && ('kind' in storage || 'origin' in storage || (storage.refresh !== undefined && typeof storage.refresh !== 'boolean'))) throw new Error('Invalid storage request.');
+            const report: StorageReport = { kind: 'storage-report', profiles: [], notices: [] };
+            const targets = selected.slice(0, 50);
+            if (selected.length > 50) report.notices.push('Showing the first 50 profiles. Choose a profile to inspect it individually.');
+            let index = 0;
+            const deadline = Date.now() + 30000;
+            const validations: (() => void)[] = [];
+            const read = async () => {
+              while (index < targets.length && Date.now() < deadline) {
+                const profile = targets[index++];
+                try {
+                  const { context, stamp, assert } = capture(profile);
+                  validations.push(assert);
+                  report.profiles.push(await measureStorage(profile.session, { id: profile.id, name: profile.name, groups: context.groups.map(group => group.name), origins: context.origins }, stamp, assert, !!(storage && 'refresh' in storage && storage.refresh)));
+                } catch { requestBinding.assert(); report.notices.push(`Storage for ${profile.name} is unavailable. Unlock any groups sharing this profile and try again.`); }
+              }
+            };
+            await Promise.all(Array.from({ length: Math.min(2, targets.length) }, read));
+            requestBinding.assert();
+            validations.forEach(assert => assert());
+            if (index < targets.length) report.notices.push('Some profiles were not measured within the time limit. Choose a profile to inspect it individually.');
+            return report;
+          }
+          if (profileId === 'all' || !storage || !('kind' in storage) || !['cache', 'data'].includes(storage.kind) || typeof storage.reviewId !== 'string' || storage.reviewId.length > 100 || (storage.origin !== undefined && websiteOrigin(storage.origin) !== storage.origin)) throw new Error('Invalid storage clear request.');
+          const profile = selected[0];
+          const { context, assert } = capture(profile);
+          const review = storageReview(profile.session, storage.reviewId);
+          if (storage.origin && !review.sites.some(site => site.origin === storage.origin)) throw new Error('This website is no longer in the reviewed storage list. Refresh it.');
+          if (storageMutations.has(profile.session)) throw new Error('Storage is already being cleared.');
+          storageMutations.add(profile.session);
+          try {
+            const answer = await showBrowserDialog(owner, {
+              message: `Clear ${storage.kind === 'cache' ? 'cached files' : 'site data'} for ${storage.origin || profile.name}?`,
+              detail: `${storage.kind === 'data' ? 'Removes website cookies, saved site data and cached files. This may sign you out and remove offline data. Related addresses that share cookies may also be signed out.' : 'Removes cached website files, including offline caches. Your cookies and logins will be kept.'}\n\nAffected groups: ${context.groups.map(group => group.name).join(', ') || profile.name}. Shared browser storage is cleared once. Saved passwords, project files and extension storage are kept.`,
+              buttons: ['Cancel', 'Clear'], defaultId: 0, cancelId: 0,
+            });
+            assert();
+            storageReview(profile.session, storage.reviewId);
+            if (answer.response !== 1) return { kind: 'storage-cleared', cleared: false };
+            try {
+              await profile.session.clearData({ dataTypes: storage.kind === 'cache' ? ['cache'] : ['cache', 'cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'backgroundFetch', 'webSQL'], ...(storage.origin ? { origins: [storage.origin] } : { excludeOrigins: installedExtensionOrigins() }), originMatchingMode: 'origin-in-all-contexts' });
+            } finally { invalidateStorage(profile.session); }
+            requestBinding.assert();
+            return { kind: 'storage-cleared', cleared: true };
+          } finally { storageMutations.delete(profile.session); }
+        }
         if (action === 'protection-status') return browserProtection().status();
         if (action === 'update-protection') return browserProtection().update();
         if (
@@ -550,6 +635,9 @@ export function registerPreferences(
               id: profile.id,
               name: profile.name,
               extensions: profile.session.extensions.getAllExtensions().length,
+              persistent: profile.session.isPersistent(),
+              storageId: getExtensionProfiles().find(item => item.session === profile.session)?.id,
+              groups: (() => { try { return workspaceStorageContext(profile.session).groups.map(group => group.name); } catch { return []; } })(),
             })),
             languages: session.defaultSession.availableSpellCheckerLanguages,
             versions: {

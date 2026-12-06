@@ -1,4 +1,4 @@
-export type DeveloperView = 'pages' | 'files' | 'git';
+export type DeveloperView = 'pages' | 'files' | 'git' | 'pulls';
 const key = 'kudiumbrowser.developer.views';
 const eventName = 'kudiumbrowser-developer-view-changed';
 export function readDeveloperViews(): Record<string, DeveloperView> {
@@ -7,7 +7,7 @@ export function readDeveloperViews(): Record<string, DeveloperView> {
     return Object.fromEntries(
       Object.entries(saved).filter(
         ([, value]) =>
-          value === 'pages' || value === 'files' || value === 'git',
+          value === 'pages' || value === 'files' || value === 'git' || value === 'pulls',
       ),
     ) as Record<string, DeveloperView>;
   } catch {

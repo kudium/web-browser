@@ -1,3 +1,5 @@
+import { localDocumentURL } from './localDocuments';
+import { isLocalFileURL, browserDocumentPath, localPathURL } from '../utils/localFileURL';
 import { MCP_APPROVAL_LINK, focusMCPApproval } from './mcpApproval';
 import { openTabReference } from './tabReferences';
 import { parseTabReference } from '../browser/tabReferences';
@@ -503,7 +505,7 @@ const openExternalLink = (value: string) => {
       if (referenceLinks.length < 100) referenceLinks.push(value);
     } else if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
       queueHookInstallLink(value);
-    else if (['http:', 'https:'].includes(url.protocol))
+    else if (['http:', 'https:'].includes(url.protocol) || isLocalFileURL(value))
       externalLinks.push({ url: value, activeGroup: true });
     else return;
     if (app.isReady()) {
@@ -537,13 +539,18 @@ app.on('open-url', (event, url) => {
   event.preventDefault();
   openExternalLink(url);
 });
+app.on('open-file', (event, filename) => {
+  event.preventDefault();
+  localDocumentURL(filename).then(openExternalLink).catch(() => log.warn('Unable to open local document.'));
+});
 if (app.isPackaged) app.setAsDefaultProtocolClient('kudium');
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
     argv
-      .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
+      .map(value => localPathURL(value) && browserDocumentPath(value) ? localPathURL(value)! : value)
+      .filter((value) => /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
       .forEach(openExternalLink);
     const host = activeWindows.main;
     if (host?.isMinimized()) host.restore();
@@ -551,7 +558,8 @@ else {
     host?.focus();
   });
   process.argv
-    .filter((value) => /^(https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
+    .map(value => localPathURL(value) && browserDocumentPath(value) ? localPathURL(value)! : value)
+    .filter((value) => /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
     .forEach(openExternalLink);
 }
 
@@ -573,7 +581,8 @@ registerDownloadLibrary(
   (contents) =>
     Object.values(activeWindows).some(
       (window) => windowOwnsContents(window, contents)
-    )
+    ),
+  openExternalLink
 );
 registerPreferences(
   (section, personalDataScope) => {

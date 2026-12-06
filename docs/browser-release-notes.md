@@ -1,12 +1,11 @@
-Stable page panels, a better start page and more useful autofill.
+Compact Developer tools, pull request review and website storage management.
 
-- Keep page hooks in one stable panel area, retaining each tab's views and selection. Matching navigation updates preserve presentation while blocking stale page actions.
-- Search from the start page with Enter or Go using the selected default or custom search engine, replacing the current blank tab. Group shortcuts and space accents keep the start page personal.
-- Use standard website content fullscreen without redundant prompts, with Escape to exit and explicit blocks respected.
-- Browse existing Personal Data passwords on any password field, including signup forms. Related subdomain logins appear as optional choices below exact matches. Authenticated selection fills locally, with group and page checks retained.
-- Reopen autofill by clicking an already focused input, including fields whose pages stop focus events from bubbling. Saving offers Done instead of Back.
-- Copy text without a clipboard-write permission dialog; clipboard reads remain protected.
-- Add nested tabs directly with a quiet parent plus control.
-- Bound release test-worker memory, report stage durations, hash installers in chunks and discard rebuildable files after verified publication.
+- Review pull requests in their own Developer tab, inspect details and failed checks, and open the pull request in your browser from the list or detail view. Branch and repository actions stay close to your project.
+- Keep Git and terminal tools compact with cleaner headers, resizable commit messages and operation status beside the footer buttons. Commit and push remain responsive, with a stop control that preserves commits already saved locally.
+- Manage website storage from Settings or the app menu. Profile totals distinguish shared files and HTTP cache from website data, with progressive background measurements and scoped clearing controls.
+- Open local HTML and PDF documents in browser tabs, with system file associations and existing local file access protections.
+- See clearer AI activity and improve remote session, group access and Apple local-model handling.
+- Improve account sync, connection management, downloads and navigation. Address hover reveals the path without moving the hostname; copying includes the complete URL.
+- Fix held Ctrl+Tab sessions ending early, so quick presses switch directly and holding Control opens the recent-tab chooser.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

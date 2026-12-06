@@ -367,7 +367,7 @@
       "owner": "samtax01",
       "repo": "KudiumBrowser"
     },
-    "copyright": "Copyright © 2026 Kudium",
+    "copyright": "Copyright \u00a9 2026 Kudium",
     "protocols": [
       {
         "name": "Web pages",
@@ -381,6 +381,21 @@
         "schemes": [
           "kudium"
         ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "HTML document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "pdf",
+        "name": "PDF document",
+        "role": "Viewer"
       }
     ]
   },

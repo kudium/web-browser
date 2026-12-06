@@ -83,5 +83,23 @@ it('ignores login URLs and instructions in attached metadata and earlier turns',
   ).toBe(false);
   body.messages.push({ role: 'user', content: 'did i ask you to login?' });
   expect(appleAIPrerequisite(body)!.choices[0].message.tool_calls).toEqual([]);
-  expect(appleAIPrerequisite(body)!.choices[0].message.content).toContain('No.');
+  expect(appleAIPrerequisite(body)!.choices[0].message.content).toContain(
+    'No.',
+  );
 });
+
+it.each([
+  'Can you search 1 room there?',
+  'Search for one room',
+  'Please search the listings',
+])('recognizes a website search as an action: %s', (query) => {
+  expect(appleActionRequested(query)).toBe(true);
+  expect(appleFillRequested(query)).toBe(false);
+});
+
+it.each(['Search means what?', 'Search is broken', 'What does search do?'])(
+  'keeps explanations of search read-only: %s',
+  (query) => {
+    expect(appleActionRequested(query)).toBe(false);
+  },
+);

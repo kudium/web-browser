@@ -12,6 +12,8 @@ import { aiGroups, aiGroupId, groupSlug } from '../browser/aiGroups';
 import { linkProjectFolder } from './developerProject';
 import {WORKSPACE_MANIFEST_FILE} from '../browser/workspaceManifest';
 import type { GroupTransferResult } from '../browser/groupTransfer';
+import { browserDocumentPath } from '../utils/localFileURL';
+import { pathToFileURL } from 'url';
 
 export async function inspectSidebarPath(filePath: string) {
   if (
@@ -42,6 +44,7 @@ export async function inspectSidebarPath(filePath: string) {
       }
     }
   }
+  if (stat.isFile() && browserDocumentPath(real)) return {kind:'file' as const, url:pathToFileURL(real).href};
   const folder = stat.isDirectory() ? real : path.dirname(real);
   return {
     kind: 'project' as const,
@@ -97,6 +100,7 @@ export function registerSidebarDrop(
         const imported = await importFile(space, result.file);
         return { kind: 'import', imported };
       }
+      if (result.kind === 'file') return result;
       pending = { token: randomUUID(), folder: result.folder, space };
       const used = new Set(aiGroups(tabs()).map((group) => group.slug));
       const base = groupSlug(result.name);

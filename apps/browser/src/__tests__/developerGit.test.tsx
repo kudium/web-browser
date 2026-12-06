@@ -487,7 +487,12 @@ it('shows progressive changes before the status request finishes and ignores upd
   await waitFor(() =>
     expect(git).toHaveBeenCalledWith('progress', { action: 'status' }),
   );
+  expect(screen.getByRole('status')).toHaveTextContent('Loading changes…');
+  expect(screen.getByRole('status').querySelector('.loading-spinner')).not.toBeNull();
   act(() => progress('progress', { state: snapshot, partial: true }));
+  expect(screen.getByRole('status')).toHaveTextContent('Loading…');
+  expect(screen.getByRole('status').closest('.developer-git-footer')).not.toBeNull();
+  expect(screen.getByRole('status').querySelector('.loading-spinner')).not.toBeNull();
   expect(
     screen.getByRole('button', { name: 'Select staged file' }),
   ).toBeInTheDocument();
@@ -507,4 +512,106 @@ it('shows progressive changes before the status request finishes and ignores upd
   );
   expect(screen.queryByText('stale')).toBeNull();
   await act(async () => finish({ state: snapshot }));
+});
+
+it('clears the loading status on completion or failure and retains the list and draft during refresh', async () => {
+  let finish: (result: any) => void = () => {};
+  let fail: (reason: Error) => void = () => {};
+  git.mockImplementation(async (_id, request) => request.action === 'status'
+    ? new Promise((resolve, reject) => { finish = resolve; fail = reject; })
+    : {});
+  render(<Theme><DeveloperGit sourceId="loading-status" projectPath="/fixture" active /></Theme>);
+  expect(await screen.findByRole('status')).toHaveTextContent('Loading changes…');
+  await act(async () => finish({state:snapshot}));
+  expect(screen.queryByRole('status')).toBeNull();
+  fireEvent.change(screen.getByRole('textbox',{name:'Commit message'}),{target:{value:'Keep this draft'}});
+  fireEvent.click(screen.getByRole('button',{name:'Refresh Git'}));
+  expect(screen.getByRole('status')).toHaveTextContent('Loading…');
+  expect(screen.getByRole('status').querySelector('.loading-spinner')).not.toBeNull();
+  expect(screen.getByRole('button',{name:'Select staged file'})).toBeInTheDocument();
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('Keep this draft');
+  expect(screen.queryByRole('button',{name:'Stop Git operation'})).toBeNull();
+  await act(async () => fail(new Error('Could not load Git changes')));
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not load Git changes');
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('Keep this draft');
+});
+
+it('keeps commit failures visible across background refreshes and preserves the draft for retry', async () => {
+  git.mockImplementation(async (_id, request) => request.action === 'status' ? {state:snapshot} : request.action === 'commit' ? Promise.reject(new Error('pre-commit: npm command not found')) : {});
+  const view = render(<Theme><DeveloperGit sourceId="commit-error" projectPath="/fixture" active /></Theme>);
+  await screen.findByText('main');
+  fireEvent.change(screen.getByRole('textbox',{name:'Commit message'}), {target:{value:'fix: preserve error'}});
+  fireEvent.click(screen.getByRole('button',{name:/^Commit$/}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('pre-commit: npm command not found');
+  await waitFor(() => expect(git.mock.calls.filter(([,request])=>request.action==='status').length).toBeGreaterThan(1));
+  await act(async () => changed('commit-error'));
+  expect(screen.getByRole('alert')).toHaveTextContent('pre-commit: npm command not found');
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('fix: preserve error');
+  view.rerender(<Theme><DeveloperGit sourceId="commit-error" projectPath="/fixture" active={false} /></Theme>);
+  view.rerender(<Theme><DeveloperGit sourceId="commit-error" projectPath="/fixture" active /></Theme>);
+  await act(async () => changed('commit-error'));
+  expect(screen.getByRole('alert')).toHaveTextContent('pre-commit: npm command not found');
+  fireEvent.click(screen.getByRole('button',{name:'Dismiss Git error'}));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps a push failure visible after a successful commit and refresh without asking for a second commit', async () => {
+  const committed = {...snapshot,staged:[],ahead:1};
+  git.mockImplementation(async (_id, request) => request.action === 'status' ? {state:committed} : request.action === 'commit' ? {commit:'abcdef123',pushError:'pre-push lint failed',state:committed} : {});
+  // Initial review still includes the staged changes.
+  git.mockImplementationOnce(async () => ({state:snapshot}));
+  render(<Theme><DeveloperGit sourceId="push-error" projectPath="/fixture" active /></Theme>);
+  await screen.findByText('main');
+  fireEvent.change(screen.getByRole('textbox',{name:'Commit message'}), {target:{value:'feat: result'}});
+  fireEvent.click(screen.getByRole('button',{name:'Commit and Push'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Commit saved. Push failed: pre-push lint failed');
+  await act(async () => changed('push-error'));
+  expect(screen.getByRole('alert')).toHaveTextContent('Commit saved. Push failed: pre-push lint failed');
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('');
+  expect(screen.getByRole('button',{name:'Push'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:/^Commit$/})).toBeDisabled();
+});
+
+it('shows the cancellable phase in the footer and keeps a stopped pre-commit draft', async () => {
+  let finish: (result: unknown) => void = () => {};
+  let phase: (id: string, requestId: string, phase: 'commit' | 'push') => void = () => {};
+  Object.assign(window.electron.siteDeveloper,{onGitOperation:jest.fn(callback => {phase=callback;return jest.fn();})});
+  git.mockImplementation(async (_id, request) => {
+    if(request.action==='status') return {state:snapshot};
+    if(request.action==='commit') return new Promise(resolve => {finish=resolve;});
+    if(request.action==='stop-operation') {finish({stopped:true,state:snapshot});return {};}
+    return {};
+  });
+  render(<Theme><DeveloperGit sourceId="stop-commit" projectPath="/fixture" active /></Theme>);
+  await screen.findByText('main');
+  fireEvent.change(screen.getByRole('textbox',{name:'Commit message'}),{target:{value:'fix: retained draft'}});
+  fireEvent.click(screen.getByRole('button',{name:/^Commit$/}));
+  expect(await screen.findByText('Committing…')).toBeVisible();
+  const requestId = git.mock.calls.find(([,request])=>request.action==='commit')[1].requestId;
+  act(() => phase('other-project',requestId,'push'));
+  expect(screen.getByText('Committing…')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Stop Git operation'}));
+  await screen.findByText('Git operation stopped.');
+  expect(git).toHaveBeenCalledWith('stop-commit',{action:'stop-operation',requestId});
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('fix: retained draft');
+  expect(screen.queryByRole('button',{name:'Stop Git operation'})).toBeNull();
+});
+
+it('shows Pushing and preserves a saved commit when the push is stopped', async () => {
+  let finish: (result: unknown) => void = () => {};
+  let phase: (id: string, requestId: string, phase: 'commit' | 'push') => void = () => {};
+  Object.assign(window.electron.siteDeveloper,{onGitOperation:jest.fn(callback => {phase=callback;return jest.fn();})});
+  git.mockImplementation(async (_id,request) => request.action==='status'?{state:snapshot}:request.action==='commit'?new Promise(resolve => {finish=resolve;}):{});
+  render(<Theme><DeveloperGit sourceId="stop-push" projectPath="/fixture" active /></Theme>);
+  await screen.findByText('main');
+  fireEvent.change(screen.getByRole('textbox',{name:'Commit message'}),{target:{value:'feat: committed'}});
+  fireEvent.click(screen.getByRole('button',{name:'Commit and Push'}));
+  const requestId = git.mock.calls.find(([,request])=>request.action==='commit')[1].requestId;
+  act(() => phase('stop-push',requestId,'push'));
+  expect(screen.getByText('Pushing…')).toBeVisible();
+  await act(async () => finish({commit:'abcdef123',stopped:true,state:{...snapshot,staged:[],ahead:1}}));
+  await screen.findByText('Commit saved. Git operation stopped.');
+  expect(screen.getByRole('textbox',{name:'Commit message'})).toHaveValue('');
+  expect(screen.getByRole('button',{name:'Push'})).toBeEnabled();
 });

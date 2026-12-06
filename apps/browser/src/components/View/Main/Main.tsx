@@ -216,6 +216,7 @@ import { PageCaptureDialog } from '../../UI/PageCaptureDialog';
 import type { PageCaptureMode } from '../../../browser/pageCapture';
 import { ExtensionToolbar } from '../../../browser/ExtensionToolbar';
 import { resolveAddress } from '../../../utils/navigation';
+import { isLocalFileURL, documentTitle, browserDocumentPath } from '../../../utils/localFileURL';
 import {
   moveTab,
   reorderTabs,
@@ -2335,7 +2336,7 @@ export function Main() {
         if ((request.action === 'open-external' || request.action === 'open-sidebar') && request.url) {
           try {
             const url = new URL(request.url);
-            if (!['http:', 'https:'].includes(url.protocol)) return;
+            if (!['http:', 'https:'].includes(url.protocol) && !(request.action === 'open-external' && isLocalFileURL(url.href))) return;
             const apps = AppManager.getAll();
             const routing = request.action === 'open-sidebar' ? [] : await browser
               .preferences('get')
@@ -2874,7 +2875,12 @@ export function Main() {
     sidebarDropBusy.current = true;
     try {
       const result = await window.electron.siteDeveloper.drop(file, active.id);
-      if (result.kind === 'project') {
+      if (result.kind === 'file') {
+        const destination = commandDestination(AppManager.getAll(), selected, result.url, false, active.id);
+        const item = destination.existing || destination.app;
+        if (destination.app) AppManager.add(destination.app);
+        if (item) select(item);
+      } else if (result.kind === 'project') {
         openNewGroup(active.id, { project: result });
       } else if (result.imported) {
         const { imported } = result;
@@ -2893,6 +2899,17 @@ export function Main() {
       setMoveMessage(error instanceof Error ? error.message : String(error));
     } finally {
       sidebarDropBusy.current = false;
+    }
+  };
+  const dropLocalFiles = async (files: File[]) => {
+    if (files.length > 100 || (files.length > 1 && !files.every(file => browserDocumentPath(file.name)))) {
+      setMoveMessage('Drop up to 100 documents, or one project folder or group file.');
+      return;
+    }
+    for (const file of files) {
+      const detail = await window.electron.siteDeveloper.droppedProjectFile(file);
+      if (detail) window.dispatchEvent(new CustomEvent('kudiumbrowser-open-project-file', { detail }));
+      else await dropSidebarFile(file);
     }
   };
   const sectionDropProps = (section: SidebarSection) => ({
@@ -3015,13 +3032,8 @@ export function Main() {
           </ContextMenu.Item>
         ) : (
           <>
-            <ContextMenu.Sub>
-              <ContextMenu.SubTrigger>Add to AI</ContextMenu.SubTrigger>
-              <ContextMenu.SubContent>
-                <ContextMenu.Item onSelect={() => addToAI({ kind: 'group', id: aiGroupId(item) })}>Add to internal chat</ContextMenu.Item>
-                <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item, true)).catch(error => setMoveMessage(String(error))); }}>Copy group link for external AI</ContextMenu.Item>
-              </ContextMenu.SubContent>
-            </ContextMenu.Sub>
+            <ContextMenu.Item onSelect={() => addToAI({ kind: 'group', id: aiGroupId(item) })}>Add to chat</ContextMenu.Item>
+            <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item, true)).catch(error => setMoveMessage(String(error))); }}>Copy link for external AI</ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => {
                 openGroupTab(item);
@@ -3753,7 +3765,7 @@ export function Main() {
         else {
           const item: IApp = {
             id: crypto.randomUUID(),
-            name: new URL(url).hostname,
+            name: documentTitle(url),
             url,
             icon: '',
             spaceId: active.id,
@@ -3994,13 +4006,8 @@ export function Main() {
           <ContextMenu.Separator />
         </>
       )}
-      <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>Add to AI</ContextMenu.SubTrigger>
-        <ContextMenu.SubContent>
-          <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>Add to internal chat</ContextMenu.Item>
-          <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy tab link for external AI</ContextMenu.Item>
-        </ContextMenu.SubContent>
-      </ContextMenu.Sub>
+      <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>Add to chat</ContextMenu.Item>
+      <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy link for external AI</ContextMenu.Item>
       <ContextMenu.Item
         disabled={!/^https?:\/\//i.test(item.url)}
         onSelect={() =>
@@ -4293,13 +4300,11 @@ export function Main() {
           }
         }}
         onDropCapture={(event) => {
-          const file = event.dataTransfer.files[0];
-          if (!file) return;
+          const files = Array.from(event.dataTransfer.files);
+          if (!files.length) return;
           event.preventDefault();
           event.stopPropagation();
-          window.electron.siteDeveloper.droppedProjectFile(file).then(detail => {
-            if (detail) window.dispatchEvent(new CustomEvent('kudiumbrowser-open-project-file', { detail }));
-          }).catch(reason => setMoveMessage(String(reason)));
+          dropLocalFiles(files).catch(reason => setMoveMessage(String(reason)));
         }}
         aria-label={side ? `Tabs on ${side}` : 'Tabs in current group'}
       >
@@ -4601,15 +4606,7 @@ export function Main() {
           event.preventDefault();
           event.stopPropagation();
           setFileDragging(false);
-          if (event.dataTransfer.files.length !== 1) {
-            setMoveMessage('Drop one group file or project folder at a time.');
-            return;
-          }
-          const file = event.dataTransfer.files[0];
-          window.electron.siteDeveloper.droppedProjectFile(file).then(detail => {
-            if (detail) window.dispatchEvent(new CustomEvent('kudiumbrowser-open-project-file', { detail }));
-            else dropSidebarFile(file);
-          }).catch(reason => setMoveMessage(String(reason)));
+          dropLocalFiles(Array.from(event.dataTransfer.files)).catch(reason => setMoveMessage(String(reason)));
         }}
         onDragOver={(event) => {
           if (

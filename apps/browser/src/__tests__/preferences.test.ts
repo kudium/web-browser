@@ -22,6 +22,22 @@ jest.mock('../main/extensions', () => ({
   installedExtensionOrigins: () => ['chrome-extension://safe'],
 }));
 
+test('Activity sounds default off and retire existing chime preferences', () => {
+  expect(defaultPreferences.activitySound).toBe(false);
+  expect(defaultPreferences.activitySoundName).toBe('system');
+  const location = jest.spyOn(app, 'getPath').mockReturnValue('/retired-activity-chime');
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue(
+    JSON.stringify({ activitySound: true, activitySoundName: 'chime' })
+  );
+  try {
+    expect(getBrowserPreferences()).toMatchObject({ activitySound: false, activitySoundName: 'system' });
+    expect(updateBrowserPreferences({ activitySound: true })).toMatchObject({ activitySound: true, activitySoundName: 'system' });
+  } finally {
+    read.mockRestore();
+    location.mockRestore();
+  }
+});
+
 test('Today reminders are opt-in with validated persisted local schedule', () => {
   expect(defaultPreferences.todoReminders).toEqual(defaultTodoReminders);
   expect(()=>validatePreferences({todoReminders:{...defaultTodoReminders,intervalMinutes:1}})).toThrow('Invalid reminder');

@@ -1,3 +1,4 @@
+import type { AIActivityLogEntry } from '../browser/aiActivityLog';
 import type { ProjectGitRequest, ProjectGitResult } from '../browser/projectGit';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 import type {
@@ -521,6 +522,22 @@ const electronHandler = {
     stop(conversationId?: string): Promise<void> {
       return invokeWhenReady('ai-stop', conversationId);
     },
+    activityLog(): Promise<AIActivityLogEntry[]> {
+      return invokeWhenReady('ai-activity-log');
+    },
+    clearActivityLog(): Promise<number> {
+      return invokeWhenReady('ai-activity-log', 'clear');
+    },
+    onActivityLogCleared(callback: (through: number) => void) {
+      const listener = (_event: IpcRendererEvent, through: number) => callback(through);
+      ipcRenderer.on('ai-activity-log-cleared', listener);
+      return () => ipcRenderer.removeListener('ai-activity-log-cleared', listener);
+    },
+    onActivityLog(callback: (entry: AIActivityLogEntry) => void) {
+      const listener = (_event: IpcRendererEvent, entry: AIActivityLogEntry) => callback(entry);
+      ipcRenderer.on('ai-activity-log', listener);
+      return () => ipcRenderer.removeListener('ai-activity-log', listener);
+    },
     onEvent(callback: (event: AIEvent) => void) {
       const listener = (_event: IpcRendererEvent, value: AIEvent) =>
         callback(value);
@@ -708,6 +725,11 @@ const electronHandler = {
     },
     git(id: string, request: ProjectGitRequest): Promise<ProjectGitResult> {
       return ipcRenderer.invoke('site-developer-git', id, request);
+    },
+    onGitOperation(listener: (id: string, requestId: string, phase: 'commit' | 'push') => void) {
+      const update = (_event: IpcRendererEvent, id: string, requestId: string, phase: 'commit' | 'push') => listener(id, requestId, phase);
+      ipcRenderer.on('site-developer-git-operation', update);
+      return () => { ipcRenderer.removeListener('site-developer-git-operation', update); };
     },
     onGitProgress(listener: (id: string, result: ProjectGitResult) => void) {
       const progress = (_event: IpcRendererEvent, id: string, result: ProjectGitResult) => listener(id, result);
@@ -984,7 +1006,7 @@ const electronHandler = {
           | 'import'
           | 'passwords'
           | 'spaces'
-          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
           | 'updates';
       }
     ): Promise<BrowserPreferences> {
@@ -1010,16 +1032,20 @@ const electronHandler = {
     },
     preferenceAction(
       action: PreferenceAction,
-      profileId?: string
+      profileId?: string,
+      storage?: import('../browser/siteStorage').StorageClearRequest | import('../browser/siteStorage').StorageSiteRequest | { refresh?: boolean }
     ): Promise<
       | PreferenceInfo
       | import('../browser/protection').BrowserProtectionStatus
       | BrowserPreferences
       | CloudSyncStatus
       | { kind: 'diagnostic'; text: string }
+      | import('../browser/siteStorage').StorageReport
+      | import('../browser/siteStorage').StorageClearResult
+      | import('../browser/siteStorage').StorageSiteResult
       | null
     > {
-      return ipcRenderer.invoke('browser-preference-action', action, profileId);
+      return ipcRenderer.invoke('browser-preference-action', action, profileId, storage);
     },
     onPreferences(callback: (preferences: BrowserPreferences) => void) {
       const listener = (

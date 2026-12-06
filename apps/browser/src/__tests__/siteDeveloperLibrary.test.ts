@@ -552,3 +552,23 @@ it('discovers and imports project tasks by reviewed identity and rejects changed
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });
+
+it('opens repository links as new group tabs through the shared tab factory', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'repository-link-'));
+  const linked = jest.spyOn(projects, 'linkedProjectFolder').mockReturnValue(folder);
+  const repository = await import('../main/projectGit');
+  const read = jest.spyOn(repository, 'projectGit').mockResolvedValue({ openUrl: 'https://github.com/team/repo/pulls' });
+  const mainFrame = {};
+  const sender = { id: 101, mainFrame, on: jest.fn(), removeListener: jest.fn(), send: jest.fn(), isDestroyed: () => false };
+  const dispose = registerSiteDeveloperLibrary({ webContents: sender, isDestroyed: () => false } as any, () => tabs, () => undefined);
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(([channel]) => channel === 'site-developer-git').at(-1)![1];
+  try {
+    await handler({ sender, senderFrame: mainFrame }, 'home', { action: 'open-repository-link', target: 'pulls' });
+    expect(sender.send).toHaveBeenCalledWith('browser-tab-request', expect.objectContaining({ action: 'create', sourceId: 'home', app: expect.objectContaining({ url: 'https://github.com/team/repo/pulls', sessionId: home.sessionId, sessionProfileId: home.sessionProfileId, spaceId: home.spaceId, name: 'github.com' }) }));
+    const request = sender.send.mock.calls.find(([channel]) => channel === 'browser-tab-request')![1];
+    expect(request.app.id).not.toBe(home.id);
+    expect(request.app.tabDefaultURL).toBeUndefined();
+    (isGroupLocked as jest.Mock).mockReturnValue(true);
+    await expect(handler({ sender, senderFrame: mainFrame }, 'home', { action: 'open-repository-link', target: 'pulls' })).rejects.toThrow('Unlock');
+  } finally { dispose(); linked.mockRestore(); read.mockRestore(); fs.rmSync(folder, { recursive: true, force: true }); }
+});

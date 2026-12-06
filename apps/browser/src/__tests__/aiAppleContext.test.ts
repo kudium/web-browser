@@ -1,4 +1,8 @@
-import { appleAIContext, APPLE_AI_INSTRUCTIONS, APPLE_AI_FORM_INSTRUCTIONS } from '../main/aiAppleContext';
+import {
+  appleAIContext,
+  APPLE_AI_INSTRUCTIONS,
+  APPLE_AI_FORM_INSTRUCTIONS,
+} from '../main/aiAppleContext';
 import { AI_SYSTEM_PROMPT } from '../main/aiSystemPrompt';
 
 it('preserves receipts and schema constraints while compacting local context', () => {
@@ -407,13 +411,117 @@ it('progressive compaction preserves the question and exact completed writes', (
   expect(request.messages).toHaveLength(5);
 });
 
-
 it('includes credential workflows only for a relevant current task', () => {
   const messages = [{ role: 'user', content: 'Summarize the current page' }];
   const summary = appleAIContext({ messages, tools: [] });
-  expect(summary.messages.some((message: any) => message.content === APPLE_AI_FORM_INSTRUCTIONS)).toBe(false);
-  const form = appleAIContext({ messages: [{ role: 'user', content: 'Fill this login form' }], tools: [] });
-  expect(form.messages.some((message: any) => message.content === APPLE_AI_FORM_INSTRUCTIONS)).toBe(true);
-  expect(APPLE_AI_FORM_INSTRUCTIONS).toContain('Filling does not authorize submitting');
+  expect(
+    summary.messages.some(
+      (message: any) => message.content === APPLE_AI_FORM_INSTRUCTIONS,
+    ),
+  ).toBe(false);
+  const form = appleAIContext({
+    messages: [{ role: 'user', content: 'Fill this login form' }],
+    tools: [],
+  });
+  expect(
+    form.messages.some(
+      (message: any) => message.content === APPLE_AI_FORM_INSTRUCTIONS,
+    ),
+  ).toBe(true);
+  expect(APPLE_AI_FORM_INSTRUCTIONS).toContain(
+    'Filling does not authorize submitting',
+  );
   expect(APPLE_AI_INSTRUCTIONS).toContain('Stop on declined permission');
 });
+
+it('keeps typing capabilities available for an explicit website search without granting saved-data access', () => {
+  const request = {
+    messages: [{ role: 'user', content: 'Can you search 1 room there?' }],
+    tools: ['type', 'press_key', 'read_page', 'fill_saved_login'].map(
+      (name) => ({
+        function: {
+          name,
+          description: 'Interact with an observed field',
+          parameters: { type: 'object', properties: {} },
+        },
+      }),
+    ),
+  };
+  const context = appleAIContext(request);
+  expect(context.tools.some((tool: any) => tool.name === 'type')).toBe(true);
+  expect(
+    context.tools.some((tool: any) => tool.name === 'fill_saved_login'),
+  ).toBe(false);
+});
+
+it('preserves an observed search box and snapshot ID ahead of long listings text', () => {
+  const context = appleAIContext({
+    messages: [
+      { role: 'user', content: 'Can you search 1 room there?' },
+      {
+        role: 'assistant',
+        tool_calls: [
+          { id: 'read', function: { name: 'read_page', arguments: '{}' } },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'read',
+        content: JSON.stringify({
+          title: 'Listings',
+          snapshotId: 'real-snapshot',
+          text: 'Listing description '.repeat(200),
+          elements: [{ id: 8, role: 'textbox', label: 'Search listings' }],
+        }),
+      },
+    ],
+    tools: [{ function: { name: 'read_page', parameters: {} } }],
+  });
+  const result = JSON.parse(
+    context.messages.find((message: any) => message.role === 'tool').content,
+  );
+  expect(result.snapshotId).toBe('real-snapshot');
+  expect(result.elements).toEqual([
+    { id: 8, role: 'textbox', label: 'Search listings' },
+  ]);
+});
+
+it.each([0, 2, 3])(
+  'keeps search observations parseable under context budget level %s',
+  (level) => {
+    const context = appleAIContext(
+      {
+        messages: [
+          { role: 'user', content: 'Search one room' },
+          {
+            role: 'tool',
+            tool_call_id: 'page',
+            content: JSON.stringify({
+              snapshotId: 'exact-snapshot-id',
+              title: 'Listing title '.repeat(20),
+              text: 'Description '.repeat(200),
+              elements: Array.from({ length: 20 }, (_, id) => ({
+                id,
+                role: 'textbox',
+                label:
+                  id === 18 ? 'Search listings' : 'Unrelated field '.repeat(10),
+                frameId: 'exact-frame-id',
+              })),
+            }),
+          },
+        ],
+        tools: [],
+      },
+      level,
+    );
+    const result = JSON.parse(
+      context.messages.find((message: any) => message.role === 'tool').content,
+    );
+    expect(result.snapshotId).toBe('exact-snapshot-id');
+    expect(result.elements[0]).toMatchObject({
+      id: 18,
+      label: 'Search listings',
+      frameId: 'exact-frame-id',
+    });
+  },
+);

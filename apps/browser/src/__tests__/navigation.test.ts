@@ -1,5 +1,24 @@
 import { resolveAddress, sharesOrigin } from '../utils/navigation';
 import { IApp } from '../types';
+import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
+
+it('opens local file URLs without searching and preserves query and fragment', () => {
+  const file = 'file:///Users/example/CloudStorage/Company/Attestation Letter.html?print=1#signature';
+  expect(resolveAddress(file)).toBe(file.replace('Attestation Letter', 'Attestation%20Letter'));
+  expect(resolveAddress('file:///C:/Documents/letter.html')).toBe('file:///C:/Documents/letter.html');
+  expect(() => resolveAddress('file://remote-server/share/letter.html')).toThrow('local file URL');
+  expect(() => resolveAddress('file:relative.html')).toThrow('local file URL');
+});
+
+it('keeps remote pages outside local navigation and does not share opaque origins', () => {
+  const file = 'file:///Users/example/letter.html';
+  expect(isLocalFileURL(file)).toBe(true);
+  expect(localDocumentNavigation(file, 'file:///Users/example/other.html')).toBe(true);
+  expect(localDocumentNavigation('https://example.com', file)).toBe(false);
+  expect(localDocumentNavigation('about:blank', file)).toBe(false);
+  expect(localDocumentNavigation(file, 'file://remote-server/share/letter.html')).toBe(false);
+  expect(sharesOrigin({ url: file } as IApp, 'file:///Users/example/other.html')).toBe(false);
+});
 
 it('normalizes URLs and searches and shares only exact origins', () => {
   const source = { url: 'https://example.com/inbox' } as IApp;

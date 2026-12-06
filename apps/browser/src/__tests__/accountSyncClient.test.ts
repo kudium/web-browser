@@ -394,6 +394,7 @@ test('cloud relay pairing explains sign-in and expired sessions', async () => {
   expect(request).not.toHaveBeenCalled();
   const signedIn = new AccountSyncClient({ ...options, load: () => ({ credential: { token: 'private', email: 'test@example.com', accountId: 'account', deviceId: 'one' } }) });
   await expect(signedIn.createRelayDevice()).rejects.toThrow('session expired');
+  expect(signedIn.status()).toMatchObject({ phase: 'error', errorCode: 'session-expired', connected: true });
 });
 
 test('an account disconnect during relay creation revokes the orphan device', async () => {
@@ -408,4 +409,19 @@ test('an account disconnect during relay creation revokes the orphan device', as
   release({ status: 201, headers: new Headers(), body: { deviceId: 'abcdefghijklmnop', deviceToken: 'kd_abcdefghijklmnopqrstuvwxyz' } });
   await expect(work).rejects.toThrow('account changed');
   expect(request).toHaveBeenCalledWith('/relay/devices/abcdefghijklmnop', 'kd_abcdefghijklmnopqrstuvwxyz', undefined, {}, 'DELETE');
+});
+
+test('invalid local metadata becomes recoverable status instead of throwing from preference listeners', () => {
+  const preferences = { ...defaultPreferences, cloudSync: { ...defaultPreferences.cloudSync, enabled: true } };
+  const client = new AccountSyncClient({ load: () => ({}), save: () => {}, preferences: () => preferences, enable: () => {}, open: async () => {} });
+  const tab = { id: 'tab', sessionId: 'group', name: 'Example', url: 'https://example.com', icon: '' };
+  expect(() => client.snapshot({ apps: [{ ...tab, name: null as any }], spaces: [] })).not.toThrow();
+  expect(() => client.workspaceChanged()).not.toThrow();
+  expect(client.status()).toMatchObject({ phase: 'error', errorCode: 'workspace' });
+  expect(client.status().message).toContain('local data is safe');
+  expect(client.snapshot({ apps: [{ ...tab, name: 'x'.repeat(1000) }], spaces: [] })).toBe(true);
+});
+
+test('untrusted remote labels retain strict limits', () => {
+  expect(() => validateIncomingSnapshot({ version: 1, deviceId: 'device', createdAt: 1, openTabs: [{ id: 'tab', sessionId: 'group', spaceId: 'default', url: 'https://example.com', title: 'x'.repeat(257) }] })).toThrow('Invalid sync label');
 });

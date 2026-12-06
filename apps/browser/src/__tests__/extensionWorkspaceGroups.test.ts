@@ -3,6 +3,7 @@ import {
   extensionWorkspaceGroups,
   registerExtensionWorkspace,
   chromeWorkspaceGroupId,
+  workspaceStorageContext,
 } from '../main/extensionWorkspaceGroups';
 import type { IApp } from '../types';
 
@@ -66,6 +67,23 @@ function fixture() {
     },
   };
 }
+test('storage context reuses shared profile groups, website origins and lock checks', () => {
+  const f = fixture();
+  try {
+    expect(workspaceStorageContext(f.session)).toEqual({ groups: [{ id: 'original', name: 'Original' }], origins: ['https://example.com'] });
+    f.lock();
+    expect(() => workspaceStorageContext(f.session)).toThrow('Locked');
+  } finally { f.release(); }
+});
+test('deduplicates URL parsing when many tabs share the same websites',()=>{
+  const session={} as any;
+  const apps=Array.from({length:10000},(_,index)=>({id:String(index),name:'Atlas',icon:'',url:'https://example.com',sessionId:'atlas',sessionProfileId:'shared'}));
+  const release=registerExtensionWorkspace({apps:()=>apps,contents:()=>undefined,window:()=>({}) as any,profile:value=>value===session?'shared':undefined,assertAccess:()=>{},update:async()=>{}});
+  const OriginalURL=global.URL;let parsed=0;
+  (global as any).URL=class extends OriginalURL{constructor(input:string,base?:string){super(input,base);++parsed;}};
+  try {expect(workspaceStorageContext(session).origins).toEqual(['https://example.com']);expect(parsed).toBe(1);}
+  finally {global.URL=OriginalURL;release();}
+});
 test('Chrome group operations mutate saved Kudium groups while preserving profile and stable IDs', async () => {
   const f = fixture();
   try {

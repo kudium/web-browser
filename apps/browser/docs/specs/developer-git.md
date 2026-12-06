@@ -130,15 +130,26 @@ through the explicit checkbox and reviewed commit action.
 
 ## Responsiveness and lifecycle
 
+Git reuses the shared project heading in its branch toolbar, keeping the project
+name, alias copy control, branch/upstream status, Refresh and Push in one row.
+Narrow panels collapse alias text and truncate labels while retaining actions.
+
 Git status loads on selecting Git. Shared native watchers publish coalesced
-changes after 200 ms; no interval polling or folder scans are introduced. Hidden
-views unsubscribe and retain drafts. Focus and manual Refresh recover changes
+changes after 200 ms; no interval polling or folder scans are introduced.
+Initial loading shows a spinner and status. Once the list is visible, the footer
+shows a spinner and Loading while the status request or progressive results are
+still loading. Existing changes and drafts remain visible during refresh.
+Hidden views unsubscribe and retain drafts. Focus and manual Refresh recover changes
 when native watching is unavailable. Stale status and diff responses are ignored. Explicit actions take priority over in-flight background status reads.
 Commit/push results survive switching Developer views. The tree is virtualized;
 wide panels put the diff beside it, while narrow panels put the diff below.
 Diffs are limited to 256 KiB and 4,000 lines. Every Git process has a 2 MiB
-output ceiling and a 30-second wall deadline, or 60 seconds for push. These are
-limits, not a guarantee of completion within interactive UI frame time.
+output ceiling. Local reads have a 30-second wall deadline; commit and push run
+until completion or explicit cancellation. The footer shows Committing or Pushing
+with an X Stop control before the status on the right. Stopping retains staged
+changes and any commit already saved locally. The message splitter retains the
+draft and diff, shrinks the commit section to 88px, and expands it to 90% of the
+available height. The message header and footer use compact 22px and 24px controls.
 
 ## Verification
 
@@ -223,3 +234,76 @@ whole discovery scan. Mutating toolbar actions wait for a complete snapshot and
 retain the existing fresh-version and project-access checks. Per-repository errors
 are reported without discarding successfully loaded roots. This does not run
 network commands or execute repository-provided filesystem monitors.
+
+### Repository decisions
+
+The compact Git header provides a clickable branch and a Repository menu for
+pull requests, checks, local branches, and recent commit history. Pull requests
+have their own tab in the Developer rail; the Repository menu opens that tab. With
+multiple discovered repositories, the menu selects the repository these actions
+operate on. Opening the menu builds cached metadata only, without Git reads or
+network calls. Branches and history load when their actions are selected.
+
+GitHub PR summaries use the locally authenticated `gh` integration in the main
+process. Reads are coalesced and cached for 60 seconds, with a 15-second deadline
+and 256 KiB output limit. Refresh PR status is explicit; there is no polling.
+GitHub, GitLab, and Bitbucket repository links remain available without PR status.
+The Pull requests tab lists up to 50 GitHub PRs with Open, Closed, and All filters,
+search, review and check status, and a repository selector when needed. List reads
+share the same bounded, cached main-process integration. Loading is visible,
+refresh keeps the existing list, and hidden panels preserve search and content
+while ignoring stale responses. Unsupported providers and unavailable GitHub
+authentication offer the hosted pull-request link instead.
+Each PR list row also has a separate browser-open action that opens the PR
+directly without navigating into the detail view.
+Selecting a PR opens a compact detail view inside the same tab. Back restores
+the existing list, search, scroll position and row focus. The overview shows the
+description, author, branches, review decision and GitHub merge state; a clean
+merge state is labeled "No merge conflicts", not a promise that all requirements
+have passed. Descriptions display as plain text with a collapsible, bounded area.
+The description uses the shared default app text size, and a full-width View PR
+button stays visible below the scrollable detail content.
+
+Checks appear as compact rows. Failed GitHub Actions jobs expand on demand to
+show failed-step names and plain-text logs, with a visible loading state. The
+main process revalidates the current PR head and check identity, then confirms
+the job's repository URL, ID, run and head SHA before reading failed-step output.
+The job's attempt is selected when available. Renderer requests provide only
+the PR number, displayed head and check identity, never a provider URL or path.
+Other checks and unavailable, expired or oversized logs open the PR checks page
+through the existing source-group tab path. Nothing reruns workflows or merges
+the PR. Descriptions are capped at 32 Ki characters and check lists at 200 rows,
+with truncation indicated. Each CLI read retains the 15-second deadline and
+256 KiB output limit; detail and log caches retain entries for 60 seconds.
+There is no background polling or eager log download. Hidden panels and changed
+selections ignore stale responses; refresh clears previously expanded logs.
+Links open through the existing tab creation path in the source project's group.
+Credentials in remote URLs and authentication errors never reach the renderer.
+Check results describe the PR head; a tooltip identifies a different local HEAD.
+Unknown check results remain pending, and failures take precedence over pending.
+
+The local branch picker lists up to 500 branches and requires a current reviewed
+version before switching. Switching requires a linked repository root and a clean
+working tree, including staged and untracked files. It never forces a checkout,
+automatically stashes, or discards work. Git's own checks and the shared mutation
+lock remain in effect. Drafts and unrelated views stay mounted. Async results are
+ignored after the project, selected repository, or active panel changes.
+
+Verification: `projectGitRepository.test.ts`, `projectRepository.test.ts`, and
+`developerRepositoryActions.test.tsx` cover real local switches, dirty/stale
+refusals, scope checks, URL validation, bounded/coalesced provider reads, lazy
+menus and stale UI results. `.erb/scripts/developer-repository-review.cjs` checks
+240/420/900px headers and branch dialogs in both themes with disposable mocked IPC.
+It does not prove authentication or live GitHub availability.
+
+`developerPullRequests.test.tsx` covers list loading, filters, retained content,
+stale responses, and hosted-link fallback. The native fixture
+`.erb/scripts/developer-pr-tab-review.cjs` checks the Files and Pull requests
+headers and tab navigation at 280/420/900px in both themes. The Developer header
+is 32px and the Files header is 28px, with the group picker sized to its content.
+Editor selection lives in the rail; wrapping and discarding file edits live in
+the file menu, leaving Save and Refresh as the primary file-header actions.
+`developerPullRequestDetails.test.tsx` and `projectRepositoryDetails.test.ts`
+cover on-demand reads, safe plain-text rendering, stale log responses, bounded
+provider data, job/head validation and generic failure notices. The PR native
+fixture also checks inline logs, hosted navigation and preserved list search.

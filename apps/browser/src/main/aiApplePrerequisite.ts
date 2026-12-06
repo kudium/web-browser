@@ -1,4 +1,4 @@
-import { appleLatestInstruction, appleLoginRequested, appleFillRequested, appleInstructionText } from './aiAppleIntent';
+import { appleLatestInstruction, appleLoginRequested, appleFillRequested, appleInstructionText, appleActionRequested } from './aiAppleIntent';
 import { randomUUID } from 'crypto';
 import { appleAILoginPrerequisite } from './aiAppleLoginPrerequisite';
 
@@ -11,6 +11,8 @@ export function appleAIPrerequisite(request: any) {
   });
   const query = appleLatestInstruction(messages);
   const filling = appleFillRequested(query);
+  const pageSearch = appleActionRequested(query) && /\bsearch\b/i.test(query);
+  const controlCorrection = /\b(?:there (?:is|are)|i (?:can )?see)\b.*\b(?:search|input|button|field|box)\b/i.test(query);
   if (/^did\s+i\s+ask\s+you\s+to\s+(?:log[ -]?in|sign[ -]?in|fill)\b/i.test(query)) {
     const previous = [...messages.slice(0, latestUser)].reverse().find((message) => message.role === 'user');
     const authorized = appleFillRequested(appleInstructionText(previous?.content));
@@ -26,6 +28,8 @@ export function appleAIPrerequisite(request: any) {
   if (
     !identifying &&
     !filling &&
+    !pageSearch &&
+    !controlCorrection &&
     !/^(?:what|which) (?:web)?(?:page|site|website) (?:is this|am i on|are we on)/i.test(query) &&
     !/(?:summari[sz]e|explain|describe|read).*(?:this|current|active|the) (?:web)?(?:page|site)|(?:what|tell me).*(?:this|current|active) (?:web)?(?:page|site)|\bfill\b.*\bform\b/i.test(
       query
@@ -158,7 +162,7 @@ export function appleAIPrerequisite(request: any) {
                 arguments: JSON.stringify({
                   tabId: focused.id,
                   format: 'compact',
-                  maxText: 1800,
+                  maxText: pageSearch || controlCorrection ? 4000 : 1800,
                 }),
               },
             },

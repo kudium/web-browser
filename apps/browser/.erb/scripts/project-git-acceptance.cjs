@@ -5,7 +5,7 @@ const {execFileSync} = require('child_process');
 const http = require('http');
 module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   const wait = ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  const until = async expression=>{for(let i=0;i<150;i++){if(await evaluate(main,expression))return;await wait(50);}throw new Error('Git fixture timeout: '+expression+' '+await evaluate(main,`document.querySelector('.developer-git')?.innerText`));};
+  const until = async expression=>{for(let i=0;i<150;i++){if(await evaluate(main,expression))return;await wait(50);}throw new Error('Git fixture timeout: '+expression+' '+await evaluate(main,`document.querySelector('.developer-git')?.innerText`)+ ' '+await evaluate(main,`JSON.stringify([...document.querySelectorAll('.developer-git-commit button,.developer-git-commit textarea')].map(node=>({text:node.textContent,value:node.value,disabled:node.disabled,html:node.outerHTML.slice(0,500)})))`));};
   await evaluate(main,`window.electron.browser.preferences('update',{writeBrowserInstructions:false,addressBarFullUrl:false,setupCompleted:true})`);
   const folder = path.join(fs.realpathSync(runtimeDir),'Atlas Git'); fs.mkdirSync(folder);
   const git = (...args)=>execFileSync('git',args,{cwd:folder,encoding:'utf8',stdio:['ignore','pipe','pipe']});
@@ -20,6 +20,7 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await evaluate(main,`[...document.querySelectorAll('button')].find(node=>node.textContent.trim()==='Skip tour')?.click();undefined`);
   await until(`![...document.querySelectorAll('button')].some(node=>node.textContent.trim()==='Skip tour')`);
   await until(`!!document.querySelector('.address-display')`);
+  if (!process.argv.includes('--commit-layout-only')) {
   main.webContents.sendInputEvent({type:'mouseMove',x:1,y:1}); await wait(50);
   assert(await evaluate(main,`!!document.querySelector('.address-page-title')&&getComputedStyle(document.querySelector('.address-url-suffix')).display==='none'`),'Resting address shows domain and page title');
   const addressBounds = await evaluate(main,`(()=>{const r=document.querySelector('.address-value').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
@@ -29,6 +30,7 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   const hoverAddress = await evaluate(main,`(()=>{const suffix=getComputedStyle(document.querySelector('.address-url-suffix'));return {hover:document.querySelector('.address-bar').matches(':hover'),suffix:suffix.display,title:getComputedStyle(document.querySelector('.address-page-title')).display,detail:suffix.color,domain:getComputedStyle(document.querySelector('.address-domain')).color};})()`);
   assert(hoverAddress.suffix!=='none'&&hoverAddress.title==='none'&&hoverAddress.detail!==hoverAddress.domain,'Hover reveals full address with subdued path styling: '+JSON.stringify(hoverAddress));
   main.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});
+  }
   await evaluate(main,`document.querySelector('[aria-label="Toggle Developer sidebar"]').click();undefined`);
   await until(`!!document.querySelector('[aria-label="Git changes"]')`);
   assert(await evaluate(main,`!document.querySelector('.developer-git')`),'Git status and diff UI are lazy');
@@ -37,7 +39,9 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await evaluate(main,`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);
   await until(`!document.querySelector('[role="menu"]')`);
   await evaluate(main,`document.querySelector('[aria-label="Git changes"]').click();undefined`);
-  await until(`document.querySelectorAll('.developer-git-tree-label').length>=4 && !document.querySelector('.developer-git [aria-label="Refresh Git"]').disabled`);
+  await until(`document.querySelectorAll('.developer-git-tree-label').length>=3 && !document.querySelector('.developer-git [aria-label="Refresh Git"]').disabled`);
+  await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.trim().startsWith('Atlas Git') && node.getAttribute('aria-expanded')==='false')?.click();undefined`);
+  await until(`document.querySelectorAll('.developer-git-tree-label').length>=4`);
   await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.startsWith('Unstaged')).click();undefined`);
   await until(`![...document.querySelectorAll('.developer-git-tree-label')].some(node=>node.textContent.includes('app.ts'))`);
   await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.startsWith('Unstaged')).click();undefined`);
@@ -48,6 +52,8 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   assert(await evaluate(main,`document.querySelector('.developer-git-diff-code').textContent.includes('version = 2')`));
   fs.writeFileSync(path.join(out,'developer-git-diff.png'),(await main.capturePage()).toPNG());
   await evaluate(main,`document.querySelector('[aria-label="Stage app.ts"]').click();undefined`);
+  await until(`!!document.querySelector('[aria-label="Unstage Atlas Git"]')`);
+  await evaluate(main,`document.querySelector('[aria-label="Unstage Atlas Git"]').closest('.developer-git-tree-row').querySelector('.developer-git-tree-label[aria-expanded="false"]')?.click();undefined`);
   await until(`!!document.querySelector('[aria-label="Unstage src"]')`);
   await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.trim().startsWith('src')).click();undefined`);
   await until(`!!document.querySelector('[aria-label="Unstage app.ts"]') && !document.querySelector('[aria-label="Refresh Git"]').disabled`);
@@ -80,11 +86,76 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await evaluate(main,`document.querySelector('[aria-label="Pages"]').click();undefined`);
   await evaluate(main,`document.querySelector('[aria-label="Git changes"]').click();undefined`);
   await until(`document.querySelector('[aria-label="Commit message"]')?.value==='Update Atlas app' && !document.querySelector('[aria-label="Refresh Git"]').disabled`);
+  await until(`![...document.querySelectorAll('.developer-git-commit button')].find(node=>node.textContent==='Commit').disabled`);
+  if (process.argv.includes('--commit-style-only')) {
+    for (const width of [760,1160,1600]) {
+      main.setSize(width,850);await wait(200);
+      await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));undefined`);
+      await wait(100);
+      const styleBounds = await evaluate(main,`(()=>{const card=document.querySelector('.developer-git-commit'),pane=document.querySelector('.developer-git-message-pane'),header=card.querySelector('.developer-git-message-toolbar'),footer=card.querySelector('.developer-git-footer'),input=card.querySelector('textarea');return {pane:pane.getBoundingClientRect().height,header:header.getBoundingClientRect().height,footer:footer.getBoundingClientRect().height,input:input.getBoundingClientRect().height,border:getComputedStyle(input).borderTopWidth,overflow:card.scrollHeight>card.clientHeight+1||card.scrollWidth>card.clientWidth+1,draft:input.value};})()`);
+      assert(styleBounds.pane>=87 && styleBounds.pane<=89 && styleBounds.header<=22 && styleBounds.footer<=24 && styleBounds.input>=36 && !styleBounds.overflow,'Unified compact commit card fits at all widths: '+JSON.stringify(styleBounds));
+      assert.equal(styleBounds.border,'0px','Message field shares the composer border');
+      assert.equal(styleBounds.draft,'Update Atlas app','Compact composer retains its draft');
+      const edgeBounds = await evaluate(main,`(()=>{const workbench=document.querySelector('.developer-workbench').getBoundingClientRect(),header=document.querySelector('.developer-sidebar-toolbar').getBoundingClientRect(),card=document.querySelector('.developer-git-commit').getBoundingClientRect();return {workbench:workbench.right,header:header.right,card:card.right,overflow:document.documentElement.scrollWidth>innerWidth+1};})()`);
+      assert(Math.abs(edgeBounds.workbench-edgeBounds.header)<=1 && Math.abs(edgeBounds.workbench-edgeBounds.card-8)<=1 && !edgeBounds.overflow,'Developer content reaches the shared header edge with only the 8px inner gutter: '+JSON.stringify(edgeBounds));
+      const gitHeader = await evaluate(main,`(()=>{const row=document.querySelector('.developer-git-toolbar'),bounds=row.getBoundingClientRect(),heading=row.querySelector('.developer-project-heading'),branch=row.querySelector('.developer-git-branch');return {height:bounds.height,overflow:row.scrollWidth>row.clientWidth+1,previous:document.querySelector('.developer-project-toolbar').getBoundingClientRect().height,heading:!!heading,controls:[heading,branch,row.querySelector('[aria-label="Refresh Git"]'),row.querySelector('[aria-label="Push"]')].filter(Boolean).map(node=>{const r=node.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(bounds.top+bounds.bottom)/2);})};})()`);
+      assert(gitHeader.heading && gitHeader.previous<=1 && gitHeader.height<=28 && !gitHeader.overflow && gitHeader.controls.every(offset=>offset<=1),'Project identity, branch and Git actions share one header row: '+JSON.stringify(gitHeader));
+      fs.writeFileSync(path.join(out,`developer-git-commit-card-${width}.png`),(await main.capturePage()).toPNG());
+    }
+    await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));undefined`);
+  }
+  const hook = path.join(folder,'.git/hooks/pre-commit');
+  fs.writeFileSync(hook,'#!/bin/sh\necho running > operation-started\nsleep 30\n',{mode:0o700});
   await evaluate(main,`[...document.querySelectorAll('.developer-git-commit button')].find(node=>node.textContent==='Commit').click();undefined`);
+  await until(`!!document.querySelector('[aria-label="Stop Git operation"]') && document.querySelector('.developer-git-operation')?.textContent.includes('Committing')`);
+  for(let i=0;i<100&&!fs.existsSync(path.join(folder,'operation-started'));i++) await wait(20);
+  assert(fs.existsSync(path.join(folder,'operation-started')),'The actual pre-commit hook is running');
+  await evaluate(main,`window.electron.siteDeveloper.git('git-tab',{action:'stop-operation',requestId:'unrelated-request'})`);
+  assert(await evaluate(main,`!!document.querySelector('[aria-label="Stop Git operation"]')`),'Unrelated request IDs cannot stop an operation');
+  for (const width of [760,1160]) {
+    main.setSize(width,850);await wait(200);
+    const stopBounds = await evaluate(main,`(()=>{const status=document.querySelector('.developer-git-operation'),footer=document.querySelector('.developer-git-footer');return {status:status.getBoundingClientRect().toJSON(),footer:footer.getBoundingClientRect().toJSON(),buttons:[...footer.querySelectorAll(':scope > button')].map(button=>button.getBoundingClientRect().toJSON()),overflow:footer.scrollWidth>footer.clientWidth+1};})()`);
+    assert(!stopBounds.overflow && stopBounds.status.right<=stopBounds.footer.right+1,'Stop and status fit the footer');
+    assert(stopBounds.footer.height<=24 && stopBounds.buttons.every(button=>Math.abs((button.top+button.bottom)/2-(stopBounds.status.top+stopBounds.status.bottom)/2)<=1),'Status and stop stay on the same row as both footer buttons: '+JSON.stringify(stopBounds));
+  }
+  fs.writeFileSync(path.join(out,'developer-git-committing-stop.png'),(await main.capturePage()).toPNG());
+  await evaluate(main,`document.querySelector('[aria-label="Stop Git operation"]').click();undefined`);
+  await until(`!document.querySelector('[aria-label="Stop Git operation"]') && document.querySelector('.developer-git-receipt')?.textContent.includes('stopped')`);
+  assert.equal(git('log','-1','--format=%s').trim(),'Initial fixture','Stop does not create a commit');
+  assert(await evaluate(main,`document.querySelector('[aria-label="Commit message"]').value==='Update Atlas app'`),'Stopped commit retains the message');
+  if (process.argv.includes('--commit-style-only')) {
+    main.setSize(1600,850);await wait(200);
+    await evaluate(main,`document.querySelector('[aria-label="Resize panel"]').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));undefined`);
+    await until(`document.querySelector('.developer-git').clientWidth>=680`);
+    assert(await evaluate(main,`(()=>{const row=document.querySelector('.developer-git-toolbar'),alias=row.querySelector('.developer-project-alias > span');return row.getBoundingClientRect().height<=28 && row.scrollWidth<=row.clientWidth+1 && !!alias && getComputedStyle(alias).display!=='none';})()`),'Wide Git header keeps the project alias and actions on one row');
+    fs.writeFileSync(path.join(out,'developer-git-single-header-wide.png'),(await main.capturePage()).toPNG());
+  }
+  if(process.argv.includes('--git-footer-only')) { console.log('PASS: status and X Stop share a compact footer row with both buttons at 760px and 1160px window widths, without horizontal overflow; Stop retains the staged changes and draft. Evidence: '+out); return; }
+  fs.writeFileSync(hook,'#!/bin/sh\necho "Pre-commit lint failed: fix the reported errors" >&2\nexit 1\n',{mode:0o700});
+  await evaluate(main,`[...document.querySelectorAll('.developer-git-commit button')].find(node=>node.textContent==='Commit').click();undefined`);
+  await until(`document.querySelector('.developer-git [role="alert"]')?.textContent.includes('Pre-commit lint failed') && !document.querySelector('[aria-label="Refresh Git"]').disabled`);
+  await evaluate(main,`document.querySelector('[aria-label="Refresh Git"]').click();undefined`);
+  await until(`!document.querySelector('[aria-label="Refresh Git"]').disabled`);
+  assert(await evaluate(main,`document.querySelector('.developer-git [role="alert"]')?.textContent.includes('Pre-commit lint failed')`),'Commit failure survives background refresh');
+  assert(await evaluate(main,`document.querySelector('[aria-label="Commit message"]').value==='Update Atlas app'`),'Failed commit retains message');
+  fs.writeFileSync(path.join(out,'developer-git-persistent-error.png'),(await main.capturePage()).toPNG());
+  fs.rmSync(hook);
+  const remote = path.join(runtimeDir,'fixture-remote.git');
+  execFileSync('git',['init','--bare',remote],{stdio:'ignore'});
+  git('remote','set-url','origin',remote);
+  await evaluate(main,`document.querySelector('[aria-label="Refresh Git"]').click();undefined`);
+  await until(`!document.querySelector('[aria-label="Refresh Git"]').disabled`);
+  await evaluate(main,`[...document.querySelectorAll('.developer-git-commit button')].find(node=>node.textContent==='Commit and Push').click();undefined`);
   await until(`document.querySelector('.developer-git-receipt')?.textContent.includes('Committed')`);
   assert.equal(git('log','-1','--format=%s').trim(),'Update Atlas app');assert.equal(git('show','HEAD:src/app.ts'),'const version = 2;\n');
   assert(!git('ls-tree','--name-only','HEAD').includes('README.md'),'Unstaged files are not committed');
+  assert.equal(execFileSync('git',['--git-dir',remote,'rev-parse','refs/heads/main'],{encoding:'utf8'}).trim(),git('rev-parse','HEAD').trim(),'Commit and Push updates the disposable remote');
+  if(process.argv.includes('--commit-errors-only')) { console.log('PASS: native commit error persists after refresh, message retained, Commit and Push retries successfully to a disposable bare remote. Evidence: '+out); return; }
+  git('remote','set-url','origin','https://github.com/example/atlas-studio.git');
   const countBefore = git('rev-list','--count','HEAD');
+  await until(`!document.querySelector('[aria-label="Refresh Git"]').disabled`);
+  await evaluate(main,`document.querySelector('[aria-label="Refresh Git"]').click();undefined`);
+  await until(`!document.querySelector('[aria-label="Refresh Git"]').disabled && !document.querySelector('.developer-git [role="checkbox"]').disabled`);
   await evaluate(main,`document.querySelector('.developer-git [role="checkbox"]').click();undefined`);
   await until(`document.querySelector('[aria-label="Commit message"]')?.value==='Update Atlas app'`);
   await input('feat(atlas): amended version');
@@ -127,7 +198,25 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));undefined`);
   await wait(100);
   assert((await evaluate(main,`document.querySelector('.developer-git-message-pane').getBoundingClientRect().height`))>commitHeight,'Commit message pane resizes independently');
+  await input('Retain this commit draft while resizing');
+  const draftBeforeResize = await evaluate(main,`document.querySelector('[aria-label="Commit message"]').value`);
+  const diffBeforeResize = await evaluate(main,`document.querySelector('.developer-git-diff-code').textContent`);
+  await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));undefined`);
+  await wait(100);
+  const compactCommit = await evaluate(main,`(()=>{const pane=document.querySelector('.developer-git-message-pane'),header=document.querySelector('.developer-git-message-toolbar'),footer=document.querySelector('.developer-git-footer'),input=document.querySelector('[aria-label="Commit message"]');return {height:pane.getBoundingClientRect().height,header:header.getBoundingClientRect().height,footer:footer.getBoundingClientRect().height,input:input.getBoundingClientRect().height,overflow:pane.scrollHeight>pane.clientHeight+1,draft:input.value,diff:document.querySelector('.developer-git-diff-code').textContent};})()`);
+  assert(compactCommit.height<=89 && compactCommit.height>=87,'Commit section shrinks to its 88px minimum');
+  assert(compactCommit.header<=22 && compactCommit.footer<=24 && compactCommit.input>=36 && !compactCommit.overflow,'Compact header, footer and editable message fit the minimum height');
+  assert.equal(compactCommit.draft,draftBeforeResize,'Shrinking retains the message');
+  assert.equal(compactCommit.diff,diffBeforeResize,'Shrinking retains the diff');
+  fs.writeFileSync(path.join(out,'developer-git-compact-message.png'),(await main.capturePage()).toPNG());
+  await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));undefined`);
+  await wait(100);
+  const expandedCommit = await evaluate(main,`document.querySelector('.developer-git-message-pane').getBoundingClientRect().height/document.querySelector('.developer-git-commit-layout').getBoundingClientRect().height`);
+  assert(expandedCommit>0.85 && expandedCommit<=0.90,'Commit section expands to almost the full available height');
+  await evaluate(main,`document.querySelector('[aria-label="Resize Git preview and commit message"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));undefined`);
+  await wait(100);
   fs.writeFileSync(path.join(out,'developer-git-wide.png'),(await main.capturePage()).toPNG());
+  if(process.argv.includes('--commit-layout-only')) { console.log('PASS: native commit cancellation, retained staged changes and draft, commit/push retry, compact 88px message section, expanded message section, retained diff and draft, compact header/footer and narrow/wide layouts. Evidence: '+out); return; }
   await assert.rejects(evaluate(main,`window.electron.siteDeveloper.git('git-tab',{action:'stage',paths:['../escape'],version:'x'.repeat(64)})`),/Invalid Git/);
   const rail = await evaluate(main,`(()=>{const nav=document.querySelector('.developer-tool-rail'),r=nav.getBoundingClientRect();const heading=document.querySelector('.developer-project-heading').getBoundingClientRect();const panel=document.querySelector('.developer-sidebar').getBoundingClientRect();const inset=parseFloat(getComputedStyle(document.querySelector('.developer-sidebar')).getPropertyValue('--ai-content-inset'))||18;const files=nav.querySelector('[aria-label="Files"]').getBoundingClientRect(),git=nav.querySelector('[aria-label="Git changes"]').getBoundingClientRect();return {start:r.left,panelStart:panel.left,inset,first:nav.querySelector('button').getAttribute('aria-label'),right:r.right,heading:heading.left,width:r.width,files:{left:files.left,top:files.top},git:{left:git.left,top:git.top},scroll:document.documentElement.scrollWidth,viewport:innerWidth};})()`);
   assert(Math.abs(rail.start-(rail.panelStart-rail.inset))<=1,'Tool rail removes the shared outer content inset');

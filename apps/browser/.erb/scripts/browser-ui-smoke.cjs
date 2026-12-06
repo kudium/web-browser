@@ -55,7 +55,7 @@ fs.writeFileSync(path.join(runtimeDir,'dialogs.js'),"module.exports={...require(
 require('esbuild').buildSync({entryPoints:['src/main/privateSessions.ts'],bundle:true,platform:'node',outfile:path.join(runtimeDir,'privateSessions.js')});
 require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences','./privateSessions'],outfile:path.join(runtimeDir,'downloads.js')});
 require('esbuild').buildSync({entryPoints:['src/main/websitePermissions.ts'],bundle:true,platform:'node',external:['electron','./preferences','./dialogs','./siteSettings'],outfile:path.join(runtimeDir,'websitePermissions.js')});
-fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
+fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {default as MenuBuilder} from ${JSON.stringify(path.resolve('src/main/menu'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
 require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
@@ -89,12 +89,12 @@ const { registerBrowser } = require(path.join(runtimeDir, 'browser.js'));
 const { eventBus } = require(path.join(runtimeDir, 'EventBus.js'));
 app.setPath('userData', path.join(runtimeDir, 'user-data'));
 app.on('window-all-closed', () => {});
-if (process.argv.includes('--workspace-continuity-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
+if (process.argv.includes('--workspace-continuity-only') || process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only') || process.argv.includes('--ai-activity-log-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
 if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
 }
-if (process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
+if (process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only') || process.argv.includes('--tab-switcher-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
 let notesFixture, notesSaves = [];
 if (process.argv.includes('--notes-editor-only')) {
   notesFixture = {id:'production-note',kind:'note',title:'Production editor fixture: Property Detail — 12 Units of Uncompleted Two Bedroom Apartments with Parking and Amenities',notes:'# Fixture heading\n\nOriginal **bold** text.\n\n```js\nconst fixture = true;\n```',fields:[],origin:'',username:'',password:'',allowAI:false};
@@ -244,7 +244,7 @@ app
         webPreferences: {
           preload: path.join(runtimeDir, 'preload.js'),
           contextIsolation: true,
-          backgroundThrottling: false,
+          backgroundThrottling: process.argv.includes('--tab-switcher-only'),
         },
       });
       windows[view] = win;
@@ -541,6 +541,7 @@ app
       console.log('Download library passed: real download, search, clear preserves file, desktop and narrow layouts. Screenshots: ' + out);
       server.close(); app.exit(0); return;
     }
+    if (process.argv.includes('--tab-switcher-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
     if (process.argv.includes('--workspace-continuity-only')) {
       await require('./workspace-continuity-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
@@ -630,7 +631,7 @@ app
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
     if (process.argv.includes('--tab-switcher-only')) {
-      await require('./tab-switcher-acceptance.cjs')({main,evaluate,out,url});
+      await require('./tab-switcher-acceptance.cjs')({main,evaluate,out,url,MenuBuilder:require(path.join(runtimeDir,'electronBrowser.js')).MenuBuilder});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
     if (process.argv.includes('--production-assets-only')) {
@@ -851,25 +852,57 @@ app
       fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({widths:[1160,480],themes:['light','dark'],verified:['production Site settings actions','area selection with real mouse events','crop image pixels','clipboard copy and restoration','native save cancellation','full page below fold','scroll position retained','zoomed visible capture','PDF print layout and text','foreign-window IPC rejected'],nativeSaveDialog:'stubbed with disposable output paths'},null,2));console.log('PASS: page screenshots, native crop/clipboard/save, full page and PDF print layout. Evidence: '+out);server.close();app.exit(0);return;
     }
 
-    if (process.argv.includes('--ai-context-only')) {
+    if (process.argv.includes('--ai-activity-log-only')) {
+      await evaluate(main,`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='Skip tour')?.click();undefined`);await wait(100);
+      ipcMain.removeHandler('ai-activity-log');
+      let logCleared = false;
+      ipcMain.handle('ai-activity-log',(_event,action)=>{
+        if(action==='clear'){logCleared=true;main.webContents.send('ai-activity-log-cleared',2);return 2;}
+        return logCleared?[]:[
+        {id:1,time:Date.now(),source:'internal',agent:'Kudium AI',kind:'tool',tool:'upload_files',summary:'upload files',groupName:'Hocasa',tabName:'Listings',status:'completed',durationMs:45},
+        {id:2,time:Date.now(),source:'external',agent:'Remote AI',kind:'tool',tool:'download_file',summary:'download file',groupName:'Research',tabName:'A long page title that must truncate cleanly inside the narrow Chat activity drawer',status:'failed',durationMs:60},
+      ];});
+      await evaluate(main,`document.querySelector('[aria-label="Toggle Chat sidebar"]').click();undefined`);await wait(250);
+      await evaluate(main,`document.querySelector('[aria-label="Activity log"]').click();undefined`);await wait(200);
+      const layout=()=>evaluate(main,`(()=>{const log=document.querySelector('.ai-activity-log'),chat=document.querySelector('.ai-chat-content'),pane=log.parentElement;return {log:log.getBoundingClientRect().toJSON(),chat:chat.getBoundingClientRect().toJSON(),pane:pane.getBoundingClientRect().toJSON(),overflow:log.scrollWidth>log.clientWidth+1,entries:log.querySelectorAll('details').length}})()`);
+      for(const width of [1160,800]) {
+        main.setSize(width,720);await wait(200);
+        const before=await layout();assert.equal(before.entries,2);assert(await evaluate(main,`document.querySelector('.ai-activity-log-target').textContent.includes('Research')`),'Target subtitle is visible');assert(!before.overflow);assert(before.chat.bottom<=before.log.top+1,'Log sits below chat');assert(before.chat.height>100,'Conversation retains usable space');
+        await evaluate(main,`document.querySelector('[aria-label="Resize activity log"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));undefined`);await wait(100);
+        const after=await layout();assert(after.log.height>=before.log.height);assert(after.log.bottom<=after.pane.bottom+1);
+        fs.writeFileSync(path.join(out,'chat-activity-'+width+'.png'),(await main.webContents.capturePage()).toPNG());
+      }
+      await evaluate(main,`document.querySelector('[aria-label="Clear activity log"]').click();undefined`);await wait(100);
+      assert(logCleared && await evaluate(main,`document.querySelectorAll('.ai-activity-log-entry').length===0`),'Clear removes recorded rows');
+      main.webContents.send('ai-activity-log',{id:3,time:Date.now(),source:'external',agent:'Remote',kind:'tool',tool:'read_page',summary:'read page',status:'running',groupName:'Research',tabName:'New page'});await wait(100);
+      assert(await evaluate(main,`document.querySelectorAll('.ai-activity-log-entry').length===1`),'New live activity continues');
+      await evaluate(main,`document.querySelector('[aria-label="Hide activity log"]').click();undefined`);await wait(100);
+      assert(await evaluate(main,`document.querySelector('.ai-activity-log').hidden && !!document.querySelector('.ai-composer')`),'Hide keeps composer mounted');
+      console.log('PASS: compact activity below Chat, both AI sources, keyboard resizing, bounded layout at 1160/800, and retained composer. Evidence: '+out);server.close();app.exit(0);return;
+    }
+
+    if (process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only')) {
+      const until=async expression=>{for(let i=0;i<80;i++){if(await evaluate(main,expression))return;await wait(50);}throw new Error('Timed out: '+expression+'; UI: '+await evaluate(main,`Array.from(document.querySelectorAll('.ai-sidebar')).map(node=>node.textContent).join(' | ')`));};
       const fixture=[
-        {id:'context-first',sessionId:'context-work',sessionName:'Research',sessionIconEmoji:'📚',name:'First reference',url:url+'/first-reference',icon:''},
-        {id:'context-target',sessionId:'context-work',sessionName:'Research',sessionIconEmoji:'📚',name:'Target reference',url:url+'/target-reference',icon:''},
-        {id:'context-other',sessionId:'context-other',sessionName:'Other',name:'Other reference',url:url+'/other-reference',icon:''},
+        {id:'context-first',sessionId:'context-work',sessionName:'Research',sessionIconEmoji:'📚',name:'First reference',customName:'First reference',url:url+'/first-reference',icon:''},
+        {id:'context-target',sessionId:'context-work',sessionName:'Research',sessionIconEmoji:'📚',name:'Target reference',customName:'Target reference',url:url+'/target-reference',icon:''},
+        {id:'context-other',sessionId:'context-other',sessionName:'Other',name:'Other reference',customName:'Other reference',url:url+'/other-reference',icon:''},
       ];
       await evaluate(main,`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(fixture))});localStorage.setItem('user_last_app_id','context-first');undefined`);
       main.reload();await wait(650);
+      await evaluate(main,`window.electron.ai.settings({endpoint:${JSON.stringify(url+'/v1')},key:'fixture-only',model:'fixture-model',remember:false})`);
       const addFromMenu = async (selector) => {
         await evaluate(main,`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);await wait(160);
-        const action=nativeContextMenu.items.find(item=>item.label==='Add to AI');assert(action,'Native context menu offers Add to AI');action.click();nativeContextMenu.closePopup(main);await wait(260);
+        const action=nativeContextMenu.items.find(item=>item.label==='Add to chat');assert(action,'Native context menu offers Add to chat');assert(!action.submenu,'Chat action is directly accessible');const copy=nativeContextMenu.items.find(item=>item.label==='Copy link for external AI');assert(copy&&!copy.submenu,'External AI link is directly accessible');action.click();nativeContextMenu.closePopup(main);await wait(260);
       };
       await addFromMenu('[data-tab-motion="horizontal-main-context-target"]');
       assert(await evaluate(main,`document.querySelector('.ai-panel-slot').getAttribute('aria-hidden')==='false'`),'Menu opens AI sidebar');
-      assert(await evaluate(main,`!!document.querySelector('[aria-label="Tab: Target reference"]')`));
+      await until(`!!document.querySelector('[aria-label="Tab: Target reference"]')`);
       await addFromMenu('.sidebar-app.active');
-      assert(await evaluate(main,`!!document.querySelector('[aria-label="Group: Research"]')`));
+      await until(`!!document.querySelector('[aria-label="Group: Research"]')`);
       await evaluate(main,`document.querySelector('[aria-label="Remove Research context"]').click();undefined`);await wait(100);
 
+      if (process.argv.includes('--ai-context-menu-only')) { console.log('PASS: tab and group AI actions are directly accessible and attach context to chat.'); app.exit(0); return; }
       const providerBodies=[];
       const provider=http.createServer((req,res)=>{if(req.url.endsWith('/models'))return res.end(JSON.stringify({data:[{id:'fixture-model'}]}));let text='';req.on('data',c=>text+=c);req.on('end',()=>{const body=JSON.parse(text);providerBodies.push(body);const observations=body.messages.filter(message=>message.role==='tool');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:observations.length>=2?{role:'assistant',content:'Read the attached target page.'}:{role:'assistant',content:null,tool_calls:[{id:'context-step-'+observations.length,type:'function',function:{name:observations.length?'read_page':'select_tab',arguments:JSON.stringify(observations.length?{format:'compact'}:{})}}]}}]}));});});
       await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
@@ -890,7 +923,7 @@ app
       await sourceDrop('.sidebar-app.active','group',groupId);
       assert(await evaluate(main,`!!document.querySelector('[aria-label="Group: Research"] .group-icon-slot')`),'Shared group icon used');
       for(const width of [1160,800]){main.setSize(width,700);await wait(160);fs.writeFileSync(path.join(out,'browser-context-'+width+'.png'),(await main.webContents.capturePage()).toPNG());}
-      fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({verified:['native tab and group Add to AI menu actions','menu opens sidebar','production horizontal and sidebar drag sources','copy semantics and unchanged tab membership','shared GroupIcon','real provider read_page follows attached tab'],syntheticDragEvents:true},null,2));
+      fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({verified:['native tab and group Add to chat menu actions','menu opens sidebar','production horizontal and sidebar drag sources','copy semantics and unchanged tab membership','shared GroupIcon','real provider read_page follows attached tab'],syntheticDragEvents:true},null,2));
       console.log('PASS: production tab/group drag sources, copy semantics and attached-page AI read. Evidence: '+out);provider.close();server.close();app.exit(0);return;
     }
 
@@ -1391,7 +1424,7 @@ app
       };
       const choose=async(menu,label)=>{const item=menu.items.find(entry=>entry.label===label);assert(item&&item.enabled,label+' must be enabled');item.click();menu.closePopup(main);await wait(150);};
       let pageMenu=await openPageMenu(false);
-      for(const label of ['Open tab','Manage hooks…','Add to AI','Pin','Duplicate','Close'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
+      for(const label of ['Open tab','Manage hooks…','Add to chat','Copy link for external AI','Pin','Duplicate','Close'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
       assert(!pageMenu.items.some(item=>item.label==='Inspect Element'),'element-specific menu replaces generic Inspect');
       assert.equal(pageViews().length,live,'opening menu does not load dormant page');
       await choose(pageMenu,'Pin');
@@ -1399,7 +1432,7 @@ app
       nativeContextMenu=undefined;
       await evaluate(main,`document.querySelector('[aria-label="Developer group"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
       for(let i=0;i<30&&!nativeContextMenu;i++)await wait(50);
-      assert(nativeContextMenu.items.some(item=>item.label==='Add to AI'),'group picker reuses group actions');
+      assert(nativeContextMenu.items.some(item=>item.label==='Add to chat'),'group picker reuses group actions');
       nativeContextMenu.closePopup(main);await wait(100);
       assert.equal(await evaluate(main,"document.querySelectorAll('.developer-sidebar-page').length"),2,'group right-click preserves selection');
       pageMenu=await openPageMenu(false);await choose(pageMenu,'Manage hooks…');

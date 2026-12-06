@@ -1,6 +1,5 @@
 export const activitySounds = {
-  chime: 'Kudium chime',
-  system: 'System alert',
+  system: 'System default',
   Glass: 'Glass',
   Ping: 'Ping',
   Pop: 'Pop',

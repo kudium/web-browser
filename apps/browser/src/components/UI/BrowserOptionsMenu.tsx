@@ -6,6 +6,7 @@ import {
   KeyRound,
   History,
   Download,
+  Database,
   Folder,
   Cloud,
   Search,
@@ -26,6 +27,7 @@ export type BrowserOption =
   | 'passwords'
   | 'history'
   | 'downloads'
+  | 'storage'
   | 'spaces'
   | 'sync'
   | 'find'
@@ -51,6 +53,7 @@ const groups: {
     { id: 'passwords', label: 'Passwords and autofill', icon: KeyRound },
     { id: 'history', label: 'History', icon: History },
     { id: 'downloads', label: 'Downloads', icon: Download },
+    { id: 'storage', label: 'Storage', icon: Database },
     { id: 'spaces', label: 'Spaces and groups', icon: Folder },
     { id: 'sync', label: 'Account and sync', icon: Cloud },
   ],
@@ -60,7 +63,11 @@ const groups: {
     { id: 'site-settings', label: 'Site settings…', icon: Globe, page: true },
     { id: 'extensions', label: 'Extensions', icon: Puzzle },
     { id: 'hooks', label: 'Global hooks', icon: HookIcon },
-    { id: 'reset-hook-visuals', label: 'Reset hook appearance and decorations', icon: RefreshCw },
+    {
+      id: 'reset-hook-visuals',
+      label: 'Reset hook appearance and decorations',
+      icon: RefreshCw,
+    },
   ],
   [
     { id: 'updates', label: 'Check for updates…', icon: RefreshCw },

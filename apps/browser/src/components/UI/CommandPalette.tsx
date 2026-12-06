@@ -30,12 +30,14 @@ import {
 } from '../../utils/groups';
 import { resolveAddress, cachedSearchEngines } from '../../utils/navigation';
 import { commandDestination } from '../../utils/commandNavigation';
+import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { IApp } from '../../types';
 import { insertTabAfter } from '../../utils/tabNeighbors';
 import { cachedWebsiteIcon } from '../../browser/siteIcons';
 import { AppManager } from '../../utils/AppManager';
 import { SpaceManager, useSpaces } from '../../utils/SpaceManager';
 import { browser } from '../../browser/client';
+import { parseTabReference, resolveTabReference } from '../../browser/tabReferences';
 import { SpaceIcon } from './SpaceIcon';
 import { AppIcon } from './AppIcon/AppIcon';
 import { GroupIcon } from './GroupIcon';
@@ -170,6 +172,11 @@ export function CommandPalette({
   const close = () => onOpenChange(false);
   const navigate = (value: string, createGroup = openInNewGroup) => {
     try {
+      if (parseTabReference(value.trim())) {
+        browser.command({ id: '', action: 'open-reference', url: new URL(value.trim()).href });
+        close();
+        return;
+      }
       const url = searchScope
         ? searchUrl(searchScope, value)
         : resolveAddress(value);
@@ -288,7 +295,7 @@ export function CommandPalette({
   const shared = Boolean(resolved && !openInNewGroup && destinationSource);
   const isAddress =
     !searchScope &&
-    /^(https?:\/\/|localhost[:/]|[\w-]+\.[\w.-]+)/i.test(query.trim());
+    (/^(https?:\/\/|localhost[:/]|[\w-]+\.[\w.-]+)/i.test(query.trim()) || isLocalFileURL(query.trim()) || Boolean(localPathURL(query.trim())));
   const destinationLabel = shared
     ? `New tab in ${destinationSource?.sessionName || destinationSource?.name}`
     : 'Open in a new group';
@@ -319,7 +326,17 @@ export function CommandPalette({
     run: () => navigate(query, true),
   };
   let primary: CommandResult[] = [];
-  if (query.trim()) {
+  const reference = parseTabReference(query.trim());
+  if (reference) {
+    const target = resolveTabReference(query.trim(), apps);
+    primary = [{
+      id: 'focus-reference',
+      title: reference.tab ? 'Focus tab' : 'Focus group',
+      detail: target ? (reference.tab ? target.customName || target.name : target.sessionName || target.name) : 'Browser reference',
+      icon: <Globe2 size={18} />,
+      run: () => navigate(query, false),
+    }];
+  } else if (query.trim()) {
     if (groupScope) primary = [currentChoice];
     else if (!groupSource) primary = [newChoice];
     else

@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { isLocalFileURL } from '../utils/localFileURL';
 import type { AIDialogLifecycle } from './aiDialogs';
 import { addRequestRule, RequestRule } from './requestRules';
 
@@ -14,12 +15,12 @@ export interface AINavigationReview {
 const networkURL = (value: string) => {
   const parsed = new URL(value);
   if (
-    !['http:', 'https:'].includes(parsed.protocol) ||
+    (!['http:', 'https:'].includes(parsed.protocol) && !isLocalFileURL(value)) ||
     parsed.username ||
     parsed.password
   )
     throw new Error(
-      'Navigation destination must be an HTTP(S) URL without credentials.'
+      'Navigation destination must be an HTTP(S) or authorized local file URL without credentials.'
     );
   parsed.hash = '';
   return parsed.href;

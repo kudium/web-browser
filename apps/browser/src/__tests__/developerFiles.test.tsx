@@ -19,9 +19,16 @@ jest.mock('../components/UI/DeveloperFileEditor', () => ({
   ),
 }));
 const files = jest.fn();
+const fileOptions = jest.fn().mockResolvedValue(null);
+async function chooseFileOption(label: string) {
+  fileOptions.mockImplementationOnce(async (items: any[]) => items.find(item => item.label === label)?.id ?? null);
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'File options' })));
+}
+
 beforeEach(() => {
   localStorage.clear();
   files.mockReset();
+  fileOptions.mockReset().mockResolvedValue(null);
   Object.assign(global, {
     ResizeObserver: class {
       observe = jest.fn();
@@ -32,7 +39,7 @@ beforeEach(() => {
     },
   });
   HTMLElement.prototype.scrollIntoView = jest.fn();
-  Object.assign(window, { electron: { siteDeveloper: { files } } });
+  Object.assign(window, { electron: { siteDeveloper: { files }, browser: { nativeMenu: fileOptions } } });
 });
 it('navigates folders, previews escaped text and returns to its folder', async () => {
   files.mockResolvedValueOnce({
@@ -65,10 +72,8 @@ it('navigates folders, previews escaped text and returns to its folder', async (
     ((await screen.findByLabelText('Editor for app.ts')) as HTMLTextAreaElement)
       .value,
   ).toBe('<script>hello</script>');
-  const wrap = screen.getByRole('button', { name: 'Wrap' });
-  expect(wrap.getAttribute('aria-pressed')).toBe('false');
-  fireEvent.click(wrap);
-  expect(wrap.getAttribute('aria-pressed')).toBe('true');
+  expect(localStorage.getItem('kudium-developer-file-wrap')).not.toBe('true');
+  await chooseFileOption('Wrap long lines');
   expect(localStorage.getItem('kudium-developer-file-wrap')).toBe('true');
   expect(document.querySelector('.developer-file-preview script')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to folder' }));
@@ -306,7 +311,7 @@ it('recovers an unsaved draft after changing views and permits explicit discard'
     'Editor for draft.ts',
   )) as HTMLTextAreaElement;
   expect(editor.value).toBe('draft edits');
-  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await chooseFileOption('Discard unsaved edits');
   expect(editor.value).toBe('original');
 });
 
@@ -646,10 +651,9 @@ it('keeps file browsing and wrap controls usable when preference storage is unav
     });
     fireEvent.click(file);
     await screen.findByRole('textbox', { name: 'Editor for app.ts' });
-    fireEvent.click(screen.getByRole('button', { name: 'Wrap' }));
-    expect(
-      screen.getByRole('button', { name: 'Wrap' }).getAttribute('aria-pressed'),
-    ).toBe('true');
+    await chooseFileOption('Wrap long lines');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'File options' })));
+    expect(fileOptions.mock.calls.at(-1)?.[0].map((item: any) => item.label)).toContain('Disable line wrapping');
   } finally {
     read.mockRestore();
     write.mockRestore();

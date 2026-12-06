@@ -4,6 +4,11 @@ const vm = require('vm');
 const ts = require('typescript');
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const localFiles = { exports: {}, URL };
+vm.runInNewContext(ts.transpileModule(
+  fs.readFileSync('src/utils/localFileURL.ts', 'utf8'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }
+).outputText, localFiles);
 const source = fs.readFileSync('src/main/main.ts', 'utf8');
 const queue = source.slice(
   source.indexOf('const activeWindows:'),
@@ -34,6 +39,7 @@ const host = {
   },
 };
 const context = vm.createContext({
+  ...localFiles.exports,
   app,
   ipcMain,
   process: { argv: ['KudiumBrowser', 'https://example.com/cold?q=1#anchor'] },
@@ -59,7 +65,8 @@ vm.runInContext(
 context.host = host;
 vm.runInContext('activeWindows.main = host;', context);
 app.emit('open-url', { preventDefault() {} }, 'javascript:alert(1)');
-app.emit('open-url', { preventDefault() {} }, 'file:///secret');
+app.emit('open-url', { preventDefault() {} }, 'file://remote/secret');
+app.emit('open-url', { preventDefault() {} }, 'file:///Users/example/review.pdf');
 ipcMain.emit('browser-tab-requests-ready', {
   sender: {},
   senderFrame: host.webContents.mainFrame,
@@ -74,15 +81,16 @@ ipcMain.emit('browser-tab-requests-ready', {
   sender: host.webContents,
   senderFrame: host.webContents.mainFrame,
 });
-assert.equal(sent.length, 1);
+assert.equal(sent.length, 2);
 assert.equal(sent[0].action, 'open-external');
 assert.equal(sent[0].url, 'https://example.com/cold?q=1#anchor');
+assert.equal(sent[1].url, 'file:///Users/example/review.pdf');
 ready = true;
 app.emit('second-instance', {}, ['KudiumBrowser', 'https://example.com/running']);
 setImmediate(() => {
-  assert.equal(sent.length, 2);
-  assert.equal(sent[1].action, 'open-external');
-  assert.equal(sent[1].url, 'https://example.com/running');
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].action, 'open-external');
+  assert.equal(sent[2].url, 'https://example.com/running');
   console.log(
     'External links passed: cold queue, exact destination, running instance, scheme filtering, trusted main-frame handshake, active-group dispatch.'
   );

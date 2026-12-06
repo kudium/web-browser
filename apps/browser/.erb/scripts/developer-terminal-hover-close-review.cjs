@@ -3,13 +3,13 @@ app.on('window-all-closed',()=>{});
 const fs=require('fs'),path=require('path'),os=require('os'),assert=require('assert');
 const project=path.resolve(__dirname,'../..');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'kudiumbrowser-devtools-review-'));
-const out=path.join(project,'docs/evidence/developer-terminal-hover-close');fs.mkdirSync(out,{recursive:true});app.setPath('userData',path.join(root,'profile'));fs.mkdirSync(app.getPath('userData'),{recursive:true});
+const out=process.env.KUDIUMBROWSER_SMOKE_OUTPUT||path.join(project,'docs/evidence/developer-terminal-hover-close');fs.mkdirSync(out,{recursive:true});app.setPath('userData',path.join(root,'profile'));fs.mkdirSync(app.getPath('userData'),{recursive:true});
 process.env.NODE_PATH=path.join(project,'release/app/node_modules')+path.delimiter+path.join(project,'node_modules');require('module').Module._initPaths();
 const esbuild=require(project+'/node_modules/esbuild');
 esbuild.buildSync({entryPoints:[project+'/src/main/projectTerminal.ts',project+'/src/main/projectEditors.ts'],bundle:true,platform:'node',outdir:path.join(root,'runtime'),external:['electron','node-pty']});
 const {ProjectTerminals,validTerminalRequest}=require(path.join(root,'runtime/projectTerminal.js'));
 const {installedEditors,openProjectEditor}=require(path.join(root,'runtime/projectEditors.js'));
-fs.writeFileSync(path.join(root,'preload.cjs'),`const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('electron',{siteDeveloper:{project:(...args)=>ipcRenderer.invoke('project',...args),editors:()=>ipcRenderer.invoke('editors'),terminal:(...args)=>ipcRenderer.invoke('terminal',...args),onTerminal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('site-developer-terminal-data',listener);return()=>ipcRenderer.removeListener('site-developer-terminal-data',listener);}}});`);
+fs.writeFileSync(path.join(root,'preload.cjs'),`const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('electron',{siteDeveloper:{project:(...args)=>ipcRenderer.invoke('project',...args),editors:()=>ipcRenderer.invoke('editors'),scripts:()=>Promise.resolve({scripts:[]}),terminal:(...args)=>ipcRenderer.invoke('terminal',...args),onTerminal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('site-developer-terminal-data',listener);return()=>ipcRenderer.removeListener('site-developer-terminal-data',listener);}}});`);
 fs.writeFileSync(path.join(root,'preview.tsx'),`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Theme,Button} from '@radix-ui/themes';import '@radix-ui/themes/styles.css';import ${JSON.stringify(project+'/src/renderer/index.css')};import {DeveloperProjectSection} from ${JSON.stringify(project+'/src/components/UI/DeveloperProjectSection')};import {DeveloperTerminal} from ${JSON.stringify(project+'/src/components/UI/DeveloperTerminal')};
 const params=new URLSearchParams(location.search);
@@ -61,9 +61,9 @@ console.log('Review:',width,theme);
   await pause(150);
   const capture=async state=>{
     await pause(120);
-    const result=await js(`(()=>{const p=document.querySelector('.developer-sidebar'),t=document.querySelector('.developer-terminal'),menu=document.querySelector('[role=menu]'),dialog=document.querySelector('[role=dialog]');const rect=(menu||dialog)?.getBoundingClientRect();return {overflow:p.scrollWidth>p.clientWidth,terminalBottom:t?.getBoundingClientRect().bottom,disclosureFits:!rect||rect.left>=0&&rect.right<=innerWidth,headerHeight:document.querySelector('.developer-terminal-heading')?.getBoundingClientRect().height}})()`);
+    const result=await js(`(()=>{const p=document.querySelector('.developer-sidebar'),t=document.querySelector('.developer-terminal'),menu=document.querySelector('[role=menu]'),dialog=document.querySelector('[role=dialog]');const rect=(menu||dialog)?.getBoundingClientRect();return {overflow:document.documentElement.scrollWidth>innerWidth+1,terminalBottom:t?.getBoundingClientRect().bottom,disclosureFits:!rect||rect.left>=0&&rect.right<=innerWidth,headerHeight:document.querySelector('.developer-terminal-heading')?.getBoundingClientRect().height,headerOverflow:document.querySelector('.developer-terminal-heading')?.scrollWidth>document.querySelector('.developer-terminal-heading')?.clientWidth+1,terminalRight:t?.getBoundingClientRect().right,viewport:innerWidth,viewportHeight:innerHeight}})()`);
     assert(!result.overflow&&result.disclosureFits,JSON.stringify({width,theme,state,result}));
-    if(result.headerHeight)assert(result.headerHeight<=40);
+    if(result.headerHeight)assert(result.headerHeight<=28&&!result.headerOverflow&&result.terminalRight<=result.viewport-7&&result.terminalBottom<=result.viewportHeight-7,'Compact terminal header and card fit the viewport: '+JSON.stringify(result));
     checks.push({width,theme,state,...result});
     await pause(250);let screenshot;for(let attempt=0;attempt<3;attempt++){try{screenshot=await w.webContents.capturePage();break;}catch(error){if(attempt===2)throw error;await pause(300);}}fs.writeFileSync(path.join(out,`${width}-${theme}-${state}.png`),screenshot.toPNG());
   };

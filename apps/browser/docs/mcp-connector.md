@@ -73,7 +73,21 @@ It must already be inside the controller's allowed scope. A `tabId` selects grou
 metadata even if that tab is asleep. None of these reads needs a live webpage,
 activates a tab, or wakes it. They inherit shared browser data alongside the
 selected group. For multiple groups, enumerate accessible group IDs and query
-each; widening AI scope still requires the existing human confirmation.
+each. In Full access, a user-requested scope change needs no local prompt:
+call `set_scope({groupId:null})` for All groups, or supply a `kudium://group`
+link, `@group` alias or stable group ID. Resolve the requested reference again
+after changing scope. Ask first and Standard still review changes beyond the
+selected group; connector ceilings, locked groups and private-profile isolation
+remain enforced. `request_access` still requires local confirmation to change
+the access mode itself.
+Scope normalization uses the existing live workspace metadata, with no network
+or filesystem scan. Ambiguous raw IDs require the group link with its space;
+missing, moved and archived groups never fall back to a different group.
+Automatic scope changes retain page-data taint and private-disclosure safeguards.
+Regression check: from `apps/browser`, run
+`env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/ai-scope-remote-smoke.cjs`.
+It uses an isolated profile and the official MCP client to verify prompt-free
+Full changes, Standard approval/denial, group links and controller isolation.
 
 After installing an app update, reconnect/reload the configured `kudiumbrowser`
 MCP server (or restart the AI client session) to refresh its tool list. A client

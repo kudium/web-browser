@@ -29,6 +29,7 @@ import {
   Code2,
   Info,
   ArrowDownToLine,
+  Database,
 } from 'lucide-react';
 import { AppManager } from '../../../utils/AppManager';
 import { PreferenceHint } from '../../UI/PreferenceHint';
@@ -53,9 +54,11 @@ import { HooksSettings } from './HooksSettings';
 import { AppUpdateSettings } from './AppUpdateSettings';
 import { Workspace } from './tabs/Workspace';
 import { TabOption } from './tabs/TabOption';
+import { StorageSettings } from './StorageSettings';
 
 // Add a navigation entry here and preference controls in browser/preferences.ts.
 const sections = [
+  { id: 'storage', title: 'Storage', icon: Database, description: 'Measure website storage, review shared browser profiles, and clear cached files or site data.' },
   {id: 'routing', title: 'Link routing', icon: Globe, description: 'Open links from other apps in a chosen Space or group login.'},
   {
     id: 'updates',
@@ -205,6 +208,7 @@ const sectionOrder = [
   'shortcuts',
   'downloads',
   'privacy',
+  'storage',
   'extensions',
   'languages',
   'performance',
@@ -478,6 +482,7 @@ export function Settings() {
               </PreferenceHint>
             </header>
             {item.id === 'hooks' && <HooksSettings />}
+            {item.id === 'storage' && (filter ? <Button variant="soft" onClick={() => { setSection('storage'); setQuery(''); }}>Manage storage</Button> : <StorageSettings profiles={(info?.profiles || []).filter(profile => profile.persistent !== false)}/>)}
             {item.id === 'routing' && <LinkRoutingSettings rules={preferences.linkRoutingRules || []} busy={busy} save={async linkRoutingRules => save({linkRoutingRules})} />}
             {item.id === 'updates' && <AppUpdateSettings />}
             {item.id === 'import' && <BrowserImportSettings />}

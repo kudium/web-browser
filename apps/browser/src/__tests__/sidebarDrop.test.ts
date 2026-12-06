@@ -30,9 +30,8 @@ it('recognizes exported groups even when renamed, and proposes containing folder
   const ordinary = path.join(root, 'package.json');
   fs.writeFileSync(ordinary, '{"scripts":{}}');
   expect(await inspectSidebarPath(ordinary)).toMatchObject({
-    kind: 'project',
-    folder: root,
-    fileName: 'package.json',
+    kind: 'file',
+    url: expect.stringContaining('/package.json'),
   });
   expect(await inspectSidebarPath(root)).toMatchObject({
     kind: 'project',

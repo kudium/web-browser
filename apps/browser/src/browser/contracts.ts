@@ -291,7 +291,7 @@ export interface BrowserClient {
         | 'import'
         | 'passwords'
         | 'spaces'
-        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions'
+        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
         | 'updates';
     }
   ): Promise<BrowserPreferences>;
@@ -299,13 +299,17 @@ export interface BrowserClient {
   onAppUpdates(callback: (state: AppUpdateState) => void): () => void;
   preferenceAction(
     action: PreferenceAction,
-    profileId?: string
+    profileId?: string,
+    storage?: import('./siteStorage').StorageClearRequest | import('./siteStorage').StorageSiteRequest | { refresh?: boolean }
   ): Promise<
     | PreferenceInfo
     | import('./protection').BrowserProtectionStatus
     | BrowserPreferences
     | CloudSyncStatus
     | { kind: 'diagnostic'; text: string }
+    | import('./siteStorage').StorageReport
+    | import('./siteStorage').StorageClearResult
+      | import('./siteStorage').StorageSiteResult
     | null
   >;
   onPreferences(

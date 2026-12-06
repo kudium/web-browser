@@ -11,10 +11,10 @@ const body = () => ({
 it('reads the actual focused tab before a page summary', () => {
   const result = appleAIPrerequisite(body());
   expect(result!.choices[0].message.tool_calls[0].function.name).toBe(
-    'read_page'
+    'read_page',
   );
   expect(
-    JSON.parse(result!.choices[0].message.tool_calls[0].function.arguments)
+    JSON.parse(result!.choices[0].message.tool_calls[0].function.arguments),
   ).toMatchObject({ tabId: 'one', format: 'compact' });
 });
 it('does not repeat a read after its result or error', () => {
@@ -24,7 +24,7 @@ it('does not repeat a read after its result or error', () => {
       role: 'assistant',
       tool_calls: [{ id: 'read', function: { name: 'read_page' } }],
     },
-    { role: 'tool', tool_call_id: 'read', content: '{"error":"Unavailable"}' }
+    { role: 'tool', tool_call_id: 'read', content: '{"error":"Unavailable"}' },
   );
   expect(appleAIPrerequisite(request)).toBeUndefined();
 });
@@ -48,7 +48,8 @@ it('answers tab identity only for that question, not subsequent website or form 
     content: 'What is this website about?',
   });
   expect(
-    appleAIPrerequisite(request)!.choices[0].message.tool_calls[0].function.name
+    appleAIPrerequisite(request)!.choices[0].message.tool_calls[0].function
+      .name,
   ).toBe('read_page');
 });
 it('fills only a real secure-input record bound to the current tab, once', () => {
@@ -76,11 +77,11 @@ it('fills only a real secure-input record bound to the current tab, once', () =>
       role: 'tool',
       tool_call_id: 'secure',
       content: '{"recordId":"temporary-real"}',
-    }
+    },
   );
   const reply = appleAIPrerequisite(request)!;
   expect(
-    JSON.parse(reply.choices[0].message.tool_calls[0].function.arguments)
+    JSON.parse(reply.choices[0].message.tool_calls[0].function.arguments),
   ).toEqual({ tabId: 'one', recordId: 'temporary-real' });
   request.messages.push(reply.choices[0].message, {
     role: 'tool',
@@ -90,11 +91,38 @@ it('fills only a real secure-input record bound to the current tab, once', () =>
   expect(appleAIPrerequisite(request)).toBeUndefined();
 });
 
-
 it.each(['Log in to this website', 'Sign in with my saved credentials'])(
-  'reads the page before selecting credentials for %s', (query) => {
+  'reads the page before selecting credentials for %s',
+  (query) => {
     const request = body();
     request.messages[1].content = query;
-    expect(appleAIPrerequisite(request)!.choices[0].message.tool_calls[0].function.name).toBe('read_page');
-  }
+    expect(
+      appleAIPrerequisite(request)!.choices[0].message.tool_calls[0].function
+        .name,
+    ).toBe('read_page');
+  },
+);
+
+it.each(['Can you search 1 room there?', 'There is a search input box'])(
+  'reads controls for the current turn instead of trusting an older page description: %s',
+  (query) => {
+    const request: any = body();
+    request.messages.push(
+      { role: 'assistant', content: 'No search is available.' },
+      { role: 'user', content: query },
+    );
+    const reply = appleAIPrerequisite(request)!;
+    const call = reply.choices[0].message.tool_calls[0];
+    expect(JSON.parse(call.function.arguments)).toMatchObject({
+      tabId: 'one',
+      maxText: 4000,
+    });
+    expect(call.function.name).toBe('read_page');
+    request.messages.push(reply.choices[0].message, {
+      role: 'tool',
+      tool_call_id: call.id,
+      content: '{"elements":[{"id":1,"role":"textbox","label":"Search"}]}',
+    });
+    expect(appleAIPrerequisite(request)).toBeUndefined();
+  },
 );

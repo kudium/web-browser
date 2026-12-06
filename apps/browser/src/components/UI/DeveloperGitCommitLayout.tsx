@@ -32,7 +32,7 @@ export function DeveloperGitCommitLayout({
         id="preview"
         panelRef={previewPanel}
         defaultSize="75%"
-        minSize="25%"
+        minSize="10%"
         className="developer-git-preview-pane"
       >
         {preview}
@@ -54,8 +54,8 @@ export function DeveloperGitCommitLayout({
       <Panel
         id="commit"
         defaultSize="25%"
-        minSize="160px"
-        maxSize="75%"
+        minSize="88px"
+        maxSize="90%"
         className="developer-git-message-pane"
       >
         {commit}

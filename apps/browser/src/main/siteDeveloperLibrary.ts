@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto';
+import { gitOperation } from './projectGitOperation';
 import { restoreProjectWorkspace, WorkspaceMutation } from './projectWorkspaceRestore';
 import type { ProjectWorkspaceSync } from './projectWorkspaceSync';
 import { readWorkspaceManifest } from './workspaceManifest';
@@ -20,6 +22,7 @@ import { registerSidebarDrop } from './sidebarDrop';
 import { registerProjectFolderDrop } from './projectFolderDrop';
 import { transferGroup } from './groupTransfer';
 import type { IApp } from '../types';
+import { newPageTab } from '../utils/tabMetadata';
 import type { SiteDeveloperPageSummary } from '../browser/siteDeveloper';
 import { groupTabs, loginProfileKey } from '../utils/groups';
 import {
@@ -147,6 +150,7 @@ const transfers = new Map<
   ) => ReturnType<typeof transferGroup>
 >();
 const gitSubscriptions = new Map<string, { close?: () => void; cancelled: boolean; validate?: () => void }>();
+const gitOperations = new Map<string, { requestId: string; controller: AbortController; validate: () => void }>();
 const gitGenerations = new Map<string, { requestId: string; controller: AbortController; validate: () => void }>();
 
 const projectHosts = new Map<
@@ -156,6 +160,7 @@ const projectHosts = new Map<
     terminals: ProjectTerminals;
     validateGroup: (group: string) => string;
     groupForSource: (id: string) => string;
+    tabs: () => IApp[];
   }
 >();
 export function registerSiteDeveloperLibrary(
@@ -197,6 +202,11 @@ export function registerSiteDeveloperLibrary(
       if (typeof id !== 'string' || !id || id.length > 1024 || !validGitRequest(request))
         throw new Error('Invalid Git request.');
       const key = `${event.sender.id}:${id}:${request.repository || ''}`;
+      if (request.action === 'stop-operation') {
+        const running = gitOperations.get(key);
+        if (running?.requestId === request.requestId) running.controller.abort();
+        return {};
+      }
       if (request.action === 'cancel-generation') {
         const running = gitGenerations.get(key);
         if (running?.requestId === request.requestId) running.controller.abort();
@@ -214,6 +224,14 @@ export function registerSiteDeveloperLibrary(
           throw new Error('This project changed. Reopen Git.');
       };
       try {
+        if (request.action === 'open-repository-link') {
+          const result = await projectGit(folder, request, ensureAccess);
+          ensureAccess();
+          const source = owner.tabs().find(tab => tab.id === id && !tab.archived);
+          if (!source) throw new Error('This group is no longer available.');
+          if (result.openUrl) owner.host.webContents.send('browser-tab-request', { action: 'create', app: newPageTab(source, result.openUrl, randomUUID()), sourceId: id });
+          return {};
+        }
         if (request.action === 'discard') {
           const choice = await showBrowserDialog(owner.host,{type:'warning',message:'Discard unstaged changes?',detail:`The working-tree changes in ${request.paths.length} selected file(s) will be replaced by their staged versions. This cannot be undone by Git.`,buttons:['Cancel','Discard changes'],defaultId:0,cancelId:0});
           ensureAccess();
@@ -237,6 +255,16 @@ export function registerSiteDeveloperLibrary(
           }, ensureAccess, request.repository);
           if (subscription.cancelled) subscription.close();
           return {};
+        }
+        if (request.action === 'commit' || request.action === 'push') {
+          if (gitOperations.has(key)) throw new Error('Another Git operation is running.');
+          const running = {requestId:request.requestId || randomUUID(),controller:new AbortController(),validate:ensureAccess};
+          gitOperations.set(key,running);
+          try {
+            return await gitOperation.run({signal:running.controller.signal,onPhase:phase => {
+              ensureAccess(); event.sender.send('site-developer-git-operation',id,running.requestId,phase);
+            }}, () => projectGit(folder,request,ensureAccess));
+          } finally { if(gitOperations.get(key)===running) gitOperations.delete(key); }
         }
         if (request.action === 'generate-message') {
           if (gitGenerations.has(key)) throw new Error('A commit message is already being generated.');
@@ -495,8 +523,12 @@ export function registerSiteDeveloperLibrary(
     if (!source) throw new Error('This group is no longer available.');
     return aiGroupId(source);
   };
-  projectHosts.set(hostId, { host, terminals, validateGroup, groupForSource });
+  projectHosts.set(hostId, { host, terminals, validateGroup, groupForSource, tabs });
   const audit = () => {
+    gitOperations.forEach((running, key) => {
+      if (!key.startsWith(`${hostId}:`)) return;
+      try { running.validate(); } catch { running.controller.abort(); }
+    });
     tabs().forEach((tab) => {
       if (isGroupLocked(tab)) terminals.stopGroup(aiGroupId(tab));
     });
@@ -507,6 +539,10 @@ export function registerSiteDeveloperLibrary(
     gitSubscriptions.forEach((subscription, key) => {
       if (!key.startsWith(`${hostId}:`)) return;
       try { subscription.validate?.(); } catch { subscription.cancelled = true; subscription.close?.(); gitSubscriptions.delete(key); }
+    });
+    gitOperations.forEach((running, key) => {
+      if (!key.startsWith(`${hostId}:`)) return;
+      try { running.validate(); } catch { running.controller.abort(); }
     });
     gitGenerations.forEach((running, key) => {
       if (!key.startsWith(`${hostId}:`)) return;
@@ -638,6 +674,7 @@ export function registerSiteDeveloperLibrary(
     projects.delete(hostId);
     projectLinkers.delete(hostId);
     projectHosts.delete(hostId);
+    gitOperations.forEach((running, key) => { if (key.startsWith(`${hostId}:`)) { running.controller.abort(); gitOperations.delete(key); } });
     gitGenerations.forEach((running, key) => { if (key.startsWith(`${hostId}:`)) { running.controller.abort(); gitGenerations.delete(key); } });
     gitSubscriptions.forEach((subscription, key) => { if (key.startsWith(`${hostId}:`)) { subscription.cancelled = true; subscription.close?.(); gitSubscriptions.delete(key); } });
     preparedFileDrags.delete(hostId);

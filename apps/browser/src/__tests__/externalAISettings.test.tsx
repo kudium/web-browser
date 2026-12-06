@@ -447,8 +447,7 @@ it('connects the relay through the native account action and exposes its path UR
   });
   render(<Theme><ExternalAISettings /></Theme>);
   fireEvent.click(screen.getByText('Other agents & manual setup'));
-  await screen.findByText(/device credential is created/);
-  fireEvent.click(screen.getByRole('button', { name: 'Connect cloud relay' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect cloud relay' }));
   await screen.findByRole('button', { name: 'Copy connector URL' });
   expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'connect' });
   fireEvent.click(screen.getByRole('button', { name: 'Copy connector URL' }));

@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   lazy,
   Suspense,
   useCallback,
@@ -19,7 +20,8 @@ import {
   FilePenLine,
   GitBranch,
   RefreshCw,
-  GitCommitHorizontal,
+  LoaderCircle,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -32,6 +34,7 @@ import type {
 } from '../../browser/projectGit';
 import { projectErrorMessage } from '../../browser/developerProject';
 import { DeveloperGitCommitLayout } from './DeveloperGitCommitLayout';
+import { DeveloperRepositoryActions } from './DeveloperRepositoryActions';
 import { DeveloperGitTree } from './DeveloperGitTree';
 import { DeveloperGitWorkspace } from './DeveloperGitWorkspace';
 import {
@@ -54,6 +57,8 @@ type GitProps = {
   projectPath: string;
   active: boolean;
   onSource?: (path: string) => void;
+  toolbarHeading?: ReactNode;
+  onPullRequests?: () => void;
 };
 export function DeveloperGit(props: GitProps) {
   const requestGit = useCallback(
@@ -74,12 +79,16 @@ function RepositoryGit({
   projectPath,
   active,
   onSource = () => {},
+  toolbarHeading,
+  onPullRequests,
   requestGit,
 }: {
   sourceId: string;
   projectPath: string;
   active: boolean;
   onSource?: (path: string) => void;
+  toolbarHeading?: ReactNode;
+  onPullRequests?: () => void;
   requestGit: (request: ProjectGitRequest) => Promise<ProjectGitResult>;
 }) {
   const draftKey = `${sourceId}:${projectPath}`;
@@ -113,7 +122,9 @@ function RepositoryGit({
     [active, draftKey, cancelGeneration],
   );
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [receipt, setReceipt] = useState('');
+  useEffect(() => { setActionError(''); setError(''); setReceipt(''); }, [sourceId, projectPath]);
   const [history, setHistory] = useState<{
     path: string;
     entries: NonNullable<ProjectGitResult['history']>;
@@ -126,6 +137,23 @@ function RepositoryGit({
   const [loading, setLoading] = useState(false);
   const [partial, setPartial] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'commit' | 'push'>();
+  const [stopping, setStopping] = useState(false);
+  const operationId = useRef<string | undefined>(undefined);
+  useEffect(() => window.electron.siteDeveloper.onGitOperation?.((id, requestId, phase) => {
+    if (id === sourceId && requestId === operationId.current) setOperation(phase);
+  }), [sourceId]);
+  const stopOperation = async () => {
+    const requestId = operationId.current;
+    if (!requestId || stopping) return;
+    setStopping(true);
+    try { await requestGit({action:'stop-operation',requestId}); }
+    catch (reason) { if (operationId.current === requestId) { setActionError(projectErrorMessage(reason)); setStopping(false); } }
+  };
+  useEffect(() => () => {
+    const requestId = operationId.current;
+    if (requestId) void requestGit({action:'stop-operation',requestId}).catch(() => {});
+  }, [sourceId,projectPath,requestGit]);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<ProjectGitFile>();
   const editorRequest = useMemo(
@@ -289,8 +317,14 @@ function RepositoryGit({
     }
     const current = operationRevision.current;
     acting.current = true;
+    if (request.action === 'commit' || request.action === 'push') {
+      operationId.current = crypto.randomUUID();
+      request = {...request,requestId:operationId.current};
+      setOperation(request.action);
+      setStopping(false);
+    }
     setBusy(true);
-    setError('');
+    setActionError('');
     setReceipt('');
     try {
       const result = await requestGit(request);
@@ -311,17 +345,21 @@ function RepositoryGit({
         );
       } else if (result.pushed)
         setReceipt(result.notice || 'Pushed successfully');
+      if (result.stopped) setReceipt(result.notice || `${result.commit ? 'Commit saved. ' : ''}Git operation stopped.`);
       if (result.pushError)
-        setError(`Commit saved. Push failed: ${result.pushError}`);
+        setActionError(`${result.commit ? 'Commit saved. ' : ''}Push failed: ${result.pushError}`);
     } catch (reason) {
       if (current === operationRevision.current) {
-        setError(projectErrorMessage(reason));
+        setActionError(projectErrorMessage(reason));
         refreshAgain.current = true;
       }
     } finally {
       acting.current = false;
       if (current === operationRevision.current) {
         setBusy(false);
+        operationId.current = undefined;
+        setOperation(undefined);
+        setStopping(false);
         if (refreshAgain.current) {
           refreshAgain.current = false;
           void refresh();
@@ -355,7 +393,7 @@ function RepositoryGit({
     if (!state?.head) return;
     const original = message;
     setAmendLoading(true);
-    setError('');
+    setActionError('');
     try {
       const result = await requestGit({
         action: 'last-commit',
@@ -368,7 +406,7 @@ function RepositoryGit({
       setDraft(result.message || '');
     } catch (reason) {
       if (current === textRevision.current)
-        setError(projectErrorMessage(reason));
+        setActionError(projectErrorMessage(reason));
     } finally {
       setAmendLoading(false);
     }
@@ -379,7 +417,7 @@ function RepositoryGit({
     generation.current = requestId;
     const current = textRevision.current;
     setGenerating(true);
-    setError('');
+    setActionError('');
     try {
       const result = await requestGit({
         action: 'generate-message',
@@ -396,7 +434,7 @@ function RepositoryGit({
         setDraft(result.message);
     } catch (reason) {
       if (generation.current === requestId && current === textRevision.current)
-        setError(projectErrorMessage(reason));
+        setActionError(projectErrorMessage(reason));
     } finally {
       if (generation.current === requestId) {
         generation.current = undefined;
@@ -467,7 +505,7 @@ function RepositoryGit({
         if (action === 'history')
           setHistory({ path: files[0].path, entries: result.history || [] });
         else if (!result.diff || result.notice)
-          setError(result.notice || 'No patch to copy.');
+          setActionError(result.notice || 'No patch to copy.');
         else {
           await navigator.clipboard.writeText(result.diff);
           setReceipt('Patch copied.');
@@ -475,7 +513,7 @@ function RepositoryGit({
       }
     } catch (reason) {
       if (current === operationRevision.current)
-        setError(projectErrorMessage(reason));
+        setActionError(projectErrorMessage(reason));
     }
   };
   const commitScope =
@@ -506,21 +544,12 @@ function RepositoryGit({
     !amendLoading &&
     !generating;
   return (
-    <div className="developer-git" aria-label="Git" aria-busy={busy}>
-      <div className="developer-git-toolbar">
-        <GitBranch size={15} />
-        <strong title={state?.branch}>
-          {state ? state.branch || 'Detached HEAD' : 'Git'}
-        </strong>
-        {!!state && (
-          <span
-            className="developer-git-counts"
-            title="Compared with locally cached upstream"
-          >
-            {state.ahead > 0 && `↑${state.ahead} `}
-            {state.behind > 0 && `↓${state.behind}`}
-          </span>
-        )}
+    <div className="developer-git" aria-label="Git">
+      <div className="developer-git-toolbar" data-project-heading={!!toolbarHeading || undefined}>
+        {toolbarHeading}
+        {state ? <DeveloperRepositoryActions showPullRequestButton={false} onPullRequests={onPullRequests} state={state} active={active} disabled={disabled}
+          requestGit={requestGit} onChanged={() => void refresh(true)} onError={setActionError}
+          onHistory={(path, entries) => setHistory({ path, entries })} /> : <div className="developer-git-branch"><GitBranch size={15} /><strong>Git</strong></div>}
         <IconButton
           type="button"
           variant="ghost"
@@ -531,7 +560,7 @@ function RepositoryGit({
           aria-label="Refresh Git"
           onClick={() => void refresh(true)}
         >
-          <RefreshCw size={15} className={loading ? 'spinning' : ''} />
+          <RefreshCw size={15} className={loading ? 'loading-spinner' : ''} />
         </IconButton>
         <IconButton
           type="button"
@@ -548,10 +577,15 @@ function RepositoryGit({
           <Upload size={15} />
         </IconButton>
       </div>
-      {error && (
-        <p role="alert" className="developer-git-notice">
-          {error}
-        </p>
+      {(actionError || error) && (
+        <div role="alert" className="developer-git-notice developer-git-error">
+          <span>{actionError || error}</span>
+          <IconButton type="button" variant="ghost" size="1" color="gray"
+            title="Dismiss error" aria-label="Dismiss Git error"
+            onClick={() => { setActionError(''); setError(''); }}>
+            <X size={14} />
+          </IconButton>
+        </div>
       )}
       {receipt && (
         <p role="status" className="developer-git-receipt">
@@ -570,19 +604,22 @@ function RepositoryGit({
         </p>
       )}
       {!state ? (
-        <EmptyState
-          title={loading ? 'Loading changes…' : 'Git unavailable'}
-          description={
-            loading
-              ? ''
-              : 'Open a folder with a Git repository and ensure Git is installed.'
-          }
-          action={
-            loading
-              ? undefined
-              : { label: 'Retry', onClick: () => void refresh(true) }
-          }
-        />
+        <div role={loading ? 'status' : undefined}>
+          <EmptyState
+            icon={loading ? <LoaderCircle size={16} className="loading-spinner" /> : undefined}
+            title={loading ? 'Loading changes…' : 'Git unavailable'}
+            description={
+              loading
+                ? ''
+                : 'Open a folder with a Git repository and ensure Git is installed.'
+            }
+            action={
+              loading
+                ? undefined
+                : { label: 'Retry', onClick: () => void refresh(true) }
+            }
+          />
+        </div>
       ) : (
         <DeveloperGitCommitLayout
           preview={
@@ -709,6 +746,7 @@ function RepositoryGit({
               <div className="developer-git-message-toolbar">
                 <label>
                   <Checkbox
+                    size="1"
                     checked={amend}
                     disabled={disabled || amendLoading || !state.head}
                     onCheckedChange={(value) =>
@@ -738,8 +776,8 @@ function RepositoryGit({
                     generating ? cancelGeneration() : void generate()
                   }
                 >
-                  <GitCommitHorizontal size={13} />
-                  {generating ? 'Cancel' : 'Generate'}
+                  <Sparkles size={12} />
+                  <span>{generating ? 'Cancel' : 'Generate'}</span>
                 </Button>
                 <span
                   className="developer-git-summary"
@@ -747,19 +785,19 @@ function RepositoryGit({
                   title="Changed files in this folder, counted once across Staged and Unstaged"
                 >
                   {!!totals.added && (
-                    <span className="added">
+                    <span className="added" title={`${totals.added} added files`}>
                       <b>+{totals.added}</b>
                       <span> added</span>
                     </span>
                   )}
                   {!!totals.modified && (
-                    <span className="modified">
+                    <span className="modified" title={`${totals.modified} modified files`}>
                       <b>~{totals.modified}</b>
                       <span> modified</span>
                     </span>
                   )}
                   {!!totals.removed && (
-                    <span className="removed">
+                    <span className="removed" title={`${totals.removed} removed files`}>
                       <b>−{totals.removed}</b>
                       <span> removed</span>
                     </span>
@@ -785,10 +823,12 @@ function RepositoryGit({
                   setDraft(event.target.value);
                 }}
               />
-              <div>
+              <div className="developer-git-footer">
                 <Button
                   type="button"
-                  size="2"
+                  title="Commit"
+                  size="1"
+                  variant="soft"
                   disabled={!canCommit}
                   onClick={() =>
                     void execute({
@@ -800,12 +840,13 @@ function RepositoryGit({
                     })
                   }
                 >
-                  Commit
+                  <span>Commit</span>
                 </Button>
                 <Button
                   type="button"
-                  size="2"
-                  variant="soft"
+                  title="Commit and Push"
+                  size="1"
+                  variant="ghost"
                   color="gray"
                   disabled={!canCommit || !state.remote || !state.branch}
                   onClick={() =>
@@ -819,9 +860,16 @@ function RepositoryGit({
                     })
                   }
                 >
-                  Commit and Push
+                  <span>Commit and Push</span>
                 </Button>
-                {busy && <span role="status">Working…</span>}
+                {(busy || loading) && <span className="developer-git-operation" role="status">
+                  {!busy && <LoaderCircle size={12} className="loading-spinner" aria-hidden="true" />}
+                  {operation && <IconButton type="button" variant="ghost" size="1" color="gray"
+                    aria-label="Stop Git operation" title="Stop operation" disabled={stopping} onClick={stopOperation}>
+                    <X size={14} />
+                  </IconButton>}
+                  {stopping ? 'Stopping…' : operation === 'commit' ? 'Committing…' : operation === 'push' ? 'Pushing…' : busy ? 'Working…' : 'Loading…'}
+                </span>}
               </div>
             </div>
           }
@@ -863,7 +911,7 @@ function RepositoryGit({
               ))}
             </ol>
           ) : (
-            <p>No commits for this file.</p>
+            <p>No commits yet.</p>
           )}
         </PanelDialogContent>
       </Dialog.Root>

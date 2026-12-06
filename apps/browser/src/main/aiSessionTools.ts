@@ -4,7 +4,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import type { IApp } from '../types';
 import type { AIAccessMode } from '../browser/aiPermissions';
-import { aiGroups, scopedAITabs } from '../browser/aiGroups';
+import { aiGroups, scopedAITabs, resolveAIScope } from '../browser/aiGroups';
 import { loginProfileKey } from '../utils/groups';
 import {
   AISessionIdentity,
@@ -40,7 +40,7 @@ export interface AISessionToolsContext {
   /** Signed-in origins for one partition (names only); cached by the caller. */
   sessionsFor: (member: IApp, origins: string[]) => Promise<AISessionIdentity[]>;
   activeRun?: { consent: AIRunConsent };
-  setScope: (groupId: string) => void;
+  setScope: (groupId: string | null) => void;
   /** The last completed run's steps, for save_flow from "last-run". */
   lastRunTrace?: AIFlowTraceStep[];
   skills?: AISkillsStore;
@@ -116,10 +116,9 @@ export async function aiSessionTool(context: AISessionToolsContext): Promise<unk
     return findAITabs(tabs, query, { focused: context.focused(), sessions });
   }
   if (name === 'switch_group') {
-    if (typeof args.groupId !== 'string' || !args.groupId) throw new Error('groupId is required.');
-    const target = aiGroups(context.tabs()).find((group) => group.id === args.groupId);
-    if (!target) throw new Error('Group is unavailable.');
-    const declared = context.activeRun?.consent.allowsGroup(target.id) === true;
+    const next = resolveAIScope(context.tabs(), args.groupId);
+    const target = next === null ? { id: null, name: 'All groups' } : aiGroups(context.tabs()).find(group => group.id === next)!;
+    const declared = next !== null && context.activeRun?.consent.allowsGroup(next) === true;
     if (!declared && context.mode !== 'full')
       throw new Error(
         context.activeRun

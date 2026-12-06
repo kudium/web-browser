@@ -8,6 +8,7 @@ import {
   inferActScope,
   inferScriptScope,
 } from '../browser/aiRunConsent';
+import { aiScopeNeedsReview } from '../browser/aiPermissions';
 import {
   AITaintTracker,
   aiLocalOrigin,
@@ -143,4 +144,15 @@ it('adds no run consent for runs Standard mode already performs silently', () =>
   expect(aiRunNeedsConsent('standard', { classes: ['navigate-cross-origin'], origins: [] })).toBe(true);
   expect(aiRunNeedsConsent('full', { classes: ['type', 'shell'], origins: [] })).toBe(false);
   expect(aiRunNeedsConsent('ask', { classes: ['type'], origins: [] })).toBe(false);
+});
+
+it('allows explicit scope changes in Full access, but never escalates the access mode itself', () => {
+  expect(aiScopeNeedsReview('work', null, 'full')).toBe(false);
+  expect(aiScopeNeedsReview('work', 'home', 'full')).toBe(false);
+  expect(aiScopeNeedsReview('work', null, 'standard')).toBe(true);
+  expect(aiScopeNeedsReview('work', 'home', 'ask')).toBe(true);
+  expect(aiScopeNeedsReview('work', 'work', 'standard')).toBe(false);
+  expect(aiScopeNeedsReview(null, 'work', 'standard')).toBe(false);
+  expect(aiHardFloor('set_scope')).toBe(false);
+  expect(aiHardFloor('request_access')).toBe(true);
 });

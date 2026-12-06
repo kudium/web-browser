@@ -1,6 +1,6 @@
 /* Function parameters supply optional prop defaults. */
 /* eslint-disable react/require-default-props */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, TextField } from '@radix-ui/themes';
 import {
   Cloud,
@@ -17,6 +17,7 @@ import {
   AccountSyncAction,
   AccountSyncInput,
   AccountSyncStatus,
+  accountSyncErrorMessage,
 } from '../../../browser/accountSync';
 import { AppManager } from '../../../utils/AppManager';
 import { SpaceManager } from '../../../utils/SpaceManager';
@@ -37,30 +38,41 @@ export function AccountSyncSettings({
   const [status, setStatus] = useState<AccountSyncStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [notice, setNotice] = useState('');
+  const revision = useRef(0);
+  const acting = useRef(false);
   const [key, setKey] = useState('');
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     let alive = true;
-    const refresh = () =>
-      browser
-        .accountSync('status')
-        .then((result) => {
-          if (alive && 'phase' in result) setStatus(result);
-          return undefined;
-        })
-        .catch((reason) => {
-          if (alive) setError((reason as Error).message);
-        });
-    refresh();
-    const timer = setInterval(refresh, 2000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || acting.current) return;
+      refreshing = true;
+      const current = revision.current;
+      try {
+        const result = await browser.accountSync('status');
+        if (alive && current === revision.current && 'phase' in result) {
+          setStatus(result);
+          setStatusError('');
+        }
+      } catch (reason) {
+        if (alive && current === revision.current) setStatusError(accountSyncErrorMessage(reason));
+      } finally { refreshing = false; }
     };
-  }, []);
+    void refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [enabled]);
   const action = async (name: AccountSyncAction, input?: AccountSyncInput) => {
+    if (acting.current) return;
+    acting.current = true;
+    revision.current += 1;
     setBusy(true);
     setError('');
+    setStatusError('');
+    setNotice('');
     try {
       const result = await browser.accountSync(name, input);
       if ('phase' in result) {
@@ -78,19 +90,22 @@ export function AccountSyncSettings({
         const spaces = SpaceManager.getAll();
         SpaceManager.set([...spaces, ...result.spaces]);
         AppManager.set([...AppManager.getAll(), ...result.apps]);
-        setError('Restored as new groups. Your existing tabs were kept.');
+        setNotice('Restored as new groups. Your existing tabs were kept.');
       }
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(accountSyncErrorMessage(reason));
     } finally {
+      acting.current = false;
       setBusy(false);
     }
   };
-  let stateLabel = 'Sync is off';
-  if (status?.connected) stateLabel = enabled ? 'Connected' : 'Sync is off';
-  if (enabled && status?.phase === 'ready') stateLabel = status.lastSyncedAt ? 'Synced' : 'Connected';
-  if (status?.message.startsWith('Workspace downloaded.')) stateLabel = 'Action required';
+  const failure = error || statusError || (status?.phase === 'error' ? status.message : '');
+  const expired = status?.phase === 'error' && status.errorCode === 'session-expired';
+  let stateLabel = enabled ? 'Connected' : 'Paused';
+  if (enabled && status?.phase === 'ready' && status.lastSyncedAt) stateLabel = 'Synced';
+  if (status?.phase === 'key-required' || status?.phase === 'recovery-required' || status?.message.startsWith('Workspace downloaded.')) stateLabel = 'Action required';
   if (status?.phase === 'syncing') stateLabel = 'Syncing…';
+  if (failure) stateLabel = expired ? 'Sign in required' : 'Sync failed';
   return (
     <div className="account-sync-settings">
       {!status?.connected ? (
@@ -105,7 +120,7 @@ export function AccountSyncSettings({
             <div className="sync-sign-in-actions">
               <Button
                 size="2"
-                disabled={busy || !status || status.phase === 'connecting'}
+                disabled={busy || status?.phase === 'connecting'}
                 onClick={() => action('connect', { authMode: 'sign-in' })}
               >
                 Sign in to Kudium
@@ -113,7 +128,7 @@ export function AccountSyncSettings({
               <Button
                 size="2"
                 variant="ghost"
-                disabled={busy || !status || status.phase === 'connecting'}
+                disabled={busy || status?.phase === 'connecting'}
                 onClick={() => action('connect', { authMode: 'sign-up' })}
               >
                 Create account
@@ -132,35 +147,29 @@ export function AccountSyncSettings({
                 <strong>{status.email}</strong>
               </div>
             </div>
-            <span
-              className="sync-state-pill"
-              data-active={enabled && status.phase === 'ready'}
-            >
-              {stateLabel}
-            </span>
-            {enabled &&
-              status.phase !== 'key-required' &&
-              status.phase !== 'recovery-required' && (
-                <Button
-                  variant="soft"
-                  disabled={busy}
-                  onClick={() => action('sync')}
-                >
-                  Sync now
-                </Button>
-              )}
+            <div className="sync-account-actions">
+              <span className="sync-state-pill" data-active={!failure && enabled && status.phase === 'ready'} data-error={Boolean(failure)}>
+                {stateLabel}
+              </span>
+              {expired ? (
+                <Button size="2" variant="soft" disabled={busy} onClick={() => action('connect', { authMode: 'sign-in' })}>Sign in again</Button>
+              ) : enabled && status.phase !== 'key-required' && status.phase !== 'recovery-required' && status.phase !== 'connecting' ? (
+                <Button size="2" variant="soft" disabled={busy} onClick={() => action('sync')}>{failure ? 'Retry sync' : 'Sync now'}</Button>
+              ) : null}
+              <Button size="2" variant="ghost" disabled={busy} onClick={() => action('disconnect')}>Sign out</Button>
+            </div>
           </div>
         </div>
       )}
-      {(error ||
-        status?.phase === 'error' ||
-        status?.phase === 'syncing' ||
-        status?.message.startsWith('Workspace downloaded.') ||
+      {(failure || notice || status?.phase === 'syncing' || status?.message.startsWith('Workspace downloaded.') ||
         (passwordsEnabled && status?.message.includes('saved logins'))) && (
-        <p role="status" className="sync-status-line">
-          {error ? <CircleAlert size={15} /> : <CheckCircle2 size={15} />}
-          {error || status?.message || 'Checking account…'}
-        </p>
+        <div className="sync-feedback">
+          <p role={failure ? 'alert' : 'status'} className="sync-status-line" data-error={Boolean(failure)}>
+            {failure ? <CircleAlert size={15} /> : <CheckCircle2 size={15} />}
+            {failure || notice || status?.message}
+          </p>
+          {failure && status?.lastSyncedAt && <p className="preference-note">Last synced: {new Date(status.lastSyncedAt).toLocaleString()}</p>}
+        </div>
       )}
       {status?.phase === 'connecting' && (
         <div className="sync-key-setup">
@@ -279,7 +288,7 @@ export function AccountSyncSettings({
       )}
       {status?.connected && (
         <details className="sync-details sync-advanced-actions">
-          <summary>Backup, restore and account options</summary>
+          <summary>Backups and recovery</summary>
           <div className="sync-advanced-content">
             <div className="preference-card">
               <div className="preference-row">
@@ -452,20 +461,6 @@ export function AccountSyncSettings({
             {status?.connected && (
               <details className="sync-details">
                 <summary>Account options</summary>
-                <Button
-                  variant="soft"
-                  disabled={busy}
-                  onClick={() => action('connect')}
-                >
-                  Reconnect
-                </Button>
-                <Button
-                  variant="soft"
-                  disabled={busy}
-                  onClick={() => action('disconnect')}
-                >
-                  Disconnect
-                </Button>
                 <Button
                   variant="ghost"
                   color="red"

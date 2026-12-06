@@ -11,25 +11,31 @@ Object.assign(global, {
   })),
 });
 
-it('opens the custom menu, disables page actions, and routes settings', async () => {
-  const select = jest.fn();
-  render(
-    <Theme>
-      <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
-    </Theme>,
-  );
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
-    key: 'Enter',
-  });
-  expect(
-    await screen.findByRole('menuitem', { name: 'Find on page…' }),
-  ).toHaveAttribute('data-disabled');
-  expect(
-    screen.getByRole('menuitem', { name: 'Passwords and autofill' }),
-  ).not.toHaveAttribute('data-disabled');
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Settings…' }));
-  expect(select).toHaveBeenCalledWith('settings');
-});
+it.each([
+  ['Settings…', 'settings'],
+  ['Storage', 'storage'],
+])(
+  'opens the custom menu, disables page actions, and routes %s',
+  async (label, option) => {
+    const select = jest.fn();
+    render(
+      <Theme>
+        <BrowserOptionsMenu onSelect={select} pageAvailable={false} />
+      </Theme>,
+    );
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Browser options' }), {
+      key: 'Enter',
+    });
+    expect(
+      await screen.findByRole('menuitem', { name: 'Find on page…' }),
+    ).toHaveAttribute('data-disabled');
+    expect(
+      screen.getByRole('menuitem', { name: 'Passwords and autofill' }),
+    ).not.toHaveAttribute('data-disabled');
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+    expect(select).toHaveBeenCalledWith(option);
+  },
+);
 
 it('offers Global hooks without an open page and routes to the Hooks preferences section', async () => {
   const select = jest.fn();

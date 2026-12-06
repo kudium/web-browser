@@ -15,10 +15,12 @@ import {
   Trash2,
   Video,
   X,
+  Globe,
 } from 'lucide-react';
 import { SearchControl, SelectControl } from '../../UI/FormControls';
 import { LibraryHeader } from './LibraryHeader';
 import { browser } from '../../../browser/client';
+import { browserDocumentPath } from '../../../utils/localFileURL';
 import {
   DownloadAction,
   DownloadRecord,
@@ -447,6 +449,11 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                                 </IconButton>
                               </Tooltip>
                             )}
+                            {browserDocumentPath(record.name) && <Tooltip content="Open in browser">
+                              <IconButton variant="ghost" aria-label={`Open ${record.name} in browser`} disabled={record.state !== 'completed' || busy} onClick={() => act('open-browser', record.id)}>
+                                <Globe size={16} />
+                              </IconButton>
+                            </Tooltip>}
                             <Tooltip content="Show in folder">
                               <IconButton
                                 variant="ghost"

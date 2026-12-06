@@ -4,6 +4,7 @@ import {
 } from '../browser/searchEngines';
 import { IApp } from '../types';
 import { parseTabReference } from '../browser/tabReferences';
+import { isLocalFileURL, localPathURL } from './localFileURL';
 
 export function cachedSearchEngines() {
   try {
@@ -18,6 +19,12 @@ export function cachedSearchEngines() {
 export function resolveAddress(value: string): string {
   const input = value.trim();
   if (!input) throw new Error('Enter a website or search term.');
+  const local = localPathURL(input);
+  if (local) return local;
+  if (/^file:/i.test(input)) {
+    if (!isLocalFileURL(input)) throw new Error('Enter a local file URL, such as file:///Users/name/document.html.');
+    return new URL(input).href;
+  }
   if (parseTabReference(input)) return new URL(input).href;
   if (/^kudium:\/\/install-hook(?:[/?#]|$)/i.test(input)) return new URL(input).href;
   if (/^kudium:/i.test(input)) throw new Error('Unsupported or invalid Kudium reference.');
@@ -39,7 +46,7 @@ export function resolveAddress(value: string): string {
 export function sharesOrigin(source: IApp | undefined, url: string): boolean {
   try {
     return Boolean(
-      source && new URL(source.url).origin === new URL(url).origin
+      source && new URL(url).origin !== 'null' && new URL(source.url).origin === new URL(url).origin
     );
   } catch {
     return false;

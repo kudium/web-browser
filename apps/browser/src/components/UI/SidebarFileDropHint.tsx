@@ -4,7 +4,7 @@ export function SidebarFileDropHint() {
   return (
     <div className="sidebar-file-drop-hint">
       <FolderOpen size={22} aria-hidden="true" />
-      <span>Import a group or start a project</span>
+      <span>Open a file, import a group or link a project</span>
     </div>
   );
 }

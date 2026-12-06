@@ -64,7 +64,15 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.route('/', hookRoutes(db, auth, hookAdminIds));
   // MCP relay for cloud assistants: device sockets, OAuth 2.1 and forwarded /mcp (see relay/routes.ts).
   const relayStore = new MemoryRelayStore();
-  app.route('/', createRelay({ store: relayStore, service: new RelayService(relayStore), authenticate, relayHost: relay?.host }));
+  app.route('/', createRelay({ store: relayStore, service: new RelayService(relayStore), authenticate, relayHost: relay?.host,
+    authenticateWebRequest: auth ? async request => {
+      if (request.method !== 'GET' && request.headers.get('Origin') !== new URL(String(auth.options.baseURL)).origin)
+        throw new HTTPException(403, { message: 'untrusted_origin' });
+      const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
+      if (!session) throw new HTTPException(401, { message: 'unauthorized' });
+      return syncAccountId(session.user.id);
+    } : undefined,
+  }));
   app.get('/health', c => c.json({ status: 'ok' }));
   app.get('/ready', async c => { try { await db.execute(sql`select 1`); return c.json({ status: 'ready', sync: authenticate ? 'configured' : 'unconfigured' }); } catch { return c.json({ status: 'unavailable' }, 503); } });
   app.get('/', c => c.html(homepage()));
@@ -200,6 +208,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     if (!session) return c.redirect('/sign-in');
     return c.html(accountPage(session.user.name, session.user.email, await store.status(syncAccountId(session.user.id))));
   });
+  app.get('/assets/account-relay.js', async c => { c.header('Content-Type','text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/account-relay.js',import.meta.url)).text()); });
   app.get('/assets/account-data.js', async c => { c.header('Content-Type','text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/account-data.js',import.meta.url)).text()); });
   app.use('/api/account-data/*', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: c => c.json({error:'body_too_large'},413) }));
   app.use('/api/account-data/*', async (c,next) => {

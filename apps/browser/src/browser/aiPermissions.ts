@@ -97,3 +97,8 @@ export function requiresAIPrivateReview(tool: AITool): boolean {
     tool
   );
 }
+
+/** Full access already delegates browser control, including explicit scope changes. */
+export function aiScopeNeedsReview(current: string | null, next: string | null, mode: AIAccessMode): boolean {
+  return current !== null && current !== next && mode !== 'full';
+}

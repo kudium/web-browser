@@ -23,6 +23,10 @@ Referrer controls affect HTTP Referer headers. WebRTC controls use Chromium's IP
 
 Clear-on-exit removes website cookies, localStorage, IndexedDB and service workers from Kudium Browser session partitions on normal Quit, preserving extension storage. A failed cleanup keeps the app open and reports the failure. Forced termination cannot run cleanup. Storage inspection reports HTTP cache bytes and cookie count, not total IndexedDB/localStorage disk usage.
 
+Settings → Storage adds a website/profile manager with bounded usage estimates,
+shared-group context and reviewed clear actions. See [Website storage management](website-storage.md)
+for measurement coverage, deletion scope and native verification.
+
 Network logs use the default capture mode and are saved through a native file picker. They can contain visited URLs. Authenticated proxy credentials are not supported; credentials embedded in proxy rules or PAC URLs are rejected. Arbitrary custom user agents do not change the browser engine or all JavaScript browser metadata and can affect verification.
 
 ## Cloudflare and AI

@@ -5,6 +5,7 @@ import path from 'path';
 import { execFileSync } from 'child_process';
 import {
   projectGit,
+  projectGitEnvironment,
   validGitRequest,
   watchProjectGit,
 } from '../main/projectGit';
@@ -1107,3 +1108,70 @@ it('streams the first repository before discovery completes and permits its diff
   });
   expect(moved.state?.staged.some((file) => file.path === 'a.txt')).toBe(true);
 });
+
+it('preserves repository hook errors and allows a reviewed retry without skipping hooks', async () => {
+  write('hook.txt','change\n');
+  git('add','hook.txt');
+  const hook = path.join(root,'.git/hooks/pre-commit');
+  fs.writeFileSync(hook,'#!/bin/sh\necho "Pre-commit check failed: fix lint errors" >&2\nexit 1\n',{mode:0o700});
+  let reviewed = await state();
+  await expect(projectGit(root,{action:'commit',message:'fix: hook check',version:reviewed.indexVersion!})).rejects.toThrow('Pre-commit check failed: fix lint errors');
+  expect(git('diff','--cached','--name-only').trim()).toBe('hook.txt');
+  fs.writeFileSync(hook,'#!/bin/sh\necho checked > hook-ran\n',{mode:0o700});
+  reviewed = await state();
+  const committed = await projectGit(root,{action:'commit',message:'fix: hook check',version:reviewed.indexVersion!});
+  expect(committed.commit).toBeTruthy();
+  expect(fs.readFileSync(path.join(root,'hook-ran'),'utf8')).toBe('checked\n');
+});
+
+it('supplies developer-tool paths to Finder-launched Git while rejecting inherited Git overrides', () => {
+  const env = projectGitEnvironment({PATH:'/usr/bin:/bin',GIT_DIR:'/other/repository',GIT_WORK_TREE:'/other',GIT_TERMINAL_PROMPT:'1',EDITOR:'unsafe',CUSTOM_SETTING:'kept'},'/fixture/home');
+  if(process.platform !== 'win32') {
+    expect(env.PATH.split(path.delimiter)).toEqual(expect.arrayContaining(['/fixture/home/.local/bin','/fixture/home/.bun/bin','/fixture/home/.volta/bin','/opt/homebrew/bin','/usr/local/bin']));
+  }
+  expect(env).toMatchObject({GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GCM_INTERACTIVE:'never',CUSTOM_SETTING:'kept'});
+  expect(env).not.toHaveProperty('GIT_DIR');
+  expect(env).not.toHaveProperty('GIT_WORK_TREE');
+  expect(env).not.toHaveProperty('EDITOR');
+});
+
+it('stops an owned commit hook, retains staged files, and permits a safe retry', async () => {
+  if(process.platform==='win32') return;
+  const {gitOperation} = await import('../main/projectGitOperation');
+  write('stop.txt','staged\n');git('add','stop.txt');
+  const hook=path.join(root,'.git/hooks/pre-commit');
+  fs.writeFileSync(hook,'#!/bin/sh\necho started > stop-started\nsleep 20\n',{mode:0o700});
+  const reviewed=await state();
+  const controller=new AbortController();
+  const work=gitOperation.run({signal:controller.signal},()=>projectGit(root,{action:'commit',message:'feat: stop',version:reviewed.indexVersion!}));
+  for(let i=0;i<100&&!fs.existsSync(path.join(root,'stop-started'));i++) await new Promise(resolve=>setTimeout(resolve,20));
+  expect(fs.existsSync(path.join(root,'stop-started'))).toBe(true);
+  controller.abort();
+  const result=await work;
+  expect(result.stopped).toBe(true);expect(result.commit).toBeUndefined();
+  expect(git('diff','--cached','--name-only').trim()).toBe('stop.txt');
+  fs.rmSync(hook);
+  expect((await projectGit(root,{action:'commit',message:'feat: retry',version:(await state()).indexVersion!})).commit).toBeTruthy();
+},10000);
+
+it('preserves the local commit when stopped during a pre-push hook', async () => {
+  if(process.platform==='win32') return;
+  const {gitOperation} = await import('../main/projectGitOperation');
+  const remote=path.join(root,'remote.git');
+  execFileSync('git',['init','--bare',remote],{stdio:'ignore'});
+  git('remote','add','origin',remote);
+  write('push.txt','staged\n');git('add','push.txt');
+  fs.writeFileSync(path.join(root,'.git/hooks/pre-push'),'#!/bin/sh\necho started > push-started\nsleep 20\n',{mode:0o700});
+  const controller=new AbortController();
+  const phases:string[]=[];
+  const reviewed=await state();
+  const work=gitOperation.run({signal:controller.signal,onPhase:phase=>phases.push(phase)},()=>projectGit(root,{action:'commit',push:true,message:'feat: saved locally',version:reviewed.indexVersion!}));
+  for(let i=0;i<100&&!fs.existsSync(path.join(root,'push-started'));i++) await new Promise(resolve=>setTimeout(resolve,20));
+  expect(fs.existsSync(path.join(root,'push-started'))).toBe(true);
+  controller.abort();const result=await work;
+  expect(result.stopped).toBe(true);expect(result.pushed).toBe(false);
+  expect(result.commit).toBe(git('rev-parse','HEAD').trim());
+  expect(phases).toEqual(['commit','push']);
+  fs.rmSync(path.join(root,'.git/hooks/pre-push'));
+  expect((await projectGit(root,{action:'push',version:(await state()).version})).pushed).toBe(true);
+},10000);

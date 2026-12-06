@@ -9,9 +9,13 @@ import { Button, Tabs } from '@radix-ui/themes';
 import { CodeEditor } from './CodeEditor';
 import { PreferenceHint } from './PreferenceHint';
 export type HookStage = 'before' | 'after' | 'css';
-function preferredStage(code: Record<HookStage, string> & { actions?: HookAction[] }) {
-  return (['after', 'before', 'css'] as const).find((phase) => code[phase].trim())
-    ?? (code.actions?.length ? 'actions' : 'after');
+function preferredStage(
+  code: Record<HookStage, string> & { actions?: HookAction[] },
+) {
+  return (
+    (['after', 'before', 'css'] as const).find((phase) => code[phase].trim()) ??
+    (code.actions?.length ? 'actions' : 'after')
+  );
 }
 export function HookEditor({
   code,
@@ -26,8 +30,16 @@ export function HookEditor({
   maxLength = 100000,
   workspaceEnabled = false,
 }: {
-  code: Record<HookStage, string> & { actions?: HookAction[]; workspace?: string };
-  onChange: (patch: Partial<Record<HookStage, string>> & { actions?: HookAction[]; workspace?: string }) => void;
+  code: Record<HookStage, string> & {
+    actions?: HookAction[];
+    workspace?: string;
+  };
+  onChange: (
+    patch: Partial<Record<HookStage, string>> & {
+      actions?: HookAction[];
+      workspace?: string;
+    },
+  ) => void;
   disabled: boolean;
   stage?: HookStage;
   selectionKey?: string;
@@ -38,8 +50,14 @@ export function HookEditor({
   maxLength?: number;
   workspaceEnabled?: boolean;
 }) {
-  const [showWorkspace, setShowWorkspace] = useState(workspaceEnabled && code.workspace !== undefined && ![code.before, code.after, code.css].some(source => source.trim()));
-  const [showActions, setShowActions] = useState(() => preferredStage(code) === 'actions');
+  const [showWorkspace, setShowWorkspace] = useState(
+    workspaceEnabled &&
+      code.workspace !== undefined &&
+      ![code.before, code.after, code.css].some((source) => source.trim()),
+  );
+  const [showActions, setShowActions] = useState(
+    () => preferredStage(code) === 'actions',
+  );
   const [localStage, setLocalStage] = useState<HookStage>(() => {
     const preferred = preferredStage(code);
     return preferred === 'actions' ? 'after' : preferred;
@@ -50,7 +68,11 @@ export function HookEditor({
     selection.current = { key: selectionKey };
     const preferred = preferredStage(code);
     setShowActions(preferred === 'actions');
-    setShowWorkspace(workspaceEnabled && code.workspace !== undefined && ![code.before, code.after, code.css].some(source => source.trim()));
+    setShowWorkspace(
+      workspaceEnabled &&
+        code.workspace !== undefined &&
+        ![code.before, code.after, code.css].some((source) => source.trim()),
+    );
     const phase = preferred === 'actions' ? 'after' : preferred;
     setLocalStage(phase);
     onStageChange?.(phase);
@@ -95,51 +117,19 @@ export function HookEditor({
               </PreferenceHint>
             </div>
           ))}
-          {workspaceEnabled && <Tabs.Trigger value="workspace">Workspace</Tabs.Trigger>}
-          <Tabs.Trigger value="actions">Actions{code.actions?.length ? ` (${code.actions.length})` : ''}</Tabs.Trigger>
+          {workspaceEnabled && (
+            <Tabs.Trigger value="workspace">Workspace</Tabs.Trigger>
+          )}
+          <Tabs.Trigger value="actions">
+            Actions{code.actions?.length ? ` (${code.actions.length})` : ''}
+          </Tabs.Trigger>
         </Tabs.List>
-      </div>
-      <input
-        ref={importInput}
-        type="file"
-        hidden
-        aria-label="Import hook file"
-        accept={
-          editor === 'css'
-            ? '.css,text/css'
-            : '.js,.mjs,.txt,text/javascript,text/plain'
-        }
-        onChange={async (event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (!file) return;
-          const phase = editor;
-          try {
-            if (file.size > maxLength * 4)
-              throw new Error(
-                `Choose a file with at most ${maxLength.toLocaleString()} characters.`
-              );
-            const source = await file.text();
-            if (source.length > maxLength)
-              throw new Error(
-                `Maximum ${maxLength.toLocaleString()} characters.`
-              );
-            onChange({ [phase]: source });
-            setImportError('');
-          } catch (error) {
-            setImportError(String(error).replace(/^Error: /, ''));
-          }
-        }}
-      />
-      {importError && (
-        <p className="site-hook-import-error" role="alert">
-          {importError}
-        </p>
-      )}
-      <Tabs.Content value={editor} className="site-hook-editor-body" hidden={showActions || showWorkspace}>
-        {children}
-        <div className="hook-editor-canvas">
-      <div className="hook-editor-file-actions" role="group" aria-label="Hook code tools" hidden={showActions || showWorkspace}>
+        <div
+          className="hook-editor-file-actions"
+          role="group"
+          aria-label="Hook code tools"
+          hidden={showActions || showWorkspace}
+        >
           {examples || (
             <HookPresets
               disabled={disabled}
@@ -161,7 +151,7 @@ ${source}
                   : source;
                 if (combined.length > maxLength) {
                   setImportError(
-                    `Maximum ${maxLength.toLocaleString()} characters. Shorten this stage before inserting an example.`
+                    `Maximum ${maxLength.toLocaleString()} characters. Shorten this stage before inserting an example.`,
                   );
                   return;
                 }
@@ -184,35 +174,118 @@ ${source}
           >
             Import
           </Button>
+        </div>
+        {showWorkspace && (
+          <div
+            className="hook-editor-file-actions"
+            role="group"
+            aria-label="Workspace code tools"
+          >
+            <HookPresets
+              disabled={disabled}
+              stage="after"
+              source={code.workspace || ''}
+              canRun={false}
+              workspaceOnly
+              onInsert={(source) => {
+                const combined = code.workspace?.trim()
+                  ? `${code.workspace}\n;\n{\n${source}\n}`
+                  : source;
+                if (combined.length > maxLength) {
+                  setImportError(
+                    `Maximum ${maxLength.toLocaleString()} characters.`,
+                  );
+                  return;
+                }
+                onChange({ workspace: combined });
+              }}
+            />
+          </div>
+        )}
       </div>
-        <CodeEditor
-          // External value updates can be deferred by CodeMirror's typing latch.
-          // A new hook must get its own document immediately, not queue behind it.
-          key={`${selectionKey || "default"}:${editor}`}
-          label={`${stageLabels[editor]} code`}
-          jumpLine={jumpLine}
-          language={editor === 'css' ? 'css' : 'javascript'}
-          value={code[editor]}
-          disabled={disabled}
-          maxLength={maxLength}
-          onChange={(value) => onChange({ [editor]: value })}
-        />
+      <input
+        ref={importInput}
+        type="file"
+        hidden
+        aria-label="Import hook file"
+        accept={
+          editor === 'css'
+            ? '.css,text/css'
+            : '.js,.mjs,.txt,text/javascript,text/plain'
+        }
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file) return;
+          const phase = editor;
+          try {
+            if (file.size > maxLength * 4)
+              throw new Error(
+                `Choose a file with at most ${maxLength.toLocaleString()} characters.`,
+              );
+            const source = await file.text();
+            if (source.length > maxLength)
+              throw new Error(
+                `Maximum ${maxLength.toLocaleString()} characters.`,
+              );
+            onChange({ [phase]: source });
+            setImportError('');
+          } catch (error) {
+            setImportError(String(error).replace(/^Error: /, ''));
+          }
+        }}
+      />
+      {importError && (
+        <p className="site-hook-import-error" role="alert">
+          {importError}
+        </p>
+      )}
+      <Tabs.Content
+        value={editor}
+        className="site-hook-editor-body"
+        hidden={showActions || showWorkspace}
+      >
+        {children}
+        <div className="hook-editor-canvas">
+          <CodeEditor
+            // External value updates can be deferred by CodeMirror's typing latch.
+            // A new hook must get its own document immediately, not queue behind it.
+            key={`${selectionKey || 'default'}:${editor}`}
+            label={`${stageLabels[editor]} code`}
+            jumpLine={jumpLine}
+            language={editor === 'css' ? 'css' : 'javascript'}
+            value={code[editor]}
+            disabled={disabled}
+            maxLength={maxLength}
+            onChange={(value) => onChange({ [editor]: value })}
+          />
         </div>
       </Tabs.Content>
-      {workspaceEnabled && <Tabs.Content value="workspace" className="site-hook-editor-body">
-        <div className="hook-editor-canvas">
-          <div className="hook-editor-file-actions" role="group" aria-label="Workspace code tools">
-            <HookPresets disabled={disabled} stage="after" source={code.workspace || ''} canRun={false} workspaceOnly onInsert={source => {
-              const combined = code.workspace?.trim() ? `${code.workspace}\n;\n{\n${source}\n}` : source;
-              if (combined.length > maxLength) { setImportError(`Maximum ${maxLength.toLocaleString()} characters.`); return; }
-              onChange({ workspace: combined });
-            }} />
+      {workspaceEnabled && (
+        <Tabs.Content value="workspace" className="site-hook-editor-body">
+          <div className="hook-editor-canvas">
+            <CodeEditor
+              key={`${selectionKey || 'default'}:workspace`}
+              label="Workspace code"
+              language="javascript"
+              mode="workspace"
+              value={code.workspace || ''}
+              disabled={disabled}
+              maxLength={maxLength}
+              onChange={(workspace) => onChange({ workspace })}
+            />
           </div>
-          <CodeEditor key={`${selectionKey || 'default'}:workspace`} label="Workspace code" language="javascript" mode="workspace" value={code.workspace || ''} disabled={disabled} maxLength={maxLength} onChange={workspace => onChange({ workspace })} />
-        </div>
-      </Tabs.Content>}
-      <Tabs.Content value="actions" className="site-hook-editor-body hook-actions-body">
-        <HookActionsEditor actions={code.actions || []} disabled={disabled} onChange={(actions) => onChange({ actions })} />
+        </Tabs.Content>
+      )}
+      <Tabs.Content
+        value="actions"
+        className="site-hook-editor-body hook-actions-body"
+      >
+        <HookActionsEditor
+          actions={code.actions || []}
+          disabled={disabled}
+          onChange={(actions) => onChange({ actions })}
+        />
       </Tabs.Content>
     </Tabs.Root>
   );

@@ -25,6 +25,7 @@ import {
 import { SyncedNote, validateSyncedNotes } from '../../browser/notes';
 import { SyncedLogin, validateSyncedLogins } from './passwords';
 import { syncRequest, SyncHTTPError, SYNC_ORIGIN } from './transport';
+import { accountSyncErrorMessage } from '../../browser/accountSync';
 import { validDeviceToken } from '../../browser/mcpRelay';
 import type { AccountRelayDevice } from '../accountRelay';
 
@@ -52,6 +53,8 @@ export class AccountSyncClient {
   private saved: Stored;
 
   private phase: AccountSyncStatus['phase'] = 'off';
+
+  private errorCode?: AccountSyncStatus['errorCode'];
 
   private message = 'Connect your Kudium account to set up encrypted sync.';
 
@@ -127,6 +130,31 @@ export class AccountSyncClient {
     this.options.save(this.saved);
   }
 
+  private reportFailure(error: unknown) {
+    this.phase = 'error';
+    const message = error instanceof Error ? error.message : '';
+    if (error instanceof SyncHTTPError && error.status === 401) {
+      this.errorCode = 'session-expired';
+      this.retryAt = Infinity;
+      this.message = 'Your session expired. Sign in again to resume sync.';
+    } else if (error instanceof SyncHTTPError && error.status === 409) {
+      this.errorCode = 'conflict';
+      this.message = 'A newer copy exists. Retry sync to reconcile your changes.';
+    } else if (error instanceof SyncHTTPError && error.status >= 500) {
+      this.errorCode = 'server';
+      this.message = 'Kudium sync is temporarily unavailable. Retry shortly. Your local data is safe.';
+    } else if (/Invalid sync|Invalid synced|Too many sync|snapshot is too large|Workspace too large|Invalid workspace/.test(message)) {
+      this.errorCode = 'workspace';
+      this.message = 'Some workspace data could not be synced. Your local data is safe. Retry, or report this issue if it continues.';
+    } else if (/EPERM|EACCES|ENOSPC|storage/i.test(message)) {
+      this.errorCode = 'storage';
+      this.message = 'Sync could not save its local state. Check disk space and storage recovery in Preferences, then retry.';
+    } else {
+      this.errorCode = error instanceof TypeError || /network|fetch|offline|timeout|timed out/i.test(message) ? 'network' : 'unknown';
+      this.message = this.errorCode === 'network' ? 'Could not reach Kudium. Check your connection and retry. Your local data is safe.' : accountSyncErrorMessage(error);
+    }
+  }
+
   status(): AccountSyncStatus {
     const remote: RemoteWorkspace[] = Array.from(
       this.remote,
@@ -142,6 +170,7 @@ export class AccountSyncClient {
     );
     return {
       phase: this.phase,
+      errorCode: this.phase === 'error' ? this.errorCode : undefined,
       connected: Boolean(this.saved.credential),
       email: this.saved.credential?.email,
       userCode: this.pending?.userCode,
@@ -570,8 +599,13 @@ export class AccountSyncClient {
         input.currentUrls?.[tab.id] ?? (previousApps.get(tab.id)?.url === tab.url
           ? this.input?.currentUrls?.[tab.id] : undefined) ?? tab.url])),
     };
-    this.captureWorkspace();
-    return this.workspaceChanged();
+    try {
+      this.captureWorkspace();
+      return this.workspaceChanged();
+    } catch (error) {
+      this.reportFailure(error);
+      return false;
+    }
   }
 
   private captureWorkspace() {
@@ -593,6 +627,7 @@ export class AccountSyncClient {
   /** Main-window pull after a change signal; use the current local snapshot so
    * remote work never replaces edits made while the network was in flight. */
   continuedWorkspace(): RestoredWorkspace | undefined {
+    if (this.phase === 'error' && ['workspace', 'storage'].includes(this.errorCode || '')) return undefined;
     const preferences = this.options.preferences();
     const credential = this.saved.credential;
     if (!this.input || !credential?.enrolled || !this.saved.continuity ||
@@ -672,20 +707,25 @@ export class AccountSyncClient {
       preferences.cloudSync.provider !== 'kudiumbrowser'
     )
       return false;
-    const snapshot = buildSyncSnapshot({
-      continuity: true,
-      settings: preferences.cloudSync,
-      deviceId: this.saved.credential?.deviceId || 'local',
-      ...this.input,
-      preferences,
-      now: 0,
-    });
-    const digest = createHash('sha256')
-      .update(JSON.stringify(snapshot))
-      .digest('hex');
-    const changed = digest !== this.inputDigest;
-    this.inputDigest = digest;
-    return changed;
+    try {
+      const snapshot = buildSyncSnapshot({
+        continuity: true,
+        settings: preferences.cloudSync,
+        deviceId: this.saved.credential?.deviceId || 'local',
+        ...this.input,
+        preferences,
+        now: 0,
+      });
+      const digest = createHash('sha256')
+        .update(JSON.stringify(snapshot))
+        .digest('hex');
+      const changed = digest !== this.inputDigest;
+      this.inputDigest = digest;
+      return changed;
+    } catch (error) {
+      this.reportFailure(error);
+      return false;
+    }
   }
 
   nextRetryAt() {
@@ -707,7 +747,6 @@ export class AccountSyncClient {
       !this.input
     )
       return false;
-    this.captureWorkspace();
     const { generation } = this;
     this.busy = true;
     this.phase = 'syncing';
@@ -717,6 +756,7 @@ export class AccountSyncClient {
       this.options.preferences().cloudSync.enabled &&
       this.options.preferences().cloudSync.provider === 'kudiumbrowser';
     try {
+      this.captureWorkspace();
       const root = (
         await this.request(`/v1/sync/records/${keyRecord}`, credential.token)
       ).body;
@@ -875,15 +915,7 @@ export class AccountSyncClient {
       this.retryAt =
         Date.now() +
         Math.min(60000 * 2 ** Math.min(this.failures - 1, 4), 900000);
-      this.phase = 'error';
-      this.message =
-        'Sync couldn’t finish. Your local data is safe; we’ll retry.';
-      if (error instanceof SyncHTTPError && error.status === 401) {
-        this.retryAt = Infinity;
-        this.message = 'Session expired. Reconnect your account.';
-      }
-      if (error instanceof SyncHTTPError && error.status === 409)
-        this.message = 'A newer copy exists. Sync again to reconcile.';
+      this.reportFailure(error);
       return false;
     } finally {
       key.fill(0);
@@ -1294,8 +1326,10 @@ export class AccountSyncClient {
     try {
       ({ body } = await this.request('/relay/devices', credential.token, { name: 'Kudium Browser' }));
     } catch (error) {
-      if (error instanceof SyncHTTPError && error.status === 401)
-        throw new Error('Your account session expired. Reconnect in Preferences → Sync, then try again.');
+      if (error instanceof SyncHTTPError && error.status === 401) {
+        this.reportFailure(error);
+        throw new Error('Your account session expired. Sign in again in Preferences → Sync, then try again.');
+      }
       throw error;
     }
     if (!body || typeof body.deviceId !== 'string' || !/^[a-z0-9]{16}$/.test(body.deviceId)) throw new Error('The relay returned an invalid device.');

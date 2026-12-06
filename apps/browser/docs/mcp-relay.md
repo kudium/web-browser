@@ -35,9 +35,15 @@ the regular window's saved account to create relay devices. An isolated profile
 needs its own account sign-in; copying project workspace files does not transfer
 account credentials. Connection errors appear next to the relay heading.
 
-The advanced token form is for an existing device or a custom relay. A `kd_…`
-credential comes from `POST /relay/devices` using an authenticated account;
-it is not an MCP client token. There is currently no token-generation web page.
+Normally choose **Connect cloud relay**; Kudium creates the private device
+credential automatically. For **Manual pairing**, open the account dashboard →
+**Devices → Browser connections → Create device token**. Paste the one-time
+`kd_…` credential into Browser Preferences → External AI → Manual pairing.
+For a custom relay, its administrator can create the token with
+`POST /relay/devices`. Share the connector URL with an AI, never the device token.
+The dashboard uses the existing device API with cookie session authentication,
+same-origin mutation checks and account ownership enforcement. Device lists
+never return tokens; removing a connection disconnects its browser and clients.
 The old `relay.kudium.com` default is not required for account pairing.
 
 **Quick tunnel** is a separate temporary fallback. Install `cloudflared`

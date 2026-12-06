@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kudiumbrowser": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@kudiumbrowser/mcp"
+      ]
+    }
+  }
+}

@@ -80,13 +80,13 @@ export function ActivityPage({
   const [clearing, setClearing] = useState(false);
   const [showExample, setShowExample] = useState(false);
   const soundId = useId();
-  const [soundName, setSoundName] = useState<ActivitySoundName>('chime');
+  const [soundName, setSoundName] = useState<ActivitySoundName>('system');
   const notificationsId = useId();
   const [notifications, setNotifications] = useState(false);
   const toastsId = useId();
   const [toasts, setToasts] = useState(false);
   const [reminders, setReminders] = useState<ReminderSchedule>(defaultTodoReminders);
-  const [sound, setSound] = useState(true);
+  const [sound, setSound] = useState(false);
   const [soundReady, setSoundReady] = useState(false);
   const [savingSound, setSavingSound] = useState(false);
   useEffect(() => {
@@ -96,7 +96,7 @@ export function ActivityPage({
         const preferences = await browser.preferences('get');
         if (!disposed) {
           setSound(preferences.activitySound);
-          setSoundName(preferences.activitySoundName || 'chime');
+          setSoundName(preferences.activitySoundName || 'system');
           setNotifications(preferences.activityNotifications);
           setToasts(preferences.activityToasts === true);
           setReminders(preferences.todoReminders || defaultTodoReminders);
@@ -248,7 +248,7 @@ export function ActivityPage({
             <div className="activity-sound-picker">
               <Select.Root
                 value={
-                  window.electron.platform === 'darwin' || soundName === 'chime'
+                  window.electron.platform === 'darwin'
                     ? soundName
                     : 'system'
                 }
@@ -275,8 +275,7 @@ export function ActivityPage({
                     .filter(
                       ([value]) =>
                         window.electron.platform === 'darwin' ||
-                        value === 'system' ||
-                        value === 'chime'
+                        value === 'system'
                     )
                     .map(([value, label]) => (
                       <Select.Item key={value} value={value}>

@@ -36,6 +36,14 @@ beforeEach(() => {
   (app as any).removeAllListeners();
   jest.clearAllMocks();
 });
+
+it('retains separate local document visits in private on-disk history and ordinary suggestions', async () => {
+  recordVisit('file:///Users/example/letter.html', 'Letter', 'personal');
+  recordVisit('file:///Users/example/other.html', 'Other', 'personal');
+  expect(getBrowsingHistory()).toHaveLength(2);
+  await flushHistory();
+  expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual(getBrowsingHistory());
+});
 afterEach(async () => {
   await closeHistoryPersistence();
   fs.rmSync(directory, { recursive: true, force: true });
@@ -45,7 +53,7 @@ it('persists visits, strips credentials, deduplicates and clears only history', 
   fs.writeFileSync(path.join(directory, 'cookies-fixture'), 'keep');
   recordVisit('https://user:password@example.com/page', 'Page', 'personal');
   recordVisit('https://example.com/page', 'Duplicate', 'personal');
-  recordVisit('file:///private/file', 'Private', 'personal');
+  recordVisit('file://remote-server/private/file', 'Remote file', 'personal');
   recordVisit('https://example.org/', 'Work', 'work');
   expect(getBrowsingHistory()).toHaveLength(2);
   expect(getBrowsingHistory()[1].url).toBe('https://example.com/page');

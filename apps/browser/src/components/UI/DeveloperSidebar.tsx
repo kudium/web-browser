@@ -100,7 +100,7 @@ export function DeveloperSidebar({
   useEffect(() => watchDeveloperViews(setViews), []);
   const view = views[selectedGroup] || 'files';
   const selectView = useCallback(
-    (next: 'pages' | 'files' | 'git') => setDeveloperView(selectedGroup, next),
+    (next: 'pages' | 'files' | 'git' | 'pulls') => setDeveloperView(selectedGroup, next),
     [selectedGroup],
   );
   const pageSourceId = source?.id || '';

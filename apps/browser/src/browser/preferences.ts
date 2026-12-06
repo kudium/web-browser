@@ -133,8 +133,8 @@ export const defaultPreferences: BrowserPreferences = {
   activityToasts: false,
   todoReminders: defaultTodoReminders,
   lowBatteryAlerts: true,
-  activitySoundName: 'chime',
-  activitySound: true,
+  activitySoundName: 'system',
+  activitySound: false,
   askDownloadLocation: true,
   downloadDirectory: '',
 };
@@ -472,6 +472,9 @@ export interface PreferenceProfile {
   id: string;
   name: string;
   extensions: number;
+  persistent?: boolean;
+  groups?: string[];
+  storageId?: string;
 }
 export interface PreferenceInfo {
   defaultBrowser?: boolean;
@@ -490,6 +493,9 @@ export type PreferenceAction =
   | 'network-log-start'
   | 'network-log-stop'
   | 'storage-info'
+  | 'storage-list'
+  | 'storage-clear'
+  | 'storage-site'
   | 'performance-info'
   | 'set-default-browser'
   | 'enable-open-at-login'

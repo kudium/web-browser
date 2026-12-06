@@ -15,12 +15,10 @@ import { Button, Dialog, IconButton, TextField } from '@radix-ui/themes';
 import {
   ChevronRight,
   RotateCw,
+  LoaderCircle,
   Ellipsis,
   ArrowLeft,
-  Code2,
   Search,
-  WrapText,
-  Undo2,
   Save,
 } from 'lucide-react';
 import { PanelDialogContent, PanelDialogHeader } from './PanelDialog';
@@ -60,6 +58,7 @@ export function DeveloperFiles({
   refreshToken = 0,
   toolbarActions,
   toolbarHeading,
+  projectMenu,
 }: {
   sourceId: string;
   projectName: string;
@@ -69,6 +68,7 @@ export function DeveloperFiles({
   refreshToken?: number;
   toolbarActions?: ReactNode;
   toolbarHeading?: ReactNode;
+  projectMenu?: () => DeveloperMenuItem[];
   onOpenTerminal?: () => void;
   openFileRequest?: { path: string; token: number };
 }) {
@@ -488,7 +488,10 @@ export function DeveloperFiles({
       run: () => external('reveal', preview?.path || listing.path),
     },
   ];
-  const fileMenu = async (entries: ProjectFileEntry[]) => {
+  const fileMenu = async (
+    entries: ProjectFileEntry[],
+    includeProject = false,
+  ) => {
     if (busy || loading) return;
     const entry = entries[0];
     const single = entries.length === 1;
@@ -669,6 +672,27 @@ export function DeveloperFiles({
         run: () => guard(() => setHidden(!hidden)),
       },
     );
+    if (includeProject && preview) {
+      items.unshift(
+        ...(preview.text !== undefined
+          ? [
+              {
+                label: wrap ? 'Disable line wrapping' : 'Wrap long lines',
+                disabled: busy,
+                run: toggleWrap,
+              },
+            ]
+          : []),
+        {
+          label: 'Discard unsaved edits',
+          disabled: !dirty || busy,
+          run: discard,
+        },
+        menuSeparator,
+      );
+    }
+    if ((!entry || includeProject) && projectMenu)
+      items.push(menuSeparator, ...projectMenu());
     const { current } = revision;
     showDeveloperContextMenu(
       items,
@@ -781,62 +805,47 @@ export function DeveloperFiles({
         {preview && (
           <div className="developer-file-preview-actions">
             <span role="status" title={fileStatus}>
-              {fileStatus}
+              {dirty || saved || busy ? fileStatus : ''}
             </span>
-            {preview.text !== undefined && (
+            {preview.version && (
               <IconButton
                 size="1"
-                variant="ghost"
+                variant="soft"
                 color="gray"
-                aria-label="Wrap"
-                aria-pressed={wrap}
-                onClick={toggleWrap}
-                title="Wrap long lines"
+                aria-label={busy ? 'Saving…' : 'Save'}
+                title="Save file"
+                disabled={!dirty || busy || loading}
+                onClick={() => save()}
               >
-                <WrapText size={14} aria-hidden="true" />
+                {busy ? (
+                  <LoaderCircle
+                    size={14}
+                    className="loading-spinner"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Save size={14} aria-hidden="true" />
+                )}
               </IconButton>
             )}
-            {preview.version && (
-              <>
-                <IconButton
-                  size="1"
-                  variant="ghost"
-                  color="gray"
-                  aria-label="Discard"
-                  title="Discard changes"
-                  disabled={!dirty || busy}
-                  onClick={discard}
-                >
-                  <Undo2 size={14} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  size="1"
-                  variant="soft"
-                  color="gray"
-                  aria-label={busy ? 'Saving…' : 'Save'}
-                  title="Save file"
-                  disabled={!dirty || busy || loading}
-                  onClick={() => save()}
-                >
-                  <Save size={14} aria-hidden="true" />
-                </IconButton>
-              </>
-            )}
-            <IconButton
-              size="1"
-              color="gray"
-              variant="ghost"
-              aria-label="Open in editor"
-              title="Open in editor"
-              disabled={busy}
-              onClick={() => external('editor', preview.path)}
-            >
-              <Code2 size={14} aria-hidden="true" />
-            </IconButton>
           </div>
         )}
 
         {toolbarActions}
+        {loading && (
+          <span
+            role="status"
+            className="developer-files-loading"
+            title={listingLoading ? 'Loading files…' : 'Loading file…'}
+          >
+            <LoaderCircle
+              size={12}
+              className="loading-spinner"
+              aria-hidden="true"
+            />
+            <span>{listingLoading ? 'Loading files…' : 'Loading file…'}</span>
+          </span>
+        )}
         <IconButton
           size="1"
           color="gray"
@@ -864,6 +873,7 @@ export function DeveloperFiles({
               preview
                 ? [{ name: preview.name, path: preview.path, kind: 'file' }]
                 : [],
+              true,
             )
           }
         >
@@ -873,11 +883,6 @@ export function DeveloperFiles({
       {error && (
         <p role="alert" className="developer-files-feedback">
           {error}
-        </p>
-      )}
-      {listingLoading && (
-        <p role="status" className="developer-files-feedback">
-          Loading files…
         </p>
       )}
       {pending && (

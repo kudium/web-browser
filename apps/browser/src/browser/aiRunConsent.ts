@@ -108,7 +108,7 @@ export function aiHardFloor(
   tool: string,
   context: { payment?: boolean; outsideProject?: boolean } = {}
 ): boolean {
-  if (tool === 'request_access' || tool === 'set_scope') return true;
+  if (tool === 'request_access') return true;
   if (tool === 'fill_personal_data' && context.payment) return true;
   if (tool === 'upload_files' && context.outsideProject) return true;
   return false;

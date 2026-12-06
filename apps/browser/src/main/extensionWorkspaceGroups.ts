@@ -26,6 +26,31 @@ export function registerExtensionWorkspace(source: ExtensionWorkspaceSource) {
   sources.add(source);
   return () => sources.delete(source);
 }
+/** Reuse the saved workspace's profile/group mapping and existing lock checks. */
+export function workspaceStorageContext(session: Session) {
+  const groups = new Map<string, string>();
+  const origins = new Set<string>();
+  const addresses = new Set<string>();
+  for (const source of sources) {
+    const profile = source.profile(session);
+    if (!profile) continue;
+    for (const item of source.apps()) {
+      if (loginProfileKey(item) !== profile) continue;
+      source.assertAccess(item);
+      groups.set(groupKey(item), item.sessionName || item.name);
+      for (const address of [item.url, item.tabDefaultURL, item.sessionHomeURL]) {
+        if (address) addresses.add(address);
+      }
+    }
+  }
+  for (const address of addresses) {
+    try {
+      const url = new URL(address);
+      if (/^https?:$/.test(url.protocol)) origins.add(url.origin);
+    } catch {}
+  }
+  return { groups: [...groups].map(([id, name]) => ({ id, name })), origins: [...origins] };
+}
 /** Stable Chrome IDs are a projection of persisted Kudium group IDs. */
 export function chromeWorkspaceGroupId(key: string) {
   let hash = 2166136261;

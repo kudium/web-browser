@@ -1,5 +1,6 @@
 import { IApp } from '../types';
 import { groupKey, newGroupName } from './groups';
+import { documentTitle } from './localFileURL';
 
 /** One destination rule for URL entry, suggestions and keyboard activation. */
 export function commandDestination(
@@ -39,11 +40,11 @@ export function commandDestination(
       browserEmails: shared ? source?.browserEmails : undefined,
       sessionName: shared
         ? source?.sessionName || source?.name
-        : newGroupName(apps, new URL(url).hostname),
+        : newGroupName(apps, documentTitle(url)),
       sessionNameCustom: shared ? source?.sessionNameCustom : false,
       sessionNameGenerated: !shared,
       folderId: shared ? source?.folderId : undefined,
-      name: new URL(url).hostname,
+      name: documentTitle(url),
       url,
       icon: '',
       spaceId: shared ? source?.spaceId || spaceId : spaceId,

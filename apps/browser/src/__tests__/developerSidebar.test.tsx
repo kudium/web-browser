@@ -486,7 +486,7 @@ it('manages the current group and restores exclusive views independently across 
     await screen.findByRole('button', { name: 'Focus tab Home' });
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
     expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Git changes' })
+      screen.getByRole('button', { name: 'Pull requests' })
     );
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(document.activeElement).toBe(

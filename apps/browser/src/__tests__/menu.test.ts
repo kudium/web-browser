@@ -2,9 +2,21 @@ jest.mock('../main/browserWindows', () => ({
   getBrowserWindows: () => undefined,
 }));
 import MenuBuilder from '../main/menu';
+import { openLocalDocuments } from '../main/localDocuments';
+jest.mock('../main/localDocuments', () => ({openLocalDocuments:jest.fn(async()=>{})}));
 
 const send = jest.fn();
 const create = jest.fn();
+
+it('opens files from a lazy File menu action with the standard accelerator', () => {
+  const instance=builder();
+  const file=instance.buildDarwinTemplate().find(item=>item.label==='File')!;
+  const open=children(file).find(item=>item.label==='Open File…');
+  expect(open.accelerator).toBe('CommandOrControl+O');
+  expect(openLocalDocuments).not.toHaveBeenCalled();
+  open.click();
+  expect(openLocalDocuments).toHaveBeenCalledWith(instance.mainWindow);
+});
 const showPreferences = jest.fn();
 jest.mock('electron', () => ({
   app: {},
@@ -113,6 +125,22 @@ test('opens exact settings sections and keeps editing roles native', () => {
     .find((item) => item.label === 'Settings…')
     .click();
   expect(showPreferences).toHaveBeenCalledWith(window);
+  children(menus[0]).find((item) => item.label === 'Storage…').click();
+  expect(showPreferences).toHaveBeenLastCalledWith(window, 'storage');
+  const defaultMenus = builder().buildDefaultTemplate();
+  children(defaultMenus.find((item) => item.label === 'File'))
+    .find((item) => item.label === 'Storage…').click();
+  expect(showPreferences).toHaveBeenLastCalledWith(window, 'storage');
+});
+test('keeps tab-switching accelerator labels without a second native keyboard route', () => {
+  const workspace = children(builder().buildDarwinTemplate().find((item) => item.label === 'Workspace'));
+  for (const label of ['Next Tab', 'Previous Tab']) {
+    const item = workspace.find((item) => item.label === label);
+    expect(item.accelerator).toBeTruthy();
+    expect(item.registerAccelerator).toBe(false);
+    item.click();
+    expect(send).toHaveBeenLastCalledWith('browser-shortcut', label === 'Next Tab' ? 'next-tab' : 'previous-tab');
+  }
 });
 
 test('hides browser interface inspection in production', () => {

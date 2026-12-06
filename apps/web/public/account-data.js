@@ -207,7 +207,7 @@
   }
   function switchCategory(next){
     navigate(()=>{
-      category=next;selected=null;search.value='';root.classList.remove('cloud-detail-open');
+      category=next;window.dispatchEvent(new CustomEvent('kudium-workspace-view',{detail:category}));selected=null;search.value='';root.classList.remove('cloud-detail-open');
       root.classList.toggle('cloud-settings-open',!isDataView());refresh.hidden=!isDataView();
       for(const panel of root.querySelectorAll('[data-workspace-panel]'))panel.hidden=panel.dataset.workspacePanel!==category;
       $('[data-data-heading]').textContent=categories[category].title;$('[data-data-subtitle]').textContent=categories[category].subtitle;
@@ -224,6 +224,7 @@
     event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,index+(event.key==='ArrowDown'?1:-1)));
     buttons[next].focus();
   });
+  if(location.hash==='#devices')switchCategory('devices');
   // Filtering keeps the current editor and unsaved text intact.
   search.addEventListener('input',renderList);source.addEventListener('change',renderList);
   refresh.addEventListener('click',()=>navigate(load));

@@ -67,6 +67,7 @@ it('persists completed history and clears records without deleting files or acti
     ).toHaveLength(2);
     await performDownloadAction('open-file', record.id);
     expect(shell.openPath).toHaveBeenCalledWith(record.path);
+    expect(await performDownloadAction('open-browser', record.id)).toEqual({url: new URL('file://' + record.path).href});
     await expect(
       performDownloadAction('open-file', '/etc/passwd'),
     ).rejects.toThrow();

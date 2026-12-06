@@ -1,3 +1,4 @@
+import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
 import {registerHookVisualWindow} from './hookVisuals';
 import { WebsiteFullscreen } from './websiteFullscreen';
 import { refreshNativeDecorationsForWindow } from './hookNativeDecorations';
@@ -779,6 +780,7 @@ export function registerElectronBrowser(
       if (
         typeof item.id !== 'string' ||
         (!validURL(item.url) &&
+          !isLocalFileURL(item.url) &&
           !extensionDocumentId(item.url) &&
           item.url !== 'about:blank' &&
           !projectFileNavigation(item.url, item))
@@ -1075,7 +1077,7 @@ export function registerElectronBrowser(
             disposition === 'background-tab' ||
             disposition === 'foreground-tab';
           if (
-            (!validURL(url) && !extensionDocumentId(url) && url !== 'about:blank') ||
+            (!validURL(url) && !localDocumentNavigation(contents.getURL(), url) && !extensionDocumentId(url) && url !== 'about:blank') ||
             (!linkTab &&
               !(behavior?.popups ?? getBrowserPreferences().allowPopups))
           )
@@ -1210,6 +1212,10 @@ export function registerElectronBrowser(
           };
         });
         contents.on('will-redirect', (navigation, url) => {
+          if (isLocalFileURL(url) && !localDocumentNavigation(contents.getURL(), url)) {
+            navigation.preventDefault();
+            return;
+          }
           if (!privateMode && openTabReference(url, hostFor(item.id))) { navigation.preventDefault(); return; }
           if (openHookInstallLink(url, hostFor(item.id))) navigation.preventDefault();
         });
@@ -1221,6 +1227,7 @@ export function registerElectronBrowser(
           }
           if (
             !validURL(url) &&
+            !localDocumentNavigation(contents.getURL(), url) &&
             !extensionDocumentId(url) &&
             url !== 'about:blank' &&
             !projectFileNavigation(url, configurations.get(item.id) || item)
@@ -2542,7 +2549,7 @@ export function registerElectronBrowser(
       case 'navigate':
         if (!privateMode && request.url && openTabReference(request.url, window)) break;
         if (request.url && openHookInstallLink(request.url, window)) break;
-        if (request.url && (validURL(request.url) || request.url === 'about:blank'))
+        if (request.url && (validURL(request.url) || isLocalFileURL(request.url) || request.url === 'about:blank'))
           contents.loadURL(request.url).catch(() => {});
         break;
       default:

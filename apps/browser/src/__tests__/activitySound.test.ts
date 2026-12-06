@@ -50,33 +50,9 @@ test('uses the system alert on other platforms', () => {
   expect(shell.beep).toHaveBeenCalledTimes(1);
 });
 
-test.each(['darwin', 'win32', 'linux'])(
-  'bundled chime uses the same packaged audio engine on %s',
-  (target) => {
-    Object.defineProperty(process, 'platform', { value: target });
-    const window = {
-      isDestroyed: () => true,
-      destroy: jest.fn(),
-      loadURL: jest.fn((_url: string) => new Promise(() => {})),
-    };
-    (BrowserWindow as unknown as jest.Mock).mockImplementation(() => window);
-    playActivitySound('chime');
-    expect(shell.beep).not.toHaveBeenCalled();
-    expect(execFile).not.toHaveBeenCalled();
-    expect(BrowserWindow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        show: false,
-        webPreferences: expect.objectContaining({
-          sandbox: true,
-          nodeIntegration: false,
-          autoplayPolicy: 'no-user-gesture-required',
-        }),
-      })
-    );
-    const html = decodeURIComponent(
-      window.loadURL.mock.calls[0][0].split(',').slice(1).join(',')
-    );
-    const audio = html.match(/data:audio\/wav;base64,([^" ]+)/)![1];
-    expect(Buffer.from(audio, 'base64').subarray(0, 4).toString()).toBe('RIFF');
-  }
-);
+test('retired chime falls back to the system sound without an audio window', () => {
+  playActivitySound('chime');
+  expect(shell.beep).toHaveBeenCalledTimes(1);
+  expect(execFile).not.toHaveBeenCalled();
+  expect(BrowserWindow).not.toHaveBeenCalled();
+});

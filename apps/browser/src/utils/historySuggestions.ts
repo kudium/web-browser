@@ -1,10 +1,11 @@
+import { isLocalFileURL } from './localFileURL';
 import type { HistoryRecord } from '../browser/history';
 
 export const historyURLKey = (value: string) => {
   try {
     const url = new URL(value);
     if (
-      !['http:', 'https:'].includes(url.protocol) ||
+      (!['http:', 'https:'].includes(url.protocol) && !isLocalFileURL(value)) ||
       url.username ||
       url.password
     )

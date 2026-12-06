@@ -614,11 +614,15 @@ Explicit Dock back restores its column, while closing its window hides the panel
 
 ## Developer Git and project links
 
-The existing Developer project header owns Pages, Files, and Git selection.
+The existing Developer project rail owns Pages, Files, Git, and Pull requests selection.
 Links opens the main-process project's cached named-link catalog. Git reuses
 the same linked-folder authorization and retained panel rather than adding a
 second repository or picker. See [Developer Git changes](specs/developer-git.md)
 for staging, diffs, commit/push behavior, limits, and verification.
+Pull requests keeps its list mounted when a PR detail view opens. Description,
+review state and checks load asynchronously, with failed GitHub Actions logs
+requested only after selecting a failed check. Back restores the list and search;
+hosted PR/check links reuse the source group's normal tab creation and save path.
 # Developer tool navigation
 
 Developer's project actions are rendered once into the panel's vertical tool
@@ -644,3 +648,50 @@ frames. Preview-only Git editors retain their full-width layout.
 Run `.erb/scripts/developer-files-resize-smoke.cjs` with Electron from
 `apps/browser` for a disposable production-component check of both orientations,
 keyboard resizing, reset, saved proportions and retained editor/tree state.
+
+## Chat activity drawer
+
+Chat's Activity log button toggles a compact drawer below the composer. It uses
+`SidebarResizeHandle`, saves its height, and reserves at least 40% of the page for
+Chat. Hiding it preserves the conversation and draft. The drawer subscribes only
+while open, merges its initial snapshot with live events, and ignores stale
+responses after closing. Internal and external actions share the main-process
+execution boundary, including nested tools, approval answers and scope tools.
+
+Diagnostics retain the latest 500 entries in memory for this browser window;
+restarting starts a new log. The list renders the latest 100 matching entries.
+Copy log includes all matching retained entries as JSON lines. Filters select
+Internal, External or Errors. Entries include the agent, conversation/group/tab
+IDs, timestamp, tool and execution outcome/duration. Upload filenames and download
+IDs, filenames and progress are allowlisted. Tool completion means the tool
+returned, it does not mean an asynchronous download finished. Use get_download
+activity's transfer state to verify download completion. Raw arguments, results,
+page/file contents, credentials and full local file paths are excluded. Existing
+run-audit export remains available separately in External AI settings.
+
+Internal chat requests and each response round are also logged, with the model,
+duration and requested tool names/count. A response with no tool calls is labeled
+explicitly; it is not evidence of an action. Streaming text and raw user prompts
+remain excluded. Catalog discovery and working-memory tool calls use the same
+metadata-only log. Inference errors and cancellation update their running entry.
+
+Activity entries show a muted group and tab subtitle captured from in-scope cached
+metadata when the action starts. Names remain available after a rename or close;
+global tools are not attributed to the focused tab. No page probe runs to render a row.
+
+Clear log removes all retained diagnostic entries for this window, regardless of
+the active filter. It keeps chat history and running AI tasks intact. Monotonic IDs
+and a clear boundary prevent delayed snapshots and old completions from restoring
+cleared entries; new activity continues live.
+
+Git operation errors stay visible until dismissed or another explicit action starts;
+background status refreshes cannot clear them. A failed push after a saved commit
+keeps the commit receipt and allows Push to retry without creating another commit.
+Git commit and push have no wall timeout. Their footer shows the live phase with
+an X Stop control on the right. Stop cancels the owned Git process and hooks,
+preserves staged changes or any commit already saved, and permits a Push retry.
+The commit splitter retains the draft and diff while resizing from a compact
+88px section up to 90% of the available height. Its header and footer use
+22px and 24px controls; amend guidance remains scrollable at small sizes.
+Local reads retain a 30-second limit. Finder-launched processes include common
+developer-tool paths without loading shell profiles or bypassing repository hooks.

@@ -433,14 +433,15 @@ export function registerAccountSync(
     const settings = JSON.stringify(getBrowserPreferences().cloudSync);
     const settingsChanged = settings !== previousSyncSettings;
     previousSyncSettings = settings;
-    const workspaceChanged = client?.workspaceChanged();
     if (settingsChanged) {
+      client?.pause();
       passwordScheduler.reset();
       personalScheduler.reset();
     }
+    const workspaceChanged = client?.workspaceChanged();
     if (settingsChanged || workspaceChanged) {
       schedule.changed();
-      client?.pause();
+      if (workspaceChanged) client?.pause();
     }
   });
   app.once('will-quit', () => {

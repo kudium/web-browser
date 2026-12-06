@@ -1,3 +1,4 @@
+import { localDocumentURL } from './localDocuments';
 import fs from 'fs';
 import { aiDownloadPath, deleteAIDownloadFile, forgetAIDownloadText } from './aiDownloadFiles';
 import { reportStorageFailure, requestStorageCheck } from './storagePressureEvents';
@@ -502,6 +503,7 @@ export async function performDownloadAction(
       'get',
       'open',
       'open-file',
+      'open-browser',
       'reveal',
       'pause',
       'resume',
@@ -551,9 +553,10 @@ export async function performDownloadAction(
       target,
     );
     thumbnails.delete(record.id);
-  } else if (action === 'open-file' || action === 'reveal') {
+  } else if (action === 'open-file' || action === 'reveal' || action === 'open-browser') {
     if (!completedFile(record))
       throw new Error('The downloaded file was moved, removed or replaced');
+    if (action === 'open-browser') return { url: await localDocumentURL(record.path) };
     if (action === 'reveal') shell.showItemInFolder(record.path);
     else if (await shell.openPath(record.path))
       throw new Error('The file could not be opened');
@@ -654,6 +657,7 @@ export async function controlTabDownload(
 export function registerDownloadLibrary(
   open: () => void,
   isTrusted: (contents: WebContents) => boolean,
+  openDocument?: (url: string) => void,
 ) {
   opener = open;
   trusted = isTrusted;
@@ -677,6 +681,15 @@ export function registerDownloadLibrary(
           'downloads',
         );
         return getDownloadHistory(target);
+      }
+      if (action === 'open-browser') {
+        return performDownloadAction(action, id, target).then(result => {
+          check(event);
+          if (!result || Array.isArray(result) || !('url' in result)) throw new Error('Document unavailable.');
+          if (target) event.sender.send('browser-tab-request', {action:'open-external',url:result.url});
+          else if (openDocument) openDocument(result.url as string);
+          else throw new Error('Browser window unavailable.');
+        });
       }
       return performDownloadAction(action, id, target);
     },

@@ -29,6 +29,7 @@ export type DownloadAction =
   | 'get'
   | 'open'
   | 'open-file'
+  | 'open-browser'
   | 'reveal'
   | 'pause'
   | 'resume'
