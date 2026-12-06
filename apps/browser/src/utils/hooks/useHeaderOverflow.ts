@@ -12,8 +12,12 @@ const label = (element: HTMLElement) =>
 export function useHeaderOverflow(
   header: RefObject<HTMLDivElement | null>,
   more: RefObject<HTMLButtonElement | null>,
+  menu?: () => { items: NativeMenuItem[]; select: (choice: string) => void },
 ) {
   const overflow = useRef<HTMLElement[]>([]);
+  const extraMenu = useRef(menu);
+  extraMenu.current = menu;
+  const alwaysVisible = !!menu;
   useLayoutEffect(() => {
     const root = header.current,
       trigger = more.current;
@@ -47,7 +51,7 @@ export function useHeaderOverflow(
         delete element.dataset.headerOverflow;
       }
       overflow.current = [];
-      trigger.hidden = true;
+      trigger.hidden = !alwaysVisible;
       delete root.dataset.headerCompact;
       if (root.clientWidth <= 0) return;
       // Picker and popup triggers stay in the header so their anchors remain valid.
@@ -78,7 +82,7 @@ export function useHeaderOverflow(
         if (element.contains(root.ownerDocument.activeElement))
           trigger.focus({ preventScroll: true });
       }
-      if (!overflow.current.length) trigger.hidden = true;
+      if (!overflow.current.length) trigger.hidden = !alwaysVisible;
     };
     const schedule = () => {
       if (!frame) frame = owner.requestAnimationFrame(fit);
@@ -104,7 +108,7 @@ export function useHeaderOverflow(
       }
       overflow.current = [];
     };
-  }, [header, more]);
+  }, [header, more, alwaysVisible]);
 
   return async () => {
     const root = header.current;
@@ -159,16 +163,24 @@ export function useHeaderOverflow(
           }),
         };
       });
+    const extra = extraMenu.current?.();
+    const combined = extra
+      ? [
+          ...extra.items,
+          ...(items.length ? [{ type: 'separator' as const }, ...items] : []),
+        ]
+      : items;
     // Build native menu metadata only on request; no action work runs while opening it.
     try {
-      const choice = await browser.nativeMenu(items);
+      const choice = await browser.nativeMenu(combined);
       if (
         choice !== null &&
         header.current === root &&
         root.isConnected &&
         !root.closest('[hidden]')
       )
-        actions.get(choice)?.();
+        if (actions.has(choice)) actions.get(choice)?.();
+        else extraMenu.current?.().select(choice);
     } catch {
       /* A dismissed or unavailable native menu leaves the header unchanged. */
     }

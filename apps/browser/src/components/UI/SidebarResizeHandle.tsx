@@ -108,7 +108,7 @@ export function SidebarResizeHandle({
           pointer: event.pointerId,
           x: axis === 'vertical' ? event.clientY : event.clientX,
           width:
-            side === 'right'
+            side === 'right' || axis === 'vertical' || !!liveResize
               ? width
               : event.currentTarget.parentElement?.getBoundingClientRect()
                   .width || width,

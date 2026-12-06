@@ -18,24 +18,40 @@ import {createRoot} from 'react-dom/client';
 import {Theme} from '@radix-ui/themes';
 import {AISidebar} from './src/components/UI/AISidebar';
 import {useSidebarPages} from './src/utils/hooks/useSidebarPages';
-import {useSidebarPageWidths,fittedSidebarPageWidth} from './src/utils/hooks/useSidebarPageWidths';
+import {fittedSidebarPageWidth} from './src/utils/hooks/useSidebarPageWidths';
 import {SidebarPageAreaResizeHandle} from './src/components/UI/SidebarPageAreaResizeHandle';
-import {useSidebarPageDocks} from './src/utils/hooks/useSidebarPageDocks';
+import {panelDockMaxWidth,panelDockMaxHeight} from './src/utils/panelDock';
+import {useSidebarLayout} from './src/utils/hooks/useSidebarLayout';
+import {useTabSwitcher} from './src/utils/hooks/useTabSwitcher';
+import {tabThumbnailIdentity} from './src/browser/tabThumbnails';
+import {loginProfileKey} from './src/utils/groups';
+const recentItems=[{id:'atlas',name:'Atlas board',url:'https://atlas.example/board',sessionId:'work',sessionName:'Atlas Studio',icon:''},{id:'notes',name:'Release notes',url:'https://notes.example',sessionId:'work',sessionName:'Atlas Studio',icon:''},{id:'design',name:'Design brief',url:'https://design.example',sessionId:'work',sessionName:'Atlas Studio',icon:''}];
 function App(){
- const widths=useSidebarPageWidths(), docks=useSidebarPageDocks('right');
- const [bottomTarget,setBottomTarget]=useState(null);
+ const [recentId,setRecentId]=useState('atlas'),[recentFrames,setRecentFrames]=useState({});
+ const mru=useTabSwitcher(recentItems,recentId,tab=>setRecentId(tab.id),'work');
+ window.visitRecent=setRecentId; window.closeRecent=()=>sidebar.closePage('panels');
+ window.cacheRecent=image=>setRecentFrames({atlas:{id:'atlas',identity:tabThumbnailIdentity(loginProfileKey(recentItems[0]),recentItems[0].url),image}});
+ const recentSource={read:group=>mru.getRecentTabs(50,tab=>!group||tab.sessionId===group),subscribe:mru.subscribeRecentTabs,getSnapshot:mru.getRecentRevision,selectedId:recentId,onSelect:setRecentId,thumbnails:recentFrames};
+ const [bottomTarget,setBottomTarget]=useState(null),[leftTarget,setLeftTarget]=useState(null),[topTarget,setTopTarget]=useState(null),[height,setHeight]=useState(innerHeight);
  const sidebar=useSidebarPages(false,'assistant'),[selected,setSelected]=useState('assistant'),[size,setSize]=useState(innerWidth);
+ const docks=useSidebarLayout({pages:sidebar.pages,activePage:sidebar.activePage,layoutMode:sidebar.layoutMode}),widths=docks;
+ window.setPageDock=docks.changeDock;
  const viewport=useRef(null), workspaceTarget=useRef(null);
- useLayoutEffect(()=>{const observer=new ResizeObserver(()=>{const r=viewport.current.getBoundingClientRect();window.fixture.geometry({x:r.x,y:r.y,width:r.width,height:r.height})});observer.observe(viewport.current);const resize=()=>setSize(innerWidth);addEventListener('resize',resize);return()=>{observer.disconnect();removeEventListener('resize',resize)}},[]);
- const right=sidebar.pages.filter(page=>docks.position(page)==='right'),bottom=sidebar.pages.filter(page=>docks.position(page)==='bottom');
- const maxArea=Math.max(240,Math.min(1200,size-264));
+ useLayoutEffect(()=>{const observer=new ResizeObserver(()=>{const r=viewport.current.getBoundingClientRect();window.fixture.geometry({x:r.x,y:r.y,width:r.width,height:r.height})});observer.observe(viewport.current);const resize=()=>{setSize(innerWidth);setHeight(innerHeight)};addEventListener('resize',resize);return()=>{observer.disconnect();removeEventListener('resize',resize)}},[]);
+ window.resetPageDocks=docks.resetDocks;window.resetPageWidths=widths.resetWidths;
+ const right=sidebar.visiblePages.filter(page=>docks.position(page)==='right'),bottom=sidebar.visiblePages.filter(page=>docks.position(page)==='bottom');
+ const left=sidebar.visiblePages.filter(page=>docks.position(page)==='left'),top=sidebar.visiblePages.filter(page=>docks.position(page)==='top');
+ const maxArea=panelDockMaxWidth(size-16,Number(!!right.length)+Number(!!left.length));
+ const rowLimit=panelDockMaxHeight(height-60,Number(!!top.length)+Number(!!bottom.length));
+ const bottomHeight=Math.min(docks.bottomHeight,rowLimit),topHeight=Math.min(docks.topHeight,rowLimit);
+ const leftWidth=Math.min(maxArea,left.reduce((sum,page)=>sum+fittedSidebarPageWidth(page,widths.widths,368,maxArea),0)+Math.max(0,left.length-1)*8);
  const total=right.reduce((sum,page)=>sum+fittedSidebarPageWidth(page,widths.widths,368,maxArea),0)+Math.max(0,right.length-1)*8;
  const width=Math.min(maxArea,total),first=right[0]||'assistant',firstWidth=fittedSidebarPageWidth(first,widths.widths,368,maxArea);
  window.openPage=page=>{setSelected(page);sidebar.openPage(page)};
  window.setPageWidths=widths.changeWidths;
  window.dockBottom=()=>sidebar.pages.forEach(page=>docks.changeDock(page,'bottom'));
- window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,scroll:document.querySelector('.ai-sidebar').scrollLeft,viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
- return <Theme appearance="dark"><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':'320px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle page={first} width={firstWidth} totalWidth={total} maxAreaWidth={maxArea} target={workspaceTarget} onChange={next=>widths.changeWidths({[first]:next})} onResizingChange={()=>{}}/><AISidebar openedPages={sidebar.pages} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} bottomTarget={bottomTarget} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div></div></main></div></Theme>
+ window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,mode:sidebar.layoutMode,scroll:document.querySelector('.ai-sidebar').scrollLeft,viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
+ return <Theme appearance="dark"><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle page={first} width={firstWidth} totalWidth={total} maxAreaWidth={maxArea} target={workspaceTarget} onChange={next=>widths.changeWidths({[first]:next})} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
 };createRoot(document.getElementById('root')).render(<App/>);
 `,
   },
@@ -61,7 +77,7 @@ const {contextBridge,ipcRenderer}=require('electron');
 const stop=()=>()=>{};
 const ai={taskStatus:async()=>({busy:false,resumable:false}),queue:async()=>({messages:[],paused:false}),onQueue:stop,settings:async()=>({endpoint:'http://127.0.0.1:9/v1',model:'Fixture',hasKey:true,remembered:false}),mcpStatus:async()=>({running:false}),onMCP:stop,onSettings:stop,onEvent:stop,groups:async()=>({groupId:null,groups:[]}),skills:async()=>[],takeOver:async()=>true,resumeExternal:async()=>true};
 contextBridge.exposeInMainWorld('electron',{ai,activity:async()=>[],onActivityChanged:stop,ipcRenderer:{on:stop,sendMessage:()=>{}},browser:{onState:stop,onTabRequest:stop,nativeMenu:items=>ipcRenderer.invoke('sidebar-pages-menu',items)}});
-contextBridge.exposeInMainWorld('fixture',{geometry:bounds=>ipcRenderer.invoke('sidebar-pages-geometry',bounds)});
+contextBridge.exposeInMainWorld('fixture',{geometry:bounds=>ipcRenderer.invoke('sidebar-pages-geometry',bounds),dragging:active=>ipcRenderer.invoke('sidebar-pages-dragging',active)});
 `,
 );
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -95,6 +111,8 @@ app
           ),
         );
     });
+    const dragChanges=[];
+    ipcMain.handle('sidebar-pages-dragging', (event, active) => { dragChanges.push(active); if (event.sender === win.webContents) page.setVisible(!active); });
     let menuItems = [],
       menuChoice;
     ipcMain.handle('sidebar-pages-menu', (_event, items) => {
@@ -115,6 +133,36 @@ app
       );
       await win.loadFile(temp + '/index.html');
       await wait(150);
+      const cached = (await page.webContents.capturePage()).toDataURL();
+      await js(`cacheRecent(${JSON.stringify(cached)});openPage('panels');undefined`);
+      await wait(150);
+      await js(`visitRecent('notes');undefined`); await wait(50);
+      await js(`visitRecent('design');undefined`); await wait(50);
+      const recentOrder = () => js(`Array.from(document.querySelectorAll('.recent-tabs-copy > span')).map(el=>el.textContent)`);
+      assert.deepEqual(await recentOrder(), ['Design brief','Release notes','Atlas board']);
+      assert.equal(await js(`document.querySelectorAll('.recent-tabs-row [data-captured="true"] > img').length`),1,'Recent tabs uses the cached preview');
+      const recentGeometry = await js(`Array.from(document.querySelectorAll('.recent-tabs-row')).map(row=>{const r=row.getBoundingClientRect(),p=row.querySelector('.horizontal-tab-preview').getBoundingClientRect(),t=row.querySelector('.recent-tabs-copy').getBoundingClientRect();return{height:r.height,previewWidth:p.width,previewHeight:p.height,gap:t.left-p.right,contained:t.right<=r.right}})`);
+      assert(recentGeometry.every(row=>row.height===66&&row.previewWidth===80&&row.previewHeight===50&&row.gap===12&&row.contained),'Recent previews are compact and aligned: '+JSON.stringify(recentGeometry));
+      const recentEvidence = process.env.KUDIUM_SIDEBAR_PAGES_EVIDENCE;
+      if(recentEvidence){fs.mkdirSync(recentEvidence,{recursive:true});fs.writeFileSync(path.join(recentEvidence,'recent-tabs.png'),(await win.capturePage()).toPNG());}
+      await js(`document.querySelectorAll('.recent-tabs-row')[2].click();undefined`); await wait(80);
+      assert.deepEqual(await recentOrder(),['Atlas board','Design brief','Release notes']);
+      assert.equal(await js(`document.querySelector('.recent-tabs-row[aria-current="page"] .recent-tabs-copy > span').textContent`),'Atlas board');
+      menuChoice='Open in window';
+      await js(`document.querySelector('[data-sidebar-page="panels"] [aria-label="Panel options"]').click();undefined`); await wait(180);
+      const recentWindow=BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+      assert(recentWindow,'Recent tabs can use the shared floating host');
+      assert.equal(await recentWindow.webContents.executeJavaScript(`document.querySelectorAll('.recent-tabs-row').length`),3);
+      assert.deepEqual((await js('metrics()')).pages,[],'Pop-out closes only its docked column');
+      await js(`visitRecent('notes');undefined`);await wait(80);
+      assert.equal(await recentWindow.webContents.executeJavaScript(`document.querySelector('.recent-tabs-copy > span').textContent`),'Release notes','Floating recent list remains live');
+      menuChoice='Dock panel back';
+      await recentWindow.webContents.executeJavaScript(`document.querySelector('[aria-label="Panel options"]').click();undefined`);await wait(180);
+      assert(recentWindow.isDestroyed(),'Dock back closes the floating window');
+      assert.deepEqual((await js('metrics()')).pages,['panels']);
+      assert.deepEqual(await recentOrder(),['Release notes','Atlas board','Design brief']);
+      menuChoice=undefined;
+      await js(`closeRecent();undefined`); await wait(100);
       for (const id of ['developer', 'email', 'assistant']) {
         await js(`openPage('${id}')`);
         await wait(300);
@@ -150,6 +198,120 @@ app
         ),
         'Retained page draft',
       );
+      await js(`window.layoutDraft=document.querySelector('[aria-label="Task for AI"]');layoutDraft.focus();undefined`);
+      win.focus();
+      win.webContents.focus();
+      await win.webContents.insertText('Keep this draft through panel layout changes');
+      await wait(100);
+      const titleGaps = await js(`Array.from(document.querySelectorAll('.sidebar-page-column:not([hidden]) .assistant-page-header')).flatMap(header=>{const title=header.querySelector('.assistant-page-title'),actions=header.querySelector('.assistant-page-header-actions');return title?.getClientRects().length && actions?.getClientRects().length ? [{gap:actions.getBoundingClientRect().left-title.getBoundingClientRect().right,title:title.textContent}] : []})`);
+      assert(titleGaps.length > 0 && titleGaps.every(item=>item.gap >= 12), 'Shared panel titles leave a clear gap before pickers and page actions: ' + JSON.stringify(titleGaps));
+      await js(`setPageDock('developer','left');setPageDock('email','top');setPageWidths({developer:500,email:420,assistant:360});undefined`);
+      await wait(150);
+      menuChoice = 'Single panel';
+      await js(`document.querySelector('[data-sidebar-page="assistant"] [aria-label="Panel options"]').click();undefined`);
+      await wait(150);
+      let layout = await js('metrics()');
+      assert.equal(layout.mode, 'single');
+      assert.deepEqual(layout.pages, ['developer', 'email', 'assistant']);
+      assert.deepEqual(layout.columns.map(column=>column.id), ['assistant']);
+      const sharedBounds = (({id,...bounds})=>bounds)(layout.columns[0]);
+      assert(menuItems.find(item=>item.label==='Panel layout').submenu.find(item=>item.id==='multiple').checked, 'Header menu checks the current mode');
+      await js(`openPage('developer');undefined`);
+      await wait(150);
+      assert.deepEqual((await js('metrics()')).columns.map(column=>column.id), ['developer']);
+      assert.deepEqual((({id,...bounds})=>bounds)((await js('metrics()')).columns[0]), sharedBounds, 'Developer uses the same single-panel dock and width as Chat');
+      await js(`openPage('email');undefined`);
+      await wait(150);
+      assert.deepEqual((await js('metrics()')).columns.map(column=>column.id), ['email']);
+      assert.deepEqual((({id,...bounds})=>bounds)((await js('metrics()')).columns[0]), sharedBounds, 'Email uses the same single-panel frame');
+      await js(`setPageDock('email','left');setPageWidths({email:430});openPage('assistant');undefined`);
+      await wait(150);
+      const resizedShared = await js('metrics()');
+      assert.equal(resizedShared.docks.assistant,'left');
+      assert.equal(resizedShared.columns[0].width,430,'Single-panel resizing carries across panel switches');
+      await js(`openPage('email');undefined`);
+      await wait(100);
+      menuChoice = 'Multiple panels';
+      await js(`document.querySelector('[data-sidebar-page="email"] [aria-label="Panel options"]').click();undefined`);
+      await wait(150);
+      assert.deepEqual((await js('metrics()')).columns.map(column=>column.id).sort(), ['assistant','developer','email']);
+      assert.deepEqual((await js('metrics()')).docks, {developer:'left',email:'top'});
+      assert.deepEqual((await js('metrics()')).widths, {developer:500,email:420,assistant:360});
+      await js(`resetPageDocks();resetPageWidths();undefined`);
+      await wait(150);
+      const draftState=await js(`({same:document.querySelector('[aria-label="Task for AI"]')===layoutDraft,value:layoutDraft.value,connected:layoutDraft.isConnected})`);
+      assert(draftState.same&&draftState.value==='Keep this draft through panel layout changes', 'Mode changes retain the same editor and its draft: '+JSON.stringify(draftState));
+      assert.equal(await page.webContents.executeJavaScript('document.querySelector("input").value'), 'Retained page draft', 'Panel layout changes preserve the live native webpage');
+      menuChoice = undefined;
+      // Native header input must initiate HTML panel dragging rather than moving the window.
+      win.webContents.debugger.attach('1.3');
+      await win.webContents.debugger.sendCommand('Input.setInterceptDrags', { enabled: true });
+      const beginHeaderDrag = async (id) => {
+        await js(`openPage('${id}');undefined`);
+        await wait(100);
+        const start = await js(`(()=>{const header=document.querySelector('[data-sidebar-page="${id}"] .assistant-page-header');const title=[...header.querySelectorAll('.assistant-page-title,h2')].find(element=>element.getClientRects().length)||header;const r=title.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+        let timeout;
+        const intercepted = new Promise((resolve, reject) => {
+          const listener = (_event, method, params) => {
+            if (method !== 'Input.dragIntercepted') return;
+            clearTimeout(timeout);
+            win.webContents.debugger.removeListener('message', listener);
+            resolve(params.data);
+          };
+          win.webContents.debugger.on('message', listener);
+          timeout = setTimeout(() => { win.webContents.debugger.removeListener('message', listener); reject(new Error('Header did not start a panel drag: '+id+' '+JSON.stringify(start))); }, 2000);
+        });
+        win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
+        win.webContents.sendInputEvent({ type: 'mouseDown', ...start, button: 'left', clickCount: 1 });
+        win.webContents.sendInputEvent({ type: 'mouseMove', x: start.x+24, y: start.y+8, button: 'left', modifiers: ['leftButtonDown'] });
+        const data = await intercepted;
+        await wait(100);
+        assert(data.items.some(item=>item.mimeType==='application/x-kudium-sidebar-page' && item.data===id), 'The header starts a panel move with its own identity');
+        for (let retry=0; retry<10 && page.getVisible(); retry++) await wait(30);
+        assert(!page.getVisible(), 'The drop overlay temporarily hides the native page without destroying it: '+JSON.stringify({changes:dragChanges,overlay:await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`)}));
+        return data;
+      };
+      const dropDock = async (id, dock) => {
+        const data = await beginHeaderDrag(id);
+        const target = await js(`(()=>{const r=document.querySelector('[data-panel-dock-target="${dock}"]').getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+        for (const type of ['dragEnter','dragOver','drop']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
+        win.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
+        await wait(180);
+        assert.equal((await js('metrics()')).docks[id], dock, 'Header drops change only their panel dock');
+        assert.equal(await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`), 0, 'Dropping removes the hints');
+        assert(page.getVisible(), 'The native page is restored after the drop');
+      };
+      await dropDock('assistant','bottom');
+      assert.equal(await js(`document.querySelector('[aria-label="Task for AI"]')===layoutDraft && layoutDraft.value==='Keep this draft through panel layout changes'`), true, 'Header docking retains the same live chat draft');
+      assert.equal((await js('metrics()')).columns.filter(column=>column.id!=='assistant').length, 2, 'Other panels remain open');
+      await dropDock('assistant','left');
+      await dropDock('assistant','top');
+      assert.equal(await js(`document.querySelector('[aria-label="Task for AI"]')===layoutDraft && layoutDraft.value==='Keep this draft through panel layout changes'`), true, 'All four dock positions retain the same chat input and draft');
+      await dropDock('developer','left');
+      await dropDock('email','bottom');
+      await js(`openPage('activity');undefined`);
+      await wait(180);
+      const fourSides = await js('metrics()');
+      const byId=Object.fromEntries(fourSides.columns.map(column=>[column.id,column]));
+      assert(byId.developer.x+byId.developer.width <= fourSides.viewport.x+1, 'Left panel sits before the webpage');
+      assert(byId.activity.x >= fourSides.viewport.x+fourSides.viewport.width-1, 'Right panel sits after the webpage');
+      assert(byId.assistant.y+byId.assistant.height <= fourSides.viewport.y+1, 'Top panel sits above the webpage');
+      assert(byId.email.y >= fourSides.viewport.y+fourSides.viewport.height-1, 'Bottom panel sits below the webpage');
+      assert(fourSides.viewport.width>=248 && fourSides.viewport.height>=180, 'Opposite docks leave usable webpage space: '+JSON.stringify(fourSides));
+      await js(`document.querySelector('[aria-label="Close Activity"]').click();undefined`);
+      await dropDock('developer','right');
+      await dropDock('email','right');
+      await dropDock('assistant','right');
+      const cancelData = await beginHeaderDrag('assistant');
+      await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type:'dragCancel', x:20, y:20, data:cancelData });
+      win.webContents.sendInputEvent({ type:'mouseUp', x:20, y:20, button:'left', clickCount:1 });
+      await wait(150);
+      assert.equal(await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`), 0, 'Cancelling the native drag removes the hints');
+      assert.equal((await js('metrics()')).docks.assistant, 'right', 'Cancelling preserves placement');
+      await win.webContents.debugger.sendCommand('Input.setInterceptDrags', { enabled: false });
+      win.webContents.debugger.detach();
+      await js(`resetPageDocks();undefined`);
+      await wait(100);
       const resizePair = async (label, delta) => {
         await js(
           "document.querySelectorAll('.ai-sidebar').forEach(sidebar=>sidebar.scrollLeft=0)",
@@ -254,9 +416,8 @@ app
         'Header controls fit their page: ' + JSON.stringify(controls),
       );
       const dockPage = async (id, position) => {
-        await js(
-          `(()=>{const select=document.querySelector('[data-sidebar-page="${id}"] select[aria-label="Panel dock position"]');select.value='${position}';select.dispatchEvent(new Event('change',{bubbles:true}))})()`,
-        );
+        menuChoice = `Dock panel ${position}`;
+        await js(`document.querySelector('[data-sidebar-page="${id}"] [data-header-more]').click();undefined`);
         await wait(100);
       };
       await js("openPage('developer')");
@@ -439,7 +600,7 @@ app
         restored.destroy();
       }
       console.log(
-        'PASS: actual Developer, Email and Chat columns in opening order; independent close/reopen; retained input and live native page; narrow scrolling, independent divider drags in both right and bottom docking.',
+        'PASS: live Recent tabs with cached previews; actual Developer, Email and Chat columns in opening order; independent close/reopen; retained input and live native page; narrow scrolling, four-side header dragging, native cancellation, simultaneous docks, and independent divider drags.',
       );
     } finally {
       if (!page.webContents.isDestroyed()) page.webContents.close();

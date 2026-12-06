@@ -12,6 +12,7 @@ export function SidebarPageAreaResizeHandle({
   target,
   onChange,
   onResizingChange,
+  side = 'right',
 }: {
   page: SidebarPage;
   width: number;
@@ -20,14 +21,15 @@ export function SidebarPageAreaResizeHandle({
   target: RefObject<HTMLElement | null>;
   onChange: (width: number) => void;
   onResizingChange: (resizing: boolean) => void;
+  side?: 'left' | 'right';
 }) {
   const property = sidebarPageWidthProperty(page);
   const areaWidth = (next: number) =>
     Math.min(maxAreaWidth, totalWidth - width + next);
   return (
     <SidebarResizeHandle
-      side="right"
-      label="Resize panel"
+      side={side}
+      label={side === 'left' ? 'Resize left panels' : 'Resize panel'}
       width={width}
       minWidth={240}
       maxWidth={Math.min(1200, maxAreaWidth)}
@@ -35,7 +37,7 @@ export function SidebarPageAreaResizeHandle({
       liveResize={{ target, property }}
       onLiveChange={(next) =>
         target.current?.style.setProperty(
-          '--right-panels-width',
+          `--${side}-panels-width`,
           `${areaWidth(next)}px`,
         )
       }
@@ -45,7 +47,7 @@ export function SidebarPageAreaResizeHandle({
         target.current?.style.removeProperty(property);
         // Write the committed area even if React's style value did not change.
         target.current?.style.setProperty(
-          '--right-panels-width',
+          `--${side}-panels-width`,
           `${areaWidth(next)}px`,
         );
       }}

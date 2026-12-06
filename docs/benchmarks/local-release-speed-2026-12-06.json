@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-06",
+  "scope": "Local unit-test stage and native helper compilation only, not a signed end-to-end release",
+  "unit_tests": {
+    "workers": 2,
+    "worker_idle_memory_limit": "768MB",
+    "transform_cache": false,
+    "suites": 512,
+    "tests": 3394,
+    "before_seconds": 392.595,
+    "after_seconds": 94.895,
+    "baseline_failed_tests": 7,
+    "after_failed_tests": 0,
+    "baseline_note": "Seven failures in two stale sidebar fixtures were repaired; no application behavior or test expectations were relaxed.",
+    "before_command": "npx jest --maxWorkers=2 --workerIdleMemoryLimit=768MB --roots src --config .erb/configs/jest.ci.cjs --no-cache",
+    "after_command": "npm test -- --maxWorkers=2 --workerIdleMemoryLimit=768MB --roots src --config .erb/configs/jest.ci.cjs --no-cache",
+    "timing_note": "Jest-reported unit execution time; npm test security regression prelude is excluded. One run per configuration, not a statistical benchmark."
+  },
+  "native_helpers": [
+    {
+      "recipe": "build-password-auth.cjs",
+      "state": "cold",
+      "durationMs": 2733,
+      "status": 0,
+      "cacheHit": false
+    },
+    {
+      "recipe": "build-password-auth.cjs",
+      "state": "warm",
+      "durationMs": 358,
+      "status": 0,
+      "cacheHit": true
+    },
+    {
+      "recipe": "build-apple-ai.cjs",
+      "state": "cold",
+      "durationMs": 7777,
+      "status": 0,
+      "cacheHit": false
+    },
+    {
+      "recipe": "build-apple-ai.cjs",
+      "state": "warm",
+      "durationMs": 347,
+      "status": 0,
+      "cacheHit": true
+    },
+    {
+      "recipe": "build-space-gestures.cjs",
+      "state": "cold",
+      "durationMs": 2259,
+      "status": 0,
+      "cacheHit": false
+    },
+    {
+      "recipe": "build-space-gestures.cjs",
+      "state": "warm",
+      "durationMs": 254,
+      "status": 0,
+      "cacheHit": true
+    }
+  ],
+  "validation": [
+    "Full TypeScript check",
+    "Full browser release test command, including security regression scripts",
+    "21 cache/release/notarization/updater packaging tests",
+    "Native Chromium window drag acceptance fixture",
+    "Stable dry-run only; no signing, notarization, push or publication performed"
+  ]
+}

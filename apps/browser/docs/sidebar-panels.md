@@ -3,8 +3,21 @@
 The right sidebar contains independent Chat, Notes, Activity, Tasks, Developer,
 Email and registered-feature pages. Opening a page appends its column in opening
 order; an already-open page keeps its position. Each page has its own close
-control. Width, resize handle and right/bottom placement remain owned by the
+control. Width, resize handles and left/right/top/bottom placement remain owned by the
 workspace shell.
+
+The Panels picker includes the built-in Recent tabs option, shown by default
+when no native panel is selected. It reads the same live MRU history as the tab
+switcher and footer, scoped to available tabs in the current space and favorites.
+The existing group picker filters the list. Rows reuse `TabThumbnail` and the
+workspace's cached preview subscription, including its website/profile identity
+checks, without capturing pages or creating another history store. Hidden lists
+pause their subscription. Selection uses the existing panel preference, native
+views remain retained when switching to Recent tabs, and independent extensions
+still open their own columns. Recent tabs uses `SidebarPanelHost` for pop-out,
+docking and retained React content.
+Right-click or Shift+F10 on a recent row opens the workspace's existing tab
+context menu on demand, with the same current-tab and group-lock validation.
 
 ## React feature content
 
@@ -381,13 +394,13 @@ was deleted, the tab opens at the project root. Windows retains the directory
 chosen when creating a terminal. No live shell processes or commands are replayed
 from disk.
 
-## Shared bottom docking
+## Shared panel docking
 
-The workspace panel container supports independent right or bottom placement for
-Chat, Notes, Activity, Tasks, Developer, Email and native panels. Right and bottom
-areas can be open at the same time. `PanelDockButton` uses the page’s dock
-context, with `usePanelDock` as the legacy default; placement and bottom height
-are saved locally. Changing a page’s placement
+The workspace panel container supports independent left, right, top or bottom
+placement for Chat, Notes, Activity, Tasks, Developer, Email and native panels.
+All four areas can be open at the same time. Panel options uses the page’s dock
+context, with `usePanelDock` as the legacy default; placement and each horizontal
+area’s height are saved locally. Changing a page’s placement
 moves its stable column portal container and keeps every existing
 `SidebarPanelHost` portal and native provider mounted. The
 existing `SidebarResizeHandle` supports horizontal and vertical movement. The
@@ -524,25 +537,52 @@ overwriting the saved preference. Column hosts own committed widths; do not spre
 page width variables onto the workspace, where they override fitted sizes. The
 shared outer area handle clears its temporary page width after committing, including
 zero-distance and cancelled drags. Additional columns scroll horizontally. Bottom
-columns fill the webpage’s full width, with the last column absorbing remaining
-space. They fit smaller rows down to the shared 240px minimum before scrolling.
+and top columns fill the center area’s full width, with the last column absorbing
+remaining space. Left and right areas span the workspace body’s height. Opposite
+side docks share the available width budget; opposite row docks share the height
+budget so the webpage retains usable space. Top and bottom heights save
+independently, preserving the existing bottom-height preference. They fit smaller rows down to the shared 240px minimum before scrolling.
 Dividers redistribute the two neighboring widths, with animation-frame live CSS
 updates and preference commits only on release. The outer right handle resizes
-the first right page; the bottom edge handle controls the bottom area’s height.
+the first right page. The left edge handle controls the first left page, and
+top/bottom edge handles control their own row height.
 `useSidebarPageDocks` stores each page’s placement independently. Each shared
-PanelDockButton uses its column’s context, leaving other pages in place. Both
+Panel options menu uses its column’s context, leaving other pages in place. All four
 areas maintain opening order and their existing content identities. The selected column remains
 visible when the area resizes. Native content rectangles are intersected with the
 scrolling area before the existing registry receives them; fully scrolled-out
 native content is hidden. Column-order changes update geometry without an
 intermediate null layout. Dock/undock callbacks open or close their own page and
 never replace other columns. The shared AssistantPageHeader supplies each built-in
-page's close action. Mixed right/bottom docking reuses the same hosts and order.
+page's close action. Mixed docking on all four sides reuses the same hosts and order.
 
-The Arrange panel grip supports header dragging and Alt+Left/Right movement.
-Clicking it constructs the native layout menu on demand, with movement, Balance
-panel widths and Reset panel layout. Reset restores standard ordering, widths,
-right docking and bottom height while preserving open content.
+One Panel options button combines dock position, Open in window / Dock panel
+back, layout mode and arrangement. Close stays separate. The options button also
+supports Alt+Left/Right movement. The entire docked header, including its title
+and empty space, supports dragging. Buttons, pickers and inputs keep their
+ordinary interactions. Left, right, top and bottom docking hints appear only during a drag,
+including when that dock is empty. Dropping on another panel reorders it and
+adopts that panel’s dock; dropping on an edge hint changes only the dragged
+panel’s dock. Cancellation or closing the source clears the hints without
+changing preferences. Hosts and native documents stay retained while the
+overlaid drop surface temporarily hides native content. Floating-window headers
+retain native window dragging. Clicking Panel options constructs the native
+menu on demand, including movement, Balance panel widths and Reset panel layout. Reset restores standard ordering, widths,
+right docking and standard top/bottom heights while preserving open content.
+
+The same header menu includes Panel layout with Single panel and Multiple panels.
+Multiple panels is the default. Single panel shows the most recently opened page;
+opening another page replaces its content within the same saved dock, width and
+height while keeping other hosts and
+their drafts, streams, terminal sessions and native registrations retained.
+`useSidebarLayout` supplies the common Single panel frame to the workspace,
+headers, drag targets and resize handles. Its first use adopts the active page’s
+settings; subsequent switches and restarts reuse the saved single-panel frame.
+Moving or resizing in Single panel mode leaves individual preferences intact.
+Returning to Multiple panels restores open pages in their saved order, widths
+and docks.
+The mode is saved with the existing sidebar layout, and Reset panel layout restores
+Multiple panels. Hidden pages can be reopened from their toolbar buttons.
 
 The main registry creates independent lanes using its existing native lifecycle
 for each activated logical panel. Tab-specific documents of the same extension
@@ -567,31 +607,33 @@ remote email or AI operations.
 
 ## Responsive panel headers
 
-Empty frame margins and header surfaces are native window drag regions. Header
+Empty frame margins and floating-panel header surfaces are native window drag
+regions. Docked panel headers instead use HTML panel dragging. Header
 controls, content surfaces and popup overlays remain excluded. HorizontalTabList
 keeps one viewport-wide exclusion for scrolling controls, then restores only
 visible empty rectangles through tabStripDragRegions. Reuse its animation-frame
 measurement for resize and scroll updates; individual offscreen tab exclusions
 can otherwise disable dragging in neighboring headers.
 
-The shared header keeps More and Close in a nonshrinking controls section, outside
+The shared header keeps Panel options and Close in a nonshrinking controls section, outside
 its flexible picker/action area. Feature panels supply `closeAction` to reuse this
 slot instead of putting a second close button beside percentage-width pickers.
 Picker labels share the remaining width with zero flex basis and truncate before
 reaching the controls; compact headers reduce their minimum width. Header overflow
-continues to retain popup anchors and route secondary actions through More.
+continues to retain popup anchors and route secondary actions through the same menu.
 
 AssistantPageHeader measures only its own controls with resize and mutation
-observers. Secondary buttons and the dock selector collapse into More panel
-options when controls overlap or the row overflows, and return when it widens. Keep titles, Close,
-Arrange and picker/popup anchors in the header. Data-header-essential marks any
+observers. Secondary page buttons collapse into Panel options when controls overlap or the
+row overflows, and return when it widens. Dock position and window actions always
+live in that menu. Keep titles, Close,
+Panel options and picker/popup anchors in the header. Data-header-essential marks any
 feature-specific control that must remain visible. Overflow controls stay mounted;
-More builds native menu metadata only on click and dispatches the existing action
+Panel options builds native menu metadata only on click and dispatches the existing action
 or select change. Recheck disabled state, connection and header visibility after
 selection so stale menu choices cannot operate on closed pages.
 
 The sidebar page Electron fixture checks narrow Chat and Activity headers, button
-bounds and independent docking from More. It uses local disposable data.
+bounds and independent docking from Panel options. It uses local disposable data.
 
 
 ## Left-space HTML widgets

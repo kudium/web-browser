@@ -1,4 +1,9 @@
-import { browser } from '../../browser/client';
+import {
+  PANEL_DOCK_POSITIONS,
+  isPanelRow,
+  type PanelDockPosition,
+} from '../../utils/panelDock';
+import type { NativeMenuItem } from '../../browser/nativeUi';
 import {
   SidebarPageLayoutContext,
   PANEL_DRAG_MIME,
@@ -20,13 +25,17 @@ import { frameResizeObserver } from '../../utils/frameResizeObserver';
 import {
   Children,
   useCallback,
+  useEffect,
   isValidElement,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
+import type {
+  SidebarPage,
+  SidebarLayoutMode,
+} from '../../utils/hooks/useSidebarPages';
 
 /** Keep every host keyed and mounted while arranging open pages in opening order. */
 export function SidebarPageColumns({
@@ -40,11 +49,16 @@ export function SidebarPageColumns({
   pageDocks,
   onPageDockChange,
   bottomTarget,
+  leftTarget,
+  topTarget,
   onWidthsChange,
   onResizingChange = () => {},
   onReorder,
   onBalance,
   onReset,
+  layoutMode = 'multiple',
+  onLayoutModeChange,
+  onDraggingChange,
 }: {
   pages?: readonly SidebarPage[];
   selectedPage?: SidebarPage;
@@ -52,15 +66,20 @@ export function SidebarPageColumns({
   children: ReactNode;
   widths?: SidebarPageWidths;
   defaultWidth?: number;
-  dockPosition?: 'right' | 'bottom';
+  dockPosition?: PanelDockPosition;
   pageDocks?: SidebarPageDocks;
-  onPageDockChange?: (page: SidebarPage, position: 'right' | 'bottom') => void;
+  onPageDockChange?: (page: SidebarPage, position: PanelDockPosition) => void;
   bottomTarget?: HTMLElement | null;
+  leftTarget?: HTMLElement | null;
+  topTarget?: HTMLElement | null;
   onWidthsChange?: (changes: SidebarPageWidths) => void;
   onResizingChange?: (resizing: boolean) => void;
   onReorder?: (page: SidebarPage, before?: SidebarPage) => void;
-  onBalance?: (position: 'right' | 'bottom') => void;
+  onBalance?: (position: PanelDockPosition) => void;
   onReset?: () => void;
+  layoutMode?: SidebarLayoutMode;
+  onLayoutModeChange?: (mode: SidebarLayoutMode) => void;
+  onDraggingChange?: (dragging: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [rightTarget, setRightTarget] = useState<HTMLDivElement | null>(null);
@@ -68,78 +87,149 @@ export function SidebarPageColumns({
     root.current = node;
     setRightTarget(node);
   }, []);
-  const [availableWidth, setAvailableWidth] = useState(0);
-  const [rightAvailableWidth, setRightAvailableWidth] = useState(0);
-  const position = (page: SidebarPage) => pageDocks?.[page] || dockPosition;
-  const bottomPages =
-    pages?.filter((page) => position(page) === 'bottom') || [];
-  const bottomWidths = bottomSidebarPageWidths(
-    bottomPages,
-    widths,
-    defaultWidth,
-    availableWidth,
-  );
-  const displayWidths: SidebarPageWidths = {
-    ...widths,
-    ...Object.fromEntries(
-      (pages || [])
-        .filter((page) => position(page) === 'right' && rightAvailableWidth > 0)
-        .map((page) => [
-          page,
-          fittedSidebarPageWidth(
-            page,
-            widths,
-            defaultWidth,
-            rightAvailableWidth,
-          ),
-        ]),
-    ),
-    ...Object.fromEntries(
-      bottomPages.map((page) => [page, bottomWidths[page] ?? defaultWidth]),
-    ),
-  };
+  const [dragging, setDragging] = useState<SidebarPage | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dragPage = useRef<SidebarPage | null>(null);
+  const dragCallback = useRef(onDraggingChange);
+  dragCallback.current = onDraggingChange;
+  const finishDrag = useCallback(() => {
+    if (!dragPage.current) return;
+    dragPage.current = null;
+    setDragging(null);
+    setDropTarget(null);
+    dragCallback.current?.(false);
+  }, []);
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') finishDrag();
+    };
+    document.addEventListener('dragend', finishDrag);
+    document.addEventListener('drop', finishDrag);
+    document.addEventListener('keydown', cancel);
+    window.addEventListener('blur', finishDrag);
+    return () => {
+      document.removeEventListener('dragend', finishDrag);
+      document.removeEventListener('drop', finishDrag);
+      document.removeEventListener('keydown', cancel);
+      window.removeEventListener('blur', finishDrag);
+      if (dragPage.current) dragCallback.current?.(false);
+    };
+  }, [finishDrag]);
+  useEffect(() => {
+    if (dragPage.current && !pages?.includes(dragPage.current)) finishDrag();
+  }, [pages, finishDrag]);
+  const dropHost =
+    rightTarget?.closest<HTMLElement>('.browser-body') ||
+    rightTarget?.parentElement?.parentElement;
   useLayoutEffect(() => {
-    const scroller = (bottomTarget || root.current)?.parentElement;
-    if (!scroller) return undefined;
+    if (!dragging || !dropHost) return undefined;
+    dropHost.classList.add('sidebar-panel-drop-host');
+    return () => dropHost.classList.remove('sidebar-panel-drop-host');
+  }, [dragging, dropHost]);
+  const droppedPage = (transfer: DataTransfer) => {
+    const page = transfer.getData(PANEL_DRAG_MIME);
+    return isSidebarPage(page) &&
+      pages?.includes(page) &&
+      page === dragPage.current
+      ? page
+      : null;
+  };
+  const [areaWidths, setAreaWidths] = useState<
+    Partial<Record<PanelDockPosition, number>>
+  >({});
+  const position = (page: SidebarPage) => pageDocks?.[page] || dockPosition;
+  const targets: Record<PanelDockPosition, HTMLElement | null | undefined> = {
+    right: rightTarget,
+    left: leftTarget,
+    top: topTarget,
+    bottom: bottomTarget,
+  };
+  const displayWidths: SidebarPageWidths = { ...widths };
+  for (const dock of PANEL_DOCK_POSITIONS) {
+    const group = pages?.filter((page) => position(page) === dock) || [];
+    if (!group.length) continue;
+    const available = areaWidths[dock] || 0;
+    const rowWidths = isPanelRow(dock)
+      ? bottomSidebarPageWidths(group, widths, defaultWidth, available)
+      : {};
+    Object.assign(
+      displayWidths,
+      isPanelRow(dock)
+        ? Object.fromEntries(
+            group.map((page) => [page, rowWidths[page] ?? defaultWidth]),
+          )
+        : Object.fromEntries(
+            group.map((page) => [
+              page,
+              available
+                ? fittedSidebarPageWidth(page, widths, defaultWidth, available)
+                : (widths[page] ?? defaultWidth),
+            ]),
+          ),
+    );
+  }
+  useLayoutEffect(() => {
+    const dockTargets = {
+      right: root.current,
+      left: leftTarget,
+      top: topTarget,
+      bottom: bottomTarget,
+    };
     const keepSelectedVisible = () => {
       const page =
         selectedPage && pages?.includes(selectedPage)
           ? selectedPage
           : pages?.at(-1);
-      const group =
-        page && position(page) === 'bottom'
-          ? bottomTarget || root.current
-          : root.current;
-      const areaScroller = group?.parentElement;
-      if (!areaScroller) return;
+      if (!page) return;
+      const group = dockTargets[position(page)] || root.current;
+      const scroller = group?.parentElement;
       const column = group?.querySelector<HTMLElement>(
         `[data-sidebar-page="${page}"]:not([hidden])`,
       );
-      if (!column) return;
+      if (!scroller || !column) return;
       const bounds = column.getBoundingClientRect(),
-        area = areaScroller.getBoundingClientRect();
-      // A column wider than the area cannot show both edges. Keep its leading
-      // edge stable instead of alternating left/right on every resize callback.
+        area = scroller.getBoundingClientRect();
       if (bounds.width > area.width) {
         if (bounds.left !== area.left)
-          areaScroller.scrollLeft += bounds.left - area.left;
+          scroller.scrollLeft += bounds.left - area.left;
       } else if (bounds.right > area.right)
-        areaScroller.scrollLeft += bounds.right - area.right;
+        scroller.scrollLeft += bounds.right - area.right;
       else if (bounds.left < area.left)
-        areaScroller.scrollLeft -= area.left - bounds.left;
+        scroller.scrollLeft -= area.left - bounds.left;
     };
     const resized = () => {
-      setAvailableWidth(scroller.clientWidth);
-      setRightAvailableWidth(root.current?.parentElement?.clientWidth || 0);
+      const next = Object.fromEntries(
+        PANEL_DOCK_POSITIONS.map((dock) => [
+          dock,
+          dockTargets[dock]?.parentElement?.clientWidth || 0,
+        ]),
+      );
+      setAreaWidths((previous) =>
+        PANEL_DOCK_POSITIONS.every((dock) => previous[dock] === next[dock])
+          ? previous
+          : next,
+      );
       keepSelectedVisible();
     };
     resized();
     const observer = frameResizeObserver(resized);
-    observer.observe(scroller);
-    if (root.current?.parentElement && root.current.parentElement !== scroller)
-      observer.observe(root.current.parentElement);
+    const scrollers = new Set(
+      Object.values(dockTargets)
+        .map((target) => target?.parentElement)
+        .filter(Boolean),
+    );
+    scrollers.forEach((scroller) => observer.observe(scroller!));
     return () => observer.disconnect();
-  }, [pages, selectedPage, activation, dockPosition, pageDocks, bottomTarget]);
+  }, [
+    pages,
+    selectedPage,
+    activation,
+    dockPosition,
+    pageDocks,
+    bottomTarget,
+    leftTarget,
+    topTarget,
+  ]);
   if (!pages) return <>{children}</>;
   const hosts = Children.toArray(children).filter(
     isValidElement<{ panel?: SidebarPage }>,
@@ -155,12 +245,66 @@ export function SidebarPageColumns({
   });
   return (
     <div className="sidebar-page-columns" ref={setRoot}>
+      {dragging &&
+        dropHost &&
+        onPageDockChange &&
+        createPortal(
+          <div
+            className="sidebar-panel-drop-overlay"
+            aria-label="Panel docking targets"
+          >
+            {PANEL_DOCK_POSITIONS.filter((dock) => targets[dock]).map(
+              (dock) => (
+                <div
+                  key={dock}
+                  className={`sidebar-panel-dock-target sidebar-panel-dock-${dock}`}
+                  data-panel-dock-target={dock}
+                  data-drop-active={dropTarget === dock || undefined}
+                  onDragEnter={() => setDropTarget(dock)}
+                  onDragLeave={(event) => {
+                    if (event.target === event.currentTarget)
+                      setDropTarget((current) =>
+                        current === dock ? null : current,
+                      );
+                  }}
+                  onDragOver={(event) => {
+                    if (
+                      !dragPage.current ||
+                      !event.dataTransfer.types.includes(PANEL_DRAG_MIME)
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.dataTransfer.dropEffect = 'move';
+                  }}
+                  onDrop={(event) => {
+                    const page = droppedPage(event.dataTransfer);
+                    if (!page) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onPageDockChange(page, dock);
+                    finishDrag();
+                  }}
+                >
+                  <span>
+                    {dock === 'top' || dock === 'bottom'
+                      ? `Dock at ${dock}`
+                      : `Dock on ${dock}`}
+                  </span>
+                </div>
+              ),
+            )}
+          </div>,
+          dropHost,
+        )}
+
       {entries.map(({ id, host }) => {
         const groupPages = pages.filter(
           (page) => position(page) === position(id),
         );
         const nextId = groupPages[groupPages.indexOf(id) + 1];
-        const groupTarget = position(id) === 'bottom' ? bottomTarget : null;
+        const groupTarget = targets[position(id)];
+        const availableWidth = areaWidths[position(id)] || 1200;
         const resizeRoot = groupTarget ? { current: groupTarget } : root;
         const width = displayWidths[id] ?? defaultWidth;
         const nextWidth = nextId ? (displayWidths[nextId] ?? defaultWidth) : 0;
@@ -187,25 +331,45 @@ export function SidebarPageColumns({
             direction === -1 ? groupPages[index - 1] : groupPages[index + 2],
           );
         };
-        const menu = () => {
-          void browser
-            .nativeMenu([
-              { id: 'previous', label: 'Move panel left', enabled: index > 0 },
-              {
-                id: 'next',
-                label: 'Move panel right',
-                enabled: index < groupPages.length - 1,
-              },
-              { id: 'balance', label: 'Balance panel widths' },
-              { id: 'reset', label: 'Reset panel layout' },
-            ])
-            .then((choice) => {
-              if (choice === 'previous') move(-1);
-              if (choice === 'next') move(1);
-              if (choice === 'balance') onBalance?.(position(id));
-              if (choice === 'reset') onReset?.();
-            })
-            .catch(() => {});
+        const items = (): NativeMenuItem[] => [
+          ...(onLayoutModeChange
+            ? [
+                {
+                  label: 'Panel layout',
+                  submenu: [
+                    {
+                      id: 'single',
+                      label: 'Single panel',
+                      type: 'checkbox' as const,
+                      checked: layoutMode === 'single',
+                    },
+                    {
+                      id: 'multiple',
+                      label: 'Multiple panels',
+                      type: 'checkbox' as const,
+                      checked: layoutMode === 'multiple',
+                    },
+                  ],
+                },
+                { type: 'separator' as const },
+              ]
+            : []),
+          { id: 'previous', label: 'Move panel left', enabled: index > 0 },
+          {
+            id: 'next',
+            label: 'Move panel right',
+            enabled: index < groupPages.length - 1,
+          },
+          { id: 'balance', label: 'Balance panel widths' },
+          { id: 'reset', label: 'Reset panel layout' },
+        ];
+        const select = (choice: string) => {
+          if (choice === 'single' || choice === 'multiple')
+            onLayoutModeChange?.(choice);
+          if (choice === 'previous') move(-1);
+          if (choice === 'next') move(1);
+          if (choice === 'balance') onBalance?.(position(id));
+          if (choice === 'reset') onReset?.();
         };
         return (
           <RetainedColumn
@@ -230,22 +394,48 @@ export function SidebarPageColumns({
               hidden={!pages.includes(id)}
             >
               <SidebarPageLayoutContext.Provider
-                value={onReorder ? { page: id, menu, move } : null}
+                value={
+                  onReorder || onPageDockChange
+                    ? {
+                        page: id,
+                        items,
+                        select,
+                        move,
+                        startDrag: () => {
+                          dragPage.current = id;
+                          setDragging(id);
+                          dragCallback.current?.(true);
+                        },
+                        endDrag: finishDrag,
+                      }
+                    : null
+                }
               >
                 <div
                   className="sidebar-page-retained-content"
+                  data-panel-drop-before={dropTarget === id || undefined}
+                  onDragEnter={() => {
+                    if (dragPage.current && dragPage.current !== id)
+                      setDropTarget(id);
+                  }}
                   onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes(PANEL_DRAG_MIME)) {
+                    if (
+                      dragPage.current &&
+                      event.dataTransfer.types.includes(PANEL_DRAG_MIME)
+                    ) {
                       event.preventDefault();
                       event.dataTransfer.dropEffect = 'move';
                     }
                   }}
                   onDrop={(event) => {
-                    const page = event.dataTransfer.getData(PANEL_DRAG_MIME);
-                    if (isSidebarPage(page)) {
+                    const page = droppedPage(event.dataTransfer);
+                    if (page && page !== id) {
                       event.preventDefault();
                       event.stopPropagation();
+                      if (position(page) !== position(id))
+                        onPageDockChange?.(page, position(id));
                       onReorder?.(page, id);
+                      finishDrag();
                     }
                   }}
                 >
@@ -259,17 +449,14 @@ export function SidebarPageColumns({
                 className="sidebar-column-resize-handle"
                 width={width}
                 minWidth={
-                  position(id) === 'bottom'
+                  isPanelRow(position(id))
                     ? 240
-                    : Math.max(
-                        240,
-                        total - Math.min(1200, rightAvailableWidth || 1200),
-                      )
+                    : Math.max(240, total - Math.min(1200, availableWidth))
                 }
                 maxWidth={Math.min(
                   1200,
                   total - 240,
-                  position(id) === 'right' ? rightAvailableWidth || 1200 : 1200,
+                  !isPanelRow(position(id)) ? availableWidth : 1200,
                 )}
                 resetWidth={Math.round(total / 2)}
                 liveResize={{ target: resizeRoot, property }}
@@ -282,7 +469,7 @@ export function SidebarPageColumns({
                 onChange={(value) => {
                   onWidthsChange({ [id]: value, [nextId]: total - value });
                   // React's committed widths become the source after the drag.
-                  if (position(id) === 'right') {
+                  if (!isPanelRow(position(id))) {
                     resizeRoot.current?.style.removeProperty(property);
                     resizeRoot.current?.style.removeProperty(
                       sidebarPageWidthProperty(nextId),
@@ -317,8 +504,8 @@ function RetainedColumn({
   width: number;
   property: string;
   active: boolean;
-  position: 'right' | 'bottom';
-  onDock?: (position: 'right' | 'bottom') => void;
+  position: PanelDockPosition;
+  onDock?: (position: PanelDockPosition) => void;
   children: ReactNode;
 }) {
   const [container] = useState(() => document.createElement('div'));
@@ -338,7 +525,7 @@ function RetainedColumn({
     container.style.width = `var(${property}, ${width}px)`;
     container.style.flexBasis = `var(${property}, ${width}px)`;
     // Bottom widths override right-dock preferences on the shared parent, so live resize remains shared.
-    if (position === 'bottom')
+    if (isPanelRow(position))
       (target || fallback.current)?.style.setProperty(property, `${width}px`);
     else (target || fallback.current)?.style.removeProperty(property);
   }, [container, active, width, property, position, target, fallback]);

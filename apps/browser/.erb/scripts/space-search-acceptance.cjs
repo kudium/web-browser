@@ -29,13 +29,14 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       url: url + '/favorite-theme?color=' + (count === 2 ? ['c0392b', '568fe0'][index] : 'none'),
       icon: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" rx="4" fill="' + ['#4a6966', '#b77952', '#697da8'][index] + '"/></svg>').toString('base64'),
     }))),
-    { id: 'research', sessionId: 'research-group', sessionName: 'Café Research', name: 'Home', folderId: 'work', pinned: true },
-    { id: 'faq', sessionId: 'research-group', sessionName: 'Café Research', customName: 'Trading availability FAQ', name: 'FAQ', folderId: 'work', pinned: true, url: url + '/theme-fixture?market=alpaca' },
-    { id: 'planning', sessionId: 'planning-group', sessionName: 'Planning', name: 'Home', folderId: 'work', pinned: true },
+    { id: 'research', sessionId: 'research-group', sessionName: 'Café Research', name: 'Home', folderId: 'work', pinned: true, groupDisplay: 'folder', tabLinksCollapsed: true },
+    { id: 'faq', sessionId: 'research-group', sessionName: 'Café Research', customName: 'Trading availability FAQ', name: 'FAQ', folderId: 'work', pinned: true, parentTabId: 'research', url: url + '/theme-fixture?market=alpaca' },
+    { id: 'planning', sessionId: 'planning-group', sessionName: 'Planning', name: 'Home', folderId: 'work', pinned: true, groupDisplay: 'folder' },
     { id: 'shopping', sessionId: 'shopping-group', sessionName: 'Shopping', name: 'Home', pinned: false, groupDisplay: 'folder' },
     { id: 'foreign', sessionId: 'foreign-group', sessionName: 'Research elsewhere', name: 'Home', spaceId: 'other' },
     { id: 'archived', sessionId: 'archived-group', sessionName: 'Research archived', name: 'Home', archived: true },
   ].map(tab => ({ url: url + '/theme-fixture', icon: '', spaceId: 'default', ...tab }));
+  await evaluate(main, `window.electron.browser.preferences('update', { setupCompleted: true, nestedLinkTabs: true })`);
   await evaluate(main, `localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','shopping');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-collapsed-spaces','["default"]');localStorage.setItem('kudiumbrowser-collapsed-folders','["work"]');undefined`);
   await main.reload();
   await until(`!!document.querySelector('.space-title-search')`);
@@ -52,7 +53,60 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const names = () => evaluate(main, `[...document.querySelectorAll('#space-group-list .space-search-result')].map(b=>b.getAttribute('aria-label'))`);
   const headerLayout = () => evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg, .space-group-search .space-search-icon > svg').getBoundingClientRect(),menu=document.querySelector('.space-title-menu').getBoundingClientRect();return {top:h.top,bottom:h.bottom,height:h.height,iconLeft:icon.left,iconTop:icon.top,menuLeft:menu.left,favoriteHeight:document.querySelector('.favorites-grid').getBoundingClientRect().height}})()`);
   const assertStable = (actual, expected, message) => assert(Object.keys(expected).every(key => Math.abs(actual[key]-expected[key]) < 0.5), message + ': ' + JSON.stringify({actual,expected}));
-  assert(await evaluate(main, `document.querySelector('#space-group-list').hidden`), 'Fixture starts collapsed');
+  assert(await evaluate(main, `!document.querySelector('#space-group-list').hidden`), 'Legacy space collapse never hides the group list');
+  if (process.argv.includes('--collapse-groups-only')) {
+    const collapse = async () => {
+      await click('.space-title-menu');
+      let item;
+      for (let attempt=0; attempt<40; attempt++) {
+        item=nativeMenu()?.items.find(candidate=>candidate.label==='Collapse Groups');
+        if(item) break;
+        await wait(30);
+      }
+      assert(item, 'Space menu always offers Collapse Groups');
+      assert(!nativeMenu().items.some(candidate=>candidate.label==='Expand Groups'));
+      item.click();
+      nativeMenu().closePopup();
+      await until(`!document.querySelector('.sidebar-group[data-expanded=true]')`);
+    };
+    await click('.folder-heading');
+    await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='true'`);
+    for (const name of ['Shopping', 'Café Research', 'Planning']) {
+      await click(`.sidebar-app[aria-label="${name}"] .group-icon-slot`);
+      await until(`document.querySelector('.sidebar-app[aria-label="${name}"]').getAttribute('aria-expanded')==='true'`);
+    }
+    const before=await evaluate(main, `({selected:localStorage.getItem('user_last_app_id'),tabs:JSON.parse(localStorage.getItem('user_apps'))})`);
+    await collapse();
+    assert(await evaluate(main, `!document.querySelector('#space-group-list').hidden&&['Shopping','Café Research','Planning'].every(name=>document.querySelector('.sidebar-app[aria-label="'+name+'"]').getBoundingClientRect().height>0)`), 'All group headers remain visible');
+    await until(`JSON.parse(localStorage.getItem('user_apps')).filter(tab=>!tab.favorite&&!tab.archived&&tab.spaceId==='default').every(tab=>tab.sessionChromeCollapsed===true)`);
+    const after=await evaluate(main, `({selected:localStorage.getItem('user_last_app_id'),tabs:JSON.parse(localStorage.getItem('user_apps'))})`);
+    assert.equal(after.selected,before.selected,'Collapsing preserves the active tab');
+    assert.deepEqual(after.tabs,before.tabs.map(tab=>!tab.favorite&&!tab.archived&&tab.spaceId==='default'?{...tab,sessionChromeCollapsed:true}:tab),'Only group expansion metadata changes');
+    await collapse();
+    await main.reload();
+    await until(`!!document.querySelector('.space-title-search')`);
+    assert(await evaluate(main, `!document.querySelector('#space-group-list').hidden&&!document.querySelector('.sidebar-group[data-expanded=true]')`), 'Groups stay folded and visible after reload');
+    await click('.folder-heading');
+    await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='false'`);
+    await click('.space-title-search');
+    main.webContents.insertText('atlas');
+    await until(`document.querySelector('.space-search-status')?.textContent==='3 matching tabs'`);
+    await collapse();
+    assert(await evaluate(main, `document.querySelector('.space-group-search input').value==='atlas'&&document.querySelectorAll('.space-search-result').length===3`), 'Collapse keeps search text and results');
+    await click('[aria-label="Reveal Trading availability FAQ in group"]');
+    await until(`!document.querySelector('.space-group-search')&&document.activeElement?.getAttribute('data-sidebar-tab-id')==='faq'`);
+    assert(await evaluate(main, `document.querySelector('.folder-heading').getAttribute('aria-expanded')==='true'&&document.querySelector('.sidebar-app[aria-label="Café Research"]').getAttribute('aria-expanded')==='true'&&document.querySelector('[data-sidebar-tab-id="faq"]').closest('.folder-tab-branch-children')&&document.querySelector('[data-sidebar-tab-id="faq"]').closest('.sidebar-group-tab').classList.contains('active')`), 'Target reveals and focuses a nested tab through its collapsed collection and group');
+    await wait(500);
+    assert(await evaluate(main, `document.activeElement?.getAttribute('data-sidebar-tab-id')==='faq'&&document.querySelector('.sidebar-app[aria-label="Café Research"]').getAttribute('aria-expanded')==='true'`), 'Pending bulk collapse cannot override a later reveal');
+    await click('.space-title-search');
+    main.webContents.insertText('reference');
+    await until(`document.querySelector('.space-search-status')?.textContent==='1 matching tab'`);
+    await click('[aria-label="Reveal Pinned reference in group"]');
+    await until(`!document.querySelector('.space-group-search')&&document.activeElement?.getAttribute('data-sidebar-group-id')==='favorite-group'`);
+    console.log('PASS: Collapse Groups folds every group, preserves visible headers, tabs, collections and search, stays collapsed on repeat, and persists across reload.');
+    console.log('PASS: Search targets clear the filter, select and focus nested tabs through collapsed containers, and reveal favorite tiles.');
+    return;
+  }
   const initialLayout = await headerLayout();
 
   assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg').getBoundingClientRect();const text=document.querySelector('.space-title-name').getBoundingClientRect();return Math.abs(icon.left-h.left-8)<.5&&Math.abs(text.left-icon.right-8)<.5})()`), 'Search icon and title use the original compact left inset and icon gap');
@@ -175,7 +229,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   fs.writeFileSync(path.join(out, 'space-group-search.png'), (await main.capturePage()).toPNG());
   main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   main.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-  await until(`!!document.querySelector('.space-title-search')&&document.querySelector('#space-group-list').hidden`);
+  await until(`!!document.querySelector('.space-title-search')&&!document.querySelector('#space-group-list').hidden`);
   assert(await evaluate(main, `localStorage.getItem('kudiumbrowser-collapsed-folders')==='["work"]'`), 'Search never changes saved collapse preferences');
   await click('.space-title-search');
   main.webContents.insertText('cafe');
@@ -185,10 +239,11 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   assert(await evaluate(main, `!document.querySelector('.space-group-search')`), 'Changing space resets search');
   await click('[aria-label="Switch to Personal"]');
   await until(`!!document.querySelector('.space-title-search[aria-label="Search Personal"]')`);
-  assert(await evaluate(main, `!document.querySelector('.space-group-search')&&document.querySelector('#space-group-list').hidden`));
+  assert(await evaluate(main, `!document.querySelector('.space-group-search')&&!document.querySelector('#space-group-list').hidden`));
   await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
   await wait(350);
-  for (const label of ['Expand Groups', 'Collapse Groups']) {
+  for (const iteration of [0, 1]) {
+    const label = 'Collapse Groups';
     await click('.space-title-menu');
     let item;
     for (let attempt=0;attempt<40;attempt++) {
@@ -199,8 +254,8 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(item, 'Space options preserve the ' + label + ' action: ' + JSON.stringify(nativeMenu()?.items.map(candidate=>candidate.label)));
     item.click();
     nativeMenu().closePopup();
-    await until(`document.querySelector('#space-group-list').hidden===${label==='Collapse Groups'}`);
-    if (label === 'Expand Groups') {
+    await until(`!document.querySelector('#space-group-list').hidden&&!document.querySelector('.sidebar-group[data-expanded=true]')`);
+    if (iteration === 0) {
       for (const width of [240, 300, 420]) {
         await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='${width}px';undefined`);
         await wait(350);

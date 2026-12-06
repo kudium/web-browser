@@ -1,3 +1,4 @@
+import { type PanelDockPosition } from '../../utils/panelDock';
 import { AIActivityLog } from './AIActivityLog';
 import type { SidebarMenuRequest, NotesScopeRequest } from '../../browser/sidebarActions';
 import { nativeSidebarPage } from '../../utils/hooks/useSidebarPages';
@@ -28,6 +29,8 @@ import {
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
 import { AIThinkingSlider } from './AIThinkingSlider';
 import { isLocalAIEndpoint } from '../../browser/aiProviders';
+import { SidebarPanelHost } from './SidebarPanelHost';
+import type { RecentTabsSource } from './RecentTabsPanel';
 import { AssistantPageHeader } from './AssistantPageHeader';
 import { AIComposerSuggestions } from './AIComposerSuggestions';
 import { useProjectFileSuggestions } from '../../utils/hooks/useProjectFileSuggestions';
@@ -114,6 +117,9 @@ export function AISidebar({
   onSidebarPaneChange,
   onSidebarClose,
   openedPages,
+  retainedPages = openedPages,
+  layoutMode,
+  onLayoutModeChange,
   activation,
   selectedPage,
   pageWidths,
@@ -122,30 +128,41 @@ export function AISidebar({
   pageDocks,
   onPageDockChange,
   bottomTarget,
+  leftTarget,
+  topTarget,
   onReorder,
   onBalance,
   onResetLayout,
   onPageWidthsChange,
   onPageResizingChange,
+  onPanelDraggingChange,
+  recentTabsSource,
 }: {
   sidebarPanels?: SidebarPanelState;
   sidebarPane?: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email' | 'panels';
   onSidebarPaneChange?: (pane: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email' | 'panels') => void;
   onSidebarClose?: (page: SidebarPage) => void;
   openedPages?: readonly SidebarPage[];
+  retainedPages?: readonly SidebarPage[];
+  layoutMode?: import('../../utils/hooks/useSidebarPages').SidebarLayoutMode;
+  onLayoutModeChange?: (mode: import('../../utils/hooks/useSidebarPages').SidebarLayoutMode) => void;
   activation?: number;
   selectedPage?: SidebarPage;
   pageWidths?: SidebarPageWidths;
   defaultPageWidth?: number;
-  dockPosition?: 'right' | 'bottom';
+  dockPosition?: PanelDockPosition;
   pageDocks?: SidebarPageDocks;
-  onPageDockChange?: (page: SidebarPage, position: 'right' | 'bottom') => void;
+  onPageDockChange?: (page: SidebarPage, position: PanelDockPosition) => void;
   bottomTarget?: HTMLElement | null;
+  leftTarget?: HTMLElement | null;
+  topTarget?: HTMLElement | null;
   onReorder?: (page: SidebarPage, before?: SidebarPage) => void;
-  onBalance?: (position: 'right' | 'bottom') => void;
+  onBalance?: (position: PanelDockPosition) => void;
   onResetLayout?: () => void;
   onPageWidthsChange?: (changes: SidebarPageWidths) => void;
   onPageResizingChange?: (resizing: boolean) => void;
+  onPanelDraggingChange?: (dragging: boolean) => void;
+  recentTabsSource?: RecentTabsSource;
   visible?: boolean;
   promptRequest?: { text: string; token: number; append?: boolean };
   workingTabs?: AIWorkingTab[];
@@ -1529,13 +1546,17 @@ export function AISidebar({
         } else addFiles(Array.from(event.dataTransfer.files));
       }}
     >
-      <SidebarPageColumns pages={openedPages} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange}>
-      <SidebarPanels panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPageColumns pages={openedPages} layoutMode={layoutMode} onLayoutModeChange={onLayoutModeChange} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange} onDraggingChange={onPanelDraggingChange}>
+      <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
+        onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
+        onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}>
+      <SidebarPanels recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
+      </SidebarPanelHost>
       {sidebarPanels.panels
-        .filter(info => !(info.kind === 'hook' && info.sourceId) && openedPages?.includes(nativeSidebarPage(info)))
+        .filter(info => !(info.kind === 'hook' && info.sourceId) && retainedPages?.includes(nativeSidebarPage(info)))
         .map(info => {
           const page = nativeSidebarPage(info);
           const opened = sidebarPanels.openedPanels?.find(panel => panel.id === info.id);

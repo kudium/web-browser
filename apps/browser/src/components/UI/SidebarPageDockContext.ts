@@ -1,5 +1,6 @@
+import { type PanelDockPosition } from '../../utils/panelDock';
 import { createContext } from 'react';
 export const SidebarPageDockContext = createContext<{
-  position: 'right' | 'bottom';
-  change: (position: 'right' | 'bottom') => void;
+  position: PanelDockPosition;
+  change: (position: PanelDockPosition) => void;
 } | null>(null);

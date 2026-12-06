@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SpaceGroupSearch } from '../components/UI/SpaceGroupSearch';
+import { SpaceHeading } from '../components/UI/SpaceHeading';
 import { SpaceSearchResults } from '../components/UI/SpaceSearchResults';
 import {
   filterSpaceGroups,
@@ -93,6 +94,19 @@ test('finds tab titles and URLs within their owning group and exposes matching t
   ).toEqual(['faq', 'article']);
 });
 
+test('reveals a matching tab through a separate accessible action', () => {
+  const select = jest.fn();
+  const reveal = jest.fn();
+  const tab = { id: 'nested', name: 'Nested page', url: 'https://example.test', icon: '' } as IApp;
+  render(<SpaceSearchResults tabs={[tab]} onSelect={select}
+    onReveal={reveal} onContextMenu={jest.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Reveal Nested page in group' }));
+  expect(reveal).toHaveBeenCalledWith(tab);
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Nested page' }));
+  expect(select).toHaveBeenCalledWith(tab);
+});
+
 test('matches group names, slugs and collections regardless of case or accents', () => {
   expect(
     filterSpaceGroups(groups, folders, ' CAFE research ').map((g) => g.id)
@@ -110,7 +124,7 @@ test('matches group names, slugs and collections regardless of case or accents',
 
 function Fixture() {
   const [value, setValue] = useState<string | null>(null);
-  return <SpaceGroupSearch name="Personal" value={value} onChange={setValue} />;
+  return <SpaceHeading search={<SpaceGroupSearch name="Personal" value={value} onChange={setValue} />} />;
 }
 
 test('title opens a focused search; clear keeps it open and Escape restores title focus', async () => {

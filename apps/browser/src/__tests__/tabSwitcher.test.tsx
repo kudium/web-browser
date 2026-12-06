@@ -106,6 +106,20 @@ test('unloading removes entries and returns to the previous active tab', () => {
     'three',
   ]);
 });
+
+test('removal can prune shared history without choosing a tab ahead of the workspace fallback', () => {
+  const { result, select } = setup();
+  act(() => result.current.remove(['one'], false));
+  expect(select).not.toHaveBeenCalled();
+  expect(result.current.getRecentTabs().map(tab => tab.id)).toEqual(['two', 'three']);
+});
+
+test('removing a background tab keeps the current selection and recent ordering', () => {
+  const { result, select } = setup();
+  act(() => result.current.remove(['three'], false));
+  expect(select).not.toHaveBeenCalled();
+  expect(result.current.getRecentTabs().map(tab => tab.id)).toEqual(['one', 'two']);
+});
 test('removed or locked tabs cannot be committed', () => {
   const { result, rerender, select } = setup();
   act(() => result.current.handle('tab-switcher-next'));

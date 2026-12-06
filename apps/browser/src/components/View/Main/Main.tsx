@@ -15,9 +15,9 @@ import { EMPTY_SPACE_SCOPE, type SpaceScope } from '../../../utils/spaceScope';
 import {HookVisuals} from '../../UI/HookVisuals';
 import { fittedSidebarPageWidth } from '../../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageAreaResizeHandle } from '../../UI/SidebarPageAreaResizeHandle';
-import { useSidebarPageDocks } from '../../../utils/hooks/useSidebarPageDocks';
-import { useSidebarPageWidths } from '../../../utils/hooks/useSidebarPageWidths';
-import { useSidebarPages, nativeSidebarPage, type SidebarPage } from '../../../utils/hooks/useSidebarPages';
+import { isPanelRow, panelDockMaxWidth, panelDockMaxHeight } from '../../../utils/panelDock';
+import { useSidebarLayout } from '../../../utils/hooks/useSidebarLayout';
+import { useSidebarPages, nativeSidebarPage, sidebarPagesForLayout, type SidebarPage } from '../../../utils/hooks/useSidebarPages';
 import { useSidebarHoverOverlay } from '../../../utils/hooks/useSidebarHoverOverlay';
 import { applyWorkspaceMutation } from '../../../utils/workspaceMutation';
 import { SuggestionsWidget } from '../../UI/SuggestionsWidget';
@@ -139,7 +139,7 @@ import { resolveLinkRoute } from '../../../browser/linkRouting';
 import type { DownloadRecord } from '../../../browser/downloads';
 import type { AIContextReference } from '../../../browser/aiContext';
 import { AI_CONTEXT_MIME } from '../../../browser/aiContext';
-import { nextGroupTab, insertTabAfter } from '../../../utils/tabNeighbors';
+import { nextTabAfterRemoval, insertTabAfter } from '../../../utils/tabNeighbors';
 import {
   validTabDefaultURL,
   savedNavigationURL,
@@ -184,6 +184,7 @@ import {
 } from '../../../utils/splitView';
 import { SpaceIcon } from '../../UI/SpaceIcon';
 import { SpaceGroupSearch } from '../../UI/SpaceGroupSearch';
+import { SpaceHeading } from '../../UI/SpaceHeading';
 import { SpaceSearchResults } from '../../UI/SpaceSearchResults';
 import {
   filterSpaceGroups,
@@ -431,44 +432,50 @@ export function Main() {
     }));
   };
   const { position: panelDock, change: setDefaultPanelDock } = usePanelDock();
-  const pageDock = useSidebarPageDocks(panelDock);
-  const visibleSidebarPages = useMemo(() => rightPages.pages.filter(page => !page.startsWith('native-') || sidebarPanels.panels.some(info => nativeSidebarPage(info) === page)), [rightPages.pages, sidebarPanels.panels]);
-  const rightDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'right');
-  const bottomDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'bottom');
-  const [bottomColumns, setBottomColumns] = useState<HTMLDivElement | null>(null);
-  const [panelHeight, setPanelHeight] = useState(() => {
-    try {
-      const value = Number(localStorage.getItem('kudium-panel-height'));
-      return Number.isFinite(value) && value >= 180 ? Math.min(value, 600) : 320;
-    } catch { return 320; }
-  });
-  const [bodyHeight, setBodyHeight] = useState(700);
-  const panelMaxHeight = Math.max(180, Math.floor(bodyHeight * .65));
-  const effectivePanelHeight = Math.min(panelHeight, panelMaxHeight);
-  const workspaceResizeTarget = useRef<HTMLDivElement>(null);
+  const retainedSidebarPages = useMemo(() => rightPages.pages.filter(page => !page.startsWith('native-') || sidebarPanels.panels.some(info => nativeSidebarPage(info) === page)), [rightPages.pages, sidebarPanels.panels]);
+  const visibleSidebarPages = useMemo(() => sidebarPagesForLayout(retainedSidebarPages, rightPages.activePage, rightPages.layoutMode), [retainedSidebarPages, rightPages.activePage, rightPages.layoutMode]);
   const [aiWidth] = useState(() => {
     const saved = Number(
       localStorage.getItem('kudiumbrowser-ai-sidebar-width')
     );
     return saved >= 240 && Number.isFinite(saved) ? Math.min(saved, 1200) : 368;
   });
-  const { widths: pageWidths, changeWidths: changePageWidths, resetWidths } = useSidebarPageWidths();
+  const pageDock = useSidebarLayout({ pages: retainedSidebarPages, activePage: rightPages.activePage, layoutMode: rightPages.layoutMode, defaultPosition: panelDock, defaultWidth: aiWidth });
+  const { widths: pageWidths, changeWidths: changePageWidths } = pageDock;
+  const rightDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'right');
+  const leftDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'left');
+  const topDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'top');
+  const [leftColumns, setLeftColumns] = useState<HTMLDivElement | null>(null);
+  const [topColumns, setTopColumns] = useState<HTMLDivElement | null>(null);
+  const bottomDockPages = visibleSidebarPages.filter(page => pageDock.position(page) === 'bottom');
+  const [bottomColumns, setBottomColumns] = useState<HTMLDivElement | null>(null);
+  const panelHeight = pageDock.bottomHeight, topPanelHeight = pageDock.topHeight;
+  const setPanelHeight = (height: number) => pageDock.changeHeight('bottom', height);
+  const setTopPanelHeight = (height: number) => pageDock.changeHeight('top', height);
+  const [bodyHeight, setBodyHeight] = useState(700);
+  const panelMaxHeight = panelDockMaxHeight(bodyHeight, Number(!!topDockPages.length) + Number(!!bottomDockPages.length));
+  const effectivePanelHeight = Math.min(panelHeight, panelMaxHeight);
+  const effectiveTopPanelHeight = Math.min(topPanelHeight, panelMaxHeight);
+  const workspaceResizeTarget = useRef<HTMLDivElement>(null);
   const [aiResizing, setAIResizing] = useState(false);
   const [bodyWidth, setBodyWidth] = useState(800);
   const body = useRef<HTMLDivElement>(null);
-  const aiMaxWidth = Math.max(240, Math.min(1200, Math.floor(bodyWidth - 248)));
+  const aiMaxWidth = panelDockMaxWidth(bodyWidth, Number(!!leftDockPages.length) + Number(!!rightDockPages.length));
   const effectiveAIWidth = Math.min(aiWidth, aiMaxWidth);
   const firstSidebarPage = rightDockPages[0] || aiPane;
   const firstSidebarWidth = fittedSidebarPageWidth(firstSidebarPage, pageWidths, effectiveAIWidth, aiMaxWidth);
   const totalSidebarWidth = rightDockPages.reduce((total, page) => total + fittedSidebarPageWidth(page, pageWidths, effectiveAIWidth, aiMaxWidth), 0) + Math.max(0, rightDockPages.length - 1) * 8;
   const rightPanelsWidth = Math.min(aiMaxWidth, totalSidebarWidth || effectiveAIWidth);
+  const firstLeftPage = leftDockPages[0] || aiPane;
+  const firstLeftWidth = fittedSidebarPageWidth(firstLeftPage, pageWidths, effectiveAIWidth, aiMaxWidth);
+  const totalLeftWidth = leftDockPages.reduce((total, page) => total + fittedSidebarPageWidth(page, pageWidths, effectiveAIWidth, aiMaxWidth), 0) + Math.max(0, leftDockPages.length - 1) * 8;
+  const leftPanelsWidth = Math.min(aiMaxWidth, totalLeftWidth || effectiveAIWidth);
   useEffect(() => {
     if (aiResizing) return;
     try {
       localStorage.setItem('kudiumbrowser-ai-sidebar-width', String(aiWidth));
-      localStorage.setItem('kudium-panel-height', String(panelHeight));
     } catch { /* Docking remains available when storage is unavailable. */ }
-  }, [aiWidth, panelHeight, aiResizing]);
+  }, [aiWidth, aiResizing]);
   useLayoutEffect(() => {
     const element = body.current;
     if (!element) return undefined;
@@ -500,6 +507,9 @@ export function Main() {
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
   const scopeList = useRef<HTMLElement | null>(null);
   const scopeScroll = useRef(new Map<string, number>());
+  const [revealRequest, setRevealRequest] = useState<{
+    tabId: string; groupId: string; spaceId: string; favorite: boolean;
+  }>();
   const [groupSearch, setGroupSearch] = useState<{
     spaceId: string;
     value: string | null;
@@ -562,9 +572,6 @@ export function Main() {
   }, [paletteOpen]);
   const [spaceDialog, setSpaceDialog] = useState(false);
   const [editingSpace, setEditingSpace] = useState<string>();
-  const [collapsedSpaces, setCollapsedSpaces] = useCollapsedItems(
-    'kudiumbrowser-collapsed-spaces'
-  );
   const [spaceName, setSpaceName] = useState('');
   const [spaceIcon, setSpaceIcon] = useState<SpaceIconName>('layers');
   const [spaceIconImage, setSpaceIconImage] = useState('');
@@ -702,6 +709,8 @@ export function Main() {
 
   const [address, setAddress] = useState('');
   const [editingAddress, setEditingAddress] = useState(false);
+  const pendingAddressFocus = useRef<string | undefined>(undefined);
+  const addressEditingTab = useRef<string | undefined>(undefined);
   const [smartLabelsEnabled, setSmartLabelsEnabled] = useState(true);
   const [groupDialog, setGroupDialog] = useState<{
     item: IApp;
@@ -713,6 +722,7 @@ export function Main() {
     setGroupDialog(item ? { item } : undefined);
   }, []);
   const [fileDragging, setFileDragging] = useState(false);
+  const [panelDragging, setPanelDragging] = useState(false);
   const openNewGroup = useCallback(
     (
       spaceId: string,
@@ -1021,24 +1031,43 @@ export function Main() {
     () => new Set()
   );
   const [closedTabs, setClosedTabs] = useState<Set<string>>(() => new Set());
+  const [restingSpaces, setRestingSpaces] = useState<Set<string>>(() => new Set());
   const availableTabs = appList.filter(
     (item) => !closedGroups.has(aiGroupId(item)) && !closedTabs.has(item.id)
   );
-  const selected =
+  const recentTabsReader = useRef<ReturnType<typeof useTabSwitcher>['getRecentTabs'] | undefined>(undefined);
+  const previousSelectedTab = useRef<IApp | undefined>(undefined);
+  const selectable = (item: IApp) => !lockedGroup(item) &&
+    !closedGroups.has(aiGroupId(item)) && !closedTabs.has(item.id);
+  const selected = restingSpaces.has(active.id) ? undefined :
     availableTabs.find(
       (item) =>
         item.id === selectedId &&
         !item.archived &&
+        !lockedGroup(item) &&
         ((item.spaceId || 'default') === active.id || item.favorite)
     ) ||
-    nextGroupTab(availableTabs.filter((item) =>
-      (item.spaceId || 'default') === active.id || item.favorite), selectedId) ||
-    spaceApps.find(
-      (item) => !closedGroups.has(aiGroupId(item)) && !closedTabs.has(item.id)
-    ) ||
-    favorites.find(
-      (item) => !closedGroups.has(aiGroupId(item)) && !closedTabs.has(item.id)
+    nextTabAfterRemoval(
+      appList,
+      appList.find(tab => tab.id === selectedId) ||
+        (previousSelectedTab.current?.id === selectedId ? previousSelectedTab.current : undefined),
+      recentTabsReader.current?.(appList.length).map(tab => tab.id) || [],
+      active.id,
+      selectable,
     );
+  previousSelectedTab.current = selected;
+  useEffect(() => {
+    if (!pendingAddressFocus.current || pendingAddressFocus.current !== selected?.id) return;
+    pendingAddressFocus.current = undefined;
+    const frame = requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLInputElement>('.address-bar input');
+      if (!input || input.readOnly) return;
+      browser.command({ id: '', action: 'focus-chrome' });
+      input.focus({ preventScroll: true });
+      input.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected?.id]);
   const externalSource = useRef(selected);
   externalSource.current = selected;
   const tabGroups = useMemo(
@@ -1328,6 +1357,13 @@ export function Main() {
           .catch((error) => setMoveMessage(String(error)));
         return;
       }
+      const destination = item.favorite ? active.id : item.spaceId || 'default';
+      setRestingSpaces(previous => {
+        if (!previous.has(destination)) return previous;
+        const next = new Set(previous);
+        next.delete(destination);
+        return next;
+      });
       setClosedTabs((previous) => {
         if (!previous.has(item.id)) return previous;
         const next = new Set(previous);
@@ -1348,7 +1384,6 @@ export function Main() {
       rememberGroupTab(item);
       ScreenManager.saveLastAppUrl(item.url);
       ScreenManager.saveLastAppId(item.id);
-      const destination = item.favorite ? active.id : item.spaceId || 'default';
       SpaceManager.update(destination, { selectedAppId: item.id });
       if (destination !== active.id) SpaceManager.select(destination);
     },
@@ -1370,11 +1405,12 @@ export function Main() {
       // A restore can select its ID before the subscribed list has rendered.
       // Consult the authoritative list so the old archived snapshot cannot
       // replace that selection with a neighboring tab.
-      AppManager.getAll().some((tab) => tab.id === selectedId && tab.archived)
+      !AppManager.getAll().some((tab) => tab.id === selectedId && !tab.archived &&
+        !closedTabs.has(tab.id) && !closedGroups.has(aiGroupId(tab)) && !lockedGroup(tab))
     ) {
       select(selected);
     }
-  }, [appList, selected, selectedId, select]);
+  }, [appList, selected, selectedId, select, closedTabs, closedGroups, groupAccess]);
   const archiveUnpinnedGroups = async (spaceId: string) => {
     const unpinned = new Set(
       getTabGroups(AppManager.getAll(), spaceId)
@@ -1476,18 +1512,9 @@ export function Main() {
           );
       }
     }
-    if (choice === 'toggle-space') {
-      const searching = target.id === active.id && searchingGroups;
-      if (searching) setGroupSearch({ spaceId: target.id, value: null });
-      setCollapsedSpaces((previous) =>
-        searching
-          ? previous.includes(target.id)
-            ? previous
-            : [...previous, target.id]
-          : previous.includes(target.id)
-            ? previous.filter((id) => id !== target.id)
-            : [...previous, target.id],
-      );
+    if (choice === 'collapse-groups') {
+      closePreview();
+      groupExpansion.collapseAll(target.id);
     }
     if (choice === 'unload-space') unloadSpaceGroups(target.id);
     if (choice === 'new-group') openNewGroup(target.id);
@@ -1544,11 +1571,8 @@ export function Main() {
   const showSpaceMenu = async () => {
     const choice = await browser.nativeMenu([
       {
-        id: 'toggle-space',
-        label:
-          !searchingGroups && collapsedSpaces.includes(active.id)
-            ? 'Expand Groups'
-            : 'Collapse Groups',
+        id: 'collapse-groups',
+        label: 'Collapse Groups',
       },
 
       { id: 'new-tab', label: 'New Tab…' },
@@ -1667,6 +1691,7 @@ export function Main() {
     select,
     active.id
   );
+  recentTabsReader.current = tabSwitcher.getRecentTabs;
   const completeOnboarding = () => {
     if (onboardingCompletion.current) return onboardingCompletion.current;
     const complete = (async () => {
@@ -1719,7 +1744,7 @@ export function Main() {
   const tabSwitcherRef = useRef(tabSwitcher);
   tabSwitcherRef.current = tabSwitcher;
   const unloadPageTab = (item: IApp) => {
-    tabSwitcherRef.current.remove([item.id]);
+    tabSwitcherRef.current.remove([item.id], false);
     setClosedTabs((previous) => new Set([...previous, item.id]));
     setSplit((previous) =>
       previous && [previous.left, previous.right].includes(item.id)
@@ -1839,12 +1864,13 @@ export function Main() {
     spaceDialog ||
     folderDialog ||
     !!favoriteRename ||
-    !!dragged || !!collectionDrag;
+    !!dragged || !!collectionDrag || panelDragging;
   const sidebarOverlay = useSidebarHoverOverlay(sidebarHidden, sidebarBoundary, menuOpen || quickAccessOpen || overlayOpen || nativeOverlayOpen || sidebarResizing || fileDragging, browser.onSidebarOverlayReady, browser.onSidebarHoverEdge);
   const pageSuspended = overlayOpen || nativeOverlayOpen || sidebarOverlay.open;
   // Website dialogs and resize/drag state must not blanket-hide an unrelated
-  // native sidebar. Only an overlay actually covering its slot suspends it.
-  const panelSuspended = panelOverlayOpen;
+  // native sidebar. Only a covering overlay or the panel docking drop surface
+  // suspends it; the existing native registrations remain retained.
+  const panelSuspended = panelOverlayOpen || panelDragging;
   const state = selected && states[selected.id];
   const focusedTab = split
     ? appList.find((tab) => tab.id === split[split.focused])
@@ -2122,7 +2148,7 @@ export function Main() {
             AppManager.set(
               AppManager.getAll().filter((tab) => tab.id !== selected.id)
             );
-            tabSwitcherRef.current.remove([selected.id]);
+            tabSwitcherRef.current.remove([selected.id], false);
           } catch (error) {
             setMoveMessage(String(error));
           }
@@ -2150,7 +2176,10 @@ export function Main() {
   useEffect(
     () =>
       browser.onState((next) => {
-        if (next.discarded) tabSwitcherRef.current.remove([next.id]);
+        if (next.discarded) {
+          tabSwitcherRef.current.remove([next.id], false);
+          setClosedTabs(previous => previous.has(next.id) ? previous : new Set([...previous, next.id]));
+        }
         setStates((previous) => ({ ...previous, [next.id]: next }));
         const item = AppManager.getBy('id', next.id);
         if (
@@ -2176,10 +2205,12 @@ export function Main() {
     []
   );
   useEffect(() => {
+    if (editingAddress && addressEditingTab.current === selected?.id) return;
+    const value = selected && lockedGroup(selected) ? '' : state?.url || selected?.url || '';
     setAddress(
-      selected && lockedGroup(selected) ? '' : state?.url || selected?.url || ''
+      value === 'about:blank' ? '' : value
     );
-  }, [state?.url, selected, groupAccess]);
+  }, [state?.url, selected, groupAccess, editingAddress]);
   const browserLayoutApps = useMemo(
     () => appList.filter((item) => !item.archived).map((item) => ({
       ...item,
@@ -2260,7 +2291,8 @@ export function Main() {
       tabSwitcherRef.current.remove(
         appList
           .filter((tab) => aiGroupId(tab) === aiGroupId(item))
-          .map((tab) => tab.id)
+          .map((tab) => tab.id),
+        false,
       );
       setClosedGroups((previous) =>
         previous.has(aiGroupId(item))
@@ -2284,12 +2316,18 @@ export function Main() {
   );
   const unloadSpaceGroups = (spaceId: string) => {
     const targets = AppManager.getAll().filter(tab => !tab.archived && (tab.spaceId || 'default') === spaceId);
+    closeGroupPreview();
+    setRestingSpaces(previous => new Set([...previous, spaceId]));
+    SpaceManager.update(spaceId, { selectedAppId: undefined });
+    if (spaceId === active.id) {
+      setSelectedId(undefined);
+      setSplit(null);
+    }
     if (!targets.length) return;
     const groups = new Set(targets.map(aiGroupId));
-    closeGroupPreview();
-    tabSwitcherRef.current.remove(targets.map(tab => tab.id));
+    tabSwitcherRef.current.remove(targets.map(tab => tab.id), false);
     setClosedGroups(previous => new Set([...previous, ...groups]));
-    if (split && [split.left, split.right].some(id => targets.some(tab => tab.id === id))) setSplit(null);
+    if (spaceId !== active.id && split && [split.left, split.right].some(id => targets.some(tab => tab.id === id))) setSplit(null);
     AppManager.set(AppManager.getAll().map(tab => groups.has(aiGroupId(tab)) ? { ...tab, sessionChromeCollapsed:true } : tab));
     browser.command({ id:targets[0].id, action:'unload-space-groups' });
   };
@@ -2299,7 +2337,7 @@ export function Main() {
     const groups = new Set(others.map(aiGroupId));
     if (!groups.size) return;
     closeGroupPreview();
-    tabSwitcherRef.current.remove(others.map(tab => tab.id));
+    tabSwitcherRef.current.remove(others.map(tab => tab.id), false);
     setClosedGroups(previous => new Set([...previous, ...groups]));
     if (split && [split.left, split.right].some(id => others.some(tab => tab.id === id))) setSplit(null);
     AppManager.set(AppManager.getAll().map(tab => groups.has(aiGroupId(tab)) ? { ...tab, sessionChromeCollapsed: true } : tab));
@@ -2324,7 +2362,7 @@ export function Main() {
           return;
         }
         if (request.action === 'task-ended' && request.id) {
-          tabSwitcherRef.current.remove([request.id]);
+          tabSwitcherRef.current.remove([request.id], false);
           setClosedTabs((previous) => new Set([...previous, request.id!]));
           setSplit((previous) =>
             previous && [previous.left, previous.right].includes(request.id!)
@@ -3230,6 +3268,49 @@ export function Main() {
   };
   const rapidRename = useRapidDoubleClick();
   const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)));
+  const revealSearchTab = (result: IApp) => {
+    const current = AppManager.getAll();
+    const tab = current.find(item => item.id === result.id);
+    if (!tab || tab.archived || lockedGroup(tab) || (tab.spaceId || 'default') !== active.id) return;
+    const members = groupTabs(current, tab);
+    const group = members[0];
+    const favorite = members.some(item => item.favorite);
+    closePreview();
+    if (!favorite) {
+      const branch = folderTabBranches(members, nestedLinkTabs).find(root =>
+        root.tab.id === tab.id || root.children.some(child => child.tab.id === tab.id));
+      const rootId = branch?.tab.tabLinksCollapsed ? branch.tab.id : undefined;
+      const folderView = group.groupDisplay === 'folder';
+      groupExpansion.setExpanded(group, true, true);
+      if (!folderView || rootId) {
+        const ids = new Set(members.map(item => item.id));
+        AppManager.set(current.map(item => !ids.has(item.id) ? item : {
+          ...item, groupDisplay: 'folder',
+          ...(item.id === rootId ? { tabLinksCollapsed: false } : {}),
+        }));
+      }
+      if (group.folderId) setCollapsedFolders(previous => previous.filter(id => id !== group.folderId));
+    }
+    setGroupSearch({ spaceId: active.id, value: null });
+    select(tab);
+    setRevealRequest({ tabId: tab.id, groupId: groupKey(tab), spaceId: active.id, favorite });
+  };
+  useLayoutEffect(() => {
+    if (!revealRequest || filteringGroups) return;
+    if (revealRequest.spaceId !== active.id || revealRequest.tabId !== selected?.id) {
+      setRevealRequest(undefined);
+      return;
+    }
+    const selector = revealRequest.favorite
+      ? `.favorites-grid [data-sidebar-group-id="${CSS.escape(revealRequest.groupId)}"]`
+      : `.sidebar-group-tab-select[data-sidebar-tab-id="${CSS.escape(revealRequest.tabId)}"]`;
+    const element = document.querySelector<HTMLElement>(selector);
+    if (!element || !element.offsetHeight || element.closest('[inert]')) return;
+    element.scrollIntoView({ block: 'nearest' });
+    browser.command({ id: '', action: 'focus-chrome' });
+    element.focus({ preventScroll: true });
+    setRevealRequest(undefined);
+  }, [revealRequest, filteringGroups, selected?.id, active.id, appList]);
   const renderApp = (item: IApp) => {
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
@@ -3312,6 +3393,7 @@ export function Main() {
                     >
                       <div
                         className="sidebar-group-tab-select"
+                        data-sidebar-tab-id={tab.id}
                         data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
                         title={hoverTabPreviews ? undefined : tab.url}
                         role={
@@ -3372,7 +3454,6 @@ export function Main() {
                             const dismissed = dismissTabLinks(AppManager.getAll(), tab.id);
                             AppManager.set(dismissed.tabs);
                             setClosedGroupUndo({ kind: 'tab', ids: dismissed.ids, selectedId: tab.id, name: tab.customName || tab.name });
-                            if (dismissed.source) select(dismissed.source);
                           } else closePageTab(tab);
                         }}
                       >
@@ -3409,6 +3490,7 @@ export function Main() {
               <Row
                 type="button"
                 className={`sidebar-app ${isActive ? 'active' : ''}`}
+                data-sidebar-group-id={groupKey(item)}
                 data-tab-hover-id={hoverTabPreviews && !locked && !renaming ? singlePreviewTab?.id : undefined}
                 style={{
                   ...(item.favorite && isActive && !locked ? websiteThemeStyle(spaceThemeColor) : undefined),
@@ -3602,6 +3684,7 @@ export function Main() {
                 >
                   {folderTabBranches(groupPreviewTabs, nestedLinkTabs).map(branch => (
                     <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderFolderTab}
+                      activeTabId={selected?.id}
                       color={states[branch.tab.id]?.themeColor}
                       onAddTab={id => {
                         const parent = AppManager.getBy('id', id);
@@ -3610,6 +3693,7 @@ export function Main() {
                           const child = { ...newPageTab(parent, 'about:blank', crypto.randomUUID()), parentTabId: parent.id };
                           closePreview();
                           AppManager.add(child, parent.id);
+                          pendingAddressFocus.current = child.id;
                           select(child);
                         } catch (error) { setMoveMessage(String(error)); }
                       }}
@@ -3686,14 +3770,14 @@ export function Main() {
         icon={SquareStack}
         className="ai-toolbar-toggle"
         label="Toggle sidebar panels"
-        aria-expanded={rightPages.pages.includes('panels')}
+        aria-expanded={visibleSidebarPages.includes('panels')}
         onClick={() => toggleSidebarPane('panels')}
       />}
       <ChromeIconButton
         icon={Code2}
         className="ai-toolbar-toggle"
         label="Toggle Developer sidebar"
-        aria-expanded={rightPages.pages.includes('developer')}
+        aria-expanded={visibleSidebarPages.includes('developer')}
         disabled={!selected || lockedGroup(selected)}
         onClick={() => {
           if (!selected || lockedGroup(selected)) return;
@@ -3709,14 +3793,14 @@ export function Main() {
             : 'Toggle Activity sidebar'
         }
         badgeCount={unreadActivity}
-        aria-expanded={rightPages.pages.includes('activity')}
+        aria-expanded={visibleSidebarPages.includes('activity')}
         onClick={() => toggleSidebarPane('activity')}
       />
       <ChromeIconButton
         icon={Mail}
         className="ai-toolbar-toggle"
         label="Toggle Email sidebar"
-        aria-expanded={rightPages.pages.includes('email')}
+        aria-expanded={visibleSidebarPages.includes('email')}
         onClick={() => toggleSidebarPane('email')}
       />
       <ChromeIconButton
@@ -3728,7 +3812,7 @@ export function Main() {
             : 'Toggle Notes sidebar'
         }
         badgeCount={unreadNotes}
-        aria-expanded={rightPages.pages.includes('notes')}
+        aria-expanded={visibleSidebarPages.includes('notes')}
         onClick={() => toggleSidebarPane('notes')}
       />
       <AIWorkingTabsBadge
@@ -3747,7 +3831,7 @@ export function Main() {
         }
         badgeCount={aiWorkingTabs.length}
         tooltip={!aiWorkingTabs.length && !aiNeedsReply}
-        aria-expanded={rightPages.pages.includes('assistant')}
+        aria-expanded={visibleSidebarPages.includes('assistant')}
         onClick={() => toggleSidebarPane('assistant')}
       /></AIWorkingTabsBadge>
     </>
@@ -3912,13 +3996,16 @@ export function Main() {
         readOnly: !!selected && lockedGroup(selected),
         onFocus: (event) => {
           if (selected && lockedGroup(selected)) return;
-          setAddress(state?.url || selected?.url || '');
+          addressEditingTab.current = selected?.id;
+          const value = state?.url || selected?.url || '';
+          setAddress(value === 'about:blank' ? '' : value);
           setEditingAddress(true);
           const input = event.currentTarget;
           requestAnimationFrame(() => input.select());
         },
         onChange: (event) => setAddress(event.target.value),
         onBlur: () => {
+          addressEditingTab.current = undefined;
           setEditingAddress(false);
           setAddress(state?.url || selected?.url || '');
         },
@@ -4558,6 +4645,8 @@ export function Main() {
           '--sidebar-width': `${sidebarWidth}px`,
           '--ai-sidebar-width': `${effectiveAIWidth}px`,
           '--right-panels-width': `${rightPanelsWidth}px`,
+          '--left-panels-width': `${leftPanelsWidth}px`,
+          '--panel-top-height': `${effectiveTopPanelHeight}px`,
           '--panel-bottom-height': `${effectivePanelHeight}px`,
           ...appThemeStyle(theme),
         } as CSSProperties
@@ -4787,8 +4876,20 @@ export function Main() {
               >
                 {!scopeActive && favorites.map(renderApp)}
               </nav>
-              <div
-                className="space-heading"
+              <SpaceHeading
+                groupDropActive={dragged?.axis === 'vertical'}
+                search={
+                  <SpaceGroupSearch
+                    key={active.id}
+                    name={active.name}
+                    scopeLabel={scopeActive ? scopeSummary : undefined}
+                    value={groupSearchValue}
+                    onChange={(value) => {
+                      closePreview();
+                      setGroupSearch({ spaceId: active.id, value });
+                    }}
+                  />
+                }
                 data-favorite-drop={
                   dropTarget === 'section-favorites' || undefined
                 }
@@ -4807,16 +4908,6 @@ export function Main() {
                   );
                 }}
               >
-                <SpaceGroupSearch
-                  key={active.id}
-                  name={active.name}
-                  scopeLabel={scopeActive ? scopeSummary : undefined}
-                  value={groupSearchValue}
-                  onChange={(value) => {
-                    closePreview();
-                    setGroupSearch({ spaceId: active.id, value });
-                  }}
-                />
                 <SpaceScopePicker
                   key={`scope:${active.id}`}
                   open={scopePickerOpen}
@@ -4895,19 +4986,19 @@ export function Main() {
                     <MoreHorizontal size={15} />
                   </IconButton>
                 </Tooltip>
-              </div>
+              </SpaceHeading>
               <nav
                 id="space-group-list"
                 ref={scopeList}
                 data-focus={scopeActive || undefined}
                 aria-label={`Groups in ${active.name}`}
                 className="sidebar-apps"
-                hidden={!scopeActive && !searchingGroups && collapsedSpaces.includes(active.id)}
               >
                 {filteringGroups ? (
                   <SpaceSearchResults
                     tabs={searchResults}
                     selectedId={selected?.id}
+                    onReveal={revealSearchTab}
                     onSelect={(tab) => {
                       closePreview();
                       select(tab);
@@ -5915,6 +6006,21 @@ export function Main() {
                 onSidebarPaneChange={setAIPane}
                 onSidebarClose={closeSidebarPage}
                 openedPages={visibleSidebarPages}
+                retainedPages={retainedSidebarPages}
+                recentTabsSource={{
+                  read: groupId => tabSwitcher.getRecentTabs(50, tab => !tab.archived && !lockedGroup(tab) && (!groupId || groupKey(tab) === groupId)).map(tab => ({ ...tab, url: states[tab.id]?.url || tab.url, name: tab.customName || states[tab.id]?.title || tab.name, icon: states[tab.id]?.icon || tab.icon })),
+                  thumbnails: tabThumbnails,
+                  onContextMenu: id => showTabContextMenu(id, false, 'folder'),
+                  subscribe: tabSwitcher.subscribeRecentTabs,
+                  getSnapshot: tabSwitcher.getRecentRevision,
+                  selectedId: selected?.id,
+                  onSelect: id => {
+                    const tab = AppManager.getBy('id', id);
+                    if (tab && !tab.archived && !lockedGroup(tab)) select(tab);
+                  },
+                }}
+                layoutMode={rightPages.layoutMode}
+                onLayoutModeChange={rightPages.setLayoutMode}
                 activation={rightPages.activation}
                 selectedPage={rightPages.activePage}
                 pageWidths={pageWidths}
@@ -5923,17 +6029,21 @@ export function Main() {
                 pageDocks={pageDock.docks}
                 onPageDockChange={pageDock.changeDock}
                 bottomTarget={bottomColumns}
+                leftTarget={leftColumns}
+                topTarget={topColumns}
                 onReorder={rightPages.reorder}
                 onBalance={position => {
                   const pages = visibleSidebarPages.filter(page => pageDock.position(page) === position);
                   if (!pages.length) return;
-                  const area = position === 'bottom' ? bottomColumns?.parentElement?.clientWidth || bodyWidth : rightPanelsWidth;
+                  const target = { top: topColumns, bottom: bottomColumns, left: leftColumns, right: null }[position];
+                  const area = isPanelRow(position) ? target?.parentElement?.clientWidth || bodyWidth : position === 'left' ? leftPanelsWidth : rightPanelsWidth;
                   const width = Math.max(240, Math.floor((area - (pages.length - 1) * 8) / pages.length));
                   changePageWidths(Object.fromEntries(pages.map(page => [page,width])));
                 }}
-                onResetLayout={() => { resetWidths(); pageDock.resetDocks(); rightPages.resetOrder(); setDefaultPanelDock('right'); setPanelHeight(320); }}
+                onResetLayout={() => { pageDock.resetLayout(); rightPages.resetOrder(); rightPages.setLayoutMode('multiple'); setDefaultPanelDock('right'); }}
                 onPageWidthsChange={changePageWidths}
                 onPageResizingChange={setAIResizing}
+                onPanelDraggingChange={setPanelDragging}
                 workingTabs={aiWorkingTabDetails}
                 onFocusWorkingTab={focusAIWorkingTab}
                 activeTabId={aiActivityTab}
@@ -5959,11 +6069,19 @@ export function Main() {
               />
             </div>
           )}
-          {aiMounted && <div className={`ai-bottom-panel-slot ${bottomDockPages.length ? 'ai-panel-open' : ''}`} aria-hidden={!bottomDockPages.length}>
-            <SidebarResizeHandle side="right" axis="vertical" label="Resize bottom panels" width={effectivePanelHeight} minWidth={180} maxWidth={panelMaxHeight} resetWidth={320}
-              liveResize={{ target: workspaceResizeTarget, property: '--panel-bottom-height' }} onChange={setPanelHeight} onResizingChange={setAIResizing} />
-            <aside className="ai-sidebar ai-sidebar-multi" aria-label="Bottom sidebar pages"><div className="sidebar-page-columns" ref={setBottomColumns} /></aside>
+          {aiMounted && <div className={`ai-left-panel-slot ${leftDockPages.length ? 'ai-panel-open' : ''}`} aria-hidden={!leftDockPages.length}>
+            <SidebarPageAreaResizeHandle side="left" page={firstLeftPage} width={firstLeftWidth} totalWidth={totalLeftWidth} maxAreaWidth={aiMaxWidth} target={workspaceResizeTarget}
+              onChange={width => changePageWidths({ [firstLeftPage]: width })} onResizingChange={setAIResizing} />
+            <aside className="ai-sidebar ai-sidebar-multi" aria-label="Left sidebar pages"><div className="sidebar-page-columns" ref={setLeftColumns} /></aside>
           </div>}
+          {aiMounted && (['top', 'bottom'] as const).map(dock => {
+            const open = dock === 'top' ? topDockPages.length : bottomDockPages.length;
+            return <div key={dock} className={`ai-${dock}-panel-slot ${open ? 'ai-panel-open' : ''}`} aria-hidden={!open}>
+              <SidebarResizeHandle side={dock === 'bottom' ? 'right' : 'left'} axis="vertical" label={`Resize ${dock} panels`} width={dock === 'top' ? effectiveTopPanelHeight : effectivePanelHeight} minWidth={180} maxWidth={panelMaxHeight} resetWidth={320}
+                liveResize={{ target: workspaceResizeTarget, property: `--panel-${dock}-height` }} onChange={dock === 'top' ? setTopPanelHeight : setPanelHeight} onResizingChange={setAIResizing} />
+              <aside className="ai-sidebar ai-sidebar-multi" aria-label={`${dock === 'top' ? 'Top' : 'Bottom'} sidebar pages`}><div className="sidebar-page-columns" ref={dock === 'top' ? setTopColumns : setBottomColumns} /></aside>
+            </div>;
+          })}
         </div>
       </main>
       <SiteSettingsDialog

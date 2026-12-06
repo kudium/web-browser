@@ -71,6 +71,33 @@ function flush() {
   });
 }
 
+test('collapses all groups in a space immediately and saves once without removing tabs', () => {
+  tabs.push(
+    { ...base, id: 'collection', sessionId: 'collection', folderId: 'folder' },
+    { ...base, id: 'favorite', sessionId: 'favorite', favorite: true },
+    { ...base, id: 'locked', sessionId: 'locked' },
+  );
+  locked.add('locked');
+  const original = tabs.map(tab => ({ ...tab }));
+  const { result } = renderHook(() => useGroupExpansion(tabs, jest.fn()));
+  act(() => result.current.collapseAll('work'));
+  expect(result.current.isExpanded(base)).toBe(false);
+  expect(result.current.isExpanded(tabs[3])).toBe(false);
+  expect(result.current.isExpanded(tabs[2])).toBe(true);
+  expect(result.current.isExpanded(tabs[4])).toBe(true);
+  expect(result.current.isExpanded(tabs[5])).toBe(true);
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+  expect(tabs).toEqual(original.map(tab =>
+    ['one', 'two', 'collection'].includes(tab.id)
+      ? { ...tab, sessionChromeCollapsed: true } : tab));
+  act(() => result.current.collapseAll('work'));
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+});
+
 test('updates the visible toggle immediately and coalesces rapid clicks into one space-scoped save', () => {
   const { result, rerender } = renderHook(
     ({ list }) => useGroupExpansion(list, jest.fn()),
@@ -116,6 +143,21 @@ test('legacy view state does not write workspace data and an external unload tak
   rerender({ list: [unloaded] as IApp[] });
   expect(result.current.isExpanded(unloaded)).toBe(false);
   expect(AppManager.set).not.toHaveBeenCalled();
+});
+
+test('bulk collapse persists legacy groups and respects a newer individual toggle', () => {
+  tabs = [
+    { ...base, sessionChromeCollapsed: undefined },
+    { ...base, id: 'legacy-other', sessionId: 'legacy-other', sessionChromeCollapsed: undefined },
+  ];
+  const { result } = renderHook(() => useGroupExpansion(tabs, jest.fn()));
+  act(() => result.current.setExpanded(tabs[0], true));
+  act(() => result.current.collapseAll('work'));
+  expect(result.current.isExpanded(tabs[0])).toBe(false);
+  act(() => result.current.setExpanded(tabs[0], true));
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+  expect(tabs.map(tab => tab.sessionChromeCollapsed)).toEqual([false, true]);
 });
 
 test('ignores stale work after locking, moving, deleting or externally collapsing the group', () => {

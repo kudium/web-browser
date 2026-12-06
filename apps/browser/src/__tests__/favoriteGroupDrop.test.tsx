@@ -7,6 +7,7 @@ import vm from 'vm';
 import ts from 'typescript';
 import { moveGroupToSection } from '../utils/tabMoves';
 import { IApp } from '../types';
+import { SpaceHeading } from '../components/UI/SpaceHeading';
 
 // Exercise Main's real drop handlers and target without mounting native views.
 const source = fs.readFileSync(
@@ -40,11 +41,7 @@ const visit = (node: ts.Node) => {
     target = node;
   if (
     ts.isJsxElement(node) &&
-    node.openingElement.attributes.properties.some(
-      (attribute) =>
-        ts.isJsxAttribute(attribute) &&
-        attribute.getText(tree) === 'className="space-heading"'
-    )
+    node.openingElement.tagName.getText(tree) === 'SpaceHeading'
   )
     heading = node;
   ts.forEachChild(node, visit);
@@ -85,6 +82,9 @@ function fixture(favorites: IApp[] = []) {
   const setDropTarget = jest.fn();
   const context = vm.createContext({
     React,
+    SpaceHeading,
+    SpaceGroupSearch: () => null,
+    groupSearchValue: '',
     scopeActive: false,
     quickAccessOpen: false,
     Error,
@@ -107,7 +107,7 @@ function fixture(favorites: IApp[] = []) {
         tree
       )}${heading.openingElement.getText(
         tree
-      )}<button>Space header</button></div></>); }`,
+      )}<button>Space header</button></SpaceHeading></>); }`,
       {
         compilerOptions: {
           target: ts.ScriptTarget.ES2022,

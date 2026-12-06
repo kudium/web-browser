@@ -1,4 +1,4 @@
-import { insertTabAfter, nextGroupTab } from '../utils/tabNeighbors';
+import { insertTabAfter, nextGroupTab, nextTabAfterRemoval } from '../utils/tabNeighbors';
 import { IApp } from '../types';
 
 const tab = (id: string, sessionId = 'group', archived = false): IApp => ({
@@ -46,4 +46,33 @@ it('uses the home-first display order when closing tabs, before pinned tabs', ()
   expect(nextGroupTab([pinned, home, tab('regular')], 'home')?.id).toBe(
     'pinned'
   );
+});
+
+it('returns to recent work before a neighboring tab, skipping unavailable and foreign entries', () => {
+  const closed = { ...tab('closed'), archived: true };
+  const apps = [closed, tab('neighbor'), tab('recent', 'another'),
+    tab('locked', 'another'), { ...tab('foreign'), spaceId: 'other' },
+    { ...tab('favorite'), spaceId: 'other', favorite: true }];
+  const available = (item: IApp) => item.id !== 'locked';
+  expect(nextTabAfterRemoval(apps, closed,
+    ['closed', 'missing', 'foreign', 'favorite', 'locked', 'recent'], 'default', available)?.id).toBe('recent');
+  expect(nextTabAfterRemoval(apps, closed,
+    ['locked', 'recent'], 'default', item => !['locked', 'recent'].includes(item.id))?.id).toBe('neighbor');
+});
+
+it('uses the next then previous group tab when recent history is empty', () => {
+  const closed = { ...tab('closed'), position: 2 };
+  const apps = [{ ...tab('previous'), position: 1 }, closed, { ...tab('next'), position: 3 }, tab('other', 'other')];
+  expect(nextTabAfterRemoval(apps, closed, [], 'default', () => true)?.id).toBe('next');
+  expect(nextTabAfterRemoval(apps, closed, [], 'default', item => item.id !== 'next')?.id).toBe('previous');
+  expect(nextTabAfterRemoval(apps.filter(item => item.id !== 'closed'), closed, [], 'default', () => true)?.id).toBe('next');
+});
+
+it('falls back to space tabs then favorites, and leaves no selection when everything is unavailable', () => {
+  const closed = tab('closed');
+  const favorite = { ...tab('favorite', 'favorite'), spaceId: 'other', favorite: true };
+  const apps = [favorite, closed, tab('space', 'other'), { ...tab('foreign', 'foreign'), spaceId: 'other' }];
+  expect(nextTabAfterRemoval(apps, closed, [], 'default', () => true)?.id).toBe('space');
+  expect(nextTabAfterRemoval(apps, closed, [], 'default', item => item.id !== 'space')?.id).toBe('favorite');
+  expect(nextTabAfterRemoval(apps, closed, [], 'default', () => false)).toBeUndefined();
 });

@@ -12,32 +12,43 @@ if (process.platform === 'darwin') {
       process.exit(1);
     }
   };
-  try {
-    ['arm64', 'x86_64'].forEach((arch) =>
-      run([
-        'swiftc',
-        '-O',
-        '-target',
-        `${arch}-apple-macos26.0`,
-        '-framework',
-        'FoundationModels',
-        'native/apple-ai/main.swift',
-        '-o',
-        `${output}.${arch}`,
-      ])
-    );
-    run([
-      'lipo',
-      '-create',
-      `${output}.arm64`,
-      `${output}.x86_64`,
-      '-output',
+  require('./native-build-cache.cjs').cachedNativeBuild(
+    {
+      name: 'apple-ai',
+      root: path.resolve(__dirname, '../..'),
       output,
-    ]);
-  } finally {
-    ['arm64', 'x86_64'].forEach((arch) => {
-      if (fs.existsSync(`${output}.${arch}`))
-        fs.unlinkSync(`${output}.${arch}`);
-    });
-  }
+      tools: ['swiftc'],
+      files: [__filename, path.resolve('native/apple-ai/main.swift')],
+    },
+    () => {
+      try {
+        ['arm64', 'x86_64'].forEach((arch) =>
+          run([
+            'swiftc',
+            '-O',
+            '-target',
+            `${arch}-apple-macos26.0`,
+            '-framework',
+            'FoundationModels',
+            'native/apple-ai/main.swift',
+            '-o',
+            `${output}.${arch}`,
+          ]),
+        );
+        run([
+          'lipo',
+          '-create',
+          `${output}.arm64`,
+          `${output}.x86_64`,
+          '-output',
+          output,
+        ]);
+      } finally {
+        ['arm64', 'x86_64'].forEach((arch) => {
+          if (fs.existsSync(`${output}.${arch}`))
+            fs.unlinkSync(`${output}.${arch}`);
+        });
+      }
+    },
+  );
 }

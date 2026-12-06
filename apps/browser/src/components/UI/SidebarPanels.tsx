@@ -1,6 +1,5 @@
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { PanelDockButton } from './PanelDockButton';
-import { useLayoutEffect, useRef, useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useEffect, useState, useContext } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,9 +7,12 @@ import {
   LocateFixed,
   CircleAlert,
   ArrowUpRight,
-  SquareArrowDownLeft,
+  History,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
+import { RECENT_TABS_PANEL_ID, SIDEBAR_PANEL_SELECTION_KEY } from '../../browser/sidebarPanels';
+import { RecentTabsPanel, type RecentTabsSource } from './RecentTabsPanel';
+import { AssistantPanelWindowContext, useAssistantPanelVisible } from './AssistantPanelContext';
 import type { SidebarPanelState } from '../../browser/sidebarPanels';
 import { AssistantPageHeader } from './AssistantPageHeader';
 import { ChromeIconButton } from './ChromeIconButton';
@@ -37,13 +39,44 @@ export function SidebarPanels({
   onClose,
   layoutVersion,
   panel,
+  recentTabs,
 }: {
   state: SidebarPanelState;
   active: boolean;
   onClose: () => void;
   layoutVersion?: string;
   panel?: SidebarPage;
+  recentTabs?: RecentTabsSource;
 }) {
+  const hostPlacement = useContext(AssistantPanelWindowContext);
+  const hostVisible = useAssistantPanelVisible();
+  const [recentSelected, setRecentSelected] = useState(() => {
+    if (!recentTabs) return false;
+    try {
+      const saved = localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY);
+      return saved === RECENT_TABS_PANEL_ID || (!saved && !state.activeId);
+    } catch { return !state.activeId; }
+  });
+  const hasRecentTabs = !!recentTabs;
+  useEffect(() => {
+    if (!hasRecentTabs || !recentSelected) return;
+    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID); }
+    catch { /* Optional preference. */ }
+  }, [hasRecentTabs, recentSelected]);
+  const showRecent = !!recentTabs && (recentSelected || !state.activeId);
+  const nativeRequest = useRef(state.openRequest);
+  useEffect(() => {
+    if (state.openRequest > nativeRequest.current && state.activeId) {
+      if (hostPlacement?.floating) hostPlacement.toggle();
+      setRecentSelected(false);
+      const choice = state.panels.find(panel => panel.id === state.activeId);
+      if (recentTabs && choice) {
+        try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, choice.key || choice.id); }
+        catch { /* Optional preference. */ }
+      }
+    }
+    nativeRequest.current = state.openRequest;
+  }, [state.openRequest, state.activeId, state.panels, recentTabs, hostPlacement]);
   const [pickerTab, setPickerTab] = useState<'active' | 'global'>('active');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [globalChoices, setGlobalChoices] = useState<
@@ -141,7 +174,7 @@ export function SidebarPanels({
     const update = () => {
       const rect = element?.getBoundingClientRect();
       let bounds =
-        active && !state.floating && rect && rect.width > 0 && rect.height > 0
+        active && !showRecent && !state.floating && rect && rect.width > 0 && rect.height > 0
           ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
           : null;
       // Clip native content to the scrolling panel area, not just the window.
@@ -221,7 +254,7 @@ export function SidebarPanels({
         .sidebarPanels({ action: 'layout', id, bounds: null })
         .catch(() => {});
     };
-  }, [active, state.activeId, state.openRequest, state.floating]);
+  }, [active, showRecent, state.activeId, state.openRequest, state.floating]);
   useLayoutEffect(() => { layoutUpdate.current?.(); }, [layoutVersion]);
   // Metadata refreshes can require layout, but must not hide or detach the view.
   useLayoutEffect(() => {
@@ -230,11 +263,23 @@ export function SidebarPanels({
   return (
     <section
       className="ai-sidebar-pane sidebar-feature-pane"
-      hidden={!active}
+      hidden={!active && !hostPlacement?.floating}
       aria-label="Sidebar panels"
     >
-      <AssistantPageHeader edgeToEdge closeAction={{ label: 'Close sidebar panel', onClick: onClose }}>
-        {(state.canGoBack || state.canGoForward) && (
+      <AssistantPageHeader
+        edgeToEdge
+        closeAction={showRecent && hostPlacement ? undefined : { label: 'Close sidebar panel', onClick: onClose }}
+        windowAction={showRecent && hostPlacement ? undefined : {
+          floating: Boolean(state.floating),
+          disabled: showRecent || !state.activeId || Boolean(state.error),
+          onToggle: () => {
+            void browser
+              .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
+              .catch(() => {});
+          },
+        }}
+      >
+        {!showRecent && (state.canGoBack || state.canGoForward) && (
           <>
         <ChromeIconButton
           icon={ChevronLeft}
@@ -253,8 +298,7 @@ export function SidebarPanels({
         <GroupPicker
           label="Sidebar panel"
           unselectedLabel={
-            state.panels.find((panel) => panel.id === state.activeId)?.title ||
-            'Choose a panel'
+            showRecent ? 'Recent tabs' : state.panels.find((panel) => panel.id === state.activeId)?.title || 'Choose a panel'
           }
           placeholder="Search panels…"
           header={
@@ -264,7 +308,7 @@ export function SidebarPanels({
                 aria-pressed={pickerTab === 'active'}
                 onClick={() => setPickerTab('active')}
               >
-                Active ({state.panels.length})
+                Active ({state.panels.length + Number(!!recentTabs)})
               </button>
               <button
                 type="button"
@@ -278,7 +322,7 @@ export function SidebarPanels({
           onOpenChange={setPickerOpen}
           options={
             pickerTab === 'active'
-              ? state.panels.map((panel) => ({
+              ? [...(recentTabs ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', detail: 'Recently visited tabs', leadingIcon: <History size={14} /> }] : []), ...state.panels.map((panel) => ({
                   id: panel.id,
                   name: panel.title,
                   detail: panel.detail,
@@ -289,7 +333,7 @@ export function SidebarPanels({
                     ) : (
                       <SquareStack size={14} />
                     ),
-                }))
+                }))]
               : globalChoices.map(
                   ({ hook, allGroups, enabled, masterEnabled, wildcardExcluded }) => ({
                     id: `global-choice:${allGroups ? 'all:' : ''}${hook.id}`,
@@ -324,10 +368,25 @@ export function SidebarPanels({
                 .sidebarPanels({ action: 'manage', id: panel.id })
                 .catch(() => {});
           }}
-          value={state.activeId || ''}
-          disabled={!state.panels.length && !currentPage}
+          value={showRecent ? RECENT_TABS_PANEL_ID : state.activeId || ''}
+          disabled={!recentTabs && !state.panels.length && !currentPage}
           triggerClassName="sidebar-feature-panel-picker"
           onChange={(id) => {
+            if (id === RECENT_TABS_PANEL_ID && recentTabs) {
+              setRecentSelected(true);
+              try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
+              return;
+            }
+            if (!id.startsWith('global-choice:')) {
+              const choice = state.panels.find(panel => panel.id === id);
+              // Independent extensions open their own column. Keep this area's
+              // Recent tabs selection when opening one from the shared picker.
+              if (!recentTabs || !state.openedPanels || (choice?.kind === 'hook' && choice.sourceId)) {
+                if (hostPlacement?.floating) hostPlacement.toggle();
+                setRecentSelected(false);
+                if (choice) try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, choice.key || choice.id); } catch { /* Optional preference. */ }
+              }
+            }
             if (id.startsWith('global-choice:') && currentPage) {
               const choice = globalChoices.find(
                 (item) =>
@@ -359,7 +418,7 @@ export function SidebarPanels({
           options={[
             {
               id: '',
-              name: 'Auto · current group',
+              name: showRecent ? 'All groups' : 'Auto · current group',
               leadingIcon: <LocateFixed size={14} />,
             },
             ...(state.targets || []).map((target) => ({
@@ -382,19 +441,8 @@ export function SidebarPanels({
               .catch(() => {});
           }}
         />
-        {!state.floating && <PanelDockButton />}
-        <ChromeIconButton
-          icon={state.floating ? SquareArrowDownLeft : ArrowUpRight}
-          label={state.floating ? 'Dock panel back' : 'Undock panel'}
-          disabled={!state.activeId || Boolean(state.error)}
-          onClick={() => {
-            void browser
-              .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
-              .catch(() => {});
-          }}
-        />
       </AssistantPageHeader>
-      {state.error ? (
+      {showRecent ? <RecentTabsPanel source={recentTabs!} active={(active || !!hostPlacement?.floating) && hostVisible} groupId={state.targetGroup} /> : state.error ? (
         <div role="alert">
           <EmptyState
             icon={<CircleAlert size={24} />}

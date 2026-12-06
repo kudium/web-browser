@@ -14,6 +14,29 @@ it('collapses temporary child links while keeping the original tab visible', () 
   expect(screen.getByText('child')).toBeTruthy();
 });
 
+it('keeps the collapsed tint only while the root or a hidden descendant is active', () => {
+  const branch = tabBranches(['root', 'child', 'deep'].map((id, index) => ({
+    id, openerTabId: index ? ['root', 'child'][index - 1] : undefined,
+    sessionId: 'group', name: id, url: 'https://example.com', icon: '',
+    tabLinksCollapsed: id === 'root',
+  })))[0];
+  const view = (activeTabId?: string) => <FolderTabBranch branch={branch}
+    activeTabId={activeTabId} renderTab={node => <span>{node.tab.name}</span>} />;
+  const { container, rerender } = render(view('outside'));
+  const untinted = () => container.querySelector('.folder-tab-branch[data-collapsed=true]:not([data-active=true])');
+  expect(untinted()).toBeTruthy();
+  for (const id of ['root', 'child', 'deep']) {
+    rerender(view(id));
+    expect(untinted()).toBeNull();
+    expect(screen.queryByText('child')).toBeNull();
+  }
+  rerender(view());
+  expect(untinted()).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand links from root' }));
+  expect(untinted()).toBeNull();
+  expect(screen.getByText('child')).toBeTruthy();
+});
+
 it('renders multiple children at one level and switches to a flat list when nesting is disabled', () => {
   const tabs = ['source', 'child', 'deep'].map((id, index) => ({
     id, openerTabId: index ? ['source', 'child'][index - 1] : undefined,

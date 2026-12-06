@@ -1,16 +1,19 @@
 import { AppIcon } from './AppIcon/AppIcon';
 import type { IApp } from '../../types';
+import { LocateFixed } from 'lucide-react';
 
 export function SpaceSearchResults({
   tabs,
   selectedId,
   onSelect,
   onContextMenu,
+  onReveal,
 }: {
   tabs: IApp[];
   selectedId?: string;
   onSelect: (tab: IApp) => void;
   onContextMenu: (tab: IApp) => void;
+  onReveal?: (tab: IApp) => void;
 }) {
   return (
     <div className="space-search-results">
@@ -20,34 +23,40 @@ export function SpaceSearchResults({
           : 'No matching tabs'}
       </div>
       {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className="space-search-result"
-          aria-label={tab.customName || tab.name}
-          aria-current={tab.id === selectedId ? 'page' : undefined}
-          title={tab.url}
-          onClick={() => onSelect(tab)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            onContextMenu(tab);
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'ContextMenu' ||
-              (event.shiftKey && event.key === 'F10')
-            ) {
+        <div key={tab.id} className="space-search-result-row" data-reveal={!!onReveal || undefined}>
+          <button
+            type="button"
+            className="space-search-result"
+            aria-label={tab.customName || tab.name}
+            aria-current={tab.id === selectedId ? 'page' : undefined}
+            title={tab.url}
+            onClick={() => onSelect(tab)}
+            onContextMenu={(event) => {
               event.preventDefault();
               onContextMenu(tab);
-            }
-          }}
-        >
-          <AppIcon icon={tab.icon} title={tab.customName || tab.name} url={tab.url} />
-          <span className="space-search-result-copy">
-            <span>{tab.customName || tab.name}</span>
-            <small>{tab.sessionName || tab.url}</small>
-          </span>
-        </button>
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'ContextMenu' ||
+                (event.shiftKey && event.key === 'F10')
+              ) {
+                event.preventDefault();
+                onContextMenu(tab);
+              }
+            }}
+          >
+            <AppIcon icon={tab.icon} title={tab.customName || tab.name} url={tab.url} />
+            <span className="space-search-result-copy">
+              <span>{tab.customName || tab.name}</span>
+              <small>{tab.sessionName || tab.url}</small>
+            </span>
+          </button>
+          {onReveal && <button type="button" className="space-search-result-reveal"
+            aria-label={`Reveal ${tab.customName || tab.name} in group`}
+            title="Show tab in group" onClick={() => onReveal(tab)}>
+            <LocateFixed size={14} aria-hidden="true" />
+          </button>}
+        </div>
       ))}
     </div>
   );

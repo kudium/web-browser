@@ -1,10 +1,13 @@
 /** Restore floating pages even when the docked Assistant was closed. */
 export function hasFloatingAssistantPanels() {
   try {
-    return ['assistant', 'notes', 'activity', 'tasks', 'developer', 'email'].some(
-      (panel) =>
+    const keys = ['assistant', 'notes', 'activity', 'tasks', 'developer', 'email']
+      .map(panel => `kudium-assistant-window-${panel}`);
+    keys.push('kudium-panel-window-panels');
+    return keys.some(
+      (key) =>
         JSON.parse(
-          localStorage.getItem(`kudium-assistant-window-${panel}`) || 'null'
+          localStorage.getItem(key) || 'null'
         )?.floating === true
     );
   } catch {

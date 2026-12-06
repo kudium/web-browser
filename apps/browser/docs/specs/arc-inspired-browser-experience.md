@@ -2,6 +2,30 @@
 
 Owner: Kudium / Kudium Browser. Updated November 4, 2026.
 
+Closing or unloading the active tab returns to the most recent available tab in
+the current space, using the shared Ctrl+Tab history. With no eligible recent
+entry, select the next tab in the same group, then the previous one, then the
+first available space tab, then a favorite. Archived, locked and unloaded tabs
+are excluded; explicitly selecting an unloaded tab can reopen it. Background
+closure or unloading preserves the current selection. Dismissing nested links
+uses the same selection rule when the active tab is among those links.
+
+The space search options' Collapse Groups action folds every group in that space
+without hiding the group list, changing collection expansion or unloading tabs.
+Group headers remain available, the active tab and search stay intact, and
+repeating the action keeps groups collapsed. Previous space-list hiding settings
+no longer hide group headers.
+
+Each matching tab has a target action that clears search, selects the tab and
+reveals its sidebar location. It opens the owning collection, group and nested
+branch, then scrolls and focuses the tab row. Favorite results reveal their tile.
+Opening the result itself continues to select the tab without clearing search.
+
+Unloading all groups in a space clears its selection and shows the default page.
+It does not choose another group or a favorite from another space. Saved tabs
+remain available for explicit reopening, and cancelling an unsaved-page unload
+restores that page. Single-tab unloads retain the recent-tab selection rule.
+
 ## Research and approach
 
 Arc was inspected through its installed macOS interface: favorite single-click,

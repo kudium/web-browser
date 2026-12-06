@@ -7,7 +7,72 @@ const assert = require('assert');
 const { execFile, execFileSync } = require('child_process');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-window-drag-'));
 app.setPath('userData', temporary);
-const css = fs.readFileSync('src/renderer/index.css', 'utf8').replace(/^@import[^;]+;/, '');
+const css = fs.readFileSync(process.env.KUDIUM_DRAG_TEST_CSS || 'src/renderer/index.css', 'utf8').replace(/^@import[^;]+;/, '');
+// Render the production components, so removing their drag slot also fails this gate.
+const fixtureBundle = require('esbuild').buildSync({
+  stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import React, {useState, useEffect} from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {SpaceHeading} from './src/components/UI/SpaceHeading';
+    import {SpaceGroupSearch} from './src/components/UI/SpaceGroupSearch';
+    function Fixture() {
+      const config=window.fixtureConfig;
+      const [value,setValue]=useState(config.searching ? 'work' : null);
+      const [drop,setDrop]=useState(false);
+      useEffect(()=>{window.fixtureSetGroupDrop=setDrop;window.fixtureReady=true;},[]);
+      return <aside className="workspace-sidebar" style={{width:config.width}}>
+        <div className="sidebar-navigation" />
+        <SpaceHeading groupDropActive={drop} search={<SpaceGroupSearch name={config.name}
+          scopeLabel={config.focus ? config.name : undefined} value={value}
+          onChange={next=>{window.searched=true;setValue(next);}} />}>
+          <button className="space-scope-trigger chrome-icon-button" onClick={()=>{window.options=true;}}>F</button>
+          <button className="space-title-action rt-IconButton">+</button>
+          <button className="space-title-action rt-IconButton">G</button>
+          <button className="space-title-menu rt-IconButton" onClick={()=>{window.options=true;}}>…</button>
+        </SpaceHeading>
+      </aside>;
+    }
+    createRoot(document.querySelector('#root')).render(<Fixture/>);
+  ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"' },
+}).outputFiles[0].text;
+fs.writeFileSync(path.join(temporary,'fixture.js'), fixtureBundle);
+fs.writeFileSync(path.join(temporary,'fixture.css'), css);
+async function checkSpaceHeaders(window, mouse) {
+  for (const width of [240, 360]) for (const name of ['Personal', 'A very long collection and group name']) for (const searching of [false, true]) {
+    window.setContentSize(700, 700);
+    fs.writeFileSync(path.join(temporary,'fixture.html'), `<link rel="stylesheet" href="fixture.css"><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({width,name,searching,focus:name!=='Personal'})}</script><script src="fixture.js"></script>`);
+    await window.loadFile(path.join(temporary,'fixture.html'));
+    const evaluate = script => window.webContents.executeJavaScript(script);
+    const deadline=Date.now()+5000;
+    while(!await evaluate('window.fixtureReady===true')) {
+      assert(Date.now()<deadline,'Production space header must mount');
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    const result = await evaluate(`(()=>{const h=document.querySelector('.space-heading'),g=h.querySelector('.space-heading-drag-handle'),r=g.getBoundingClientRect(),b=h.getBoundingClientRect();return{width:r.width,x:r.x+r.width/2,y:r.y+r.height/2,inside:r.left>=b.left&&r.right<=b.right,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===g,region:getComputedStyle(g).webkitAppRegion,header:getComputedStyle(h).webkitAppRegion,controls:[...h.querySelectorAll('button,input')].map(e=>getComputedStyle(e).webkitAppRegion)}})()`);
+    assert(result.width>=16 && result.inside && result.hit, `${width}px ${name} searching=${searching}: reserved drag area must stay clear`);
+    assert.equal(result.header, 'drag');
+    assert.equal(result.region, 'drag');
+    assert(result.controls.every(value=>value==='no-drag'), 'Search and header actions must remain interactive');
+    if (mouse) {
+      window.setPosition(160, 160);
+      await mouse(result.x,result.y,'drag');
+      const position=window.getPosition();
+      assert(position[0]>=195&&position[1]>=175, `Space header must move native window: ${position}`);
+      const target=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(searching ? '.space-group-search input' : '.space-title-search')}),r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      await mouse(target.x,target.y,'click');
+      assert(await evaluate(searching ? `document.activeElement===document.querySelector('.space-group-search input')` : 'window.searched===true'), 'Search receives real mouse clicks');
+      const menu=await evaluate(`(()=>{const r=document.querySelector('.space-title-menu').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      await mouse(menu.x,menu.y,'click');
+      assert(await evaluate('window.options===true'),'Options receives real mouse clicks');
+      assert.deepEqual(window.getPosition(),position,'Clicking controls must not move the window');
+    }
+    await evaluate(`window.fixtureSetGroupDrop(true);undefined`);
+    await new Promise(resolve=>setTimeout(resolve,40));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.space-heading-drag-handle')).webkitAppRegion`),'no-drag','Group drag/drop keeps its DOM event target');
+  }
+  console.log('PASS eight space-header layouts: reserved drag area, short/long names, active search, clickable controls and group drop targets.');
+}
 app.whenReady().then(async () => {
   const nativeMouse = process.argv.includes('--os-mouse');
   const window = new BrowserWindow({ show: nativeMouse, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 13 }, vibrancy: 'sidebar' });
@@ -29,6 +94,7 @@ app.whenReady().then(async () => {
       }
     }
     console.log('PASS six Chromium layouts: visible reserved drag area, no overlapping element, controls remain no-drag.');
+    await checkSpaceHeaders(window);
     if (nativeMouse) {
       assert.equal(process.platform, 'darwin', 'Native drag acceptance uses macOS mouse events');
       const source = path.join(temporary, 'mouse.swift');
@@ -83,6 +149,7 @@ post(.leftMouseUp, dragging ? 40 : 0, dragging ? 20 : 0)
       assert.equal(await evaluate('window.selected'), target.index, 'Tab selection still receives native mouse input');
       assert.deepEqual(window.getPosition(), before, 'Clicking tabs must not drag the window');
       console.log('PASS native macOS dragging at both widths and four scroll positions; tab buttons remain clickable.');
+      await checkSpaceHeaders(window, mouse);
     }
   } finally { window.destroy(); }
 }).then(() => app.quit()).catch(error => { console.error(error); app.exit(1); });

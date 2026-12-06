@@ -46,7 +46,7 @@ let state = { appearances: [], decorations: [] };
 ipcMain.handle('fixture-visuals', () => state);
 fs.writeFileSync(
   path.join(out, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('electron',{hookVisuals:{get:()=>ipcRenderer.invoke('fixture-visuals'),request:async()=>{},onChange:callback=>{const listener=(_event,state)=>callback(state);ipcRenderer.on('fixture-visuals-changed',listener);return()=>ipcRenderer.removeListener('fixture-visuals-changed',listener)}},browser:{nativeMenu:async()=>null}});`,
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('electron',{hookVisuals:{get:()=>ipcRenderer.invoke('fixture-visuals'),request:async()=>{},onChange:callback=>{const listener=(_event,state)=>callback(state);ipcRenderer.on('fixture-visuals-changed',listener);return()=>ipcRenderer.removeListener('fixture-visuals-changed',listener)}},browser:{nativeMenu:async()=> 'panel-window'}});`,
 );
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check) {
@@ -171,7 +171,7 @@ app.whenReady().then(async () => {
       ),
     );
     await evaluate(
-      `document.querySelector('[aria-label="Undock Chat"]').click();undefined`,
+      `document.querySelector('[data-hook-panel-surface="assistant"] [aria-label="Panel options"]').click();undefined`,
     );
     let child;
     await until(() => {
@@ -189,7 +189,7 @@ app.whenReady().then(async () => {
       ),
     );
     await child.webContents.executeJavaScript(
-      `document.querySelector('[aria-label="Dock Chat back"]').click();undefined`,
+      `document.querySelector('[aria-label="Panel options"]').click();undefined`,
     );
     await until(() => child.isDestroyed());
     assert(

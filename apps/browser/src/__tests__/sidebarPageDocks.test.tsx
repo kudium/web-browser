@@ -8,12 +8,19 @@ import {
   within,
 } from '@testing-library/react';
 import { useEffect, useState } from 'react';
+import { browser } from '../browser/client';
 import { Theme } from '@radix-ui/themes';
 import { useSidebarPageDocks } from '../utils/hooks/useSidebarPageDocks';
 import { SidebarPageColumns } from '../components/UI/SidebarPageColumns';
 import { AssistantPanelHost } from '../components/UI/AssistantPanelHost';
 import { AssistantPageHeader } from '../components/UI/AssistantPageHeader';
 
+jest.mock('../browser/client', () => ({
+  browser: {
+    nativeMenu: jest.fn(),
+    tooltip: jest.fn().mockResolvedValue(undefined),
+  },
+}));
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -42,7 +49,7 @@ it('remembers each page placement without changing the default or another page',
   });
 });
 
-it('moves the same live column between independent dock areas without remounting or replacing its neighbors', () => {
+it('moves the same live column between independent dock areas without remounting or replacing its neighbors', async () => {
   const mounts = jest.fn();
   function Content({ name }: { name: string }) {
     useEffect(() => {
@@ -89,18 +96,21 @@ it('moves the same live column between independent dock areas without remounting
   const email = screen.getByLabelText('email draft');
   const chat = screen.getByLabelText('assistant draft');
   fireEvent.change(developer, { target: { value: 'Keep this work' } });
-  const dock = (input: HTMLElement, position: string) =>
-    fireEvent.change(
-      within(input.closest('.sidebar-page-column')!).getByRole('combobox', {
-        name: 'Panel dock position',
-      }),
-      { target: { value: position } },
+  const dock = async (input: HTMLElement, position: string) => {
+    (browser.nativeMenu as jest.Mock).mockResolvedValueOnce(`dock-${position}`);
+    await act(async () =>
+      fireEvent.click(
+        within(input.closest('.sidebar-page-column')!).getByRole('button', {
+          name: 'Panel options',
+        }),
+      ),
     );
-  dock(developer, 'bottom');
+  };
+  await dock(developer, 'bottom');
   expect(screen.getByTestId('bottom')).toContainElement(developer);
   expect(screen.getByTestId('right')).toContainElement(email);
   expect(screen.getByTestId('right')).toContainElement(chat);
-  dock(email, 'bottom');
+  await dock(email, 'bottom');
   expect(
     [
       ...screen
@@ -108,10 +118,40 @@ it('moves the same live column between independent dock areas without remounting
         .querySelectorAll<HTMLElement>('[data-sidebar-page]'),
     ].map((page) => page.dataset.sidebarPage),
   ).toEqual(['developer', 'email']);
-  dock(developer, 'right');
+  await dock(developer, 'right');
   expect(screen.getByTestId('right')).toContainElement(developer);
   expect(screen.getByTestId('bottom')).toContainElement(email);
   expect(developer).toHaveValue('Keep this work');
   expect(screen.getByLabelText('developer draft')).toBe(developer);
   expect(mounts).toHaveBeenCalledTimes(3);
+});
+
+it('restores all four saved docks independently and rejects unknown positions', () => {
+  localStorage.setItem(
+    'kudium-sidebar-page-docks',
+    JSON.stringify({
+      developer: 'left',
+      email: 'top',
+      assistant: 'right',
+      notes: 'bottom',
+      tasks: 'center',
+    }),
+  );
+  const first = renderHook(() => useSidebarPageDocks('right'));
+  expect(first.result.current.docks).toEqual({
+    developer: 'left',
+    email: 'top',
+    assistant: 'right',
+    notes: 'bottom',
+  });
+  act(() => first.result.current.changeDock('email', 'left'));
+  first.unmount();
+  const restored = renderHook(() => useSidebarPageDocks('right'));
+  expect(restored.result.current.docks).toEqual({
+    developer: 'left',
+    email: 'left',
+    assistant: 'right',
+    notes: 'bottom',
+  });
+  expect(restored.result.current.position('tasks')).toBe('right');
 });

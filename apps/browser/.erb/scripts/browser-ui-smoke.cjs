@@ -543,6 +543,10 @@ app
     }
     if (process.argv.includes('--tab-switcher-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
+    if (process.argv.includes('--space-unload-only')) {
+      await require('./space-unload-acceptance.cjs')({main,evaluate,url,runtimeDir,nativeMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
+    }
     if (process.argv.includes('--workspace-continuity-only')) {
       await require('./workspace-continuity-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;

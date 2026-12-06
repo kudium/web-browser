@@ -5,10 +5,42 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { options, buildSteps, verifyArtifacts, releaseEnvironment, cleanupPublishedArtifacts } from './local-release.mjs';
+import { options, buildSteps, verifyArtifacts, releaseEnvironment, cleanupPublishedArtifacts, run } from './local-release.mjs';
 import { releaseFileDigests } from './ci/release-file-digests.mjs';
 import { pruneReleaseApplication } from './ci/prune-release-application.mjs';
 import { verifyMacRelease } from './ci/verify-macos-release.mjs';
+
+test('stage timings and logs retain successful and failed commands without recording environment secrets', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-timing-'));
+  const logPath = path.join(directory, 'build.log');
+  const timingFile = path.join(directory, 'stage-timings.jsonl');
+  const log = fs.openSync(logPath, 'a', 0o600);
+  try {
+    const env = { ...process.env, RELEASE_PUBLISH_TOKEN: 'fixture-secret' };
+    run(process.execPath, ['-e', 'console.log("fixture output")'], directory, env, log, timingFile);
+    assert.throws(() => run(process.execPath, ['-e', 'process.exit(7)'], directory, env, log, timingFile), /failed/);
+    const text = fs.readFileSync(timingFile, 'utf8');
+    const records = text.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(records.map(record => record.event), ['start', 'finish', 'start', 'finish']);
+    assert.deepEqual(records.filter(record => record.event === 'finish').map(record => record.status), [0, 7]);
+    assert(records.every(record => !Object.hasOwn(record, 'env')));
+    assert(!text.includes('fixture-secret'));
+    assert(records[1].durationMs >= 0);
+    assert.equal(fs.statSync(timingFile).mode & 0o777, 0o600);
+    assert.match(fs.readFileSync(logPath, 'utf8'), /fixture output[\s\S]*Completed in[\s\S]*Failed in/);
+  } finally { fs.closeSync(log); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('release dependencies prefer verified npm cache while keeping installation and audit enabled', () => {
+  assert.deepEqual(buildSteps('/checkout', '/artifacts', 'v1.2.3')[0][1], ['ci', '--prefer-offline']);
+});
+
+test('window drag geometry is verified before signing installers', () => {
+  const steps = buildSteps('/checkout', '/artifacts', 'v1.2.3');
+  const drag = steps.findIndex(([, args]) => args.includes('.erb/scripts/run-window-drag-region-smoke.cjs'));
+  const signing = steps.findIndex(([, args]) => args.includes('--dir'));
+  assert(drag >= 0 && drag < signing);
+});
 
 test('publication retry does not read an unavailable notarization key, but still requires publication credentials', () => {
   const config = { appleApiKeyPath: '/unavailable/notarization-key.p8', publishToken: 'fixture-token' };

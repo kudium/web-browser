@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export const SIDEBAR_PAGES = [
   'assistant',
@@ -11,6 +11,12 @@ export const SIDEBAR_PAGES = [
 ] as const;
 export type BuiltinSidebarPage = (typeof SIDEBAR_PAGES)[number];
 export type SidebarPage = BuiltinSidebarPage | `native-${string}`;
+export type SidebarLayoutMode = 'single' | 'multiple';
+export function sidebarPagesForLayout(pages: readonly SidebarPage[], activePage: SidebarPage, mode: SidebarLayoutMode) {
+  if (mode === 'multiple') return pages;
+  const page = pages.includes(activePage) ? activePage : pages.at(-1);
+  return page ? [page] : [];
+}
 export const isSidebarPage = (value: unknown): value is SidebarPage =>
   typeof value === 'string' &&
   ((SIDEBAR_PAGES as readonly string[]).includes(value) ||
@@ -30,6 +36,12 @@ const key = 'kudium-open-sidebar-pages';
 
 /** Window-local ordering with a durable restart layout; retained hosts own content. */
 export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
+  const [layoutMode, setLayoutMode] = useState<SidebarLayoutMode>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('kudium-sidebar-layout') || 'null')?.layoutMode === 'single'
+        ? 'single' : 'multiple';
+    } catch { return 'multiple'; }
+  });
   const [pages, setPages] = useState<SidebarPage[]>(() => {
     try {
       const session = sessionStorage.getItem(key);
@@ -73,12 +85,12 @@ export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
       sessionStorage.setItem(key, JSON.stringify(pages));
       localStorage.setItem(
         'kudium-sidebar-layout',
-        JSON.stringify({ pages, activePage }),
+        JSON.stringify({ pages, activePage, layoutMode }),
       );
     } catch {
       /* Optional layout. */
     }
-  }, [pages, activePage]);
+  }, [pages, activePage, layoutMode]);
   const openPage = useCallback(
     (page: SidebarPage) => {
       lastPage.current = page;
@@ -102,10 +114,10 @@ export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
   );
   const togglePage = useCallback(
     (page: SidebarPage) => {
-      if (current.current.includes(page)) closePage(page);
+      if (current.current.includes(page) && (layoutMode === 'multiple' || activePage === page)) closePage(page);
       else openPage(page);
     },
-    [openPage, closePage],
+    [openPage, closePage, layoutMode, activePage],
   );
   const setOpen = useCallback(
     (next: boolean | ((open: boolean) => boolean)) => {
@@ -146,8 +158,12 @@ export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
       ),
     [commit],
   );
+  const visiblePages = useMemo(() => sidebarPagesForLayout(pages, activePage, layoutMode), [pages, activePage, layoutMode]);
   return {
     pages,
+    visiblePages,
+    layoutMode,
+    setLayoutMode,
     activePage,
     activation,
     reorder,

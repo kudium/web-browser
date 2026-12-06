@@ -86,6 +86,7 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     openGroupTab,
     changeScope,
     closePreview: jest.fn(),
+    revealSearchTab: jest.fn(),
     openNewGroup: jest.fn(),
     SpaceSearchResults: ({ tabs }: any) => (
       <div>

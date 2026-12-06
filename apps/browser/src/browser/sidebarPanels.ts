@@ -1,3 +1,5 @@
+export const RECENT_TABS_PANEL_ID = 'builtin:recent-tabs';
+export const SIDEBAR_PANEL_SELECTION_KEY = 'kudium-sidebar-panel-selection';
 export interface SidebarPanelInfo {
   id: string;
   title: string;

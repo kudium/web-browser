@@ -68,7 +68,33 @@ verifies the upstream distribution checksum and can reuse the local download cac
 The complete browser unit suite runs in at most two recyclable Jest workers. Workers above
 768 MiB are replaced between suites, limiting accumulated transform-cache memory
 and swap pressure without skipping tests or increasing test deadlines.
-Every release stage reports its duration. Installer checksums use one MiB reads
+Release Jest transforms use TypeScript's per-file transpilation rather than
+constructing another full type-checking program in each worker. The separate
+`tsc --noEmit` gate still runs first and checks the complete project, including
+tests. Mock hoisting, syntax diagnostics, source maps and every test remain enabled.
+
+Dependency installation uses `npm ci --prefer-offline`: verified cached package
+downloads are reused while lockfile enforcement, lifecycle scripts and auditing
+remain enabled. Signed builds cache the unsigned password-authentication,
+Apple AI and space-gesture helpers in
+`~/Library/Caches/Kudium/release-native` (override with
+`KUDIUM_NATIVE_BUILD_CACHE`). Cache keys include the helper source, build recipe,
+cache implementation, compiler/Xcode/SDK identities and, for the gesture addon,
+Electron version and header contents. Each reuse verifies its SHA-256 checksum;
+missing, changed, damaged or unavailable cache entries compile normally. Failed
+builds never populate the cache. Packaging signs the helpers again and retains
+all notarization and final installer gates. Deleting this disposable cache forces
+the next release to compile them again.
+
+Every release stage reports its duration. Build-stage command boundaries and
+durations are retained in `build.log`. `stage-timings.jsonl` records start/finish
+events, elapsed milliseconds and exit status for build, packaging, verification,
+push and publication commands, including failed attempts and publication retries.
+It does not record environment variables or credentials. These measurements
+cover individual commands, not a guarantee of Apple's review or network speed.
+The [local release speed check](benchmarks/local-release-speed-2026-12-06.json)
+records the measured unit-stage and native-cache timings, commands and limits.
+Installer checksums use one MiB reads
 rather than loading complete archives into memory; both SHA-512 and SHA-256 are
 computed in the same pass. Collection uses copy-on-write where supported.
 After each architecture's signed installer pair passes verification and checksum
@@ -143,6 +169,14 @@ the retained installer pairs directly, including signatures and updater metadata
 Build tool output goes to that log; the terminal displays each release stage.
 Both architectures must pass type checks, tests, signing/notarization checks and
 checksum validation before a tag is pushed or any channel is published.
+
+Release builds also verify native Chromium window-drag geometry, including space
+headers at narrow and wide widths, long names, open search, interactive controls
+and group drop targets. The fixture renders the production `SpaceHeading` and
+`SpaceGroupSearch` components with the production stylesheet, so it catches
+missing markup as well as CSS regressions. For actual macOS mouse acceptance, run
+`node .erb/scripts/run-window-drag-region-smoke.cjs --os-mouse` from
+`apps/browser`; this requires existing macOS input-posting permission.
 
 Both signed application bundles are submitted to Apple before waiting for review.
 Uploads use the direct S3 endpoint rather than transfer acceleration, with a

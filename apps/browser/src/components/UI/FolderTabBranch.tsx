@@ -3,11 +3,16 @@ import { ChevronDown, Plus } from 'lucide-react';
 import type { TabBranch } from '../../browser/tabBranches';
 import { websiteThemeStyle } from '../../utils/websiteTheme';
 
-export default function FolderTabBranch({ branch, renderTab, color, parentId, onCollapsedChange, onAddTab, onDragOver, onDrop }: {
+function containsTab(branch: TabBranch, id: string): boolean {
+  return branch.tab.id === id || branch.children.some(child => containsTab(child, id));
+}
+
+export default function FolderTabBranch({ branch, renderTab, color, parentId, activeTabId, onCollapsedChange, onAddTab, onDragOver, onDrop }: {
   branch: TabBranch;
   renderTab: (branch: TabBranch, parentId?: string) => ReactNode;
   color?: string;
   parentId?: string;
+  activeTabId?: string;
   onCollapsedChange?: (id: string, collapsed: boolean) => void;
   onAddTab?: (id: string) => void;
   onDragOver?: DragEventHandler<HTMLDivElement>;
@@ -16,7 +21,9 @@ export default function FolderTabBranch({ branch, renderTab, color, parentId, on
   const [localCollapsed, setCollapsed] = useState(branch.tab.tabLinksCollapsed === true);
   const collapsed = onCollapsedChange ? branch.tab.tabLinksCollapsed === true : localCollapsed;
   if (!branch.children.length) return <>{renderTab(branch, parentId)}</>;
-  return <div className="folder-tab-branch" style={websiteThemeStyle(color)} onDragOver={onDragOver} onDrop={onDrop}>
+  return <div className="folder-tab-branch" data-collapsed={collapsed || undefined}
+    data-active={!!activeTabId && containsTab(branch, activeTabId) || undefined}
+    style={websiteThemeStyle(color)} onDragOver={onDragOver} onDrop={onDrop}>
     <div className="folder-tab-branch-header" data-add-tab={!!onAddTab || undefined}>
       {renderTab(branch, parentId)}
       {onAddTab && <button type="button" className="folder-tab-branch-add"
@@ -34,7 +41,7 @@ export default function FolderTabBranch({ branch, renderTab, color, parentId, on
       </button>
     </div>
     {!collapsed && <div className="folder-tab-branch-children">
-      {branch.children.map(child => <FolderTabBranch key={child.tab.id} branch={child} parentId={parentId || branch.tab.id} renderTab={renderTab} />)}
+      {branch.children.map(child => <FolderTabBranch key={child.tab.id} branch={child} parentId={parentId || branch.tab.id} activeTabId={activeTabId} renderTab={renderTab} />)}
     </div>}
   </div>;
 }

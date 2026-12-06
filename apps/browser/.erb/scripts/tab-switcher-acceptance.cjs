@@ -214,6 +214,59 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   await until(`!!document.querySelector('.tab-hover-preview[data-native-overlay-page="ready"]')`);
   await evaluate(main,`window.electron.browser.preferences('update',{hoverTabPreviews:false});undefined`);
   await until(`!document.querySelector('.tab-hover-preview')`);
+  const closeTabs=[...tabs,{...tabs[0],id:'other',sessionId:'other-fixture',sessionName:'Other fixture',url:url+'/other'}];
+  const resetCloseTabs=async()=>{
+    await evaluate(main,`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(closeTabs))});localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify([{id:'default',name:'Personal',color:'iris',folders:[],selectedAppId:'one'}]))});localStorage.setItem('user_last_app_id','one');undefined`);
+    await main.reload();
+    await until(`!!document.querySelector('.sidebar-app[aria-label="Other fixture"]')`);
+    await choose('one');
+  };
+  const choose=async id=>{
+    main.webContents.send('browser-tab-request',{action:'select',id});
+    await until(`!!document.querySelector('[data-tab-motion="horizontal-main-${id}"].active')`);
+  };
+  const dismiss=async id=>evaluate(main,`document.querySelector('[data-tab-motion="horizontal-main-${id}"] .horizontal-tab-close').click();undefined`);
+  const unload=async id=>evaluate(main,`window.electron.browser.command({id:${JSON.stringify(id)},action:'unload-tab'});undefined`);
+  await resetCloseTabs();
+  for(const id of ['two','other','one']) await choose(id);
+  await dismiss('one');
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-other"].active')`);
+  assert.equal(await active(),'other','Dismissal returns to recent work in another group before the next same-group tab');
+  await choose('two');
+  await dismiss('three');
+  assert.equal(await active(),'two','Dismissing a background tab preserves selection');
+  await unload('two');
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-other"].active')`);
+  assert.equal(await active(),'other','Native unload returns to recent work, skipping archived tabs');
+  await unload('other');
+  await until(`!document.querySelector('.horizontal-tab.active')`);
+  await choose('other');
+  assert.equal(await active(),'other','Explicit selection can reopen an unloaded tab');
+  const freshTabs=tabs.map(tab=>({...tab,id:'fresh-'+tab.id,url:url+'/fresh-'+tab.id,sessionId:'fresh-fixture',sessionName:'Fresh fixture',parentTabId:tab.id==='one'?undefined:'fresh-one'}));
+  await evaluate(main,`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(freshTabs))});localStorage.setItem('user_last_app_id','fresh-one');undefined`);
+  await main.reload();
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-fresh-one"].active')`);
+  await unload('fresh-one');
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-fresh-two"].active')`);
+  assert.equal(await active(),'two','Empty recent history falls back to the next tab in the same group');
+  for(const placement of ['sidebar','header']) {
+    await evaluate(main,`window.electron.browser.preferences('update',{addressBarPlacement:${JSON.stringify(placement)}});undefined`);
+    await until(`!!document.querySelector('.address-bar[data-placement="${placement}"]')`);
+    await evaluate(main,`if(!document.querySelector('.folder-tab-branch-add'))document.querySelector('.sidebar-app[aria-label="Fresh fixture"]').click();undefined`);
+    await until(`!!document.querySelector('.folder-tab-branch-add')`);
+    const before=await evaluate(main,`JSON.parse(localStorage.getItem('user_apps')).map(tab=>tab.id)`);
+    await evaluate(main,`document.querySelector('.folder-tab-branch-add').click();undefined`);
+    await until(`document.activeElement===document.querySelector('.address-bar input')&&document.querySelector('.address-bar input').value===''`);
+    assert.equal(await evaluate(main,`document.querySelector('.address-bar input').value`),'','New blank child opens an empty address editor');
+    const child=await evaluate(main,`JSON.parse(localStorage.getItem('user_apps')).find(tab=>!${JSON.stringify(before)}.includes(tab.id))`);
+    assert(child?.parentTabId==='fresh-one'&&child.url==='about:blank','The plus creates a blank nested child');
+    await main.webContents.insertText(url+'/typed');
+    await until(`document.querySelector('.address-bar input').value===${JSON.stringify(url+'/typed')}`);
+    await new Promise(resolve=>setTimeout(resolve,150));
+    assert.equal(await evaluate(main,`document.querySelector('.address-bar input').value`),url+'/typed','Blank-page updates preserve typed addresses');
+    key(main.webContents,'keyDown','Escape');
+    key(main.webContents,'keyUp','Escape');
+  }
   fs.writeFileSync(
     path.join(out, 'tab-switcher-results.json'),
     JSON.stringify(
@@ -233,6 +286,8 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
           'Repeated Tab while held browses without activating',
           'Control release commits highlighted tab',
           'Reverse navigation and Escape cancellation',
+          'Dismiss and native unload prefer recent work, preserve background selection and use same-group fallback',
+          'Nested-tab plus focuses an empty address editor and accepts typing in sidebar and header placements',
         ],
         samples,
       },

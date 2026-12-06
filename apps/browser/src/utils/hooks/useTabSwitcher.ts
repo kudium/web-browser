@@ -21,11 +21,25 @@ export function useTabSwitcher(
   const [shown, setShown] = useState<Session>();
   const session = useRef<Session | undefined>(undefined);
   const history = useRef<string[]>([]);
+  const recentRevision = useRef(0);
+  const recentListeners = useRef(new Set<() => void>());
+  const notifyRecent = useCallback(() => {
+    recentRevision.current += 1;
+    recentListeners.current.forEach((listener) => listener());
+  }, []);
+  const subscribeRecentTabs = useCallback((listener: () => void) => {
+    recentListeners.current.add(listener);
+    return () => {
+      recentListeners.current.delete(listener);
+    };
+  }, []);
+  const getRecentRevision = useCallback(() => recentRevision.current, []);
   const lastSelected = useRef<string | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef({ tabs, selectedId, select });
   latest.current = { tabs, selectedId, select };
   useLayoutEffect(() => {
+    const previous = history.current;
     const available = new Set(tabs.map((tab) => tab.id));
     history.current = history.current.filter((id) => available.has(id));
     if (selectedId !== lastSelected.current) {
@@ -36,30 +50,39 @@ export function useTabSwitcher(
           ...history.current.filter((id) => id !== selectedId),
         ];
     }
-  }, [tabs, selectedId]);
-  const finish = useCallback((commit: boolean) => {
-    clearTimeout(timer.current);
-    const { current } = session;
-    session.current = undefined;
-    setShown(undefined);
-    const tab = current?.tabs[current.index];
-    const available =
-      tab && latest.current.tabs.find((item) => item.id === tab.id);
-    if (commit && available) {
-      // Native shortcut messages can arrive before React renders the selection.
-      // Keep MRU ordering current so successive quick chords toggle immediately.
-      history.current = [
-        available.id,
-        ...history.current.filter((id) => id !== available.id),
-      ];
-      latest.current.select(available);
-    }
-  }, []);
+    if (
+      previous.length !== history.current.length ||
+      previous.some((id, index) => id !== history.current[index])
+    )
+      notifyRecent();
+  }, [tabs, selectedId, notifyRecent]);
+  const finish = useCallback(
+    (commit: boolean) => {
+      clearTimeout(timer.current);
+      const { current } = session;
+      session.current = undefined;
+      setShown(undefined);
+      const tab = current?.tabs[current.index];
+      const available =
+        tab && latest.current.tabs.find((item) => item.id === tab.id);
+      if (commit && available) {
+        // Native shortcut messages can arrive before React renders the selection.
+        // Keep MRU ordering current so successive quick chords toggle immediately.
+        history.current = [
+          available.id,
+          ...history.current.filter((id) => id !== available.id),
+        ];
+        notifyRecent();
+        latest.current.select(available);
+      }
+    },
+    [notifyRecent],
+  );
   useEffect(() => {
     finish(false);
     return () => clearTimeout(timer.current);
   }, [scope, finish]);
-  // Both the shortcut switcher and footer read this one MRU list. Build the
+  // The shortcut switcher, footer and Recent tabs panel share this MRU list. Build the
   // lookup only on request, and stop after the requested number of matches.
   const getRecentTabs = useCallback(
     (limit = 10, include: (tab: IApp) => boolean = () => true) => {
@@ -100,16 +123,30 @@ export function useTabSwitcher(
     setShown((previous) => (previous ? { ...current } : undefined));
     return true;
   };
-  const remove = (ids: string[]) => {
+  const remove = (ids: string[], selectPrevious = true) => {
     const removed = new Set(ids);
+    const previousLength = history.current.length;
     history.current = history.current.filter((id) => !removed.has(id));
+    if (history.current.length !== previousLength) notifyRecent();
     finish(false);
-    if (latest.current.selectedId && removed.has(latest.current.selectedId)) {
+    if (
+      selectPrevious &&
+      latest.current.selectedId &&
+      removed.has(latest.current.selectedId)
+    ) {
       const previous = history.current
         .map((id) => latest.current.tabs.find((tab) => tab.id === id))
         .find((tab) => tab && !removed.has(tab.id));
       if (previous) latest.current.select(previous);
     }
   };
-  return { shown, handle, finish, remove, getRecentTabs };
+  return {
+    shown,
+    handle,
+    finish,
+    remove,
+    getRecentTabs,
+    subscribeRecentTabs,
+    getRecentRevision,
+  };
 }

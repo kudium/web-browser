@@ -8,6 +8,9 @@ import {
 } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { AssistantPageHeader } from '../components/UI/AssistantPageHeader';
+import { AssistantPanelWindowContext } from '../components/UI/AssistantPanelContext';
+import { SidebarPageDockContext } from '../components/UI/SidebarPageDockContext';
+import { SidebarPageLayoutContext } from '../components/UI/SidebarPageLayoutContext';
 import { PanelDockButton } from '../components/UI/PanelDockButton';
 import { browser } from '../browser/client';
 jest.mock('../browser/client', () => ({
@@ -234,4 +237,85 @@ it('keeps an explicit feature close action outside the flexible picker area and 
   expect(close).toHaveBeenCalledTimes(1);
   expect(screen.getByText('Choose a panel')).toBeVisible();
   expect(screen.getByText('Auto · current group')).toBeVisible();
+});
+
+it('combines placement and layout in one always-visible menu and preserves the close action', async () => {
+  width = 600;
+  const toggle = jest.fn(),
+    close = jest.fn(),
+    change = jest.fn(),
+    select = jest.fn();
+  const page = (floating: boolean) => (
+    <Theme>
+      <AssistantPanelWindowContext.Provider
+        value={{ title: 'Developer', floating, toggle, close }}
+      >
+        <SidebarPageDockContext.Provider value={{ position: 'right', change }}>
+          <SidebarPageLayoutContext.Provider
+            value={{
+              page: 'developer',
+              move: jest.fn(),
+              items: () => [
+                {
+                  label: 'Panel layout',
+                  submenu: [
+                    {
+                      id: 'single',
+                      label: 'Single panel',
+                      type: 'checkbox',
+                      checked: true,
+                    },
+                  ],
+                },
+                { id: 'balance', label: 'Balance panel widths' },
+              ],
+              select,
+            }}
+          >
+            <AssistantPageHeader />
+          </SidebarPageLayoutContext.Provider>
+        </SidebarPageDockContext.Provider>
+      </AssistantPanelWindowContext.Provider>
+    </Theme>
+  );
+  const view = render(page(false));
+  expect(screen.getAllByRole('button')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Panel options' })).toBeVisible();
+  expect(browser.nativeMenu).not.toHaveBeenCalled();
+  (browser.nativeMenu as jest.Mock).mockResolvedValueOnce('single');
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Panel options' })),
+  );
+  expect(select).toHaveBeenCalledWith('single');
+  const items = (browser.nativeMenu as jest.Mock).mock.calls[0][0];
+  expect(items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        label: 'Dock position',
+        submenu: expect.arrayContaining([
+          expect.objectContaining({ id: 'dock-right', checked: true }),
+          expect.objectContaining({ id: 'dock-left', checked: false }),
+          expect.objectContaining({ id: 'dock-top', checked: false }),
+          expect.objectContaining({ id: 'dock-bottom', checked: false }),
+        ]),
+      }),
+      expect.objectContaining({ label: 'Open in window' }),
+      expect.objectContaining({ label: 'Panel layout' }),
+      expect.objectContaining({ label: 'Balance panel widths' }),
+    ]),
+  );
+  view.rerender(page(true));
+  expect(
+    screen
+      .getByRole('button', { name: 'Panel options' })
+      .closest('.assistant-page-header'),
+  ).toHaveAttribute('draggable', 'false');
+  (browser.nativeMenu as jest.Mock).mockResolvedValueOnce('dock-bottom');
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Panel options' })),
+  );
+  expect(change).toHaveBeenCalledWith('bottom');
+  expect(toggle).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Close Developer' }));
+  expect(close).toHaveBeenCalledTimes(1);
 });

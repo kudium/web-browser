@@ -4,6 +4,8 @@ import { Theme } from '@radix-ui/themes';
 import { SidebarPanels } from '../components/UI/SidebarPanels';
 import { EMPTY_SIDEBAR_PANELS } from '../browser/sidebarPanels';
 import { browser } from '../browser/client';
+import { RECENT_TABS_PANEL_ID, SIDEBAR_PANEL_SELECTION_KEY } from '../browser/sidebarPanels';
+import type { IApp } from '../types';
 jest.mock('../utils/hooks/useAppList', () => ({
   useAppList: () => ({
     appList: [
@@ -26,6 +28,53 @@ beforeAll(() => {
     unobserve: jest.fn(),
     disconnect: jest.fn(),
   })) as any;
+});
+beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); });
+
+const recentSource = {
+  read: jest.fn(() => [{ id: 'visited', name: 'Visited tab', url: 'https://visited.example', icon: '', sessionId: 'work' }] as IApp[]),
+  subscribe: () => () => {}, getSnapshot: () => 0, onSelect: jest.fn(),
+};
+it('defaults to Recent tabs and switches through the shared picker without destroying a native panel', async () => {
+  window.electron = { browser: { tooltip: jest.fn(), nativeMenu: jest.fn() }, platform: 'darwin' } as any;
+  const view = render(<Theme><SidebarPanels active onClose={() => {}} state={EMPTY_SIDEBAR_PANELS} recentTabs={recentSource} /></Theme>);
+  expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
+  const state = { ...EMPTY_SIDEBAR_PANELS, panels: [{ id: 'plugin', key: 'saved-plugin', title: 'Plugin', kind: 'hook' as const }], activeId: 'plugin' };
+  view.rerender(<Theme><SidebarPanels active onClose={() => {}} state={state} recentTabs={recentSource} /></Theme>);
+  expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
+  expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'layout', id: 'plugin', bounds: null });
+  fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Plugin/ }));
+  expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'activate', id: 'plugin' });
+  expect(screen.queryByRole('button', { name: /Visited tab/ })).not.toBeInTheDocument();
+  expect(localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY)).toBe('saved-plugin');
+  fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Recent tabs/ }));
+  expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
+  expect(localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY)).toBe(RECENT_TABS_PANEL_ID);
+  expect((browser.sidebarPanels as jest.Mock).mock.calls.some(([input]) => input.action === 'close')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: /Visited tab/ }));
+  expect(recentSource.onSelect).toHaveBeenCalledWith('visited');
+  view.rerender(<Theme><SidebarPanels active onClose={() => {}} state={{ ...state, openRequest: 1 }} recentTabs={recentSource} /></Theme>);
+  expect(screen.queryByRole('button', { name: /Visited tab/ })).not.toBeInTheDocument();
+  expect(localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY)).toBe('saved-plugin');
+});
+
+it('restores the saved built-in selection and applies the existing tab group filter', () => {
+  localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID);
+  window.electron = { browser: { tooltip: jest.fn(), nativeMenu: jest.fn() }, platform: 'darwin' } as any;
+  render(<Theme><SidebarPanels active onClose={() => {}} state={{ ...EMPTY_SIDEBAR_PANELS, activeId: 'plugin', targetGroup: 'work' }} recentTabs={recentSource} /></Theme>);
+  expect(recentSource.read).toHaveBeenCalledWith('work');
+  expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
+});
+
+it('keeps Recent tabs selected while an independent extension opens its own column', async () => {
+  window.electron = { browser: { tooltip: jest.fn(), nativeMenu: jest.fn() }, platform: 'darwin' } as any;
+  render(<Theme><SidebarPanels active onClose={() => {}} state={{ ...EMPTY_SIDEBAR_PANELS, openedPanels: [], panels: [{ id: 'plugin', title: 'Plugin', kind: 'extension' }] }} recentTabs={recentSource} /></Theme>);
+  fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Plugin/ }));
+  expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'activate', id: 'plugin' });
+  expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
 });
 it('runs a global hook in the current page, independently of the pinned panel group', async () => {
   const hook = {

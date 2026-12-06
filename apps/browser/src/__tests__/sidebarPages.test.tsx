@@ -14,6 +14,12 @@ import { AssistantPanelHost } from '../components/UI/AssistantPanelHost';
 import { AssistantPageHeader } from '../components/UI/AssistantPageHeader';
 import { useAssistantPanelVisible } from '../components/UI/AssistantPanelContext';
 
+jest.mock('../browser/client', () => ({
+  browser: {
+    nativeMenu: jest.fn().mockResolvedValue('panel-window'),
+    tooltip: jest.fn().mockResolvedValue(undefined),
+  },
+}));
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -59,6 +65,35 @@ it('restores window-local ordering and migrates the previous single-page layout'
   expect(invalid.result.current.pages).toEqual([]);
 });
 
+it('switches single-panel visibility without removing open pages and restores the saved mode', () => {
+  const view = renderHook(() => useSidebarPages(true, 'developer'));
+  act(() => view.result.current.openPage('email'));
+  act(() => view.result.current.setLayoutMode('single'));
+  expect(view.result.current.visiblePages).toEqual(['email']);
+  act(() => view.result.current.togglePage('developer'));
+  expect(view.result.current.pages).toEqual(['developer', 'email']);
+  expect(view.result.current.visiblePages).toEqual(['developer']);
+  act(() => view.result.current.openPage('assistant'));
+  expect(view.result.current.visiblePages).toEqual(['assistant']);
+  act(() => view.result.current.setLayoutMode('multiple'));
+  expect(view.result.current.visiblePages).toEqual([
+    'developer',
+    'email',
+    'assistant',
+  ]);
+  act(() => view.result.current.setLayoutMode('single'));
+  view.unmount();
+  sessionStorage.clear();
+  const restored = renderHook(() => useSidebarPages(false, 'notes'));
+  expect(restored.result.current.layoutMode).toBe('single');
+  expect(restored.result.current.pages).toEqual([
+    'developer',
+    'email',
+    'assistant',
+  ]);
+  expect(restored.result.current.visiblePages).toEqual(['assistant']);
+});
+
 it('keeps drafts mounted, orders the DOM and gives every page an independent shared close action', () => {
   const mounts = jest.fn();
   function Content({ name }: { name: string }) {
@@ -83,12 +118,18 @@ it('keeps drafts mounted, orders the DOM and gives every page an independent sha
         </button>
         <button onClick={() => sidebar.openPage('email')}>Open Email</button>
         <button onClick={() => sidebar.openPage('assistant')}>Open Chat</button>
-        <SidebarPageColumns pages={sidebar.pages}>
+        <button onClick={() => sidebar.setLayoutMode('single')}>
+          Single panel
+        </button>
+        <button onClick={() => sidebar.setLayoutMode('multiple')}>
+          Multiple panels
+        </button>
+        <SidebarPageColumns pages={sidebar.visiblePages}>
           {(['assistant', 'email', 'developer'] as const).map((panel) => (
             <AssistantPanelHost
               key={panel}
               panel={panel}
-              active={sidebar.pages.includes(panel)}
+              active={sidebar.visiblePages.includes(panel)}
               onClose={() => sidebar.closePage(panel)}
               onOpen={() => sidebar.openPage(panel)}
             >
@@ -114,6 +155,16 @@ it('keeps drafts mounted, orders the DOM and gives every page an independent sha
   expect(order()).toEqual(['developer', 'email', 'assistant']);
   for (const page of ['developer', 'email', 'assistant'])
     expect(screen.getByTestId(`${page}-visible`)).toHaveTextContent('true');
+  fireEvent.click(screen.getByText('Single panel'));
+  expect(order()).toEqual(['assistant']);
+  expect(screen.getByTestId('developer-visible')).toHaveTextContent('false');
+  fireEvent.click(screen.getByText('Open Developer'));
+  expect(order()).toEqual(['developer']);
+  expect(screen.getByLabelText('developer draft')).toBe(draft);
+  expect(draft).toHaveValue('Unsaved terminal notes');
+  fireEvent.click(screen.getByText('Multiple panels'));
+  expect(order()).toEqual(['developer', 'email', 'assistant']);
+  expect(mounts).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('button', { name: 'Close Email' }));
   expect(order()).toEqual(['developer', 'assistant']);
   expect(screen.getByTestId('email-visible')).toHaveTextContent('false');
@@ -124,7 +175,7 @@ it('keeps drafts mounted, orders the DOM and gives every page an independent sha
   expect(mounts).toHaveBeenCalledTimes(3);
 });
 
-it('docks a retained floating page back without replacing another open page', () => {
+it('docks a retained floating page back without replacing another open page', async () => {
   const events = new EventTarget();
   const child = {
     document: document.implementation.createHTMLDocument(),
@@ -169,7 +220,14 @@ it('docks a retained floating page back without replacing another open page', ()
   const view = render(<Fixture />);
   const draft = screen.getByLabelText('developer draft');
   fireEvent.click(screen.getByText('Open Email'));
-  fireEvent.click(screen.getByRole('button', { name: 'Undock Developer' }));
+  await act(async () =>
+    fireEvent.click(
+      screen
+        .getByRole('button', { name: 'Close Developer' })
+        .closest('.assistant-page-header')!
+        .querySelector('[data-header-more]')!,
+    ),
+  );
   expect(child.document.contains(draft)).toBe(true);
   expect(
     view.container.querySelector(
@@ -178,9 +236,9 @@ it('docks a retained floating page back without replacing another open page', ()
   ).toBeNull();
   expect(screen.queryByText('Show window')).toBeNull();
   expect(screen.queryByText('Dock back')).toBeNull();
-  act(() =>
+  await act(async () =>
     child.document
-      .querySelector<HTMLButtonElement>('[aria-label="Dock Developer back"]')!
+      .querySelector<HTMLButtonElement>('[aria-label="Panel options"]')!
       .click(),
   );
   expect(screen.getByLabelText('developer draft')).toBe(draft);
@@ -195,7 +253,14 @@ it('docks a retained floating page back without replacing another open page', ()
     ].map((column) => column.dataset.sidebarPage),
   ).toEqual(['email', 'developer']);
   child.closed = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Undock Developer' }));
+  await act(async () =>
+    fireEvent.click(
+      screen
+        .getByRole('button', { name: 'Close Developer' })
+        .closest('.assistant-page-header')!
+        .querySelector('[data-header-more]')!,
+    ),
+  );
   act(() => child.close());
   expect(
     view.container.querySelector(

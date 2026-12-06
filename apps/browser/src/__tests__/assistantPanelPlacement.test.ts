@@ -18,3 +18,7 @@ it('ignores unavailable or malformed placement preferences', () => {
   localStorage.setItem('kudium-assistant-window-notes', 'broken');
   expect(hasFloatingAssistantPanels()).toBe(false);
 });
+it('restores the built-in Recent tabs window when the docked panels area is closed', () => {
+  localStorage.setItem('kudium-panel-window-panels', JSON.stringify({ floating: true }));
+  expect(hasFloatingAssistantPanels()).toBe(true);
+});

@@ -1,8 +1,10 @@
+import { isPanelDockPosition, type PanelDockPosition } from '../panelDock';
 import { useEffect, useState } from 'react';
 const key = 'kudium-panel-dock';
-const read = (): 'right' | 'bottom' => {
+const read = (): PanelDockPosition => {
   try {
-    return localStorage.getItem(key) === 'bottom' ? 'bottom' : 'right';
+    const saved = localStorage.getItem(key);
+    return isPanelDockPosition(saved) ? saved : 'right';
   } catch {
     return 'right';
   }
@@ -11,7 +13,9 @@ export function usePanelDock() {
   const [position, setPosition] = useState(read);
   useEffect(() => {
     const sync = () => setPosition(read());
-    const storage = (event: StorageEvent) => { if (event.key === key) sync(); };
+    const storage = (event: StorageEvent) => {
+      if (event.key === key) sync();
+    };
     window.addEventListener('kudium-panel-dock', sync);
     window.addEventListener('storage', storage);
     return () => {
@@ -21,7 +25,7 @@ export function usePanelDock() {
   }, []);
   return {
     position,
-    change: (next: 'right' | 'bottom') => {
+    change: (next: PanelDockPosition) => {
       try {
         localStorage.setItem(key, next);
       } catch {}

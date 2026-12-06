@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.37', date: '2026-12-06', title: 'Flexible panels and recent tabs',
+    highlights: [
+      ['Arrange panels your way', 'Drag panel headers to the left, right, top or bottom. One compact options menu combines docking, panel layout and window controls. Single-panel mode keeps the same position and size when switching between tools.'],
+      ['Recent tabs with previews', 'Choose Recent tabs in the custom panel picker to follow recently visited tabs, see cached page previews and return with one click. Right-click a row for the same tab actions available elsewhere.'],
+      ['Cleaner tab groups', 'Consistent row heights, spacing, group backgrounds and hover actions give tab titles more room. Search results can reveal a tab in its group, and Collapse Groups collapses groups while keeping items visible.'],
+      ['Steadier tab navigation', 'Closing or unloading a tab returns to the next recent tab where available. Unloading a whole space shows the default page, and adding a nested blank tab focuses the address bar.'],
+      ['Reliable space dragging', 'A reserved drag area keeps space headers draggable while search, buttons and group drop targets remain interactive. Native regression checks now protect this behavior in every release.'],
+    ],
+  },
+  {
     version: '1.0.36', date: '2026-12-05', title: 'Compact Developer tools and website storage',
     highlights: [
       ['Review pull requests in Developer', 'A dedicated pull request tab brings lists, details and failed checks into the workspace. Open the pull request in your browser from either view, and reach branch and repository actions beside your project.'],

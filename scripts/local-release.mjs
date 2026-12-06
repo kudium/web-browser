@@ -34,7 +34,7 @@ export function options(args) {
 export function buildSteps(checkout, artifacts, tag) {
   const browser = path.join(checkout, 'apps/browser');
   const steps = [
-    ['npm', ['ci'], browser],
+    ['npm', ['ci', '--prefer-offline'], browser],
     // Electron 45 no longer installs its runtime during npm ci.
     // The installer checks the downloaded/cached distribution's upstream checksum.
     ['node', ['node_modules/electron/install.js'], browser],
@@ -49,6 +49,7 @@ export function buildSteps(checkout, artifacts, tag) {
     ['npm', ['run', 'build'], browser],
     ['node', ['.erb/scripts/run-extension-side-panel-smoke.cjs', '--ui'], browser],
     ['node', ['.erb/scripts/run-autofill-password-smoke.cjs'], browser],
+    ['node', ['.erb/scripts/run-window-drag-region-smoke.cjs'], browser],
   ];
   for (const arch of ['arm64', 'x64']) {
     const build = path.join(artifacts, 'builds', arch);
@@ -71,11 +72,21 @@ export function buildSteps(checkout, artifacts, tag) {
   return steps;
 }
 
-function run(command, args, cwd = root, env = process.env, log) {
-  console.log(`→ ${command} ${args.join(' ')}`);
+export function run(command, args, cwd = root, env = process.env, log, timingFile) {
+  const label = `${command} ${args.join(' ')}`;
+  console.log(`→ ${label}`);
   const started = Date.now();
-  const result = spawnSync(command, args, { cwd, env, stdio: log ? ['inherit', log, log] : 'inherit' });
-  console.log(`  ${result.status === 0 ? 'Completed' : 'Failed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  const record = (event) => {
+    if (timingFile) fs.appendFileSync(timingFile, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  };
+  record({ event: 'start', command, args, startedAt: new Date(started).toISOString() });
+  if (log !== undefined) fs.writeSync(log, `\n→ ${label}\n`);
+  const result = spawnSync(command, args, { cwd, env, stdio: log !== undefined ? ['inherit', log, log] : 'inherit' });
+  const durationMs = Date.now() - started;
+  const message = `  ${result.status === 0 ? 'Completed' : 'Failed'} in ${(durationMs / 1000).toFixed(1)}s`;
+  record({ event: 'finish', command, args, startedAt: new Date(started).toISOString(), durationMs, status: result.status, signal: result.signal });
+  console.log(message);
+  if (log !== undefined) fs.writeSync(log, `${message}\n`);
   if (result.error || result.status !== 0) throw new Error(`${command} failed${log ? '; see the retained build.log' : ''}`);
 }
 function git(...args) {
@@ -83,10 +94,10 @@ function git(...args) {
   if (result.status !== 0) throw new Error(result.stderr.trim() || 'Git command failed');
   return result.stdout.trim();
 }
-function pushRelease(commit, tag) {
+function pushRelease(commit, tag, execute = run) {
   const alreadyOnMain = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: root }).status === 0;
   if (!alreadyOnMain) git('merge-base', '--is-ancestor', 'origin/main', commit);
-  run('git', ['push', '--atomic', 'origin', ...(!alreadyOnMain ? [`${commit}:refs/heads/main`] : []), `refs/tags/${tag}`]);
+  execute('git', ['push', '--atomic', 'origin', ...(!alreadyOnMain ? [`${commit}:refs/heads/main`] : []), `refs/tags/${tag}`]);
 }
 export function releaseEnvironment(config, baseEnv, publicationOnly = false) {
   const env = { ...baseEnv, RELEASE_SIGNING_REQUIRED: 'true', CSC_NAME: identity, CSC_IDENTITY_AUTO_DISCOVERY: 'true' };
@@ -179,29 +190,34 @@ export function main(args = process.argv.slice(2)) {
   }
   env.RELEASE_CHANNEL = opt.mode;
   env.RELEASE_VERSION = tag;
+  // Shared unsigned helpers are re-signed and fully verified in each release.
+  env.KUDIUM_NATIVE_BUILD_CACHE ||= path.join(os.homedir(), 'Library/Caches/Kudium/release-native');
+  const timingFile = path.join(artifacts, 'stage-timings.jsonl');
+  const execute = (command, args, cwd = root, stepEnv = env, log) =>
+    run(command, args, cwd, stepEnv, log, timingFile);
   if (!opt.retry) {
     if (fs.existsSync(artifacts)) throw new Error(`Artifacts already exist at ${artifacts}. Inspect them; use --retry ${tag} only for a completed build`);
     fs.mkdirSync(path.dirname(artifacts), { recursive: true });
     fs.mkdirSync(artifacts);
     const log = fs.openSync(path.join(artifacts, 'build.log'), 'a', 0o600);
     try {
-      run('git', ['clone', '--shared', '--no-checkout', root, checkout]);
-      run('git', ['checkout', '--detach', commit], checkout);
-      for (const [command, args, cwd, extra] of steps) run(command, args, cwd, { ...env, ...extra }, log);
+      execute('git', ['clone', '--shared', '--no-checkout', root, checkout]);
+      execute('git', ['checkout', '--detach', commit], checkout);
+      for (const [command, args, cwd, extra] of steps) execute(command, args, cwd, { ...env, ...extra }, log);
       verifyArtifacts(artifacts, tag, opt.mode);
       fs.writeFileSync(path.join(artifacts, 'release.json'), JSON.stringify({ tag, channel: opt.mode, commit, verified: true }, null, 2));
     } finally { fs.closeSync(log); }
     // Both verified artifacts exist before any push or publication.
-    run('git', ['tag', tag, commit]);
-    pushRelease(commit, tag);
+    execute('git', ['tag', tag, commit]);
+    pushRelease(commit, tag, execute);
   } else {
     const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'release.json'), 'utf8'));
     if (!record.verified || record.tag !== tag || record.channel !== opt.mode || git('rev-parse', `${tag}^{commit}`) !== record.commit) throw new Error('Retry requires retained verified artifacts matching the release tag');
-    for (const arch of ['arm64', 'x64']) run('node', ['scripts/ci/verify-macos-release.mjs', path.join(artifacts, 'installers', `darwin-${arch}`)], root, env);
+    for (const arch of ['arm64', 'x64']) execute('node', ['scripts/ci/verify-macos-release.mjs', path.join(artifacts, 'installers', `darwin-${arch}`)], root, env);
     verifyArtifacts(artifacts, tag, opt.mode);
-    pushRelease(record.commit, tag);
+    pushRelease(record.commit, tag, execute);
   }
-  run('node', ['scripts/ci/publish-browser-release.mjs', path.join(artifacts, 'installers'), 'macos'], root, env);
+  execute('node', ['scripts/ci/publish-browser-release.mjs', path.join(artifacts, 'installers'), 'macos'], root, env);
   try { cleanupPublishedArtifacts(artifacts, tag, opt.mode); }
   catch (error) { console.warn(`Published installers retained; rebuildable-file cleanup failed: ${error.message}`); }
   console.log(`Published ${tag} to ${opt.mode}. Artifacts and build log: ${artifacts}`);

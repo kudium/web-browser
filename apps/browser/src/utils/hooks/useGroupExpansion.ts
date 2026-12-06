@@ -112,6 +112,19 @@ export function useGroupExpansion(
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [overrides]);
+  const setExpanded = (items: IApp[], expanded: boolean, persistLegacy = false) => {
+    const changes = new Map<string, Expansion>();
+    for (const item of items) {
+      if (lockedGroup(item) || item.archived) continue;
+      const key = groupExpansionKey(item);
+      const value = { source: item.sessionChromeCollapsed, expanded };
+      if (value.source !== undefined || persistLegacy || pending.current.has(key))
+        pending.current.set(key, value);
+      changes.set(key, value);
+    }
+    if (!changes.size) return;
+    setOverrides(previous => new Map([...previous, ...changes]));
+  };
   return {
     isExpanded(item: IApp) {
       const override = overrides.get(groupExpansionKey(item));
@@ -119,12 +132,12 @@ export function useGroupExpansion(
         ? override.expanded
         : item.sessionChromeCollapsed === false;
     },
-    setExpanded(item: IApp, expanded: boolean) {
-      if (lockedGroup(item) || item.archived) return;
-      const key = groupExpansionKey(item);
-      const value = { source: item.sessionChromeCollapsed, expanded };
-      if (value.source !== undefined) pending.current.set(key, value);
-      setOverrides((previous) => new Map(previous).set(key, value));
+    setExpanded(item: IApp, expanded: boolean, persistLegacy = false) {
+      setExpanded([item], expanded, persistLegacy);
+    },
+    collapseAll(spaceId: string) {
+      setExpanded([...groups.values()].filter(item =>
+        !item.favorite && (item.spaceId || 'default') === spaceId), false, true);
     },
   };
 }
