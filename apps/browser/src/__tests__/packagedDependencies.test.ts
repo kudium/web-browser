@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
+import { finished } from 'stream/promises';
 import { createPackageWithOptions } from '@electron/asar';
 
 const hook = path.resolve(
@@ -29,9 +30,11 @@ function write(file: string, content: string, mode = 0o644) {
 }
 async function pack(dependencies: Record<string, string>, unpack = '') {
   write('package.json', JSON.stringify({ dependencies }));
-  await createPackageWithOptions(source, path.join(resources, 'app.asar'), {
+  const archive = await createPackageWithOptions(source, path.join(resources, 'app.asar'), {
     unpackDir: unpack,
   });
+  // ASAR resolves with its writable stream before the final bytes are flushed.
+  await finished(archive);
 }
 function verify() {
   // Execute with Node's resolver, matching electron-builder's hook environment.
