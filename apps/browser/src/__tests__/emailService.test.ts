@@ -113,6 +113,43 @@ it('waits for a matching message and times out cleanly', async () => {
   await expect(service.waitForMessage({ since: 0 }, { timeoutMs: 1000, signal: controller.signal })).rejects.toThrow();
 });
 
+it('reports persistent mailbox failures instead of returning cached verification mail or an empty inbox', async () => {
+  const { service, mailbox, setInbox, tick } = fixture();
+  await service.connect('imap', { host: 'imap.test', user: 'me', password: 'pw' });
+  setInbox([message({ id: 'cached' })]);
+  await service.refresh({ force: true });
+  mailbox.fetchMessages.mockRejectedValue(new Error('Reconnect the mailbox.'));
+  const sleep = jest.fn(async (ms: number) => tick(ms));
+  await expect(service.waitForMessage({ since: 0 }, { timeoutMs: 8000, pollMs: 4000, sleep }))
+    .rejects.toThrow('Could not read the selected mailbox: Reconnect the mailbox.');
+  expect(sleep).toHaveBeenCalledTimes(2);
+  expect(service.status({ summariesOnly: true }).mailbox?.error).toBe('Reconnect the mailbox.');
+});
+
+it('recovers from a transient mailbox failure before returning fresh verification mail', async () => {
+  const { service, mailbox, setInbox, tick } = fixture();
+  await service.connect('imap', { host: 'imap.test', user: 'me', password: 'pw' });
+  setInbox([message({ id: 'fresh' })]);
+  mailbox.fetchMessages.mockRejectedValueOnce(new Error('Temporarily offline.'));
+  const sleep = jest.fn(async (ms: number) => tick(ms));
+  const found = await service.waitForMessage({ since: 0 }, { timeoutMs: 8000, pollMs: 4000, sleep });
+  expect(found?.id).toBe('fresh');
+  expect(sleep).toHaveBeenCalledTimes(1);
+  expect(service.status({ summariesOnly: true }).mailbox?.error).toBeUndefined();
+});
+
+it('keeps cancellation authoritative when a mailbox read also fails', async () => {
+  const { service, mailbox } = fixture();
+  await service.connect('imap', { host: 'imap.test', user: 'me', password: 'pw' });
+  const controller = new AbortController();
+  mailbox.fetchMessages.mockImplementationOnce(async () => {
+    controller.abort(new DOMException('Stopped by the user.', 'AbortError'));
+    throw new Error('Mailbox disconnected.');
+  });
+  await expect(service.waitForMessage({ since: 0 }, { timeoutMs: 8000, signal: controller.signal }))
+    .rejects.toThrow('Stopped by the user.');
+});
+
 it('routes IPC requests and rejects malformed ones', async () => {
   const { service } = fixture();
   expect(await handleEmailRequest(service, { action: 'status' })).toEqual(expect.objectContaining({ available: true, aliases: [], unavailable: ['microsoft'] }));

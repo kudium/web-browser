@@ -2011,11 +2011,12 @@ app
     if (process.argv.includes('--webauthn-only')) {
       const web = views[0].webContents;
       await require('./webauthn-fixture.cjs')(web,url.replace('127.0.0.1','localhost'));
+      await require('./webauthn-fixture.cjs')(web,url.replace('127.0.0.1','localhost'),'usb');
       assert.notEqual(web.session,views[2].webContents.session,'Login profiles must use separate sessions');
       const preferences=web.getLastWebPreferences();
       assert.equal(preferences.webSecurity,true);assert.equal(preferences.contextIsolation,true);
       assert.equal(preferences.nodeIntegration,false);assert.equal(preferences.sandbox,true);
-      console.log('PASS: virtual resident WebAuthn registration/discoverable authentication, external signature/challenge/origin/RP verification, tamper rejection, user verification and cancellation. System passkeys are not tested.');
+      console.log('PASS: virtual platform and USB resident WebAuthn registration/discoverable authentication, external signature/challenge/origin/RP verification, tamper rejection, user verification and cancellation. Physical keys, Touch ID and phone pairing are not tested.');
       Object.values(windows).forEach(win=>win.close());server.close();app.quit();return;
     }
     if (process.argv.includes('--move-tab-session-only')) {

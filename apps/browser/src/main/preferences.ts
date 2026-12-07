@@ -42,6 +42,7 @@ import { workspaceStorageContext } from './extensionWorkspaceGroups';
 import { measureStorage, storageReview, storageMutations, invalidateStorage, measureStorageSite } from './siteStorage';
 import { websiteOrigin, type StorageClearRequest, type StorageReport, type StorageSiteRequest } from '../browser/siteStorage';
 import { installedExtensionOrigins } from './extensions';
+import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 import { showBrowserDialog } from './dialogs';
 import {
   extensionMenu,
@@ -693,7 +694,7 @@ export function registerPreferences(
             : getBrowserPreferences();
         }
         const profile =
-          profileId === 'all' && (action === 'store' || action === 'extensions')
+          profileId === 'all' && ['store', 'extensions', 'bitwarden'].includes(action)
             ? getExtensionProfiles()[0]
             : profileId && getExtensionProfile(profileId);
         if (!profile) throw new Error('Choose an available browser profile.');
@@ -706,10 +707,11 @@ export function registerPreferences(
           });
           return null;
         }
-        if (action === 'store') {
+        if (action === 'store' || action === 'bitwarden') {
           profile.owner.webContents.send('browser-tab-request', {
             action: 'store',
             profileId: profileId === 'all' ? 'all' : profile.id,
+            ...(action === 'bitwarden' ? { url: BITWARDEN_EXTENSION.url } : {}),
           });
           profile.owner.show();
           return null;

@@ -38,6 +38,8 @@ const recentSource = {
 it('defaults to Recent tabs and switches through the shared picker without destroying a native panel', async () => {
   window.electron = { browser: { tooltip: jest.fn(), nativeMenu: jest.fn() }, platform: 'darwin' } as any;
   const view = render(<Theme><SidebarPanels active onClose={() => {}} state={EMPTY_SIDEBAR_PANELS} recentTabs={recentSource} /></Theme>);
+  const nativeSlot = view.container.querySelector('.sidebar-feature-content');
+  expect(nativeSlot).not.toBeVisible();
   expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
   const state = { ...EMPTY_SIDEBAR_PANELS, panels: [{ id: 'plugin', key: 'saved-plugin', title: 'Plugin', kind: 'hook' as const }], activeId: 'plugin' };
   view.rerender(<Theme><SidebarPanels active onClose={() => {}} state={state} recentTabs={recentSource} /></Theme>);
@@ -47,11 +49,15 @@ it('defaults to Recent tabs and switches through the shared picker without destr
   fireEvent.click(await screen.findByRole('option', { name: /Plugin/ }));
   expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'activate', id: 'plugin' });
   expect(screen.queryByRole('button', { name: /Visited tab/ })).not.toBeInTheDocument();
+  expect(nativeSlot).toBeVisible();
+  expect(view.container.querySelector('.sidebar-feature-content')).toBe(nativeSlot);
   expect(localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY)).toBe('saved-plugin');
   fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
   fireEvent.click(await screen.findByRole('option', { name: /Recent tabs/ }));
   expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
   expect(localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY)).toBe(RECENT_TABS_PANEL_ID);
+  expect(nativeSlot).not.toBeVisible();
+  expect(view.container.querySelector('.sidebar-feature-content')).toBe(nativeSlot);
   expect((browser.sidebarPanels as jest.Mock).mock.calls.some(([input]) => input.action === 'close')).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: /Visited tab/ }));
   expect(recentSource.onSelect).toHaveBeenCalledWith('visited');

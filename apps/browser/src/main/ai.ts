@@ -3108,10 +3108,10 @@ return function registerScopedAI(
       return { groupId: executionState().groupId, changed: current !== next };
     }
     if (name === 'get_email_context') {
-      const email = emailService().status();
+      const email = emailService().status({ summariesOnly: true });
       return {
         browserInboxes: browserEmailContexts(access.tabs(), executionState().groupId),
-        mailboxes: (email.mailboxes || []).map((mailbox) => ({ mailboxId: mailbox.id, providerId: mailbox.providerId, label: mailbox.label, address: mailbox.summary })),
+        mailboxes: (email.mailboxes || []).map((mailbox) => ({ mailboxId: mailbox.id, providerId: mailbox.providerId, label: mailbox.label, address: mailbox.summary, ...(mailbox.error ? { readError: mailbox.error } : {}) })),
         aliasProviders: (email.aliasProviders || []).map((provider) => ({ accountId: provider.id, label: provider.label, address: provider.summary, destinations: provider.destinations })),
         hint: 'Choose the intended account. Browser inboxes use that group session and browser tools; verify the account on the page. Connected inboxes use wait_for_email with mailboxId. Create aliases with emailAccountId when multiple providers are connected.',
       };

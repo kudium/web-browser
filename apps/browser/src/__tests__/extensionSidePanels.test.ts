@@ -11,12 +11,35 @@ import {
 let mockRoot: string;
 const mockHosts = new Map<any, any>();
 const mockViews: any[] = [];
+const mockWindows: any[] = [];
 jest.mock('../main/sidebarPanels', () => ({
   sidebarPanelsFor: (window: any) => mockHosts.get(window),
   sidebarPanelHostFor: (window: any) => mockHosts.get(window),
 }));
 jest.mock('electron', () => ({
   app: { getPath: () => mockRoot },
+  BrowserWindow: jest.fn().mockImplementation((options) => {
+    let destroyed = false;
+    const window = Object.assign(new (require('events').EventEmitter)(), {
+      id: 100 + mockWindows.length,
+      options,
+      webContents: Object.assign(new (require('events').EventEmitter)(), {
+        session: options.webPreferences.session,
+        setWindowOpenHandler: jest.fn(),
+      }),
+      loadURL: jest.fn(() => Promise.resolve()),
+      show: jest.fn(),
+      showInactive: jest.fn(),
+      isDestroyed: () => destroyed,
+      destroy: jest.fn(() => {
+        destroyed = true;
+        window.webContents.emit('destroyed');
+        window.emit('closed');
+      }),
+    });
+    mockWindows.push(window);
+    return window;
+  }),
   WebContentsView: jest.fn().mockImplementation((options) => {
     const view = {
       webPreferences: options.webPreferences,
@@ -43,9 +66,13 @@ function fixture(extraHandlers: Array<[string, any]> = [], manage?: any) {
   fs.mkdirSync(extension.path);
   for (const file of ['panel.html', 'alternate.html'])
     fs.writeFileSync(path.join(extension.path, file), '<title>Panel</title>');
-  const window = { id: 1, isDestroyed: () => false, webContents: {} };
-  const tab1 = { id: 10 },
-    tab2 = { id: 11 };
+  const window = Object.assign(new EventEmitter(), {
+    id: 1,
+    isDestroyed: () => false,
+    webContents: {},
+  });
+  const tab1 = { id: 10, session: undefined as any },
+    tab2 = { id: 11, session: undefined as any };
   let active = tab1;
   const providers = new Map<string, any>();
   const host = {
@@ -64,7 +91,13 @@ function fixture(extraHandlers: Array<[string, any]> = [], manage?: any) {
       loaded && id === extension.id ? extension : undefined,
   });
   const store = Object.assign(new EventEmitter(), {
-    windows: new Set([window]),
+    windows: new Set<any>([window]),
+    lastFocusedWindowId: 1,
+    windowDetailsCache: new Map(),
+    addWindow: jest.fn(function (this: any, child: any) {
+      this.windows.add(child);
+      this.emit('window-added', child);
+    }),
     getTabById: (id: number) => [tab1, tab2].find((tab) => tab.id === id),
     getWindowById: (id: number) => (id === window.id ? window : undefined),
     getCurrentWindow: () => window,
@@ -88,6 +121,7 @@ function fixture(extraHandlers: Array<[string, any]> = [], manage?: any) {
   };
   const profileSession = { extensions };
   host.activeSession = profileSession;
+  tab1.session = tab2.session = profileSession;
   const api = Object.assign(new EventEmitter(), {
     ctx: { session: profileSession, store, router },
   });
@@ -130,6 +164,7 @@ beforeEach(() => {
   mockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'extension-panels-test-'));
   mockHosts.clear();
   mockViews.length = 0;
+  mockWindows.length = 0;
 });
 afterEach(() => fs.rmSync(mockRoot, { recursive: true, force: true }));
 
@@ -293,21 +328,141 @@ test('sidebar API requests use the logical owning window instead of an unrelated
   );
 });
 
-
 test('management uses the existing extension control with its logical owner and current tab', () => {
-  const manage = jest.fn(), f = fixture([], manage);
+  const manage = jest.fn(),
+    f = fixture([], manage);
   [...f.providers.values()][0].manage();
-  expect(manage).toHaveBeenCalledWith(f.window, expect.objectContaining({ id: 10 }), f.extension.id);
+  expect(manage).toHaveBeenCalledWith(
+    f.window,
+    expect.objectContaining({ id: 10 }),
+    f.extension.id,
+  );
   f.setTab(11);
   [...f.providers.values()][0].manage();
-  expect(manage).toHaveBeenLastCalledWith(f.window, expect.objectContaining({ id: 11 }), f.extension.id);
+  expect(manage).toHaveBeenLastCalledWith(
+    f.window,
+    expect.objectContaining({ id: 11 }),
+    f.extension.id,
+  );
 });
 
 test('an extension close request affects only its own open panel when other native panels are open', () => {
   const f = fixture();
   const own = [...f.providers.keys()][0];
-  (f.host.state as jest.Mock).mockReturnValue({ activeId: 'foreign-extension', openedPanels: [{ id: own }, { id: 'foreign-extension' }, { id: 'hook-output' }] });
+  (f.host.state as jest.Mock).mockReturnValue({
+    activeId: 'foreign-extension',
+    openedPanels: [
+      { id: own },
+      { id: 'foreign-extension' },
+      { id: 'hook-output' },
+    ],
+  });
   f.call('close', { windowId: 1 });
   expect(f.host.close).toHaveBeenCalledTimes(1);
   expect(f.host.close).toHaveBeenCalledWith(own);
+});
+
+test('extension popup windows retain profile and workspace tab context while reporting their own close identity', async () => {
+  const query = jest.fn((_event, options) => options);
+  const f = fixture([
+    ['tabs.query', { callback: query }],
+    ['windows.getCurrent', { callback: () => ({ id: 999 }) }],
+    ['windows.get', { callback: (_event: any, id: number) => ({ id }) }],
+  ]);
+  const create = f.router.handlers.get('windows.create').callback;
+  const details = await create(f.event, {
+    type: 'popup',
+    url: `chrome-extension://${f.extension.id}/panel.html?request=dummy`,
+    width: 420,
+    height: 640,
+  });
+  const popup = mockWindows[0];
+  expect(details).toEqual({ id: popup.id, type: 'popup' });
+  expect(popup.options).toMatchObject({
+    parent: f.window,
+    webPreferences: {
+      session: f.profileSession,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    },
+  });
+  expect(f.store.tabToWindow.get(popup.webContents)).toBe(f.window);
+  const event = { ...f.event, type: 'frame', sender: popup.webContents };
+  expect(f.router.handlers.get('windows.getCurrent').callback(event)).toEqual({
+    id: popup.id,
+  });
+  expect(
+    f.router.handlers
+      .get('tabs.query')
+      .callback(event, { active: true, currentWindow: true }),
+  ).toMatchObject({ windowId: f.window.id, currentWindow: false });
+  const preventDefault = jest.fn();
+  popup.webContents.emit(
+    'will-redirect',
+    { preventDefault },
+    'https://example.com/',
+  );
+  expect(preventDefault).toHaveBeenCalled();
+  popup.webContents.emit(
+    'will-navigate',
+    { preventDefault },
+    'https://example.com/',
+  );
+  expect(f.store.createTab).toHaveBeenCalledWith({
+    url: 'https://example.com/',
+    windowId: f.window.id,
+  });
+  f.store.lastFocusedWindowId = popup.id;
+  popup.destroy();
+  expect(f.store.tabToWindow.has(popup.webContents)).toBe(false);
+  expect(f.store.lastFocusedWindowId).toBe(f.window.id);
+  expect(f.window.listenerCount('closed')).toBe(0);
+  expect(f.window.isDestroyed()).toBe(false);
+});
+
+test('popup requests reject privileged destinations, foreign profiles and invalid options before creating a window', async () => {
+  const f = fixture([
+    ['windows.get', { callback: (_event: any, id: number) => ({ id }) }],
+  ]);
+  const create = f.router.handlers.get('windows.create').callback;
+  for (const options of [
+    { type: 'popup', url: 'https://example.com/' },
+    { type: 'popup', url: 'chrome-extension://foreign/panel.html' },
+    { type: 'popup', url: 'file:///etc/passwd' },
+    { type: 'popup', url: 'missing.html' },
+    { type: 'popup', url: 'panel.html', incognito: true },
+    { type: 'popup', url: 'panel.html', width: NaN },
+    { type: 'popup', url: 'panel.html', left: Infinity },
+    { type: 'popup', url: 'panel.html', focused: 'yes' },
+    { type: 'normal', url: 'panel.html' },
+    { type: 'popup', url: ['panel.html', 'alternate.html'] },
+  ])
+    await expect(create(f.event, options)).rejects.toThrow();
+  const tab = f.store.getTabById(10)!;
+  tab.session = {};
+  await expect(
+    create(f.event, { type: 'popup', url: 'panel.html' }),
+  ).rejects.toThrow('profile');
+  expect(mockWindows).toHaveLength(0);
+});
+
+test('unloading an extension or closing its owner releases its popup without closing unrelated windows', async () => {
+  const f = fixture([
+    ['windows.get', { callback: (_event: any, id: number) => ({ id }) }],
+  ]);
+  const create = f.router.handlers.get('windows.create').callback;
+  await create(f.event, { type: 'popup', url: 'panel.html', focused: false });
+  const first = mockWindows[0];
+  expect(first.showInactive).toHaveBeenCalled();
+  f.window.emit('closed');
+  expect(first.isDestroyed()).toBe(true);
+  await create(f.event, { type: 'popup', url: 'panel.html' });
+  f.unload();
+  expect(mockWindows[1].isDestroyed()).toBe(true);
+  await expect(
+    create(f.event, { type: 'popup', url: 'panel.html' }),
+  ).rejects.toThrow('unavailable');
+  expect(f.window.isDestroyed()).toBe(false);
 });

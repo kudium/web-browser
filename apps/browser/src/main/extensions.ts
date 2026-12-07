@@ -18,6 +18,7 @@ import {
 import fs from 'fs';
 import path from 'path';
 import { nativeMenuLabels } from '../browser/menuLabels';
+import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 import { showBrowserDialog } from './dialogs';
 import { watchIPCRequest } from './ipcRequestBinding';
 import { prepareExtensionPackage } from './extensionPackage';
@@ -573,12 +574,15 @@ export async function applyExtensions(
   }
   return profile.ready;
 }
-async function openStore(profile: Profile) {
+async function openStore(profile: Profile, destination?: string) {
+  if (destination && destination !== BITWARDEN_EXTENSION.url)
+    throw new Error('Unknown extension recommendation');
   await profile.ready;
   if (!profile.owner) return;
   profile.owner.webContents.send('browser-tab-request', {
     action: 'store',
     profileId: profile.installTarget || profile.id,
+    ...(destination && { url: destination }),
   });
 }
 export function setExtensionInstallTarget(
@@ -1067,6 +1071,13 @@ export function extensionMenu(
       storeExtensionId(contents.getURL())
   );
   const menu: MenuItemConstructorOptions[] = [
+    ...(!catalog.length && !extensionId ? [{
+      label: 'Suggested: Bitwarden…',
+      enabled: Boolean(current),
+      click: () => {
+        if (current) change(() => openStore(current, BITWARDEN_EXTENSION.url), owner);
+      },
+    }, { type: 'separator' as const }] : []),
     ...(canInstall
       ? [
           {

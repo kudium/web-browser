@@ -1,10 +1,18 @@
 import { EventEmitter } from 'events';
 import { app, BrowserWindow, dialog, webContents } from 'electron';
+import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 import {
   configureBrowserPasskeys,
+  configureLocalPasskeys,
+  LOCAL_PASSKEY_ACCESS_GROUP,
   registerPasskeySession,
   selectPasskeyAccount,
+  selectPasskeyAuthenticator,
 } from '../main/passkeys';
+
+jest.mock('child_process', () => ({ execFile: jest.fn() }));
 
 jest.mock('electron', () => ({
   app: { configureWebAuthn: jest.fn() },
@@ -17,7 +25,114 @@ const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 afterEach(() => {
   Object.defineProperty(process, 'platform', platform);
   delete (app as any).isBrowserPasskeySupported;
+  delete (app as any).isPackaged;
   jest.clearAllMocks();
+});
+
+it('enables device-local passkeys only for the signed Kudium keychain group', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  (app as any).isPackaged = true;
+  (execFile as unknown as jest.Mock).mockImplementation(
+    (_file, _args, _options, callback) => {
+      callback(
+        null,
+        `<plist><dict><key>keychain-access-groups</key><array><string>${LOCAL_PASSKEY_ACCESS_GROUP}</string></array></dict></plist>`,
+        'TeamIdentifier=79VCL28M9P\n',
+      );
+    },
+  );
+  expect(await configureLocalPasskeys()).toBe(true);
+  expect(app.configureWebAuthn).toHaveBeenCalledWith({
+    touchID: {
+      keychainAccessGroup: LOCAL_PASSKEY_ACCESS_GROUP,
+      promptReason: 'use a passkey for $1',
+    },
+  });
+  expect(execFile).toHaveBeenCalledWith(
+    '/usr/bin/codesign',
+    expect.arrayContaining([process.execPath]),
+    expect.objectContaining({ timeout: 1000, maxBuffer: 65536 }),
+    expect.any(Function),
+  );
+});
+
+it('keeps browser startup available if native authenticator configuration fails', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  (app as any).isPackaged = true;
+  (execFile as unknown as jest.Mock).mockImplementation(
+    (_file, _args, _options, callback) => {
+      callback(
+        null,
+        `<key>keychain-access-groups</key><array><string>${LOCAL_PASSKEY_ACCESS_GROUP}</string></array>`,
+        'TeamIdentifier=79VCL28M9P\n',
+      );
+    },
+  );
+  (app.configureWebAuthn as jest.Mock).mockImplementationOnce(() => {
+    throw new Error('Unavailable');
+  });
+  await expect(configureLocalPasskeys()).resolves.toBe(false);
+});
+
+it.each([
+  'wrong team',
+  'missing group',
+  'group outside entitlement',
+  'probe failure',
+])('does not advertise local passkeys with %s', async (failure) => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  (app as any).isPackaged = true;
+  (execFile as unknown as jest.Mock).mockImplementation(
+    (_file, _args, _options, callback) => {
+      const group = `<string>${LOCAL_PASSKEY_ACCESS_GROUP}</string>`;
+      callback(
+        failure === 'probe failure' ? new Error('timeout') : null,
+        failure === 'group outside entitlement'
+          ? `<key>unrelated</key><array>${group}</array>`
+          : `<key>keychain-access-groups</key><array>${failure === 'missing group' ? '' : group}</array>`,
+        `TeamIdentifier=${failure === 'wrong team' ? 'OTHER' : '79VCL28M9P'}\n`,
+      );
+    },
+  );
+  expect(await configureLocalPasskeys()).toBe(false);
+  expect(app.configureWebAuthn).not.toHaveBeenCalled();
+});
+
+it.each(['development', 'other platform'])(
+  'avoids a signing probe for %s builds',
+  async (build) => {
+    Object.defineProperty(process, 'platform', {
+      value: build === 'development' ? 'darwin' : 'win32',
+    });
+    (app as any).isPackaged = build !== 'development';
+    expect(await configureLocalPasskeys()).toBe(false);
+    expect(execFile).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps local credentials on the main executable without enabling managed browser access', () => {
+  const assets = path.join(__dirname, '../../assets');
+  const main = fs.readFileSync(
+    path.join(assets, 'entitlements.main.mac.plist'),
+    'utf8',
+  );
+  const helpers = fs.readFileSync(
+    path.join(assets, 'entitlements.mac.plist'),
+    'utf8',
+  );
+  const config = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8'),
+  );
+  // Ordinary unsigned builds must not carry profile-backed entitlements.
+  expect(config.build.mac.entitlements).toBe('assets/entitlements.mac.plist');
+  expect(config.build.mac.entitlementsInherit).toBe(
+    'assets/entitlements.mac.plist',
+  );
+  expect(main).toContain(`<string>${LOCAL_PASSKEY_ACCESS_GROUP}</string>`);
+  expect(main).not.toContain(
+    'com.apple.developer.web-browser.public-key-credential',
+  );
+  expect(helpers).not.toContain('keychain-access-groups');
 });
 
 it('only enables native passkeys with a runtime that verifies browser capability', () => {
@@ -78,7 +193,7 @@ it('cancels account selection on navigation even if the dialog returns an accoun
       r.contents.emit('did-start-navigation');
       expect(options.signal.aborted).toBe(true);
       return { response: 1 };
-    }
+    },
   );
   await selectPasskeyAccount(r.details, r.callback);
   expect(r.callback.mock.calls).toEqual([[undefined]]);
@@ -88,7 +203,7 @@ it('cancels once when the picker fails', async () => {
   const r = request();
   (dialog.showMessageBox as jest.Mock).mockRejectedValue(new Error('closed'));
   await expect(selectPasskeyAccount(r.details, r.callback)).rejects.toThrow(
-    'closed'
+    'closed',
   );
   expect(r.callback.mock.calls).toEqual([[undefined]]);
 });
@@ -100,7 +215,7 @@ it('cancels selection if the website renderer crashes and releases its listeners
       r.contents.emit('render-process-gone');
       expect(options.signal.aborted).toBe(true);
       return { response: 1 };
-    }
+    },
   );
   await selectPasskeyAccount(r.details, r.callback);
   expect(r.callback.mock.calls).toEqual([[undefined]]);
@@ -123,7 +238,7 @@ it('keeps the picker open for same-document navigation and unrelated subframes',
       });
       expect(options.signal.aborted).toBe(false);
       return { response: 1 };
-    }
+    },
   );
   await selectPasskeyAccount(r.details, r.callback);
   expect(r.callback.mock.calls).toEqual([['first']]);
@@ -144,11 +259,11 @@ it.each(['requesting frame', 'ancestor', 'main page'])(
         });
         expect(options.signal.aborted).toBe(true);
         return { response: 1 };
-      }
+      },
     );
     await selectPasskeyAccount(r.details, r.callback);
     expect(r.callback.mock.calls).toEqual([[undefined]]);
-  }
+  },
 );
 
 it('cancels requests without an owning frame', async () => {
@@ -163,4 +278,45 @@ it('registers each session only once', () => {
   registerPasskeySession(target as any);
   registerPasskeySession(target as any);
   expect(target.listenerCount('select-webauthn-account')).toBe(1);
+  expect(target.listenerCount('select-webauthn-authenticator')).toBe(1);
+});
+
+it('offers only the authenticators provided by Chromium and maps the selected provider', async () => {
+  const r = request();
+  (dialog.showMessageBox as jest.Mock).mockResolvedValue({ response: 1 });
+  await selectPasskeyAuthenticator(
+    { ...r.details, authenticators: ['touchID', 'platformPasskeys'] },
+    r.callback,
+  );
+  expect(dialog.showMessageBox).toHaveBeenCalledWith(
+    r.parent,
+    expect.objectContaining({
+      buttons: ['Cancel', 'This Mac', 'iCloud and password managers'],
+    }),
+  );
+  expect(r.callback.mock.calls).toEqual([['touchID']]);
+});
+
+it('cancels provider selection on navigation and cleans up the same lifecycle listeners', async () => {
+  const r = request();
+  (dialog.showMessageBox as jest.Mock).mockImplementation(async () => {
+    r.contents.emit('did-start-navigation');
+    return { response: 1 };
+  });
+  await selectPasskeyAuthenticator(
+    { ...r.details, authenticators: ['touchID', 'platformPasskeys'] },
+    r.callback,
+  );
+  expect(r.callback.mock.calls).toEqual([[undefined]]);
+  expect(r.contents.listenerCount('did-start-navigation')).toBe(0);
+});
+
+it('cancels unknown provider choices without showing a picker', async () => {
+  const r = request();
+  await selectPasskeyAuthenticator(
+    { ...r.details, authenticators: ['unrecognized'] },
+    r.callback,
+  );
+  expect(r.callback.mock.calls).toEqual([[undefined]]);
+  expect(dialog.showMessageBox).not.toHaveBeenCalled();
 });

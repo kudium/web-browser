@@ -511,5 +511,6 @@ export type PreferenceAction =
   | 'devtools'
   | 'extensions'
   | 'store'
+  | 'bitwarden'
   | 'reveal-config'
   | 'reset';

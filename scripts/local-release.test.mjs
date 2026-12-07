@@ -51,6 +51,14 @@ test('publication retry does not read an unavailable notarization key, but still
   assert.equal(releaseEnvironment(config, { RELEASE_PUBLISH_TOKEN: 'override' }, true).RELEASE_PUBLISH_TOKEN, 'override');
 });
 
+test('local passkey provisioning is passed to builds without changing publication retry', () => {
+  const base = { APPLE_ID: 'fixture', APPLE_ID_PASS: 'fixture', APPLE_TEAM_ID: 'fixture', RELEASE_PUBLISH_TOKEN: 'fixture' };
+  const config = { localPasskeyProvisioningProfile: '/private/profile' };
+  assert.equal(releaseEnvironment(config, base).KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE, '/private/profile');
+  assert.equal(releaseEnvironment(config, { ...base, KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE: '/override/profile' }).KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE, '/override/profile');
+  assert.equal(releaseEnvironment(config, { RELEASE_PUBLISH_TOKEN: 'fixture' }, true).KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE, undefined);
+});
+
 test('installer verification rejects missing DMGs and inconsistent release targets', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-pair-test-'));
   try {
@@ -142,7 +150,7 @@ test('builds both architectures with separate output, verification and collectio
   assert.deepEqual(steps[4][1], ['test', '--', '--maxWorkers=2', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs']);
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-extension-side-panel-smoke.cjs' && args.includes('--ui') && cwd === '/checkout with spaces/apps/browser'));
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-autofill-password-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
-  assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs']);
+  assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs']);
   assert.equal(steps[2][2], '/checkout with spaces');
   for (const arch of ['arm64', 'x64']) {
     const queued = steps.findIndex(([, args]) => args.includes(`--${arch}`) && args.includes('--dir'));

@@ -39,6 +39,9 @@ interface Context {
   };
   store: {
     windows: Set<BrowserWindow>;
+    lastFocusedWindowId?: number;
+    addWindow(window: BrowserWindow): void;
+    windowDetailsCache: Map<number, any>;
     getTabById(id: number): WebContents | undefined;
     getWindowById(id: number): BrowserWindow | undefined;
     getCurrentWindow(): BrowserWindow | undefined;
@@ -106,7 +109,11 @@ function id(value: unknown) {
 export function attachExtensionSidePanels(
   api: ElectronChromeExtensions,
   profileId: string,
-  manage?: (owner: BrowserWindow, contents: WebContents | undefined, extensionId: string) => void,
+  manage?: (
+    owner: BrowserWindow,
+    contents: WebContents | undefined,
+    extensionId: string,
+  ) => void,
 ) {
   const ctx = (api as unknown as { ctx: Context }).ctx;
   if (!ctx?.router?.apiHandler || !ctx.store)
@@ -130,6 +137,7 @@ export function attachExtensionSidePanels(
       );
     };
   }
+  const popupWindows = new WeakMap<WebContents, BrowserWindow>();
   const currentWindowHandler = ctx.router.handlers.get('windows.getCurrent');
   const queryTabsHandler = ctx.router.handlers.get('tabs.query');
   if (queryTabsHandler) {
@@ -149,6 +157,9 @@ export function attachExtensionSidePanels(
   if (currentWindowHandler && getWindowHandler) {
     const original = currentWindowHandler.callback;
     currentWindowHandler.callback = (event, options) => {
+      const popup = popupWindows.get(event.sender);
+      if (popup && !popup.isDestroyed())
+        return getWindowHandler.callback(event, popup.id);
       const owner = ctx.store.tabToWindow.get(event.sender);
       return owner && !owner.isDestroyed()
         ? getWindowHandler.callback(event, owner.id)
@@ -241,6 +252,163 @@ export function attachExtensionSidePanels(
       if (input.type === 'keyDown') record();
     });
   };
+  const configureExtensionPage = (
+    contents: WebContents,
+    extension: Extension,
+    window: BrowserWindow,
+    available: () => boolean,
+  ) => {
+    ctx.store.tabToWindow.set(contents, window);
+    contents.once('destroyed', () => ctx.store.tabToWindow.delete(contents));
+    recordInput(contents, extension.id, window);
+    const openLink = (destination: string) => {
+      try {
+        const link = new URL(destination);
+        if (
+          available() &&
+          (link.protocol === 'https:' || link.protocol === 'http:')
+        )
+          void ctx.store
+            .createTab({ url: link.href, windowId: window.id })
+            .catch(() => {});
+      } catch {
+        /* Reject invalid or privileged destinations. */
+      }
+    };
+    attachPanelContextMenu(contents, openLink, available, (params) =>
+      api.getContextMenuItems(contents, params),
+    );
+    contents.setWindowOpenHandler(({ url: destination }) => {
+      openLink(destination);
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, destination) => {
+      if (!destination.startsWith(`chrome-extension://${extension.id}/`)) {
+        event.preventDefault();
+        openLink(destination);
+      }
+    });
+    contents.on('will-redirect', (event, destination) => {
+      if (!destination.startsWith(`chrome-extension://${extension.id}/`))
+        event.preventDefault();
+    });
+  };
+  const popups = new Map<BrowserWindow, string>();
+  handle('windows.create', async (event, options) => {
+    object(options);
+    const extension =
+      event.extension &&
+      ctx.session.extensions.getExtension(event.extension.id);
+    if (!extension) throw new Error('Extension is unavailable in this profile');
+    const fields = new Set([
+      'url',
+      'type',
+      'width',
+      'height',
+      'left',
+      'top',
+      'focused',
+      'incognito',
+    ]);
+    if (
+      Object.keys(options).some((key) => !fields.has(key)) ||
+      options.type !== 'popup' ||
+      options.incognito === true
+    )
+      throw new Error(
+        'Only extension popup windows in the current profile are supported',
+      );
+    for (const key of ['focused', 'incognito'])
+      if (options[key] !== undefined && typeof options[key] !== 'boolean')
+        throw new Error('Invalid popup flag');
+    const resource =
+      Array.isArray(options.url) && options.url.length === 1
+        ? options.url[0]
+        : options.url;
+    const url = extensionPanelURL(extension, resource);
+    const current =
+      ctx.store.tabToWindow.get(event.sender) || ctx.store.getCurrentWindow();
+    const window =
+      current && (ctx.store.tabToWindow.get(current.webContents) || current);
+    const tab = window && ctx.store.getActiveTabFromWindow(window);
+    if (!window || window.isDestroyed() || tab?.session !== ctx.session)
+      throw new Error('No owning browser window in this profile');
+    const dimension = (key: 'width' | 'height', fallback: number) => {
+      const value = options[key];
+      if (value === undefined) return fallback;
+      if (
+        !Number.isSafeInteger(value) ||
+        (value as number) < 100 ||
+        (value as number) > 2000
+      )
+        throw new Error('Invalid popup dimensions');
+      return value as number;
+    };
+    const position: { x?: number; y?: number } = {};
+    for (const [key, coordinate] of [
+      ['left', 'x'],
+      ['top', 'y'],
+    ] as const) {
+      const value = options[key];
+      if (value !== undefined) {
+        if (!Number.isSafeInteger(value) || Math.abs(value as number) > 100000)
+          throw new Error('Invalid popup position');
+        position[coordinate] = value as number;
+      }
+    }
+    const popup = new BrowserWindow({
+      title: extension.name,
+      parent: window,
+      show: false,
+      width: dimension('width', 420),
+      height: dimension('height', 640),
+      ...position,
+      webPreferences: {
+        session: ctx.session,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+      },
+    });
+    const available = () =>
+      !window.isDestroyed() &&
+      !!ctx.session.extensions.getExtension(extension.id);
+    const contents = popup.webContents;
+    configureExtensionPage(contents, extension, window, available);
+    popups.set(popup, extension.id);
+    popupWindows.set(contents, popup);
+    const close = () => {
+      if (!popup.isDestroyed()) popup.destroy();
+    };
+    window.once('closed', close);
+    popup.once('closed', () => {
+      popups.delete(popup);
+      popupWindows.delete(contents);
+      window.removeListener('closed', close);
+      if (ctx.store.lastFocusedWindowId === popup.id && !window.isDestroyed())
+        ctx.store.lastFocusedWindowId = window.id;
+    });
+    ctx.store.addWindow(popup);
+    try {
+      await popup.loadURL(url);
+      if (!available() || popup.isDestroyed())
+        throw new Error('Extension popup was closed');
+      if (options.focused === false) popup.showInactive();
+      else popup.show();
+      if (!getWindowHandler)
+        throw new Error('Extension window adapter needs dependency review');
+      const details = {
+        ...getWindowHandler.callback(event, popup.id),
+        type: 'popup',
+      };
+      ctx.store.windowDetailsCache.set(popup.id, details);
+      return details;
+    } catch (error) {
+      close();
+      throw error;
+    }
+  });
   const refresh = () => {
     const wanted = new Set<string>();
     for (const extension of loaded()) {
@@ -274,8 +442,20 @@ export function attachExtensionSidePanels(
             path: options.path,
           });
           host.register({
-            info: { id: key, title: extension.name, kind: 'extension', key: `extension:${extension.id}` },
-            manage: manage ? () => manage(window, currentOptions(extension, window).tab, extension.id) : undefined,
+            info: {
+              id: key,
+              title: extension.name,
+              kind: 'extension',
+              key: `extension:${extension.id}`,
+            },
+            manage: manage
+              ? () =>
+                  manage(
+                    window,
+                    currentOptions(extension, window).tab,
+                    extension.id,
+                  )
+              : undefined,
             groupId: `extension:${extension.id}`,
             contentKey: url,
             available: () => {
@@ -297,46 +477,21 @@ export function attachExtensionSidePanels(
                   webSecurity: true,
                 },
               });
-              const contents = view.webContents;
-              ctx.store.tabToWindow.set(contents, window);
-              contents.once('destroyed', () =>
-                ctx.store.tabToWindow.delete(contents),
+              configureExtensionPage(
+                view.webContents,
+                extension,
+                window,
+                () => {
+                  const current = currentOptions(extension, window);
+                  return (
+                    !window.isDestroyed() &&
+                    host.activeSession === ctx.session &&
+                    !!current.tab &&
+                    current.scope === scope &&
+                    current.options.enabled !== false
+                  );
+                },
               );
-              recordInput(view.webContents, extension.id, window);
-              const openLink = (destination: string) => {
-                try {
-                  const link = new URL(destination);
-                  if (link.protocol === 'https:' || link.protocol === 'http:')
-                    void ctx.store
-                      .createTab({ url: link.href, windowId: window.id })
-                      .catch(() => {});
-                } catch {
-                  /* Reject invalid or privileged destinations. */
-                }
-              };
-              attachPanelContextMenu(view.webContents, openLink, () => {
-                const current = currentOptions(extension, window);
-                return !window.isDestroyed() && host.activeSession === ctx.session &&
-                  !!current.tab && current.scope === scope && current.options.enabled !== false;
-              }, (params) => api.getContextMenuItems(view.webContents, params));
-              view.webContents.setWindowOpenHandler(({ url: destination }) => {
-                openLink(destination);
-                return { action: 'deny' };
-              });
-              view.webContents.on('will-navigate', (event, destination) => {
-                if (
-                  !destination.startsWith(`chrome-extension://${extension.id}/`)
-                ) {
-                  event.preventDefault();
-                  openLink(destination);
-                }
-              });
-              view.webContents.on('will-redirect', (event, destination) => {
-                if (
-                  !destination.startsWith(`chrome-extension://${extension.id}/`)
-                )
-                  event.preventDefault();
-              });
               void view.webContents.loadURL(url).catch(() => {});
               return view;
             },
@@ -496,8 +651,11 @@ export function attachExtensionSidePanels(
       const window = target(options);
       const host = sidebarPanelsFor(window);
       const state = host.state();
-      const ids = state.openedPanels?.map(panel => panel.id) || [state.activeId || ''];
-      for (const id of ids) if (registered.get(id)?.extensionId === extension.id) host.close(id);
+      const ids = state.openedPanels?.map((panel) => panel.id) || [
+        state.activeId || '',
+      ];
+      for (const id of ids)
+        if (registered.get(id)?.extensionId === extension.id) host.close(id);
     },
     apiOptions,
   );
@@ -566,6 +724,8 @@ export function attachExtensionSidePanels(
     refresh();
   });
   ctx.session.extensions.on('extension-unloaded', (_event, extension) => {
+    for (const [popup, extensionId] of popups)
+      if (extensionId === extension.id && !popup.isDestroyed()) popup.destroy();
     globalOptions.delete(extension.id);
     tabOptions.delete(extension.id);
     behaviors.delete(extension.id);

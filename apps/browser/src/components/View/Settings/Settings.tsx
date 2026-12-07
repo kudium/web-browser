@@ -5,6 +5,7 @@ import { HookIcon } from '../../UI/HookIcon';
 import { useEffect, useState } from 'react';
 import {
   Button,
+  Badge,
   Dialog,
   Switch,
   Select,
@@ -173,7 +174,7 @@ const sections = [
     title: 'Extensions',
     icon: Blocks,
     description:
-      'Use extensions in selected groups or all current and future groups.',
+      'Use Chrome extensions and Bitwarden in selected groups or all groups.',
   },
   {
     id: 'hooks',
@@ -323,7 +324,7 @@ export function Settings() {
     try {
       const result = await browser.preferenceAction(
         name,
-        name === 'store' || name === 'extensions' ? extensionScope : profileId
+        ['store', 'extensions', 'bitwarden'].includes(name) ? extensionScope : profileId
       );
       if (result && 'searchEngine' in result) setPreferences(result);
     } catch (reason) {
@@ -867,6 +868,32 @@ export function Settings() {
                       ]}
                     />
                   </div>
+                  {info?.extensionCatalog?.length === 0 && (
+                    <div className="preference-row">
+                      <div>
+                        <div className="preference-label">
+                          <strong>Bitwarden</strong>
+                          <Badge color="gray" variant="soft">
+                            Suggested
+                          </Badge>
+                          <PreferenceHint label="Bitwarden">
+                            Use passwords and passkeys from your Bitwarden vault.
+                            Install for the selected groups, then sign in from
+                            its extension button. Your vault stays in Bitwarden,
+                            separate from Kudium Personal Data and iCloud Keychain.
+                          </PreferenceHint>
+                        </div>
+                        <p>Save passwords and use passkeys.</p>
+                      </div>
+                      <Button
+                        variant="soft"
+                        disabled={!info?.profiles.length || busy}
+                        onClick={() => action('bitwarden')}
+                      >
+                        Set up Bitwarden
+                      </Button>
+                    </div>
+                  )}
                   <div className="preference-row">
                     <div>
                       <div className="preference-label">

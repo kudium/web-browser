@@ -2,6 +2,9 @@ import { EventEmitter } from 'events';
 jest.mock('../main/extensionSidePanels', () => ({ attachExtensionSidePanels: jest.fn() }));
 jest.mock('../main/extensionBrowserAPIs', () => ({ attachExtensionBrowserAPIs: jest.fn() }));
 import fs from 'fs';
+import { waitFor } from '@testing-library/react';
+import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
+import { installChromeWebStore } from 'electron-chrome-web-store';
 import { applyExtensions, extensionMenu } from '../main/extensions';
 
 jest.mock('electron', () => ({
@@ -22,7 +25,7 @@ jest.mock('fs', () => ({
   writeFileSync: jest.fn(),
   renameSync: jest.fn(),
   mkdirSync: jest.fn(),
-  readFileSync: () =>
+  readFileSync: jest.fn(() =>
     JSON.stringify([
       {
         id: 'test',
@@ -42,7 +45,7 @@ jest.mock('fs', () => ({
         profiles: [],
         excluded: [],
       },
-    ]),
+    ])),
 }));
 
 test('concurrent startup loads each extension once per group with no overlap and preserves failures', async () => {
@@ -139,5 +142,35 @@ test('startup rejects changed package identity without rewriting the saved catal
     );
   } finally {
     timer.mockRestore();
+  }
+});
+
+
+test('the empty extension menu suggests Bitwarden without starting installation or network work', async () => {
+  const reader = fs.readFileSync as jest.Mock;
+  const previous = reader.getMockImplementation();
+  reader.mockReturnValue('[]');
+  const owner = {id: 3, webContents: {send: jest.fn()}} as any;
+  const extensions = Object.assign(new EventEmitter(), {
+    getAllExtensions: () => [], loadExtension: jest.fn(),
+  });
+  try {
+    await applyExtensions({extensions, serviceWorkers: new EventEmitter()} as any, 'empty-profile', 'Empty', owner);
+    (installChromeWebStore as jest.Mock).mockClear();
+    const menu = extensionMenu(owner);
+    const suggestion = menu.find(entry => entry.label === 'Suggested: Bitwarden…')!;
+    expect(suggestion.enabled).toBe(true);
+    expect(owner.webContents.send).not.toHaveBeenCalled();
+    expect(installChromeWebStore).not.toHaveBeenCalled();
+    expect(extensions.loadExtension).not.toHaveBeenCalled();
+    (suggestion.click as any)();
+    await waitFor(() => expect(owner.webContents.send).toHaveBeenCalledWith('browser-tab-request', {
+      action: 'store', profileId: 'empty-profile', url: BITWARDEN_EXTENSION.url,
+    }));
+    reader.mockReturnValue(JSON.stringify([{id: 'disabled', path: '/disabled', name: 'Disabled', enabled: false, scope: 'all', profiles: [], excluded: []}]));
+    expect(extensionMenu(owner).some(entry => entry.label === 'Suggested: Bitwarden…')).toBe(false);
+    expect(installChromeWebStore).not.toHaveBeenCalled();
+  } finally {
+    reader.mockImplementation(previous);
   }
 });

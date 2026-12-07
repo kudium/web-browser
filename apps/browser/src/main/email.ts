@@ -315,14 +315,29 @@ export class EmailService {
     const target = candidates.length === 1 ? candidates[0] : !filter.mailboxId && !candidates.length && accounts.length === 1 ? accounts[0] : undefined;
     if (!target) throw new Error('Choose a mailbox with mailboxId from get_email_context.');
     const deadline = this.now() + options.timeoutMs;
+    let readError: unknown;
     for (;;) {
       options.signal?.throwIfAborted();
       if (!this.stored().mailboxes.some((item) => item.id === target.id)) throw new Error('This mailbox was removed.');
-      await this.refresh({ force: true, signal: options.signal, mailboxId: target.id }).catch((error) => { if (error instanceof Error && error.name === 'AbortError') throw error; });
-      const found = this.inboxes.get(target.id)?.messages.find((message) => matchesEmailFilter(message, filter));
+      try {
+        await this.refresh({ force: true, signal: options.signal, mailboxId: target.id });
+        readError = undefined;
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        readError = error instanceof Error ? error : new Error('Mailbox read failed.');
+      }
+      // A failed read cannot establish that mail is absent or that a cached
+      // verification message is still the current result.
+      const found = readError === undefined
+        ? this.inboxes.get(target.id)?.messages.find((message) => matchesEmailFilter(message, filter))
+        : undefined;
       if (found) return { ...found, mailboxId: target.id };
       const remaining = deadline - this.now();
-      if (remaining <= 0) return undefined;
+      if (remaining <= 0) {
+        if (readError !== undefined) throw new Error(`Could not read the selected mailbox: ${readError instanceof Error ? readError.message : 'Mailbox read failed.'}`);
+        return undefined;
+      }
       await (options.sleep || defaultSleep)(Math.min(options.pollMs ?? WAIT_POLL_MS, remaining), options.signal);
     }
   }

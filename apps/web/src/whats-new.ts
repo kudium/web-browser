@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.38', date: '2026-12-06', title: 'Bitwarden and local passkeys',
+    highlights: [
+      ['A simple Bitwarden setup', 'When no extensions are installed, a compact suggestion in Extensions opens the official Bitwarden listing. Choose the groups where it should run, install it, then sign in to your Bitwarden vault.'],
+      ['Passwords and passkeys from your vault', 'Bitwarden verification popups use the correct browser profile and preserve your workspace when closed. Sign-in, unlock, autofill and passkey registration and authentication have been verified with a dedicated test vault.'],
+      ['Device-local passkeys on your Mac', 'Compatible Macs can use Touch ID with a dedicated provisioned Keychain group. These passkeys are local to the device. iCloud Keychain browser approval remains pending.'],
+      ['Recent tabs that fill the panel', 'The Recent list uses the full panel height, keeping cached previews and the shared tab context menu.'],
+      ['Clearer verification email errors', 'Waiting for an email now reports mailbox read failures accurately, so connection errors do not appear as missing messages.'],
+    ],
+  },
+  {
     version: '1.0.37', date: '2026-12-06', title: 'Flexible panels and recent tabs',
     highlights: [
       ['Arrange panels your way', 'Drag panel headers to the left, right, top or bottom. One compact options menu combines docking, panel layout and window controls. Single-panel mode keeps the same position and size when switching between tools.'],

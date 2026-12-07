@@ -1,5 +1,6 @@
 /** Explicit web-service release build; ordinary builds retain the GitHub feed. */
 const { build } = require('../../package.json');
+const { localPasskeySigning } = require('../scripts/local-passkey-signing.cjs');
 const origin = 'https://browser.kudium.com';
 const releaseChannel = process.env.RELEASE_CHANNEL || 'stable';
 if (!['stable', 'beta'].includes(releaseChannel))
@@ -21,6 +22,7 @@ module.exports = {
   dmg: { ...build.dmg, sign: signed },
   mac: {
     ...build.mac,
+    ...(signed ? localPasskeySigning(process.env.KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE) : {}),
     identity: signed ? 'Kudium LTD' : null,
     notarize: false,
     target: ['dmg', 'zip'],

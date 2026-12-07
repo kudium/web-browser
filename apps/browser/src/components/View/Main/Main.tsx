@@ -109,6 +109,7 @@ import { AccountSyncPublisher } from '../../UI/AccountSyncPublisher';
 import { ActionSuggestions } from '../../UI/ActionSuggestions';
 import { TabSwitcher } from '../../UI/TabSwitcher';
 import { useTabSwitcher } from '../../../utils/hooks/useTabSwitcher';
+import { extensionStoreTab } from '../../../browser/extensionRecommendations';
 import { useNativeOverlayPresentation } from '../../../utils/hooks/useNativeOverlay';
 import {
   groupAccessAction,
@@ -2441,21 +2442,7 @@ export function Main() {
               return false;
             }
           });
-          const store: IApp = existing
-            ? {
-                ...existing,
-                archived: false,
-                extensionInstallTarget: request.profileId,
-              }
-            : {
-                id: crypto.randomUUID(),
-                sessionId: crypto.randomUUID(),
-                name: 'Chrome Web Store',
-                sessionName: 'Chrome Web Store',
-                url: 'https://chromewebstore.google.com/',
-                icon: '',
-                extensionInstallTarget: request.profileId,
-              };
+          const store = extensionStoreTab(existing, request.profileId, request.url);
           if (existing) AppManager.update('id', existing.id, store);
           else AppManager.add(store);
           select(store);

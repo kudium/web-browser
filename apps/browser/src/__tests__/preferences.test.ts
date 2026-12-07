@@ -4,7 +4,8 @@ import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import { defaultPreferences, preferenceControls } from '../browser/preferences';
 import { defaultTodoReminders } from '../browser/reminders';
 import { showBrowserDialog } from '../main/dialogs';
-import { getExtensionProfile } from '../main/extensions';
+import { getExtensionProfile, getExtensionProfiles } from '../main/extensions';
+import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 import {
   applyBrowserPreferences,
   getBrowserPreferences,
@@ -17,7 +18,7 @@ import {
 jest.mock('../main/extensions', () => ({
   configureExtensionToolbar: jest.fn(),
   extensionMenu: () => [],
-  getExtensionProfiles: () => [],
+  getExtensionProfiles: jest.fn(() => []),
   getExtensionProfile: jest.fn(),
   installedExtensionOrigins: () => ['chrome-extension://safe'],
 }));
@@ -37,6 +38,7 @@ test('Activity sounds default off and retire existing chime preferences', () => 
     location.mockRestore();
   }
 });
+
 
 test('Today reminders are opt-in with validated persisted local schedule', () => {
   expect(defaultPreferences.todoReminders).toEqual(defaultTodoReminders);
@@ -726,4 +728,33 @@ it('validates and persists website popup placements separately from trigger posi
     { 'https://example.com': { side: 'right', x: 5000, y: 0 } },
   ]) expect(() => validatePreferences({ personalDataAutofillPopupPositions: value } as any)).toThrow('Invalid autofill popup position');
   updateBrowserPreferences({ personalDataAutofillPopupPositions: {} });
+});
+
+
+it('opens Bitwarden through the trusted store request with the requested group scope', async () => {
+  const owner = { show: jest.fn(), webContents: { send: jest.fn() } } as any;
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: {}, getURL: () => 'file:///trusted/index.html', isDestroyed: () => false,
+  }) as any;
+  (BrowserWindow.fromWebContents as jest.Mock).mockReturnValue(owner);
+  const profile = { id: 'work', name: 'Work', owner, session: {} };
+  (getExtensionProfile as jest.Mock).mockImplementation(id => id === 'work' ? profile : undefined);
+  (getExtensionProfiles as jest.Mock).mockReturnValue([profile]);
+  try {
+    registerPreferences(undefined, sender => sender === contents);
+    const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(call => call[0] === 'browser-preference-action').at(-1)![1];
+    const event = { sender: contents, senderFrame: contents.mainFrame };
+    for (const scope of ['work', 'all']) {
+      await handler(event, 'bitwarden', scope);
+      expect(owner.webContents.send).toHaveBeenLastCalledWith('browser-tab-request', {
+        action: 'store', profileId: scope, url: BITWARDEN_EXTENSION.url,
+      });
+    }
+    expect(owner.show).toHaveBeenCalledTimes(2);
+    await expect(handler(event, 'bitwarden', 'missing')).rejects.toThrow('Choose an available browser profile');
+    await expect(handler({ ...event, senderFrame: {} }, 'bitwarden', 'all')).rejects.toThrow('Untrusted');
+    expect(owner.webContents.send).toHaveBeenCalledTimes(2);
+  } finally {
+    (getExtensionProfiles as jest.Mock).mockReturnValue([]);
+  }
 });

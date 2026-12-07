@@ -169,6 +169,10 @@ loopback redirects.
   mail content can never silently authorize project writes or shell commands.
   Descriptions tell the model that codes are for immediate entry and are never
   saved; the existing one-time-code exclusions in Personal Data remain.
+- Waiting retries transient mailbox failures, but reports the last read failure
+  at timeout instead of claiming no email arrived. Failed reads do not return
+  cached verification messages. `get_email_context` exposes the cached read
+  error without fetching mail or projecting message bodies.
 - `create_email_alias` asks for approval through the normal AI review path,
   because it consumes the user's provider quota.
 - Connected inbox messages are isolated by mailbox ID. Browser inbox content

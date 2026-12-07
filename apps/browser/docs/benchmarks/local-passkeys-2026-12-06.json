@@ -1,0 +1,26 @@
+{
+  "electron": "45.5.0",
+  "packaged": true,
+  "configured": true,
+  "available": true,
+  "signingProbeMs": 31,
+  "physicalCredentialCeremony": "not performed",
+  "iCloudEnabled": false,
+  "date": "2026-12-06",
+  "fixture": "Disposable Developer ID-signed app using production configureLocalPasskeys",
+  "profile": "Kudium Browser Local Passkeys Developer ID",
+  "managedBrowserEntitlement": false,
+  "provisioningRequired": true,
+  "signing": "Developer ID, hardened runtime, deep strict signature verification; local probe not notarized",
+  "virtualTransports": [
+    "internal",
+    "usb"
+  ],
+  "virtualSessions": [
+    "regular memory-only",
+    "private memory-only"
+  ],
+  "nativeCredentialCeremony": "not performed",
+  "phonePairing": "unsupported by current Electron runtime",
+  "PINRequiredSecurityKeys": "unsupported by current Electron runtime"
+}

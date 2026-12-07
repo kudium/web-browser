@@ -106,6 +106,16 @@ route and its separate lifecycle bookkeeping have been removed. Replacing an ext
 sidebar document with an authentication website is not the behavior of
 `tabs.create`, and website embedding restrictions still apply.
 
+Extension `windows.create({type: "popup", url})` supports one document from the
+calling extension's loaded package. The native window uses the same isolated
+profile and shared extension-page navigation/context-menu policy. Its tab
+queries and new-tab actions retain the workspace owner, while `windows.getCurrent`
+from the popup returns the popup's own ID so closing it cannot close the workspace.
+Popups close when their owner closes or their extension unloads. Requests for
+foreign packages, privileged or remote documents, private-profile changes, and
+unsupported window types reject before window creation. Ordinary authentication
+websites continue to use the existing regular-tab route.
+
 ## Chrome extension side panels
 
 `main/extensionSidePanels.ts` adapts the existing authenticated extension router

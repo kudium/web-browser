@@ -1,0 +1,52 @@
+{
+  "runtime": {
+    "electron": "45.5.0",
+    "chromium": "156.0.8078.109",
+    "arch": "arm64"
+  },
+  "extension": {
+    "id": "nngceckbapebfimnlniiiahkandclblb",
+    "version": "2026.11.0"
+  },
+  "outcome": "passed-vault-flows",
+  "verified": [
+    "real sandbox vault sign-in",
+    "vault lock and master-password unlock",
+    "dummy username and password autofill",
+    "passkey saved in Bitwarden through its confirmation UI",
+    "same passkey signs in with verified signature, RP, origin, challenge, presence and verification flags",
+    "closing the passkey prompt and aborting the ceremony preserves the workspace"
+  ],
+  "vendorWarnings": [
+    {
+      "phase": "startup",
+      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+    },
+    {
+      "phase": "sign-in",
+      "message": "Error refreshing access token:  Error: Cannot refresh access token, no refresh token or api keys are stored."
+    },
+    {
+      "phase": "sign-in",
+      "message": "Uncaught (in promise) Error: Cannot refresh access token, no refresh token or api keys are stored."
+    },
+    {
+      "phase": "lock-unlock",
+      "message": "Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'"
+    },
+    {
+      "phase": "lock-unlock",
+      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+    },
+    {
+      "phase": "passkey-create",
+      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+    },
+    {
+      "phase": "passkey-cancel",
+      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+    }
+  ],
+  "scope": "Dedicated sandbox vault on a disposable Electron profile using production adapters. No iCloud Keychain, vendor desktop pairing, real credentials, or installed-app release verified.",
+  "probeSha256": "59439e96fa9b3f139372b9a0001acb32176558eff969002f7bc5c62f48818883"
+}

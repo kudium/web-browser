@@ -512,6 +512,7 @@ export function SidebarPanels({
       )}
       <div
         className="sidebar-feature-content"
+        hidden={showRecent}
         ref={slot}
         style={{ position: 'relative' }}
       >

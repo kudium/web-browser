@@ -16,5 +16,9 @@
     <string>79VCL28M9P</string>
     <key>com.apple.developer.web-browser.public-key-credential</key>
     <true/>
+    <key>keychain-access-groups</key>
+    <array>
+      <string>79VCL28M9P.com.kudium.kudiumbrowser.webauthn</string>
+    </array>
   </dict>
 </plist>

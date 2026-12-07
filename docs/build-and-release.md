@@ -123,6 +123,18 @@ omitted this file and cannot check for updates; affected users need to install
 the corrected stable DMG manually once. Never modify an installed signed bundle
 or overwrite an already published version to repair this.
 
+Device-local Touch ID passkeys use an ordinary Developer ID provisioning profile,
+separate from Apple's managed browser-credential approval. The private release
+config can set `localPasskeyProvisioningProfile`; the shell override is
+`KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE`. Keep this profile outside Git. The
+release preflight and signed packaging validate the Kudium app/team, distribution
+type, expiry and dedicated Keychain group. Packaging embeds the profile and signs
+only the main executable with `entitlements.main.mac.plist`; helpers retain the
+base entitlements. The final ZIP/DMG verifier rejects a passkey-enabled app without
+its valid matching profile. Unsigned local tests and builds without the optional
+profile retain the base entitlements. Adding the restricted Keychain group without
+a profile can produce a valid signature but an app macOS kills at launch.
+
 Incident prevention: inspect the update metadata in both architectures' final
 ZIPs and DMGs, and retain signature, notarization and Gatekeeper verification.
 Do not bypass the metadata gate. A successful build or public feed check alone

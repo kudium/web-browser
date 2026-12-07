@@ -1,12 +1,44 @@
 # Browser passkeys
 
-System passkeys belong to the user's credential provider and relying party. They
-are shared across Kudium login profiles. Kudium does not copy private keys into
-Personal Data or account sync.
+Kudium supports standard WebAuthn and device-local macOS passkeys independently
+of Apple's pending browser-credential approval. Local passkeys use Electron's
+Touch ID authenticator and the Mac's Secure Enclave. They stay on this Mac and
+are isolated by the existing login profile. They do not sync through iCloud,
+Bitwarden or Kudium Account. Keep another sign-in method for access on other
+devices. A temporary private profile does not retain its credential metadata
+after it is discarded, so use a persistent profile for local passkeys you need
+to keep.
+
+Only the packaged Kudium executable signed by our Developer ID with the dedicated
+`79VCL28M9P.com.kudium.kudiumbrowser.webauthn` Keychain group enables local passkeys.
+The one-time signing metadata read has a 1-second timeout and 64 KiB output limit;
+failure leaves browsing and roaming WebAuthn available. The main executable uses
+`assets/entitlements.main.mac.plist` when a validated Developer ID provisioning
+profile is configured; helper processes retain the existing entitlements without
+access to that group. macOS requires the ordinary provisioning profile for this
+Keychain group and application identity. This profile does not require the managed
+browser credential entitlement. Without it, signing can succeed but macOS rejects
+the executable before launch. Unsigned test builds and unconfigured builds retain
+the base entitlements and do not enable this path.
+
+The local release configuration accepts `localPasskeyProvisioningProfile`, or the
+shell can set `KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE`. The profile remains
+outside Git. Signed packaging validates its app/team, macOS distribution type,
+expiry and authorized Keychain group, then embeds it in the app. The installer
+verifier checks it in both ZIPs and DMGs; older installers without the group remain
+valid for publication retry. See `docs/benchmarks/local-passkeys-2026-12-06.json`
+for the disposable signed-app availability check and its limits.
+
+System passkeys, once approved, belong to the user's credential provider and
+relying party and are shared across Kudium login profiles. Kudium does not copy
+either kind of private key into Personal Data or account sync. If both local and
+system providers are available, the shared native picker offers This Mac or
+iCloud and password managers. Chromium supplies the available choices; the
+browser never advertises an unavailable provider.
 
 ## Implementation and runtime prerequisite
 
-`src/main/passkeys.ts` registers account selection for every Electron session
+`src/main/passkeys.ts` registers account and provider selection for every Electron session
 before creating browser views. The native system sheet handles platform passkey
 registration, provider choice, authentication and user verification. Chromium
 retains secure-context, RP ID, origin, Permissions Policy and request lifecycle
@@ -27,10 +59,79 @@ implementation. Non-browser Electron applications retain their existing path.
 The browser only enables platform passkeys when the patched runtime reports
 support (macOS 13.5+ and the browser credential entitlement).
 
-**The checked-in npm Electron binary is not patched. Full system passkey support
-is not available until a patched runtime is built and packaged.** WebAuthn and
-roaming authenticator account selection remain available with stock Electron;
-Electron still lacks security-key PIN entry.
+**The checked-in npm Electron binary is not patched. iCloud/system-provider
+passkeys are not available until the approved, patched runtime is packaged.**
+Device-local Touch ID passkeys and roaming authenticator account selection use
+stock Electron. Ordinary USB keys remain available, but Electron still lacks
+security-key PIN entry. PIN-required keys cannot be promised to work.
+
+Phone QR/Bluetooth pairing is also unavailable in the current Electron runtime:
+it does not expose the hybrid discovery, pairing or transport-selection UI.
+Bitwarden uses its own vault and does not grant access to Apple's iCloud
+Keychain. Do not present a working phone or extension passkey option based on
+virtual authenticator tests.
+
+## Bitwarden extension setup
+
+In Settings > Extensions, choose Extension access, then Set up Bitwarden.
+The action opens the official Chrome Web Store listing in the existing store
+tab. Installation uses the existing package verification, permission review,
+group access and workspace save path. No vault credentials are stored by the
+setup action. Users sign in using Bitwarden's extension button. When the installed
+extension catalog is empty, Settings and the native Extensions menu suggest
+Bitwarden. Opening the menu does not install or download anything; choosing the
+suggestion opens the official listing through the existing store route.
+
+The live integration check uses the official Bitwarden 2026.11.0 extension with
+Kudium's production side-panel and browser API adapters on Electron 45.5.0.
+It verifies the real onboarding screen, background-worker autofill settings
+responses and native WebAuthn fallback while Bitwarden is signed out. Website
+pages must not receive privileged extension APIs. Results and explicit limits
+are recorded in `docs/benchmarks/extension-password-manager.json`.
+
+Bitwarden emits one startup self-message rejection before a receiver exists.
+The native Electron comparison reproduces the same behavior without Kudium's
+adapter. The integration check keeps that warning in its report, allows it only
+before a successful worker response, and fails on repeated or later errors.
+It does not change vendor code, message sender exclusion, authentication or
+premium status. The previous missing `sidePanel.setOptions` handler was a test
+harness omission; production already registers the shared adapter.
+
+Run the optional live check from `apps/browser`:
+
+```sh
+env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/extension-runtime-smoke.cjs
+env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/extension-password-manager-smoke.cjs
+```
+
+The separate opt-in real-vault check uses an owner-only environment file at
+`~/Library/Application Support/Kudium/integration-tests/bitwarden.env` containing
+`BITWARDEN_TEST_EMAIL`, `BITWARDEN_TEST_MASTER_PASSWORD` and
+`BITWARDEN_TEST_ACCOUNT_STATUS=registered`. Use a dedicated `+bitwarden-kudium`
+test address and dummy data only. No test credential is committed or printed.
+Run it from `apps/browser` after registering the test vault:
+
+```sh
+env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/bitwarden-vault-smoke.cjs
+```
+
+It verifies real vault sign-in, master-password lock/unlock, dummy username and
+password autofill, passkey creation through Bitwarden's confirmation window,
+and sign-in with the same passkey. It verifies the actual signature, challenge,
+origin, RP hash and presence/verification flags, and rejects a tampered assertion.
+The cancellation check closes the prompt using its own window ID and aborts the
+site's pending request, preserving the workspace. Closing Bitwarden's prompt
+alone can fall back to the native provider, following Bitwarden's own behavior.
+Results and exact runtime limits are in `docs/benchmarks/bitwarden-vault.json`.
+The shared adapter supplies package-owned popup windows; no new installer,
+vault implementation, vendor-code patch or credential store is introduced.
+
+The real-vault report retains Bitwarden's self-message and duplicate script
+registration warnings. Early sign-in token warnings are allowed only during
+sign-in, before successful vault loading; other errors fail the check. These
+checks do not establish vendor desktop pairing, biometric unlock or iCloud
+Keychain access. They run in disposable profiles with production adapters,
+not the user's installed app. Keep real passwords out of test profiles.
 
 ## Build the runtime
 
@@ -129,6 +230,23 @@ The shared fixture also runs privately, verifies challenges, origin, RP hashes,
 user-verification flags and actual ECDSA signatures outside the renderer, rejects
 tampered assertions and invalid RPs, and checks cancellation/iframe policy. It
 selects only its disposable virtual account. It does not verify native passkeys.
+
+The focused `.erb/scripts/webauthn-transports-smoke.cjs` runs the same signature
+and policy checks for virtual platform and USB authenticators in two separate
+memory-only sessions. Run it from `apps/browser` with
+`node_modules/.bin/electron .erb/scripts/webauthn-transports-smoke.cjs`.
+It does not touch physical keys, native passkeys or phone pairing. The invalid-RP
+fixture uses a public suffix, avoiding a related-origin network lookup that can
+race its timeout when offline.
+
+Local Touch ID acceptance uses a Developer ID-signed app with the dedicated
+Keychain group on a supported Mac. Check platform availability without a virtual
+authenticator, then register and sign in on an HTTPS test relying party with
+server-side challenge/signature validation. Verify cancellation, navigation,
+separate login profiles and persistence after restarting the browser. No approval
+for the managed browser entitlement is required for this local path; the ordinary
+Developer ID profile is required. Availability alone does not prove a completed
+native ceremony.
 
 Native acceptance requires an approved signed app using the patched runtime:
 

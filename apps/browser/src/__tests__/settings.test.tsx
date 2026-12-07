@@ -78,6 +78,7 @@ it('defaults extension access to all apps and carries it into store and manageme
       action === 'info'
         ? {
             profiles: [{ id: 'personal', name: 'Personal', extensions: 0 }],
+            extensionCatalog: [],
             languages: ['en-US'],
             versions: { kudiumbrowser: '1', engine: '45', chromium: '1' },
           }
@@ -109,6 +110,39 @@ it('defaults extension access to all apps and carries it into store and manageme
   await waitFor(() =>
     expect(browser.preferenceAction).toHaveBeenCalledWith('extensions', 'all')
   );
+  const bitwarden = screen.getByRole('button', { name: 'Set up Bitwarden' });
+  await waitFor(() => expect(bitwarden).toBeEnabled());
+  expect(screen.getByText('Suggested')).toBeVisible();
+  fireEvent.click(bitwarden);
+  await waitFor(() =>
+    expect(browser.preferenceAction).toHaveBeenCalledWith('bitwarden', 'all')
+  );
+  await waitFor(() => expect(bitwarden).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Extension access' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Personal/ }));
+  fireEvent.click(bitwarden);
+  await waitFor(() =>
+    expect(browser.preferenceAction).toHaveBeenCalledWith('bitwarden', 'personal')
+  );
+});
+
+it('hides the suggestion after installation even when no extensions are loaded in the current group', async () => {
+  (browser.preferences as jest.Mock).mockResolvedValue(defaultPreferences);
+  let extensionCatalog: { id: string; name: string }[] = [];
+  (browser.preferenceAction as jest.Mock).mockImplementation(() => Promise.resolve({
+    profiles: [{ id: 'personal', name: 'Personal', extensions: 0 }],
+    extensionCatalog,
+    languages: ['en-US'],
+    versions: {},
+  }));
+  render(<Theme><Settings /></Theme>);
+  fireEvent.change(screen.getByLabelText('Search settings'), {target: {value: 'Extensions'}});
+  expect(await screen.findByText('Suggested')).toBeVisible();
+  extensionCatalog = [{id: 'installed-elsewhere', name: 'Another extension'}];
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(screen.queryByText('Suggested')).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', {name: 'Set up Bitwarden'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Open Chrome Web Store'})).toBeVisible();
 });
 
 it('lets users customize sleeping timeout, pinned tabs and website exclusions', async () => {

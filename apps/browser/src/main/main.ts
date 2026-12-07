@@ -674,7 +674,7 @@ app
 
     // createNewWindow(ADD_APP_WINDOW);
     if (!hasInstanceLock) return;
-    registerPasskeys();
+    await registerPasskeys();
     const { advanced } = getBrowserPreferences();
     configureDNS(advanced);
     if (advanced.startupMode === 'pages')
