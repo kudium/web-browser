@@ -190,6 +190,14 @@ missing markup as well as CSS regressions. For actual macOS mouse acceptance, ru
 `node .erb/scripts/run-window-drag-region-smoke.cjs --os-mouse` from
 `apps/browser`; this requires existing macOS input-posting permission.
 
+The working-page row fixture also runs before signing. It renders the production
+`AIWorkingTabsBadge` with the production stylesheet at 760/360px in light/dark
+appearance and checks full-width labels, transparent pointer focus, hover and
+keyboard actions, and disabled Stop behavior. Run
+`node .erb/scripts/run-ai-working-tabs-layout-smoke.cjs` from `apps/browser`.
+Set `KUDIUM_WORKING_PAGES_EVIDENCE` to save screenshots. Its Stop callback is a
+fixture; controller cancellation and stale-session cleanup have separate tests.
+
 Both signed application bundles are submitted to Apple before waiting for review.
 Uploads use the direct S3 endpoint rather than transfer acceleration, with a
 30-minute upload limit. A transport failure stops the release; it never bypasses

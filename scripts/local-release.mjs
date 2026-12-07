@@ -51,6 +51,7 @@ export function buildSteps(checkout, artifacts, tag) {
     ['node', ['.erb/scripts/run-extension-side-panel-smoke.cjs', '--ui'], browser],
     ['node', ['.erb/scripts/run-autofill-password-smoke.cjs'], browser],
     ['node', ['.erb/scripts/run-window-drag-region-smoke.cjs'], browser],
+    ['node', ['.erb/scripts/run-ai-working-tabs-layout-smoke.cjs'], browser],
   ];
   for (const arch of ['arm64', 'x64']) {
     const build = path.join(artifacts, 'builds', arch);

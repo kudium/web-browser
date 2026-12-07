@@ -246,7 +246,7 @@ export function AIWorkingTabsBadge({
                 {onStop && !!tab.agentIds?.length && (
                   <button
                     type="button"
-                    className="ai-working-tab-stop"
+                    className="ai-working-tab-stop chrome-icon-button workspace-row-action"
                     aria-label={`Stop AI on ${tab.name}`}
                     title={`Stop ${tab.agentName || 'AI'} browser work`}
                     disabled={stopping.has(tab.id)}

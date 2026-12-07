@@ -423,7 +423,7 @@ browser-action-list::part(action) { width: 26px; height: 26px; padding: 3px; }
 .preferences-navigation .rt-TabsTriggerInner { background: transparent !important; }
 .radix-themes .rt-BaseTabListTrigger:focus-visible { outline:none; box-shadow:none; background-color:var(--gray-a4);  }
 .sidebar-app:focus-visible, .folder-heading:focus-visible, .new-tab-button:focus-visible, .space-switch:focus-visible { outline-color: var(--gray-8); }
-html[data-input-modality="pointer"] .radix-themes :is(button, a, [role="tab"], [role="button"], [role="separator"]):not(:is(.horizontal-tab-select, .space-title-toggle, .space-title-menu, .folder-heading, .tab-preview-row > button:first-child, .developer-terminal-tab [role="tab"], .site-hook-list-row > .site-hooks-list-item)):focus { outline:none; box-shadow:none; background-color:var(--gray-a4); }
+html[data-input-modality="pointer"] .radix-themes :is(button, a, [role="tab"], [role="button"], [role="separator"]):not(:is(.horizontal-tab-select, .ai-working-tab-open, .space-title-toggle, .space-title-menu, .folder-heading, .tab-preview-row > button:first-child, .developer-terminal-tab [role="tab"], .site-hook-list-row > .site-hooks-list-item)):focus { outline:none; box-shadow:none; background-color:var(--gray-a4); }
 .preferences-brand, .preferences-navigation, .sidebar-navigation, .sidebar-app-copy, .horizontal-tab-select { user-select: none; }
 
 .pane-tab-strips { display: flex; flex: 1; min-width: 0; height: 40px; }
@@ -2510,7 +2510,7 @@ body.project-terminal-dragging, body.project-terminal-dragging * { cursor:row-re
 
 /* Keyboard focus uses a quiet surface highlight instead of a hard ring. */
 :focus-visible { outline:none!important; }
-:where(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]):not(:is(.horizontal-tab-select, .space-title-toggle, .space-title-menu, .folder-heading, .tab-preview-row > button:first-child, .developer-terminal-tab [role="tab"], .site-hook-list-row > .site-hooks-list-item)):focus-visible {
+:where(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"]):not(:is(.horizontal-tab-select, .ai-working-tab-open, .space-title-toggle, .space-title-menu, .folder-heading, .tab-preview-row > button:first-child, .developer-terminal-tab [role="tab"], .site-hook-list-row > .site-hooks-list-item)):focus-visible {
   outline:none!important;
   box-shadow:inset 0 0 0 100px var(--gray-a4)!important;
 }
@@ -2864,7 +2864,7 @@ body.project-terminal-dragging, body.project-terminal-dragging * { cursor:row-re
 .ai-working-tabs-heading > strong { font-weight:500; }
 .ai-working-tabs-heading > span { color:var(--gray-9); font-size:11px; font-variant-numeric:tabular-nums; }
 .ai-working-tabs-list { display:flex; flex-direction:column; gap:4px; max-height:360px; overflow-y:auto; overscroll-behavior:contain; }
-.ai-working-tab-row { display:flex; align-items:center; gap:12px; width:100%; min-width:0; padding:8px; border:0; border-radius:10px; background:transparent; color:var(--gray-12); text-align:left; cursor:pointer; }
+.ai-working-tab-row { position:relative; display:flex; align-items:center; gap:12px; width:100%; min-width:0; padding:8px; border:0; border-radius:10px; background:transparent; color:var(--gray-12); text-align:left; cursor:pointer; }
 .ai-working-tab-row:hover { background:var(--gray-a3); }
 .ai-working-tabs-popover .ai-working-tab-row:focus-within { background:var(--gray-a3); }
 .ai-working-tab-open > .app-icon { display:grid; place-items:center; flex:0 0 28px; width:28px; height:28px; border-radius:6px; background:transparent; }
@@ -6995,9 +6995,9 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 
 /* Sidebar row actions share the collection controls' size and appearance. */
 .sidebar-apps { --sidebar-action-size:26px; --sidebar-action-gap:2px; --sidebar-action-step:calc(var(--sidebar-action-size) + var(--sidebar-action-gap)); }
-.sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .sidebar-group-chevron, .folder-options, .collection-add, .space-search-result-reveal) { box-sizing:border-box; width:var(--sidebar-action-size); min-width:var(--sidebar-action-size); height:var(--sidebar-action-size); flex-basis:var(--sidebar-action-size); border-radius:4px; background:color-mix(in srgb, var(--gray-3) 30%, transparent); color:var(--sidebar-ink); }
-.sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .folder-options, .collection-add, .space-search-result-reveal):is(:hover, :focus-visible) { background:color-mix(in srgb, var(--gray-5) 45%, transparent); color:var(--sidebar-ink); }
-.sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .folder-options, .collection-add, .space-search-result-reveal) svg[stroke] { width:14px; height:14px; stroke-width:2.5; }
+.workspace-row-action, .sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .sidebar-group-chevron, .folder-options, .collection-add, .space-search-result-reveal) { box-sizing:border-box; width:var(--sidebar-action-size,26px); min-width:var(--sidebar-action-size,26px); height:var(--sidebar-action-size,26px); flex-basis:var(--sidebar-action-size,26px); border-radius:4px; background:color-mix(in srgb, var(--gray-3) 30%, transparent); color:var(--sidebar-ink,var(--gray-12)); }
+.workspace-row-action:is(:hover, :focus-visible), .sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .folder-options, .collection-add, .space-search-result-reveal):is(:hover, :focus-visible) { background:color-mix(in srgb, var(--gray-5) 45%, transparent); color:var(--sidebar-ink,var(--gray-12)); }
+.workspace-row-action svg[stroke], .sidebar-apps :is(.sidebar-group-tab-close, .folder-tab-branch-toggle, .folder-tab-branch-add, .sidebar-app-terminal, .sidebar-app-add, .sidebar-app-close, .folder-options, .collection-add, .space-search-result-reveal) svg[stroke] { width:14px; height:14px; stroke-width:2.5; }
 .sidebar-apps .sidebar-group-chevron { padding:6px; right:7px; top:calc(50% - 13px); stroke-width:2.5; }
 
 .folder-tab-branch { --branch-accent:var(--website-color, var(--kudium-primary, var(--accent-9))); min-width:0; margin:0; padding:0; border:0; border-radius:8px; background:color-mix(in srgb, var(--branch-accent) 12%, transparent); }
@@ -7340,13 +7340,15 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 .recent-tabs-current { flex:0 0 5px; width:5px; height:5px; border-radius:50%; background:var(--accent-9); }
 
 
-.ai-working-tab-open { display:flex; align-items:center; gap:12px; flex:1; min-width:0; padding:0; border:0; background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
-.ai-working-tab-open:focus-visible { outline:2px solid var(--accent-8); outline-offset:3px; border-radius:5px; }
-.ai-working-tab-actions { position:relative; display:grid; place-items:center; flex:0 0 24px; width:24px; height:24px; }
-.ai-working-tab-stop { position:absolute; inset:0; display:grid; place-items:center; padding:0; border:0; border-radius:6px; background:var(--gray-a4); color:var(--gray-12); opacity:0; pointer-events:none; cursor:pointer; }
+.ai-working-tabs-popover .ai-working-tab-open { display:flex; align-items:center; gap:12px; flex:1; min-width:0; padding:0; border:0; background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
+.ai-working-tabs-popover .ai-working-tab-open:is(:hover,:focus,:focus-visible,:active) { background:transparent; box-shadow:none; outline:none; }
+.ai-working-tab-row:has(.ai-working-tab-open:focus-visible) { outline:2px solid var(--accent-8); outline-offset:-2px; }
+.ai-working-tab-row:is(:hover,:focus-within,[data-active=true]) .ai-working-tab-details { mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent); }
+.ai-working-tab-actions { position:absolute; right:8px; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:26px; height:26px; }
+.ai-working-tab-stop.chrome-icon-button { position:absolute; inset:0; padding:0; opacity:0; pointer-events:none; transition:opacity 100ms ease, background 100ms ease; }
 .ai-working-tab-row:is(:hover,:focus-within) .ai-working-tab-stop { opacity:1; pointer-events:auto; }
 .ai-working-tab-row:is(:hover,:focus-within) .ai-working-tab-actions[data-stoppable=true] > .ai-working-tab-indicator { opacity:0; }
-.ai-working-tab-stop:hover { background:var(--gray-a6); }
-.ai-working-tab-stop:focus-visible { outline:2px solid var(--accent-8); outline-offset:2px; }
-.ai-working-tab-stop:disabled { opacity:1; cursor:wait; }
-@media (hover:none) { .ai-working-tab-stop { opacity:1; pointer-events:auto; } .ai-working-tab-actions[data-stoppable=true] > .ai-working-tab-indicator { opacity:0; } }
+.ai-working-tab-stop.chrome-icon-button:disabled { opacity:1; cursor:wait; }
+@media (hover:none) { .ai-working-tab-stop.chrome-icon-button { opacity:1; pointer-events:auto; } .ai-working-tab-actions[data-stoppable=true] > .ai-working-tab-indicator { opacity:0; } }
+
+@media (prefers-reduced-motion:reduce) { .ai-working-tab-stop { transition:none; } }

@@ -1,0 +1,110 @@
+// Production-component Chromium check for full-width labels and overlay controls.
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-working-pages-'));
+app.setPath('userData', temporary);
+const evidence = process.env.KUDIUM_WORKING_PAGES_EVIDENCE;
+const bundle = require('esbuild').buildSync({
+  stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {Theme} from '@radix-ui/themes';
+    import {AIWorkingTabsBadge} from './src/components/UI/AIWorkingTabsBadge';
+    const c=window.fixtureConfig;
+    window.selected=0; window.stopped=0;
+    createRoot(document.querySelector('#root')).render(<Theme appearance={c.appearance}>
+      <AIWorkingTabsBadge activeTabId="one" onSelect={()=>window.selected++}
+        onStop={()=>{window.stopped++; return new Promise(resolve=>window.finishStop=resolve);}}
+        tabs={[{id:'one',name:'Bitwarden Password Manager - Chrome Web Store',
+          agentName:'Workspace Agent with a long descriptive name',agentIds:['external-one'],active:true,
+          tab:{id:'one',name:'Bitwarden',url:'https://example.test/',icon:''}}]}/>
+    </Theme>);
+  ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"' },
+}).outputFiles[0].text;
+fs.writeFileSync(path.join(temporary, 'fixture.js'), bundle);
+const css = fs.readFileSync(require.resolve('@radix-ui/themes/styles.css'), 'utf8') + '\n' +
+  fs.readFileSync('src/renderer/index.css', 'utf8').replace(/^@import[^;]+;/, '');
+fs.writeFileSync(path.join(temporary, 'fixture.css'), css);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+app.whenReady().then(async () => {
+  const window = new BrowserWindow({ show: true, webPreferences: { backgroundThrottling: false } });
+  const evaluate = source => window.webContents.executeJavaScript(source);
+  try {
+    if (evidence) fs.mkdirSync(evidence, { recursive: true });
+    for (const width of [760, 360]) for (const appearance of ['light', 'dark']) {
+      window.setContentSize(width, 420);
+      fs.writeFileSync(path.join(temporary, 'index.html'), `<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.loading-spinner,.rt-PopoverContent{animation:none!important}</style><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({appearance})}</script><script src="fixture.js"></script>`);
+      await window.loadFile(path.join(temporary, 'index.html'));
+      await wait(100);
+      await evaluate(`document.querySelector('.ai-working-tabs-banner').click()`);
+      await wait(120);
+      await evaluate(`document.activeElement.blur();document.documentElement.dataset.inputModality='pointer'`);
+      window.webContents.sendInputEvent({ type: 'mouseMove', x: width - 2, y: 418 });
+      await wait(150);
+      const metrics = () => evaluate(`(() => {
+        const row=document.querySelector('.ai-working-tab-row'), open=row.querySelector('.ai-working-tab-open'), details=row.querySelector('.ai-working-tab-details'), stop=row.querySelector('.ai-working-tab-stop');
+        const r=row.getBoundingClientRect(), o=open.getBoundingClientRect(), d=details.getBoundingClientRect(), s=stop.getBoundingClientRect();
+        return { rowRight:r.right, openRight:o.right, detailsWidth:d.width, stopRight:s.right, stopWidth:s.width,
+          stopOpacity:getComputedStyle(stop).opacity, stopCSSWidth:parseFloat(getComputedStyle(stop).width), background:getComputedStyle(open).backgroundColor,
+          overflow:document.documentElement.scrollWidth>innerWidth, disabled:stop.disabled };
+      })()`);
+      const before = await metrics();
+      assert.equal(before.stopOpacity, '0', 'Stop stays hidden until hover/focus');
+      assert.equal(before.background, 'rgba(0, 0, 0, 0)', 'Primary button has no separate surface');
+      assert.equal(before.overflow, false);
+      assert(Math.abs(before.openRight - (before.rowRight - 8)) < 1, 'Primary action uses the complete row width');
+      assert.equal(before.stopCSSWidth, 26, 'Uses the collection action size');
+      const capture = async state => {
+        if (evidence) {
+          window.webContents.invalidate();
+          await wait(80);
+          fs.writeFileSync(path.join(evidence, `${width}-${appearance}-${state}.png`), (await window.webContents.capturePage()).toPNG());
+        }
+      };
+      await capture('default');
+      const point = await evaluate(`(() => {const r=document.querySelector('.ai-working-tab-row').getBoundingClientRect();return{x:Math.round(r.x+10),y:Math.round(r.y+10)}})()`);
+      window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+      await wait(140);
+      const hover = await metrics();
+      assert.equal(hover.stopOpacity, '1');
+      assert.equal(hover.detailsWidth, before.detailsWidth, 'Hover never shortens or reflows the label');
+      await capture('hover');
+      await evaluate(`document.querySelector('.ai-working-tab-open').focus()`);
+      assert.equal((await metrics()).background, 'rgba(0, 0, 0, 0)', 'Global pointer focus cannot paint an inner card');
+      await capture('pointer-focus');
+      await evaluate(`document.documentElement.dataset.inputModality='keyboard'`);
+      window.focus();
+      window.webContents.focus();
+      window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+      window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+      await wait(30);
+      assert(await evaluate(`document.activeElement.matches('.ai-working-tab-stop:focus-visible')`), `Stop is reachable by keyboard with visible focus: ${await evaluate('document.activeElement.outerHTML')}`);
+      assert(await evaluate(`getComputedStyle(document.activeElement).boxShadow!=='none'`), 'Keyboard focus retains the shared control highlight');
+      assert.equal((await metrics()).stopOpacity, '1');
+      await capture('keyboard-focus');
+      await evaluate(`document.querySelector('.ai-working-tab-open').focus()`);
+      assert.equal((await metrics()).background, 'rgba(0, 0, 0, 0)', 'Keyboard focus also keeps the primary button transparent');
+      assert.equal(await evaluate(`getComputedStyle(document.activeElement).boxShadow`), 'none', 'Keyboard focus cannot paint a nested highlight');
+      await capture('keyboard-row');
+      await evaluate(`document.querySelector('.ai-working-tab-stop').focus()`);
+      await evaluate(`document.querySelector('.ai-working-tab-stop').click()`);
+      await wait(30);
+      assert.equal((await metrics()).disabled, true);
+      assert.equal(await evaluate('window.selected'), 0, 'Stop does not open the tab');
+      assert.equal(await evaluate('window.stopped'), 1);
+      await capture('stopping');
+      await evaluate('window.finishStop();undefined');
+      await wait(30);
+      assert.equal((await metrics()).disabled, false);
+    }
+    console.log('PASS working-page rows at 760/360px, light/dark: full-width labels, transparent pointer focus, hover/keyboard actions and stopping state.');
+  } finally {
+    window.destroy();
+    app.quit();
+  }
+}).catch(error => { console.error(error); app.exit(1); });
+app.on('will-quit', () => fs.rmSync(temporary, { recursive: true, force: true }));

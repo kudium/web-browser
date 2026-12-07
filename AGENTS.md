@@ -2,6 +2,14 @@
 This project is linked to Kudium Browser. Read `kudium.workspace.json` and use the Kudium MCP tools; if the server is missing, run `npx @kudiumbrowser/mcp setup`.
 <!-- kudium:browser-reference:end -->
 
+## Browser UI design
+
+Read [apps/browser/Design.md](apps/browser/Design.md) before changing browser UI.
+Follow its **List rows and hover actions** contract for every new row button:
+reuse the tab/group/collection controls, overlay actions without reducing text
+width, show them on hover or keyboard focus, and keep one background on the row.
+Verify the rendered hover and focus states with the production stylesheet.
+
 ## Shared browser UI and extension adapters
 
 Read [apps/browser/docs/sidebar-panels.md](apps/browser/docs/sidebar-panels.md)

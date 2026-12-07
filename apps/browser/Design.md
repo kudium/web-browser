@@ -1,5 +1,45 @@
 # Preferences design
 
+## List rows and hover actions
+
+This contract applies to tabs, nested tabs, groups, collections, search results,
+recent tabs and working-page lists. Use the existing tab/group/collection pattern
+before inventing a new row layout.
+
+- The row owns its background and hover/selected state. Its primary button stays
+  transparent during hover, pointer focus, keyboard focus and activation. Never
+  create a second rounded surface inside the row. Check global focus rules too.
+- Keep the title and secondary text at full row width. Position actions absolutely
+  at the trailing edge, centered vertically. Do not reserve a flex column or add
+  padding that shortens the label when adding an action. Fade text beneath the
+  overlay while actions or working indicators are visible, without reflowing it.
+- Reveal actions on row hover and `:focus-within`. Hidden actions use opacity zero
+  and no pointer events but remain reachable by keyboard. Touch devices show the
+  controls, and a pending action stays visible and disabled until it settles.
+- Reuse `chrome-icon-button` and `workspace-row-action` for new standalone row
+  actions. The latter shares the collection controls' 26px size, 4px corner radius,
+  transparent gray material and 14px icon with 2.5 stroke weight. Sidebar-specific
+  controls use the same shared style rule. Do not add a prominent filled button.
+- A loading indicator and its Stop control occupy the same overlay position.
+  Replace the indicator on hover/focus, keeping the row geometry unchanged.
+- Keep the primary row action and secondary action as sibling buttons, never
+  nested buttons. Give the action an accessible name and tooltip; stopping work
+  must not also open the tab. Keep keyboard focus visible on the row or control.
+
+Inspect production-component Electron renders at normal and narrow widths in
+light and dark appearance, including long titles, default, hover, pointer focus,
+keyboard focus and pending/disabled states. Compare label bounds before and after
+hover and check the transparent primary button. Functional tests alone cannot
+detect a nested focus background or a shortened label. See `AIWorkingTabsBadge`
+and the shared row-action rules in `src/renderer/index.css` for the current pattern.
+
+The stable/beta release gate runs `node .erb/scripts/run-ai-working-tabs-layout-smoke.cjs`
+from `apps/browser`. It checks production markup and CSS for full-width labels,
+transparent pointer focus, hover/keyboard controls and disabled Stop behavior at
+760/360px in light/dark. Set `KUDIUM_WORKING_PAGES_EVIDENCE` to a directory to save
+screenshots for inspection. The fixture uses disposable data and a mocked Stop
+callback; session cancellation is covered by the controller tests.
+
 ## Intent
 Preferences should feel like a calm desktop utility: clear labels, restrained color, familiar controls, and predictable spacing. Use Apple’s hierarchy and progressive disclosure as inspiration while retaining Kudium Browser’s existing behavior.
 
