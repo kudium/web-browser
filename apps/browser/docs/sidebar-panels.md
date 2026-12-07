@@ -747,3 +747,22 @@ The commit splitter retains the draft and diff while resizing from a compact
 22px and 24px controls; amend guidance remains scrollable at small sizes.
 Local reads retain a 30-second limit. Finder-launched processes include common
 developer-tool paths without loading shell profiles or bypassing repository hooks.
+
+
+## Working-page controls
+
+The Chat toolbar hover card and composer badge share `AIWorkingTabsBadge` and
+one workspace-owned Stop callback. Each row exposes Stop on hover or keyboard
+focus, with a persistent touch target. Stop uses the displayed controller IDs
+and current ownership rather than the selected chat or focused tab, so stale
+rows cannot stop a different agent. It aborts that controller's browser action,
+dismisses owned dialogs and settles pointer/debugger cleanup before releasing
+its pages. External sessions remain paused until the user chooses Resume in
+External AI or confirms `resume_control`; other controllers continue working.
+This controls browser access, not the separate external model process.
+
+External request completion and failure share an idle cleanup callback for
+claims and activity views. Pending website dialogs retain ownership until
+handled or stopped. A disconnected request cannot claim pages or clear a
+replacement session's ownership when its delayed work finishes. Terminal
+activity events also remove the matching renderer entry as a fallback.

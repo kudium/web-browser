@@ -523,6 +523,9 @@ const electronHandler = {
     stop(conversationId?: string): Promise<void> {
       return invokeWhenReady('ai-stop', conversationId);
     },
+    stopWorkingTab(tabId: string, agentIds: string[]): Promise<void> {
+      return invokeWhenReady('ai-stop-working-tab', tabId, agentIds);
+    },
     activityLog(): Promise<AIActivityLogEntry[]> {
       return invokeWhenReady('ai-activity-log');
     },

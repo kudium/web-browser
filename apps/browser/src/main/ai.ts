@@ -1971,7 +1971,7 @@ return function registerScopedAI(
       if (window === host || (!privateMode && access.settingsWindow?.(window.webContents)))
         window.webContents.send('ai-mcp-changed', {
           ...status,
-          paused: humanControl,
+          paused: humanControl || controllers.hasStopped(),
         });
     });
   };
@@ -2394,7 +2394,13 @@ return function registerScopedAI(
     for (const input of state.privateInputs.values()) input.dispose();
     state.privateInputs.clear();
     if (!host.isDestroyed()) sendUI('ai-event', { type:'activity', text:'', agentId:state.agentId, agentName:state.agentName, conversationId:state.conversationId, active:false, workingTabIds:[] });
-  }, 32, state => !!state.run || state.dialogs.busy() || !!state.composerQueue?.hasPending);
+  }, 32, state => !!state.run || state.dialogs.busy() || !!state.composerQueue?.hasPending, (state, id) => {
+    // Tool success, rejection and disconnect must clear the same presentation.
+    state.workingTabId = undefined;
+    state.workingTabIds.clear();
+    state.activityLayer?.set();
+    if (!host.isDestroyed()) sendUI('ai-event', { type:'activity', text:'', agentId:id, agentName:state.agentName, conversationId:state.conversationId, active:false, workingTabIds:[] });
+  });
   function executionState(): ExecutionState {
     return controllers.current()?.state || controllers.state(`chat:${conversationStore!.current().id}`) || primaryExecutionState;
   }
@@ -3225,7 +3231,8 @@ return function registerScopedAI(
       if (!executionState().externalRun)
         throw new Error('This tool resumes external AI control only.');
       const reason = aiHandoffReason(args.reason);
-      if (!humanControl) return { resumed: true, alreadyActive: true };
+      const ownerId = controllers.current()?.id;
+      if (!humanControl && (!ownerId || !controllers.isStopped(ownerId))) return { resumed: true, alreadyActive: true };
       const approval = await dialog.showMessageBox(host, {
         type: 'question',
         signal,
@@ -3238,6 +3245,7 @@ return function registerScopedAI(
       signal.throwIfAborted();
       if (approval.response !== 1)
         throw new Error('User declined resuming external AI.');
+      if (ownerId) controllers.resumeSession(ownerId);
       setHumanControl(false);
       notifyMCP(mcp.status());
       return {
@@ -8167,6 +8175,55 @@ return function registerScopedAI(
     return resumeSavedTask();
   });
 
+  ipcMain.handle('ai-stop-working-tab', async (event, tabId: unknown, agentIds: unknown) => {
+    trusted(event, true);
+    if (typeof tabId !== 'string' || !Array.isArray(agentIds) || !agentIds.length || agentIds.length > 32 ||
+        agentIds.some(id => typeof id !== 'string' || !id || id.length > 256))
+      throw new Error('Choose a current working page and its AI controller.');
+    const owners = controllers.ownersForTab(tabId, agentIds as string[], state => state.workingTabIds.has(tabId));
+    if (agentIds.includes('builtin') && (controllers.owner(tabId) === 'builtin' || primaryExecutionState.workingTabIds.has(tabId)))
+      owners.push('builtin');
+    const stop = async (state: ExecutionState, id: string) => {
+      const pages = [...state.workingTabIds];
+      controllers.stopSession(id, !state.conversationId);
+      state.composerQueue?.pause();
+      state.run?.abort();
+      state.externalRun?.abort();
+      state.externalAccessReview.cancel();
+      state.pauseRequested = false;
+      state.externalRecovery = new AIRecoveryObservation();
+      clearPrivateInputs();
+      try {
+        if (state.activeCheckpoint?.taskId) tasks?.finishPaused(state.activeCheckpoint.taskId, 'Task stopped.');
+        state.activeCheckpoint = undefined;
+        saveCheckpoint();
+      } catch (error) {
+        emit({ type:'error', text:`Could not save task history: ${(error as Error).message}` });
+      }
+      releaseAIDownloads(id, true);
+      try {
+        await Promise.all([
+          state.dialogs.stop(),
+          ...pages.map(page => access.contents(page)).filter((contents): contents is WebContents => !!contents)
+            .map(contents => settleAIProtocol(contents)),
+        ]);
+      } finally {
+        controllers.release(id);
+        state.workingTabId = undefined;
+        state.workingTabIds.clear();
+        state.activityLayer?.set();
+        emit({ type:'done', text:'' });
+      }
+    };
+    try {
+      await Promise.all(owners.map(id => id === 'builtin'
+        ? controllers.withState(id, primaryExecutionState, state => stop(state, id))
+        : controllers.withContext(id, state => stop(state, id))));
+    } finally {
+      notifyMCP(mcp.status());
+    }
+  });
+
   ipcMain.handle('ai-stop', async (event, conversationId?: string) => {
     if (conversationId && conversationId !== currentConversation().id) throw new Error('Return to this conversation before stopping it.');
     trusted(event);
@@ -8241,6 +8298,8 @@ return function registerScopedAI(
           'Project tools are unavailable through the relay. The user can allow them in External AI → Relay.'
         );
       const identity = context?.sessionId || `${context?.connector?.id || 'local'}:${context?.client?.id || 'default'}`;
+      if (controllers.isStopped(identity) && name !== 'resume_control')
+        throw new Error('The user stopped this AI. Ask them to resume browser access, or use resume_control only when they explicitly request continuing.');
       return controllers.execute(identity, signal, async (state, controller) => {
       state.agentId = identity;
       state.agentName = context?.client?.name || context?.connector?.name || context?.sessionName || 'External AI';
@@ -8248,6 +8307,8 @@ return function registerScopedAI(
       // A relay connector is capped at its ceiling even in a Full-access group.
       const previousTask = executionState().taskAccessMode;
       let capped = false;
+      const client = context?.client;
+      try {
       if (connector) {
         executionState().relayConnector = connector;
         const current = executionState().taskAccessMode ?? accessMode;
@@ -8258,7 +8319,6 @@ return function registerScopedAI(
       }
       // A named client is capped at its own ceiling the same way; the cap
       // never raises the mode. The client name reaches receipts and the audit log.
-      const client = context?.client;
       executionState().externalClient = client;
       if (client?.ceiling) {
         const current = executionState().taskAccessMode ?? accessMode;
@@ -8273,7 +8333,6 @@ return function registerScopedAI(
         source: 'external',
         text: `External AI${connector ? ` (${connector.name})` : client ? ` (${client.name})` : ''} · ${name.replace(/_/g, ' ')}`,
       });
-      try {
         controller.signal.throwIfAborted();
         const recovery = executionState().externalRecovery;
         const tabId = typeof args.tabId === 'string' ? args.tabId : scopeTab();
@@ -8370,6 +8429,7 @@ return function registerScopedAI(
   });
   ipcMain.handle('ai-resume-external', (event) => {
     trusted(event, true);
+    controllers.resumeAll();
     setHumanControl(false);
     executionState().taint.reset();
     executionState().activityLayer?.set();
@@ -8525,7 +8585,7 @@ return function registerScopedAI(
       if (action === 'status') {
         await mcp.ready;
         binding.assert();
-        return { ...mcp.status(), paused: humanControl };
+        return { ...mcp.status(), paused: humanControl || controllers.hasStopped() };
       }
       if (action === 'connection') return mcp.connection();
       if (action === 'clients') return mcp.clients();
@@ -8591,7 +8651,7 @@ return function registerScopedAI(
         binding.assert();
         if (enable && status.running) setHumanControl(false);
         notifyMCP(status);
-        return { ...status, paused: humanControl };
+        return { ...status, paused: humanControl || controllers.hasStopped() };
       }
       throw new Error('Unknown external control action.');
     } finally {
@@ -8662,6 +8722,7 @@ return function registerScopedAI(
       'ai-conversations',
       'ai-resume',
       'ai-stop',
+      'ai-stop-working-tab',
       'ai-takeover',
       'ai-resume-external',
       'ai-personal-agents',

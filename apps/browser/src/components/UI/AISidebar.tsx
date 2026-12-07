@@ -101,6 +101,7 @@ const noPickerIcon = () => null;
 export function AISidebar({
   workingTabs = [],
   onFocusWorkingTab,
+  onStopWorkingTab,
   activeTabId,
   contextRequest,
   developerRequest = 0,
@@ -168,6 +169,7 @@ export function AISidebar({
   promptRequest?: { text: string; token: number; append?: boolean };
   workingTabs?: AIWorkingTab[];
   onFocusWorkingTab?: (id: string) => void;
+  onStopWorkingTab?: (tab: AIWorkingTab) => Promise<void>;
   activeTabId?: string;
   focusedTabId?: string;
   developerRequest?: number;
@@ -2057,6 +2059,7 @@ export function AISidebar({
               activeTabId={activeTabId}
               waitingForReply={!!feedbackId}
               onSelect={(id) => (onFocusWorkingTab || onFocusTab)?.(id)}
+              onStop={onStopWorkingTab}
             />
             {feedbackId && (
               <div className="ai-feedback-attention" role="alert">

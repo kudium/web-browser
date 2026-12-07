@@ -150,7 +150,7 @@ import { AISidebar } from '../../UI/AISidebar';
 import { focusAssistantPanel } from '../../UI/AssistantPanelHost';
 import { hasFloatingAssistantPanels } from '../../../utils/assistantPanelPlacement';
 import { ChromeIconButton } from '../../UI/ChromeIconButton';
-import { AIWorkingTabsBadge } from '../../UI/AIWorkingTabsBadge';
+import { AIWorkingTabsBadge, type AIWorkingTab } from '../../UI/AIWorkingTabsBadge';
 import { updateAIActivities, type AIActivity } from '../../../browser/aiActivities';
 import { PictureInPictureButton } from '../../UI/PictureInPictureButton';
 import { useCollapsedItems } from '../../../utils/useCollapsedItems';
@@ -680,11 +680,17 @@ export function Main() {
     return {id:tab.id, name:tab.customName || states[tab.id]?.title || tab.name,
       icon:tab.icon, tab, url:states[tab.id]?.url || tab.url, thumbnail:tabThumbnails[tab.id],
       agentName:owners.map(activity => activity.agentName).join(', '),
+      agentIds:owners.map(activity => activity.agentId),
       conversationId:owners.find(activity => activity.conversationId)?.conversationId,
       active:owners.some(activity => activity.activeTabId === tab.id),
       waitingForReply:owners.some(activity => !!activity.feedbackId),
     };
   });
+  const stopAIWorkingTab = async (tab: AIWorkingTab) => {
+    try {
+      await window.electron.ai.stopWorkingTab(tab.id, tab.agentIds || []);
+    } catch (error) { setMoveMessage(String(error)); }
+  };
   const focusAIWorkingTab = (id: string) => {
     const tab = AppManager.getAll().find(item => item.id === id);
     if (!tab || tab.archived || lockedGroup(tab)) return;
@@ -3807,6 +3813,7 @@ export function Main() {
         activeTabId={aiActivityTab}
         waitingForReply={aiNeedsReply}
         onSelect={focusAIWorkingTab}
+        onStop={stopAIWorkingTab}
       ><ChromeIconButton
         icon={MessageCircle}
         text={aiNeedsReply ? 'Reply needed' : 'Chat'}
@@ -6033,6 +6040,7 @@ export function Main() {
                 onPanelDraggingChange={setPanelDragging}
                 workingTabs={aiWorkingTabDetails}
                 onFocusWorkingTab={focusAIWorkingTab}
+                onStopWorkingTab={stopAIWorkingTab}
                 activeTabId={aiActivityTab}
                 developerRequest={developerRequest}
                 terminalOpenRequest={terminalOpenRequest}

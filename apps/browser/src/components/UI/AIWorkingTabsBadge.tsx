@@ -10,11 +10,7 @@ import {
 } from 'react';
 import { Popover } from '@radix-ui/themes';
 import { Popover as PrimitivePopover } from 'radix-ui';
-import {
-  LoaderCircle,
-  MessageCircle,
-  Sparkles,
-} from 'lucide-react';
+import { LoaderCircle, MessageCircle, Sparkles, Square } from 'lucide-react';
 import { AppIcon } from './AppIcon/AppIcon';
 import { PanelPopoverContent } from './PanelDialog';
 import { TabThumbnail } from './TabThumbnail';
@@ -29,6 +25,7 @@ export interface AIWorkingTab {
   url?: string;
   thumbnail?: Thumbnail;
   agentName?: string;
+  agentIds?: string[];
   conversationId?: string;
   active?: boolean;
   waitingForReply?: boolean;
@@ -39,15 +36,18 @@ export function AIWorkingTabsBadge({
   activeTabId,
   waitingForReply = false,
   onSelect,
+  onStop,
   children,
 }: {
   tabs: AIWorkingTab[];
   activeTabId?: string;
   waitingForReply?: boolean;
   onSelect: (id: string) => void;
+  onStop?: (tab: AIWorkingTab) => Promise<void>;
   children?: ReactElement<HTMLAttributes<HTMLButtonElement>>;
 }) {
   const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState<Set<string>>(() => new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pinned = useRef(false);
   const hovering = useRef(false);
@@ -182,49 +182,105 @@ export function AIWorkingTabsBadge({
         </div>
         <div className="ai-working-tabs-list">
           {tabs.map((tab) => (
-            <button
-              type="button"
+            <div
               className="ai-working-tab-row"
               data-active={tab.active || tab.id === activeTabId || undefined}
               key={tab.id}
-              aria-label={`Open ${tab.name}`}
-              onClick={() => {
-                pinned.current = false;
-                close();
-                onSelect(tab.id);
-              }}
             >
-              {tab.tab ? (
-                <span className="ai-working-tab-preview">
-                  <TabThumbnail
-                    tab={tab.tab}
-                    url={tab.url || tab.tab.url}
-                    thumbnail={tab.thumbnail}
+              <button
+                type="button"
+                className="ai-working-tab-open"
+                aria-label={`Open ${tab.name}`}
+                onClick={() => {
+                  pinned.current = false;
+                  close();
+                  onSelect(tab.id);
+                }}
+              >
+                {tab.tab ? (
+                  <span className="ai-working-tab-preview">
+                    <TabThumbnail
+                      tab={tab.tab}
+                      url={tab.url || tab.tab.url}
+                      thumbnail={tab.thumbnail}
+                    />
+                  </span>
+                ) : (
+                  <AppIcon
+                    icon={tab.icon || ''}
+                    title={tab.name}
+                    url={tab.url}
                   />
+                )}
+                <span className="ai-working-tab-details">
+                  <span className="ai-working-tab-title">{tab.name}</span>
+                  <span
+                    className="ai-working-tab-status"
+                    data-active={
+                      tab.active || tab.id === activeTabId || undefined
+                    }
+                  >
+                    {(tab.waitingForReply ?? waitingForReply)
+                      ? 'Waiting for your reply'
+                      : tab.agentName ||
+                        (tab.id === activeTabId
+                          ? 'Active now'
+                          : 'Used in this run')}
+                  </span>
                 </span>
-              ) : (
-                <AppIcon icon={tab.icon || ''} title={tab.name} url={tab.url} />
-              )}
-              <span className="ai-working-tab-details">
-                <span className="ai-working-tab-title">{tab.name}</span>
-                <span
-                  className="ai-working-tab-status"
-                  data-active={
-                    tab.active || tab.id === activeTabId || undefined
-                  }
-                >
-                  {(tab.waitingForReply ?? waitingForReply)
-                    ? 'Waiting for your reply'
-                    : tab.agentName ||
-                      (tab.id === activeTabId
-                        ? 'Active now'
-                        : 'Used in this run')}
-                </span>
+              </button>
+              <span
+                className="ai-working-tab-actions"
+                data-stoppable={
+                  (!!onStop && !!tab.agentIds?.length) || undefined
+                }
+              >
+                {!(tab.waitingForReply ?? waitingForReply) &&
+                  (tab.active || tab.id === activeTabId) && (
+                    <LoaderCircle
+                      size={13}
+                      className="ai-working-tab-indicator loading-spinner"
+                      aria-label="Working"
+                    />
+                  )}
+                {onStop && !!tab.agentIds?.length && (
+                  <button
+                    type="button"
+                    className="ai-working-tab-stop"
+                    aria-label={`Stop AI on ${tab.name}`}
+                    title={`Stop ${tab.agentName || 'AI'} browser work`}
+                    disabled={stopping.has(tab.id)}
+                    onClick={async (event) => {
+                      event.stopPropagation();
+                      setStopping((previous) => new Set(previous).add(tab.id));
+                      try {
+                        await onStop(tab);
+                      } finally {
+                        setStopping((previous) => {
+                          const next = new Set(previous);
+                          next.delete(tab.id);
+                          return next;
+                        });
+                      }
+                    }}
+                  >
+                    {stopping.has(tab.id) ? (
+                      <LoaderCircle
+                        size={13}
+                        className="loading-spinner"
+                        aria-label="Stopping"
+                      />
+                    ) : (
+                      <Square
+                        size={12}
+                        fill="currentColor"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                )}
               </span>
-              {!(tab.waitingForReply ?? waitingForReply) && (tab.active || tab.id === activeTabId) && (
-                <LoaderCircle size={13} className="ai-working-tab-indicator loading-spinner" aria-label="Working" />
-              )}
-            </button>
+            </div>
           ))}
         </div>
       </PanelPopoverContent>

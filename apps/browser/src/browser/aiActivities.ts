@@ -13,18 +13,27 @@ export function updateAIActivities(
   event: AIEvent,
 ): Record<string, AIActivity> {
   const id = event.agentId || 'builtin';
+  if (event.type === 'done' || event.type === 'handoff') {
+    if (!previous[id]) return previous;
+    const next = { ...previous };
+    delete next[id];
+    return next;
+  }
   if (event.type !== 'activity' && event.type !== 'feedback') return previous;
   const next = { ...previous };
-  const current = previous[id] || {
-    agentId: id,
-    agentName:
-      event.agentName || (id === 'builtin' ? 'Kudium AI' : 'External AI'),
-    workingTabIds: [],
-    conversationId:
-      id === 'builtin' || id.startsWith('chat:')
-        ? event.conversationId
-        : undefined,
-  };
+  const current = previous[id]
+    ? { ...previous[id] }
+    : {
+        agentId: id,
+        agentName:
+          event.agentName || (id === 'builtin' ? 'Kudium AI' : 'External AI'),
+        workingTabIds: [],
+        conversationId:
+          id === 'builtin' || id.startsWith('chat:')
+            ? event.conversationId
+            : undefined,
+      };
+  if (event.agentName) current.agentName = event.agentName;
   next[id] =
     event.type === 'feedback'
       ? { ...current, feedbackId: event.feedbackId }

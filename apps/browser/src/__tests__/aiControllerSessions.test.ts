@@ -11,6 +11,24 @@ function deferred() {
   };
 }
 
+it('binds primary-runner cleanup across awaits without creating or changing chat sessions', async () => {
+  const primary = { stopped: false };
+  const sessions = new AIControllerSessions(() => ({ stopped: false }), () => {});
+  sessions.withContext('chat:one', () => {});
+  sessions.claim('primary-page', 'builtin');
+  await sessions.withState('builtin', primary, async state => {
+    await Promise.resolve();
+    expect(sessions.current()?.state).toBe(primary);
+    state.stopped = true;
+    sessions.release('builtin');
+  });
+  expect(primary.stopped).toBe(true);
+  expect(sessions.state('builtin')).toBeUndefined();
+  expect(sessions.state('chat:one')?.stopped).toBe(false);
+  expect(sessions.owner('primary-page')).toBeUndefined();
+  expect(sessions.current()).toBeUndefined();
+});
+
 it('isolates concurrent scopes and ceilings across awaits and bound UI callbacks', async () => {
   const sessions = new AIControllerSessions(
     () => ({ scope: 'initial', ceiling: 'ask' }),
@@ -126,30 +144,187 @@ it('Stop aborts every active request and caps active session count', async () =>
 });
 
 it('binds UI continuations and retains a running internal chat while another is selected', async () => {
-  const sessions = new AIControllerSessions(id=>({id,running:false}),()=>{},2,state=>state.running);
-  let finish!:()=>void;
-  const work=sessions.withContext('chat:one',async state=>{
-    state.running=true;sessions.claim('tab-one');
-    await new Promise<void>(resolve=>{finish=resolve;});
+  const sessions = new AIControllerSessions(
+    (id) => ({ id, running: false }),
+    () => {},
+    2,
+    (state) => state.running,
+  );
+  let finish!: () => void;
+  const work = sessions.withContext('chat:one', async (state) => {
+    state.running = true;
+    sessions.claim('tab-one');
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     expect(sessions.current()?.id).toBe('chat:one');
-    state.running=false;
+    state.running = false;
   });
-  sessions.withContext('chat:two',()=>{
+  sessions.withContext('chat:two', () => {
     expect(sessions.current()?.id).toBe('chat:two');
-    expect(()=>sessions.claim('tab-one')).toThrow('another AI');
+    expect(() => sessions.claim('tab-one')).toThrow('another AI');
     sessions.claim('tab-two');
   });
   expect(sessions.busy()).toBe(true);
-  finish();await work;
+  finish();
+  await work;
   expect(sessions.busy()).toBe(false);
 });
 
 it('does not evict a context with a pending UI operation', async () => {
-  const sessions=new AIControllerSessions(()=>({}),()=>{},1);
-  let finish!:()=>void;
-  const pending=sessions.withContext('chat:one',()=>new Promise<void>(resolve=>{finish=resolve;}));
-  expect(()=>sessions.withContext('chat:two',()=>{})).toThrow('Too many');
-  finish();await pending;
-  sessions.withContext('chat:two',()=>{});
+  const sessions = new AIControllerSessions(
+    () => ({}),
+    () => {},
+    1,
+  );
+  let finish!: () => void;
+  const pending = sessions.withContext(
+    'chat:one',
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  expect(() => sessions.withContext('chat:two', () => {})).toThrow('Too many');
+  finish();
+  await pending;
+  sessions.withContext('chat:two', () => {});
   expect(sessions.state('chat:one')).toBeUndefined();
+});
+
+it('stops one controller without aborting another and blocks late claims until resumed', async () => {
+  const idle = jest.fn();
+  const sessions = new AIControllerSessions(
+    () => ({}),
+    () => {},
+    4,
+    () => false,
+    idle,
+  );
+  const gate = deferred();
+  let firstSignal!: AbortSignal;
+  let secondSignal!: AbortSignal;
+  const first = sessions.execute(
+    'one',
+    new AbortController().signal,
+    async (_, controller) => {
+      firstSignal = controller.signal;
+      sessions.claim('page-one');
+      await gate.promise;
+      expect(() => sessions.claim('page-one')).toThrow('stopped');
+    },
+  );
+  const second = sessions.execute(
+    'two',
+    new AbortController().signal,
+    async (_, controller) => {
+      secondSignal = controller.signal;
+      sessions.claim('page-two');
+      await gate.promise;
+    },
+  );
+  expect(sessions.stopSession('one')).toBe(true);
+  expect(firstSignal.aborted).toBe(true);
+  expect(secondSignal.aborted).toBe(false);
+  expect(sessions.isStopped('one')).toBe(true);
+  gate.finish();
+  await Promise.all([first, second]);
+  expect(sessions.owner('page-one')).toBeUndefined();
+  expect(idle.mock.calls.map((call) => call[1])).toEqual(['one', 'two']);
+  sessions.resumeSession('one');
+  expect(sessions.isStopped('one')).toBe(false);
+  await sessions.execute('one', new AbortController().signal, async () =>
+    sessions.claim('page-one'),
+  );
+});
+
+it('cleans failed requests but retains pending dialogs until explicitly stopped', async () => {
+  const idle = jest.fn();
+  const sessions = new AIControllerSessions(
+    () => ({ pending: false }),
+    () => {},
+    4,
+    (state) => state.pending,
+    idle,
+  );
+  await expect(
+    sessions.execute('one', new AbortController().signal, async () => {
+      sessions.claim('page');
+      throw new Error('Setup failed');
+    }),
+  ).rejects.toThrow('Setup failed');
+  expect(sessions.owner('page')).toBeUndefined();
+  expect(idle).toHaveBeenCalledTimes(1);
+  await sessions.execute('one', new AbortController().signal, async (state) => {
+    sessions.claim('page');
+    state.pending = true;
+  });
+  expect(sessions.owner('page')).toBe('one');
+  expect(idle).toHaveBeenCalledTimes(1);
+  sessions.stopSession('one');
+  sessions.state('one')!.pending = false;
+  sessions.release('one');
+  expect(sessions.owner('page')).toBeUndefined();
+});
+
+it('an old disconnected request cannot release a replacement controller claims', async () => {
+  const idle = jest.fn();
+  const sessions = new AIControllerSessions(
+    () => ({}),
+    () => {},
+    4,
+    () => false,
+    idle,
+  );
+  const gate = deferred();
+  const replacementGate = deferred();
+  const old = sessions.execute(
+    'one',
+    new AbortController().signal,
+    async () => {
+      sessions.claim('page');
+      await gate.promise;
+      expect(() => sessions.claim('another-page')).toThrow('no longer active');
+    },
+  );
+  sessions.remove('one');
+  const replacement = sessions.execute(
+    'one',
+    new AbortController().signal,
+    async () => {
+      sessions.claim('page');
+      await replacementGate.promise;
+    },
+  );
+  gate.finish();
+  await old;
+  expect(sessions.owner('page')).toBe('one');
+  expect(idle).not.toHaveBeenCalled();
+  replacementGate.finish();
+  await replacement;
+  expect(sessions.owner('page')).toBeUndefined();
+  expect(idle).toHaveBeenCalledTimes(1);
+});
+
+it('ignores stale row identities and does not evict paused external access', () => {
+  const sessions = new AIControllerSessions(
+    () => ({ tabs: new Set<string>() }),
+    () => {},
+    2,
+  );
+  sessions.withContext('one', (state) => {
+    state.tabs.add('old-page');
+  });
+  sessions.withContext('two', () => sessions.claim('page'));
+  expect(
+    sessions.ownersForTab('page', ['one'], (state) => state.tabs.has('page')),
+  ).toEqual([]);
+  expect(sessions.ownersForTab('page', ['two', 'two'], () => false)).toEqual([
+    'two',
+  ]);
+  sessions.stopSession('one');
+  sessions.stopSession('two');
+  expect(() => sessions.withContext('three', () => {})).toThrow('Too many');
+  sessions.resumeAll();
+  expect(sessions.hasStopped()).toBe(false);
 });

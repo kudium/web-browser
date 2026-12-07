@@ -8,12 +8,14 @@ export class AIControllerSessions<T> {
     { state: T; controller?: AbortController; used: number; pending: number }
   >();
   private claims = new Map<string, string>();
+  private stopped = new Set<string>();
 
   constructor(
     private create: (id: string) => T,
     private dispose: (state: T) => void,
     private limit = 16,
     private retainClaims: (state: T) => boolean = () => false,
+    private idle: (state: T, id: string) => void = () => {},
   ) {}
 
   current() {
@@ -32,6 +34,10 @@ export class AIControllerSessions<T> {
   state(id: string) {
     return this.sessions.get(id)?.state;
   }
+  /** Bind cleanup for the legacy primary runner without creating a session. */
+  withState<R>(id: string, state: T, action: (state: T) => R): R {
+    return this.context.run({ id, state }, () => action(state));
+  }
   /** Bind UI work and its async continuations without reserving a tool request. */
   withContext<R>(id: string, action: (state: T) => R): R {
     let entry = this.sessions.get(id);
@@ -39,7 +45,8 @@ export class AIControllerSessions<T> {
       if (this.sessions.size >= this.limit) {
         const idle = [...this.sessions]
           .filter(
-            ([, item]) =>
+            ([id, item]) =>
+              !this.stopped.has(id) &&
               !item.controller &&
               !item.pending &&
               !this.retainClaims(item.state),
@@ -89,7 +96,8 @@ export class AIControllerSessions<T> {
       if (this.sessions.size >= this.limit) {
         const idle = [...this.sessions]
           .filter(
-            ([, item]) =>
+            ([id, item]) =>
+              !this.stopped.has(id) &&
               !item.controller &&
               !item.pending &&
               !this.retainClaims(item.state),
@@ -120,13 +128,32 @@ export class AIControllerSessions<T> {
       );
     } finally {
       signal.removeEventListener('abort', cancel);
-      entry.controller = undefined;
-      entry.used = Date.now();
-      if (!this.retainClaims(entry.state)) this.release(id);
+      // A disconnected controller may have been replaced while its work settled.
+      if (this.sessions.get(id) === entry) {
+        entry.controller = undefined;
+        entry.used = Date.now();
+        if (!this.retainClaims(entry.state)) {
+          this.release(id);
+          this.idle(entry.state, id);
+        }
+      }
     }
   }
 
   claim(tabId: string, owner = this.current()?.id || 'builtin') {
+    const context = this.current();
+    if (
+      context?.id === owner &&
+      this.sessions.get(owner)?.state !== context.state
+    )
+      throw new Error('This AI session is no longer active.');
+    if (
+      this.stopped.has(owner) ||
+      this.sessions.get(owner)?.controller?.signal.aborted
+    )
+      throw new Error(
+        'This AI was stopped. Resume browser access before continuing.',
+      );
     const previous = this.claims.get(tabId);
     if (previous && previous !== owner)
       throw new Error(
@@ -141,6 +168,35 @@ export class AIControllerSessions<T> {
     for (const [id, current] of this.claims)
       if (current === owner) this.claims.delete(id);
   }
+  ownersForTab(
+    tabId: string,
+    candidates: readonly string[],
+    used: (state: T) => boolean,
+  ) {
+    return [...new Set(candidates)].filter((id) => {
+      const state = this.state(id);
+      return !!state && (this.owner(tabId) === id || used(state));
+    });
+  }
+  stopSession(id: string, pause = true) {
+    const entry = this.sessions.get(id);
+    if (!entry) return false;
+    if (pause) this.stopped.add(id);
+    entry.controller?.abort();
+    return true;
+  }
+  isStopped(id: string) {
+    return this.stopped.has(id);
+  }
+  hasStopped() {
+    return this.stopped.size > 0;
+  }
+  resumeSession(id: string) {
+    this.stopped.delete(id);
+  }
+  resumeAll() {
+    this.stopped.clear();
+  }
   stop(except?: string) {
     for (const [id, entry] of this.sessions)
       if (id !== except) entry.controller?.abort();
@@ -150,6 +206,7 @@ export class AIControllerSessions<T> {
     if (!entry) return;
     entry.controller?.abort();
     this.sessions.delete(id);
+    this.stopped.delete(id);
     this.release(id);
     this.dispose(entry.state);
   }

@@ -94,9 +94,53 @@ it('clears a reply indicator when its owner finishes or resumes work', () => {
 });
 
 it('retains the internal conversation identity and excludes external identities', () => {
-  let activities = updateAIActivities({}, {type:'activity', text:'', conversationId:'chat-one', workingTabIds:['a','b'], active:true, tabId:'a'});
-  activities = updateAIActivities(activities, {type:'activity', text:'', workingTabIds:['a','b'], active:true, tabId:'b'});
+  let activities = updateAIActivities(
+    {},
+    {
+      type: 'activity',
+      text: '',
+      conversationId: 'chat-one',
+      workingTabIds: ['a', 'b'],
+      active: true,
+      tabId: 'a',
+    },
+  );
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    workingTabIds: ['a', 'b'],
+    active: true,
+    tabId: 'b',
+  });
   expect(activities.builtin.conversationId).toBe('chat-one');
-  activities = updateAIActivities(activities, {type:'activity', text:'', agentId:'external-one', conversationId:'wrong-chat', workingTabIds:['c']});
+  activities = updateAIActivities(activities, {
+    type: 'activity',
+    text: '',
+    agentId: 'external-one',
+    conversationId: 'wrong-chat',
+    workingTabIds: ['c'],
+  });
   expect(activities['external-one'].conversationId).toBeUndefined();
+});
+
+it('terminal events clear the correct agent even if an activity clear was missed', () => {
+  const one = {
+    agentId: 'one',
+    agentName: 'One',
+    workingTabIds: ['a'],
+    activeTabId: 'a',
+  };
+  const two = {
+    agentId: 'two',
+    agentName: 'Two',
+    workingTabIds: ['b'],
+    activeTabId: 'b',
+  };
+  expect(
+    updateAIActivities(
+      { one, two },
+      { type: 'done', text: '', agentId: 'one', source: 'external' },
+    ),
+  ).toEqual({ two });
+  expect(one.workingTabIds).toEqual(['a']);
 });

@@ -1,5 +1,13 @@
 export const whatsNew = [
   {
+    version: '1.0.40', date: '2026-12-07', title: 'Stop AI browser work from Working pages',
+    highlights: [
+      ['Stop from the page row', 'Hover or focus a working page to stop its AI browser work. Kudium cancels the owned action and dialogs, releases its pages and leaves other agents running.'],
+      ['Keep external AI stopped', 'A stopped external session cannot continue browser actions until you resume access in External AI or approve its request to resume. This controls browser access, not inference in a separate external app.'],
+      ['Clear completed work', 'External tool completion, failure and disconnect clear page ownership and activity. Pending website dialogs stay owned until handled or stopped, and delayed cleanup cannot release a replacement session’s pages.'],
+    ],
+  },
+  {
     version: '1.0.39', date: '2026-12-07', title: 'Faster local chat and cleaner model settings',
     highlights: [
       ['Less work before a reply', 'Fresh Ollama greetings use a small request. Other tasks start with a compact tool directory and load complete tool schemas and workflow guides on demand. All tool families remain discoverable across pauses and model changes.'],
