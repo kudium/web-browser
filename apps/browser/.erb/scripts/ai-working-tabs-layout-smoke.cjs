@@ -32,6 +32,7 @@ fs.writeFileSync(path.join(temporary, 'fixture.css'), css);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: true, webPreferences: { backgroundThrottling: false } });
+  window.webContents.debugger.attach('1.3');
   const evaluate = source => window.webContents.executeJavaScript(source);
   try {
     if (evidence) fs.mkdirSync(evidence, { recursive: true });
@@ -43,7 +44,7 @@ app.whenReady().then(async () => {
       await evaluate(`document.querySelector('.ai-working-tabs-banner').click()`);
       await wait(120);
       await evaluate(`document.activeElement.blur();document.documentElement.dataset.inputModality='pointer'`);
-      window.webContents.sendInputEvent({ type: 'mouseMove', x: width - 2, y: 418 });
+      await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 2, y: 418 });
       await wait(150);
       const metrics = () => evaluate(`(() => {
         const row=document.querySelector('.ai-working-tab-row'), open=row.querySelector('.ai-working-tab-open'), details=row.querySelector('.ai-working-tab-details'), stop=row.querySelector('.ai-working-tab-stop');
@@ -67,7 +68,7 @@ app.whenReady().then(async () => {
       };
       await capture('default');
       const point = await evaluate(`(() => {const r=document.querySelector('.ai-working-tab-row').getBoundingClientRect();return{x:Math.round(r.x+10),y:Math.round(r.y+10)}})()`);
-      window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+      await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
       await wait(140);
       const hover = await metrics();
       assert.equal(hover.stopOpacity, '1');
@@ -79,8 +80,8 @@ app.whenReady().then(async () => {
       await evaluate(`document.documentElement.dataset.inputModality='keyboard'`);
       window.focus();
       window.webContents.focus();
-      window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
-      window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+      await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await wait(30);
       assert(await evaluate(`document.activeElement.matches('.ai-working-tab-stop:focus-visible')`), `Stop is reachable by keyboard with visible focus: ${await evaluate('document.activeElement.outerHTML')}`);
       assert(await evaluate(`getComputedStyle(document.activeElement).boxShadow!=='none'`), 'Keyboard focus retains the shared control highlight');
