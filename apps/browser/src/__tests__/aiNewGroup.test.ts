@@ -43,13 +43,16 @@ it('rejects missing, blank and overlong names before creation', () => {
   expect(aiNewGroupName(' Social Media ')).toBe('Social Media');
 });
 
-it('exposes creation as a core tool with required name and first URL', () => {
+it('discovers creation with its required name and first URL', () => {
   expect(aiToolParameters('create_group').required).toEqual(['name', 'url']);
   expect(
     aiProviderTools().some((tool) => tool.function.name === 'create_group')
   ).toBe(true);
+  const catalog = new AIToolCatalog();
+  expect(catalog.has('create_group')).toBe(false);
+  catalog.load('groups');
   expect(
-    new AIToolCatalog()
+    catalog
       .tools()
       .some((tool: any) => tool.function.name === 'create_group')
   ).toBe(true);

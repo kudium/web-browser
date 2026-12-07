@@ -249,8 +249,8 @@ it('offers thinking controls for Ollama and saves the selected setting', async (
     screen.queryByRole('button', { name: 'Thinking level' })
   ).not.toBeInTheDocument();
   fireEvent.click(control);
-  const slider = await screen.findByRole('slider', { name: 'Thinking level' });
-  fireEvent.keyDown(slider, { key: 'End' });
+  const thinking = await screen.findByRole('combobox', { name: 'Thinking' });
+  fireEvent.change(thinking, { target: { value: 'on' } });
   await waitFor(() =>
     expect(ai.settings).toHaveBeenLastCalledWith({
       endpoint: settings.endpoint,
@@ -260,8 +260,8 @@ it('offers thinking controls for Ollama and saves the selected setting', async (
     })
   );
   expect(
-    screen.getByRole('slider', { name: 'Thinking level' })
-  ).toHaveAttribute('aria-valuetext', 'On');
+    screen.getByRole('combobox', { name: 'Thinking' })
+  ).toHaveValue('on');
   expect(screen.getByRole('button', { name: 'AI model' })).toHaveTextContent(
     'On'
   );
