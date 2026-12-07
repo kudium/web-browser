@@ -1,4 +1,6 @@
 import { isOllamaEndpoint } from '../browser/aiProviders';
+import { validAIContextWindow } from '../browser/aiContextWindow';
+import { ollamaStream } from './aiOllamaStream';
 
 /** Native Ollama exposes the thinking toggle for models beyond gpt-oss. */
 export async function fetchOllamaThinking(
@@ -13,7 +15,10 @@ export async function fetchOllamaThinking(
   )
     return undefined;
   const body = JSON.parse(request.body);
-  if (body.think === undefined) return undefined;
+  const contextWindow = body.kudium_context_window;
+  if (body.think === undefined && contextWindow === undefined) return undefined;
+  if (contextWindow !== undefined && !validAIContextWindow(contextWindow))
+    throw new Error('Choose a supported context window.');
   const messages = body.messages.map((message: any) => {
     const content = Array.isArray(message.content)
       ? message.content
@@ -64,7 +69,13 @@ export async function fetchOllamaThinking(
       messages,
       tools: body.tools,
       think: body.think,
-      stream: false,
+      ...(contextWindow || body.max_tokens ? {
+        options: {
+          ...(contextWindow ? { num_ctx: contextWindow } : {}),
+          ...(body.max_tokens ? { num_predict: body.max_tokens } : {}),
+        },
+      } : {}),
+      stream: body.stream === true,
     }),
   });
   if (!response.ok) {
@@ -77,6 +88,12 @@ export async function fetchOllamaThinking(
         throw new Error(`Ollama: ${String(detail.error).slice(0, 500)}`);
     }
     return response;
+  }
+  if (body.stream === true) {
+    if (!response.body) throw new Error('Ollama returned an empty stream.');
+    return new Response(ollamaStream(response.body), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
   }
   const payload = await response.json();
   if (payload.error)

@@ -8,6 +8,8 @@ import {
   portableMessages,
 } from '../main/aiTransport';
 import { AI_SYSTEM_PROMPT } from '../main/aiSystemPrompt';
+import { families, intentBundles } from '../browser/aiToolCapabilities';
+import { AI_TOOLS } from '../browser/ai';
 import { aiToolProgress } from '../browser/aiProgress';
 
 test('starts with smaller schemas and loads every optional tool without execution', () => {
@@ -46,7 +48,7 @@ test('advertises hooks compactly and loads schemas on demand', () => {
       expect(catalog.tools().some((tool) => tool.function.name === name)).toBe(
         false
       );
-      expect(catalog.tools()[0].function.description).toContain(name);
+      expect(catalog.tools()[0].function.description).toContain('site_customization');
     });
     expect(catalog.has('find_hook_personal_data')).toBe(false);
     catalog.load('site_customization');
@@ -91,7 +93,7 @@ test('every registered tool is visible as a schema or directory entry', () => {
   const directory = catalog.tools()[0].function.description;
   aiProviderTools().forEach((tool) => {
     expect(
-      catalog.has(tool.function.name) || directory.includes(tool.function.name)
+      catalog.has(tool.function.name) || Object.entries(families).some(([family, names]) => directory.includes(family) && (names as readonly string[]).includes(tool.function.name))
     ).toBe(true);
   });
   expect(
@@ -132,7 +134,7 @@ test('preloads narrow workflows from user intent without executing them', () => 
   }
   const catalog = new AIToolCatalog();
   expect(catalog.preloadIntent('summarize this article')).toEqual([]);
-  expect(catalog.guidance()).toContain('consider a hook');
+  expect(catalog.guidance()).toBe('');
   expect(catalog.guidance()).not.toContain('10 seconds');
   catalog.recordRequest();
   catalog.discover({ query: 'zzzzzzzz' });
@@ -393,4 +395,83 @@ test('loads global and action authoring from intent and keeps references deferre
     'read_hook_api', 'read_global_hooks', 'save_global_hook', 'test_hook',
   ]));
   expect(catalog.guidance()).toContain('fictional');
+});
+
+
+test('every executable tool has an exact reachable schema, including after model switches', () => {
+  const registered = aiProviderTools();
+  const names = registered.map(tool => tool.function.name);
+  expect(names).toEqual(expect.arrayContaining(AI_TOOLS.filter(name => name !== 'resume_control')));
+  const deferred = [...Object.values(families).flat(), ...intentBundles.flatMap(bundle => bundle.tools)];
+  deferred.forEach(name => expect(names).toContain(name));
+  registered.forEach(schema => {
+    const name = schema.function.name;
+    const catalog = new AIToolCatalog();
+    const history = [{ role: 'assistant', tool_calls: [{
+      id: 'discovery', type: 'function', function: {
+        name: 'discover_tools', arguments: JSON.stringify({ query: name }),
+      },
+    }] }];
+    expect(catalog.discover({ query: name }).loaded).toContain(name);
+    expect(catalog.tools().find(tool => tool.function.name === name)).toEqual(schema);
+    const recovered = new AIToolCatalog(portableMessages(history));
+    expect(recovered.tools().find(tool => tool.function.name === name)).toEqual(schema);
+    expect(recovered.guidance()).toBe(catalog.guidance());
+    const used = new AIToolCatalog([{ tool_calls: [{ function: { name, arguments: '{}' } }] }]);
+    expect(used.has(name)).toBe(true);
+  });
+});
+
+test('family loading and request-only guides are complete, stable and never duplicated', () => {
+  Object.entries(families).forEach(([family, names]) => {
+    const catalog = new AIToolCatalog();
+    const before = catalog.tools();
+    expect(catalog.tools()).toBe(before);
+    const history = [
+      { role: 'system', content: AI_SYSTEM_PROMPT },
+      { role: 'system', content: 'Current time: changing' },
+      { role: 'user', content: 'Keep my constraints' },
+    ];
+    catalog.load(family);
+    names.forEach(name => expect(catalog.has(name)).toBe(true));
+    const loaded = catalog.tools();
+    catalog.load(family);
+    expect(catalog.tools()).toBe(loaded);
+    const request = catalog.withGuidance(history);
+    expect(catalog.withGuidance(request)).toEqual(request);
+    expect(request[0]).toBe(history[0]);
+    expect(request[request.length - 1]).toBe(history[2]);
+    expect(history).toHaveLength(3);
+    const recovered = new AIToolCatalog([{ tool_calls: [{ function: {
+      name: 'discover_tools', arguments: JSON.stringify({ family }),
+    } }] }]);
+    expect(recovered.guidance()).toBe(catalog.guidance());
+  });
+});
+
+
+test('each tool remains reachable with context management enabled', () => {
+  aiProviderTools().forEach(schema => {
+    const name = schema.function.name;
+    const catalog = new AIToolCatalog();
+    const receipt = catalog.discover({ query: name });
+    const messages = catalog.withGuidance([
+      { role: 'system', content: AI_SYSTEM_PROMPT },
+      { role: 'user', content: `Please create the requested result using ${name}.` },
+      { role: 'assistant', tool_calls: [{ id: 'd', function: {
+        name: 'discover_tools', arguments: JSON.stringify({ query: name }),
+      } }] },
+      { role: 'tool', tool_call_id: 'd', content: JSON.stringify({ loaded: receipt.loaded }) },
+    ]);
+    const request = providerRequest('http://localhost:11434/v1', 'local', messages, catalog.tools(), { contextManagement: true });
+    const found = request.tools.find((tool: any) => tool.function.name === name);
+    if (['fill_saved_login', 'fill_personal_data'].includes(name)) {
+      expect(found).toBeUndefined(); // Protected fill needs observed account/record IDs.
+      return;
+    }
+    expect({ name, available: !!found }).toEqual({ name, available: true });
+    expect(found.function.description).toBe(schema.function.description);
+    expect(found.function.parameters.required).toEqual(schema.function.parameters.required);
+    expect(Object.keys(found.function.parameters.properties)).toEqual(Object.keys(schema.function.parameters.properties));
+  });
 });

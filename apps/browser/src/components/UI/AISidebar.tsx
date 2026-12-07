@@ -28,7 +28,8 @@ import {
 } from 'lucide-react';
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
 import { AIThinkingSlider } from './AIThinkingSlider';
-import { isLocalAIEndpoint } from '../../browser/aiProviders';
+import { isLocalAIEndpoint, isOllamaEndpoint } from '../../browser/aiProviders';
+import type { AIContextWindow } from '../../browser/aiContextWindow';
 import { SidebarPanelHost } from './SidebarPanelHost';
 import type { RecentTabsSource } from './RecentTabsPanel';
 import { AssistantPageHeader } from './AssistantPageHeader';
@@ -569,6 +570,20 @@ export function AISidebar({
           remember: settings.remembered,
           contextManagement: enabled,
         })
+      );
+    } catch (reason) {
+      showError(reason as Error);
+    }
+  };
+  const changeContextWindow = async (contextWindow: AIContextWindow) => {
+    try {
+      setSettings(
+        await window.electron.ai.settings({
+          endpoint: settings.endpoint,
+          model: settings.model,
+          remember: settings.remembered,
+          contextWindow,
+        }),
       );
     } catch (reason) {
       showError(reason as Error);
@@ -2544,6 +2559,12 @@ export function AISidebar({
                         settings.contextManagement
                       )}
                       onContextManagementChange={changeContextManagement}
+                      contextWindow={settings.contextWindow}
+                      onContextWindowChange={
+                        isOllamaEndpoint(settings.endpoint)
+                          ? changeContextWindow
+                          : undefined
+                      }
                     />
                   }
                 />

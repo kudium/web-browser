@@ -30,6 +30,7 @@ const classes: Partial<Record<AITool, AIActionClass>> = {
   list_frames: 'read',
   wait_event: 'read',
   list_tabs: 'read',
+  get_current_tab: 'read',
   list_groups: 'read',
   resolve_reference: 'read',
   get_access: 'read',

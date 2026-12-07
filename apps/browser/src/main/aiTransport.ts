@@ -1,6 +1,7 @@
 import { managedProviderContext } from './aiAppleContext';
 import { aiContextManagement } from '../browser/aiContextManagement';
 import { aiThinking, thinkingOptions, AIThinking } from '../browser/aiThinking';
+import { validAIContextWindow, type AIContextWindow } from '../browser/aiContextWindow';
 import {
   isOllamaEndpoint,
   isLocalAIEndpoint,
@@ -51,6 +52,7 @@ export function providerRequest(
     cacheSystem?: boolean;
     thinking?: AIThinking;
     contextManagement?: boolean;
+    contextWindow?: AIContextWindow;
   } = {}
 ): Record<string, any> {
   const manageContext = aiContextManagement(
@@ -81,6 +83,9 @@ export function providerRequest(
         ? { kudium_context_management: manageContext }
         : {}),
       ...reasoning,
+      ...(isOllamaEndpoint(endpoint) && options.contextWindow && validAIContextWindow(options.contextWindow)
+        ? { kudium_context_window: options.contextWindow }
+        : {}),
       messages: portableMessages(messages).map(
         ({ retainImages: _retainImages, ...message }) => message
       ),

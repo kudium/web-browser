@@ -3836,14 +3836,15 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 .ai-model-popover .ai-model-thinking-options button[aria-pressed=true] { background:var(--gray-a5); color:var(--gray-12); box-shadow:0 1px 2px var(--black-a2); }
 .ai-model-popover .ai-model-thinking-options button:focus-visible { outline-offset:-1px; }
 
-/* Discrete thinking levels slide between the provider's supported choices. */
-.ai-model-popover .ai-thinking-slider { padding:9px 4px 0; }
-.ai-thinking-slider-heading { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:11px; color:var(--gray-11); }
-.ai-thinking-slider-heading strong { font-weight:500; color:var(--gray-12); }
-.ai-thinking-slider .rt-SliderRoot { width:100%; --slider-thumb-size:12px; }
-.ai-thinking-slider-stops { display:flex; justify-content:space-between; margin-top:7px; font-size:10px; line-height:14px; color:var(--gray-10); }
-.ai-thinking-slider-stops span[data-selected=true] { color:var(--gray-12); }
-.ai-model-popover p.ai-thinking-slider-description { min-height:14px; margin:5px 0 0; font-size:10px; line-height:14px; color:var(--gray-11); }
+/* Model controls share compact rows with the native provider choices. */
+.ai-model-popover .ai-model-settings { display:flex; flex-direction:column; gap:4px; padding:6px 4px 2px; }
+.ai-model-setting-row { display:flex; align-items:center; justify-content:space-between; min-height:28px; gap:16px; font-size:12px; color:var(--gray-11); }
+.ai-model-setting-row label { cursor:default; }
+.ai-model-setting-row select { max-width:140px; min-height:26px; padding:3px 6px; border:0; border-radius:6px; background:var(--gray-a3); color:var(--gray-12); font:inherit; }
+.ai-model-setting-row select:hover { background:var(--gray-a4); }
+.ai-model-setting-row select:focus-visible { outline:2px solid var(--accent-8); outline-offset:2px; }
+.ai-model-setting-row select:disabled { opacity:.5; }
+.ai-model-popover .rt-TextFieldInput { background:transparent; }
 
 /* Keep navigation compact and the hook editor readable in utility windows. */
 @media (max-width:600px) {
@@ -5374,8 +5375,6 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
   .personal-entry-matching > label, .personal-entry-matching .personal-entry-field-options { grid-column:1 / -1; }
 }
 
-.ai-context-settings { margin-top:10px; padding-top:10px; border-top:1px solid var(--gray-5); }
-.ai-context-settings .ai-thinking-slider-heading { margin-bottom:5px; }
 
 .developer-page-card { margin-bottom:8px; border-radius:8px; background:var(--gray-a2); overflow:hidden; }
 .developer-page-card .developer-sidebar-page { margin-bottom:0; background:transparent; }

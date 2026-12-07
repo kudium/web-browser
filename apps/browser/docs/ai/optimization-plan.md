@@ -8,6 +8,34 @@ Reduce context overhead and waiting time while preserving task completion qualit
 user constraints, browser target freshness, disclosure review and pause/resume.
 Measure provider usage before making cost or latency claims.
 
+## Ollama context controls
+
+The chat model picker includes **Context window** for Ollama: Model default,
+8K, 16K, 32K or 64K tokens. Preferences are saved separately for each endpoint
+and model, using the existing AI settings storage and private-window behavior.
+Model default removes the override. An explicit size reaches native Ollama as
+`options.num_ctx`, including when Thinking is Auto; it also applies to chat
+titles, task drafts and shared text generation. It does not change Ollama's
+global configuration or create a model copy.
+
+**Manage context** remains a separate control for abridging history and selecting
+relevant tools. Its conservative request budget does not expand with the chosen
+window, and character budgets cannot guarantee an exact token fit. Smaller
+windows leave less room for conversation and file content. Native Ollama replies
+stream into the shared parser, which retains complete tools, reasoning and usage;
+stopping cancels the upstream stream. Tests cover per-model restoration, default
+reset, input validation, early text, UTF-8 fragments, completion and cancellation.
+No real-model speedup is claimed from these transport fixtures.
+
+Fresh standalone Ollama greetings now use a short greeting instruction and no
+tool catalog. This applies only to the first turn without history, attachments,
+tasks or recovery. It still uses the selected model, thinking preference,
+context size, streaming and cancellation. Any returned tool call is rejected
+before execution. Normal requests keep their existing context and protections.
+On an M1 Max, the isolated native greeting request used 59 input tokens and
+produced first text in 456 ms. This is a direct source-prompt test, not an
+installed-browser end-to-end measurement; concurrent long requests still queue.
+
 ## First delivery: implemented
 
 - **Measure usage.** Replies expose an expandable AI usage panel with actual
@@ -184,3 +212,22 @@ Streaming protocol references checked for the second delivery:
 
 - [OpenAI streaming responses](https://developers.openai.com/api/docs/guides/streaming-responses)
 - [Claude streaming messages](https://platform.claude.com/docs/en/build-with-claude/streaming)
+
+
+### Compact catalog and focused-tab discovery (2026-12-07)
+
+Initial system text, serialized schemas and startup guides decreased from 41,372
+characters to 21,364 (48%) in the static source probe. This does not measure
+provider tokenization or installed-app latency. Evidence: `../benchmarks/ai-tool-startup.json`.
+The full registry has 93 executable provider tools. Every deferred tool is
+reachable by an advertised family or exact-name query; schemas and procedural
+guides remain complete. Discovery and previously used tools restore after pause
+or model switching. Request-only guides sit after the stable system prompt and
+do not mutate canonical history. The managed adapter retains full selected
+schemas and relevant guides, including observed-account enum restrictions.
+
+`get_current_tab` returns only focused, in-scope metadata. It neither claims a
+page nor wakes or selects a tab, and returns null when focus is unavailable,
+archived or outside scope. The model menu uses compact native selectors and a
+context-management switch. Per-model context limits remain separate from history
+management and preserve provider scope and cancellation.

@@ -1,6 +1,9 @@
 import { Switch } from '@radix-ui/themes';
-import { Slider } from 'radix-ui';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import {
+  AI_CONTEXT_WINDOWS,
+  type AIContextWindow,
+} from '../../browser/aiContextWindow';
 
 type ThinkingOption = { id: string; name: string; detail?: string };
 
@@ -11,6 +14,8 @@ export function AIThinkingSlider({
   onChange,
   contextManagement,
   onContextManagementChange,
+  contextWindow = 0,
+  onContextWindowChange,
 }: {
   options: ThinkingOption[];
   value: string;
@@ -18,85 +23,85 @@ export function AIThinkingSlider({
   onChange: (nextValue: string) => Promise<void>;
   contextManagement: boolean;
   onContextManagementChange: (enabled: boolean) => Promise<void>;
+  contextWindow?: AIContextWindow;
+  onContextWindowChange?: (size: AIContextWindow) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<number | null>(null);
+  const id = useId();
   const [saving, setSaving] = useState(false);
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((option) => option.id === value)
-  );
-  const index = draft ?? selectedIndex;
-  const selected = options[index];
+  const save = async (action: () => Promise<void>) => {
+    setSaving(true);
+    try {
+      await action();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const busy = disabled || saving;
   return (
-    <div className="ai-model-thinking ai-thinking-slider">
+    <section
+      className="ai-model-thinking ai-model-settings"
+      aria-label="Model settings"
+    >
       {options.length > 1 && (
-        <>
-          <div className="ai-thinking-slider-heading">
-            <span>Thinking</span>
-            <strong>{selected.name.replace('Thinking: ', '')}</strong>
-          </div>
-          <Slider.Root
-            className="rt-SliderRoot rt-r-size-1"
-            min={0}
-            max={options.length - 1}
-            step={1}
-            value={[index]}
-            disabled={disabled || saving}
-            onValueChange={([next]) => setDraft(next)}
-            onValueCommit={async ([next]) => {
-              setSaving(true);
-              try {
-                await onChange(options[next].id);
-              } finally {
-                setDraft(null);
-                setSaving(false);
-              }
+        <div className="ai-model-setting-row">
+          <label htmlFor={`${id}-thinking`}>Thinking</label>
+          <select
+            id={`${id}-thinking`}
+            value={value}
+            disabled={busy}
+            title={options.find((option) => option.id === value)?.detail}
+            onChange={(event) => {
+              const next = event.target.value;
+              void save(() => onChange(next));
             }}
           >
-            <Slider.Track className="rt-SliderTrack">
-              <Slider.Range className="rt-SliderRange" />
-            </Slider.Track>
-            <Slider.Thumb
-              className="rt-SliderThumb"
-              aria-label="Thinking level"
-              aria-valuetext={selected.name.replace('Thinking: ', '')}
-            />
-          </Slider.Root>
-          <div className="ai-thinking-slider-stops" aria-hidden="true">
             {options.map((option) => (
-              <span key={option.id} data-selected={option.id === selected.id}>
+              <option key={option.id} value={option.id}>
                 {option.name.replace('Thinking: ', '')}
-              </span>
+              </option>
             ))}
-          </div>
-          <p className="ai-thinking-slider-description">{selected.detail}</p>
-        </>
-      )}
-      <section className="ai-context-settings" aria-label="Context window">
-        <div className="ai-thinking-slider-heading">
-          <label htmlFor="ai-context-management">Context window</label>
-          <Switch
-            id="ai-context-management"
-            size="1"
-            aria-label="Manage context window"
-            checked={contextManagement}
-            disabled={disabled || saving}
-            onCheckedChange={async (enabled) => {
-              setSaving(true);
-              try {
-                await onContextManagementChange(enabled);
-              } finally {
-                setSaving(false);
-              }
-            }}
-          />
+          </select>
         </div>
-        <p className="ai-thinking-slider-description">
-          Keep requests small with relevant tools and recent history. Older text
-          may be abridged; completed actions stay recorded. Recommended for
-          models with small context windows.
-        </p>
-      </section>
-    </div>
+      )}
+      {onContextWindowChange && (
+        <div
+          className="ai-model-setting-row"
+          title="Smaller windows use less memory and retain less history."
+        >
+          <label htmlFor={`${id}-window`}>Context window</label>
+          <select
+            id={`${id}-window`}
+            value={contextWindow}
+            disabled={busy}
+            onChange={(event) => {
+              const size = Number(event.target.value) as AIContextWindow;
+              void save(() => onContextWindowChange(size));
+            }}
+          >
+            {AI_CONTEXT_WINDOWS.map((size) => (
+              <option key={size} value={size}>
+                {size ? `${size / 1024}K` : 'Model default'}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div
+        className="ai-model-setting-row"
+        title="Trim older history and keep relevant tools. Completed actions stay recorded."
+      >
+        <label htmlFor={`${id}-manage`}>Manage context</label>
+        <Switch
+          id={`${id}-manage`}
+          size="1"
+          aria-label="Manage context"
+          checked={contextManagement}
+          disabled={busy}
+          onCheckedChange={(enabled) => {
+            void save(() => onContextManagementChange(enabled));
+          }}
+        />
+      </div>
+    </section>
   );
 }

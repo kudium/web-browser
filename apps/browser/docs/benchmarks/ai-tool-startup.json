@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-07",
+  "method": "Static character count of actual system prompt, serialized initial catalog and startup guidance. Not a latency or token benchmark.",
+  "before": {
+    "promptCharacters": 16915,
+    "schemaCharacters": 23190,
+    "guideCharacters": 1267,
+    "initialTools": 27
+  },
+  "after": {
+    "promptCharacters": 6344,
+    "schemaCharacters": 15020,
+    "guideCharacters": 0,
+    "initialTools": 23,
+    "registeredTools": 93
+  },
+  "reductionPercent": 48
+}

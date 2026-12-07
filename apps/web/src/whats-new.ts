@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.39', date: '2026-12-07', title: 'Faster local chat and cleaner model settings',
+    highlights: [
+      ['Less work before a reply', 'Fresh Ollama greetings use a small request. Other tasks start with a compact tool directory and load complete tool schemas and workflow guides on demand. All tool families remain discoverable across pauses and model changes.'],
+      ['Choose an Ollama context window', 'Set Model default, 8K, 16K, 32K or 64K for each local model. The compact model menu puts Thinking, Context window and Manage context in short rows. Smaller windows use less memory and retain less history.'],
+      ['Find the page you are viewing', 'Chat can identify the focused tab when All groups is selected and no tab is attached. Discovery respects the selected scope and never substitutes an unrelated tab.'],
+      ['Stream local replies', 'Ollama thinking and context settings retain incremental replies, cancellation, tool-call results and usage reporting. Context management preserves full schemas and relevant workflow guides.'],
+    ],
+  },
+  {
     version: '1.0.38', date: '2026-12-06', title: 'Bitwarden and local passkeys',
     highlights: [
       ['A simple Bitwarden setup', 'When no extensions are installed, a compact suggestion in Extensions opens the official Bitwarden listing. Choose the groups where it should run, install it, then sign in to your Bitwarden vault.'],

@@ -91,3 +91,24 @@ it('preserves image blocks when managing a vision provider', () => {
   );
   expect((body.messages as any[]).at(-1).content).toContainEqual(image);
 });
+
+
+it('keeps full selected schemas, discovery families and workflow guides when managed', () => {
+  const { AIToolCatalog } = require('../main/aiToolCatalog');
+  const { AI_SYSTEM_PROMPT } = require('../main/aiSystemPrompt');
+  const catalog = new AIToolCatalog();
+  catalog.discover({ query: 'get_project' });
+  const messages = catalog.withGuidance([
+    { role: 'system', content: AI_SYSTEM_PROMPT },
+    { role: 'user', content: 'Inspect my linked project folder' },
+    { role: 'assistant', tool_calls: [{ id: 'd', function: { name: 'discover_tools', arguments: '{"query":"get_project"}' } }] },
+    { role: 'tool', tool_call_id: 'd', content: '{"loaded":["get_project"]}' },
+  ]);
+  const managed = providerRequest('http://localhost:11434/v1', 'small', messages, catalog.tools(), { contextManagement: true });
+  for (const name of ['discover_tools', 'get_project']) {
+    expect(managed.tools.find((tool: any) => tool.function.name === name))
+      .toEqual(catalog.tools().find((tool: any) => tool.function.name === name));
+  }
+  expect(managed.messages.some((message: any) => message.content === catalog.guidance())).toBe(true);
+  expect(JSON.stringify(managed.messages)).toContain('Commands always require local review');
+});

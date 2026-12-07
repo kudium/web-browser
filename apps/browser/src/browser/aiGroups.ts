@@ -153,3 +153,21 @@ export function promptAIReferences(prompt: string): string[] {
     ),
   ];
 }
+
+/** Focus discovery is metadata only and never falls back to an unrelated tab. */
+export function currentAITab(tabs: IApp[], groupId: string | null, focused: string | null | undefined) {
+  const entry = scopedAITabs(tabs, groupId).find(tab => tab.id === focused);
+  if (!entry) return null;
+  const group = aiGroups(tabs).find(item => item.id === aiGroupId(entry));
+  const page = group?.tabs.find(item => item.id === entry.id);
+  if (!group || !page) return null;
+  return {
+    id: entry.id,
+    title: entry.customName || entry.name,
+    url: entry.url,
+    groupId: group.id,
+    reference: `@${group.slug}/${page.slug}`,
+    deepLink: tabDeepLink(entry),
+    focused: true,
+  };
+}

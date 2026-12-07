@@ -32,6 +32,7 @@ const observations: readonly AITool[] = [
   'resume_control',
   'screenshot',
   'list_tabs',
+  'get_current_tab',
   'read_page',
   'read_options',
   'extract_rows',

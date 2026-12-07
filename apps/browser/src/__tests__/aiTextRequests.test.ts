@@ -1,24 +1,45 @@
 /** @jest-environment node */
 import { registerAITextRequests, requestAIText } from '../main/aiTextRequests';
 import { requestAIProvider } from '../main/aiProviderRequest';
+import { providerRequest } from '../main/aiTransport';
 import type { WebContents } from 'electron';
 jest.mock('../main/aiProviderRequest', () => ({
   requestAIProvider: jest.fn(),
 }));
 jest.mock('../main/aiTransport', () => ({
   providerHeaders: (_endpoint: string, key: string) => ({ Authorization: key }),
-  providerRequest: (
+  providerRequest: jest.fn((
     _endpoint: string,
     model: string,
     messages: unknown[],
     tools: unknown[],
-  ) => ({ model, messages, tools }),
+  ) => ({ model, messages, tools })),
   providerMessage: (_endpoint: string, payload: any) =>
     payload.choices?.[0]?.message,
 }));
 const provider = requestAIProvider as jest.Mock;
 const host = { id: 1234, isDestroyed: () => false } as WebContents;
 const response = (content: string) => ({ choices: [{ message: { content } }] });
+it('uses the selected context window for text features and rejects results after it changes', async () => {
+  let contextWindow: 8192 | 32768 = 32768;
+  const dispose = registerAITextRequests(host, () => ({
+    endpoint: 'http://localhost:11434/v1', model: 'qwen', key: '', contextWindow,
+  }));
+  const request = { system: 'Commit instruction', input: 'patch', signal: new AbortController().signal };
+  try {
+    provider.mockResolvedValue(response('feat: example'));
+    await requestAIText(host, request);
+    expect(providerRequest).toHaveBeenLastCalledWith(
+      'http://localhost:11434/v1', 'qwen', expect.any(Array), [],
+      { contextManagement: false, contextWindow: 32768 },
+    );
+    provider.mockImplementation(async () => {
+      contextWindow = 8192;
+      return response('feat: stale');
+    });
+    await expect(requestAIText(host, request)).rejects.toThrow('configuration changed');
+  } finally { dispose(); }
+});
 it('uses current credentials and model without chat history or tools, and rejects stale configuration', async () => {
   let configuration = {
     endpoint: 'https://api.openai.com/v1',

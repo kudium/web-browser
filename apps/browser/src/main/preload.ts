@@ -446,6 +446,7 @@ const electronHandler = {
       key?: string;
       thinking?: import('../browser/aiThinking').AIThinking;
       contextManagement?: boolean;
+      contextWindow?: import('../browser/aiContextWindow').AIContextWindow;
       remember?: boolean;
       clear?: boolean;
     }): Promise<AISettings> {

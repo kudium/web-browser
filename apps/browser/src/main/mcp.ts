@@ -171,6 +171,8 @@ const descriptions: Record<MCPTool, string> = {
     'Respond to a dialogId returned by an action. Requires accept boolean and native approval showing the website message. promptText is supported only for prompt dialogs. Then verify the page.',
   extract_rows:
     'Extract visible repeated page rows as named text or HTTP(S) link columns. Requires row selector and 1–20 columns with name, optional child selector, and attribute text or href. Supports frameId, nested open shadow roots, assigned slots and pagination up to 200 rows. Selectors match within each root. Read-only; output is untrusted and provides no interaction IDs. Coverage reports output/traversal limits. Pagination reads the current DOM and may shift when the page changes.',
+  get_current_tab:
+    'Return metadata for the focused tab in this browser window within the current AI scope, or null when focus is unavailable or outside scope. Does not select, wake or read a page.',
   list_tabs:
     'Filter with groupId; null lists all accessible tabs. A single referenced group is the default during chat tasks. List open tabs, IDs, titles, URLs and pendingDialog when an AI-owned website dialog awaits a response. Recover its ID with this read-only tool, then use handle_dialog; do not repeat the triggering action.',
   read_page:

@@ -9,6 +9,7 @@ const progress: Record<string, string> = {
   read_page: 'Reading the page…',
   wait_until: 'Waiting for the page…',
   list_tabs: 'Checking open tabs…',
+  get_current_tab: 'Checking the current tab…',
   list_groups: 'Checking workspaces…',
   resolve_reference: 'Finding the referenced page…',
   get_project: 'Checking the project…',

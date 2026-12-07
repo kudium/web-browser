@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-06",
+  "hardware": "Apple M1 Max, 64 GB unified memory",
+  "ollama": "0.40.21",
+  "model": "qwen35-fast:latest",
+  "contextTokens": 32768,
+  "thinking": false,
+  "warmModel": true,
+  "maximumOutputTokens": 64,
+  "test": "Direct native API request using the source greeting instruction and hello, with no tools or history",
+  "firstTextMs": 456,
+  "wallMs": 778,
+  "promptTokens": 59,
+  "promptEvalMs": 299,
+  "outputTokens": 13,
+  "generationMs": 333,
+  "observedBrowserRequest": {
+    "source": "Local Ollama timing metadata, without conversation contents",
+    "promptTokens": 9926,
+    "promptEvalMs": 30448.36,
+    "outputTokens": 188,
+    "generationMs": 5443.68
+  },
+  "scope": "Different request payloads. No installed-app end-to-end speedup or whole-app optimization claimed. An earlier probe queued behind a long browser request and timed out; this completed sample was taken after that request finished."
+}

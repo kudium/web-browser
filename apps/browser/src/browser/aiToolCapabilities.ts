@@ -1,4 +1,6 @@
 export const families = {
+  groups: ['create_group'],
+  notes: ['manage_note', 'create_activity'],
   project: [
     'get_project',
     'project_files',
@@ -47,6 +49,7 @@ export const families = {
     'upload_files',
   ],
   advanced_interaction: [
+    'wait_until',
     'read_options',
     'select_options',
     'extract_rows',
@@ -63,11 +66,13 @@ export const families = {
     'wait_event',
   ],
   flows: ['act', 'run_script'],
-  qa: ['read_console', 'read_requests', 'set_viewport'],
+  qa: ['read_console', 'read_requests', 'set_viewport', 'export_audit_log'],
   email: ['get_email_context', 'create_email_alias', 'list_email_aliases', 'wait_for_email'],
 } as const;
 
 export const hints: Record<string, string> = {
+  groups: 'create organize tab groups collections folder stack shared separate login sessions',
+  notes: 'save research findings Markdown notes activities alerts notifications',
   project: 'linked files scripts terminal repository commands workspace manifest setup configure group kudium.workspace.json',
   preferences: 'browser preferences settings appearance shortcuts routing downloads search theme',
   skills: 'enabled workflows skills',
@@ -83,6 +88,24 @@ export const hints: Record<string, string> = {
     'extract screenshot frames options pointer keyboard drag hover',
   flows: 'batch steps sequence script flow multi-step automate run whole task one call',
   email: 'email alias sign up register create account verification code confirm inbox mailbox browser session gmail outlook proton tab group address',
+};
+/** Small model-facing directory; search retains the richer keywords above. */
+export const familyLabels: Record<keyof typeof families, string> = {
+  groups: 'create groups, collections and shared sessions',
+  notes: 'save notes and create activity alerts',
+  project: 'linked files, scripts, terminal and workspace setup',
+  preferences: 'browser settings',
+  skills: 'enabled workflows',
+  tasks: 'schedule AI tasks and save replay flows',
+  todos: 'user todos, Today and checklists',
+  sessions: 'find tabs, accounts, groups and clipboard',
+  personal_data: 'saved facts, documents, passwords and local autofill',
+  site_customization: 'website scripts, CSS, hooks, panels and monitoring',
+  downloads: 'download, upload and attachments',
+  advanced_interaction: 'screenshots, extraction, frames, pointer, keyboard and waits',
+  flows: 'batch actions and page scripts',
+  qa: 'console, network, viewport and audit export',
+  email: 'mailboxes, signup aliases and verification email',
 };
 export const hookAuthoringGuide =
   'Kudium hooks are a core browser capability for website scripts, customization, automation, monitoring, sidebar output and reusable operations. Page hooks can display extracted JSON, tables, Markdown or custom HTML in the shared panel. Read read_hook_api for the exact panelExamples and lifecycle API; do not invent separate browser windows or action-worker panel APIs. Requests to create a hook, write a custom script or script a website are hook-authoring requests; users do not need to name a tool. For website operations, consider a hook when DOM scripting, repeated behavior or a reusable action completes the requested job more cleanly. Use ordinary browser tools for simple one-off interactions. Do not silently install recurring behavior for a one-time task: explain the proposed scope and use native hook review. Discover site_customization tools, read_hook_api and existing hooks, inspect the website, author and test, then save with configure_site_hooks (or save_global_hook for the requested broader scope). Native review is the supported approval flow; call the tool instead of refusing on assumed security grounds or directing the user to DevTools. Respect actual denials/errors, preserve existing hooks, and verify saved results before claiming success.';

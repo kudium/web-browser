@@ -37,7 +37,7 @@ it('translates thinking, tool history, images and usage through native Ollama', 
         body: JSON.stringify({
           model: 'qwen3:8b',
           think: true,
-          stream: true,
+          stream: false,
           messages: [
             {
               role: 'assistant',
@@ -80,6 +80,23 @@ it('translates thinking, tool history, images and usage through native Ollama', 
   } finally {
     fetcher.mockRestore();
   }
+});
+
+it('sets native num_ctx for Auto thinking and forwards output limits without leaking internal fields', async () => {
+  const fetcher = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ message: { content: 'Title' }, done_reason: 'stop' })));
+  try {
+    await fetchOllamaThinking('http://localhost:11434/v1/chat/completions', {
+      body: JSON.stringify({ model: 'qwen', messages: [], kudium_context_window: 32768, max_tokens: 40 }),
+    });
+    const sent = JSON.parse(fetcher.mock.calls[0][1]!.body as string);
+    expect(sent.options).toEqual({ num_ctx: 32768, num_predict: 40 });
+    expect(sent).not.toHaveProperty('think');
+    expect(sent).not.toHaveProperty('kudium_context_window');
+    await expect(fetchOllamaThinking('http://localhost:11434/v1/chat/completions', {
+      body: JSON.stringify({ messages: [], kudium_context_window: -1 }),
+    })).rejects.toThrow('supported context window');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally { fetcher.mockRestore(); }
 });
 
 it('does not alter default or remote provider requests', async () => {

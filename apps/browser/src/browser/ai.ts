@@ -8,6 +8,7 @@ export interface AISettings {
   remembered: boolean;
   thinking?: AIThinking;
   contextManagement?: boolean;
+  contextWindow?: import('./aiContextWindow').AIContextWindow;
 }
 export interface AIUsage {
   /** Local schema characters, not provider-reported tokens. */
@@ -153,6 +154,7 @@ export const AI_TOOLS = [
   'screenshot',
   'handle_dialog',
   'list_tabs',
+  'get_current_tab',
   'create_group',
   'new_tab',
   'select_tab',

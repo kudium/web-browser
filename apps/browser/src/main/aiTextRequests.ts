@@ -11,6 +11,7 @@ export interface AITextConfiguration {
   endpoint: string;
   model: string;
   key: string;
+  contextWindow?: import('../browser/aiContextWindow').AIContextWindow;
 }
 export interface AITextRequest {
   system: string;
@@ -73,6 +74,7 @@ export async function requestAIText(
       hosts.get(host.id) !== owner ||
       latest.endpoint !== configuration.endpoint ||
       latest.model !== configuration.model ||
+      latest.contextWindow !== configuration.contextWindow ||
       latest.key !== configuration.key
     )
       throw new Error(
@@ -89,7 +91,7 @@ export async function requestAIText(
         { role: 'user', content: request.input },
       ],
       [],
-      { contextManagement: false },
+      { contextManagement: false, contextWindow: configuration.contextWindow },
     );
     // Empty tool lists are rejected by some compatible providers. No tools are exposed.
     delete body.tools;

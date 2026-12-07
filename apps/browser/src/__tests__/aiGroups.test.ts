@@ -6,6 +6,7 @@ import {
   resolveAIReference,
   promptAIReferences,
   scopedAITabs,
+  currentAITab,
   resolveAIScope,
 } from '../browser/aiGroups';
 import { updateGroupSettings } from '../utils/groupSettings';
@@ -132,4 +133,23 @@ it('normalizes explicitly requested scopes across stable IDs, deep links, aliase
   expect(() => resolveAIScope([tabs[0], { ...tabs[0], id: 'other', spaceId: 'other' }], 'work')).toThrow('ambiguous');
   expect(() => resolveAIScope([{ ...tabs[0], archived: true }], 'work')).toThrow('unavailable');
   expect(() => resolveAIScope(tabs, undefined)).toThrow('Choose a group');
+});
+
+
+test('discovers the focused tab with All groups and no attached context', () => {
+  expect(currentAITab(tabs, null, 'b')).toMatchObject({
+    id: 'b', title: 'Mail', url: 'https://mail.test',
+    groupId: aiGroupId(tabs[1]), focused: true,
+  });
+  expect(currentAITab(tabs, null, 'b')?.reference).toMatch(/^@/);
+  expect(currentAITab(tabs, null, 'b')?.deepLink).toMatch(/^kudium:\/\/tab\//);
+});
+
+test('never substitutes another tab when focus is missing, archived or out of scope', () => {
+  expect(currentAITab(tabs, aiGroupId(tabs[0]), 'c')).toBeNull();
+  expect(currentAITab(tabs, aiGroupId(tabs[0]), 'b')?.id).toBe('b');
+  expect(currentAITab(tabs, null, undefined)).toBeNull();
+  expect(currentAITab(tabs, null, 'missing')).toBeNull();
+  expect(currentAITab(tabs.map(tab => ({ ...tab, archived: tab.id === 'b' })), null, 'b')).toBeNull();
+  expect(currentAITab([], null, undefined)).toBeNull();
 });

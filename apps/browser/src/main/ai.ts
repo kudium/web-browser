@@ -35,6 +35,13 @@ import {
   session as electronSession,
 } from 'electron';
 import { aiSessionTool } from './aiSessionTools';
+import { greetingMessages, freshOllamaGreeting, assertGreetingReply } from './aiGreeting';
+import {
+  aiContextWindow,
+  readAIContextWindows,
+  updateAIContextWindow,
+  type AIContextWindows,
+} from '../browser/aiContextWindow';
 import { AISessionIdentityCache } from './aiSessionIdentity';
 import { groupSessions } from '../browser/aiTabSearch';
 import { tabOrigins } from './aiSessionIdentity';
@@ -157,6 +164,7 @@ import {
   aiGroups,
   aiGroupId,
   scopedAITabs,
+  currentAITab,
   resolveAIScope,
   resolveAIReference,
   promptAIReferences,
@@ -295,6 +303,7 @@ let sharedConfiguration:
       settings: typeof AI_DEFAULTS & {
         thinking?: import('../browser/aiThinking').AIThinking;
         contextManagementByModel?: Record<string, boolean>;
+        contextWindowsByModel?: AIContextWindows;
       };
       key: string;
       remembered: boolean;
@@ -1400,6 +1409,7 @@ return function registerScopedAI(
   let settings: typeof AI_DEFAULTS & {
     thinking?: import('../browser/aiThinking').AIThinking;
     contextManagementByModel?: Record<string, boolean>;
+    contextWindowsByModel?: AIContextWindows;
   } = activeConfiguration?.settings || { ...AI_DEFAULTS };
   let key = activeConfiguration?.key || '';
   let remembered = activeConfiguration?.remembered || false;
@@ -1413,6 +1423,7 @@ return function registerScopedAI(
         endpoint: aiProviderURL(saved.endpoint).replace(/\/$/, ''),
         model: String(saved.model).slice(0, 120),
         thinking: aiThinking(saved.thinking),
+        contextWindowsByModel: readAIContextWindows(saved.contextWindowsByModel),
         contextManagementByModel:
           saved.contextManagementByModel &&
           typeof saved.contextManagementByModel === 'object'
@@ -1435,6 +1446,7 @@ return function registerScopedAI(
   activeConfiguration = { settings, key, remembered };
   const releaseAITextRequests = registerAITextRequests(hostContents, () => ({
     endpoint: settings.endpoint, model: settings.model, key,
+    contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
   }));
   if (!privateMode) {
     sharedConfiguration = activeConfiguration;
@@ -2650,6 +2662,7 @@ return function registerScopedAI(
     model: settings.model,
     thinking: settings.thinking,
     contextManagement: contextPreference(),
+    contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
     hasKey: !!key,
     remembered,
   });
@@ -3234,7 +3247,7 @@ return function registerScopedAI(
     }
     if (
       executionState().dialogs.busy() &&
-      !['handle_dialog', 'list_tabs', 'screenshot', 'wait_event'].includes(name)
+      !['handle_dialog', 'list_tabs', 'get_current_tab', 'screenshot', 'wait_event'].includes(name)
     )
       throw new Error(
         'Respond to the website dialog or Stop before another action.'
@@ -3322,6 +3335,8 @@ return function registerScopedAI(
       return { paused: true, humanRequired: true, reason };
     }
     const tabs = scopedAITabs(access.tabs(), executionState().groupId);
+    if (name === 'get_current_tab')
+      return currentAITab(access.tabs(), executionState().groupId, access.focused());
     if (name === 'list_tabs') {
       const requestedGroup =
         args.groupId === undefined && executionState().run ? executionState().referencedGroupId : args.groupId;
@@ -6518,6 +6533,11 @@ return function registerScopedAI(
         'Kudium manages execution pauses and continuation. A prior runtime pause is not a blocker or a request to change the task. Continue the original requested work using existing tool results. Ask the user only for genuinely missing information or human action, and report completion only after verifying it.',
     });
     const catalog = new AIToolCatalog(messages);
+    const freshGreeting = freshOllamaGreeting(settings.endpoint, prompt || '', {
+      hasHistory: historyContext.messages.length > 0,
+      hasAttachments: attachedContent.length > 0,
+      isTask: !!taskId || !!recovery,
+    });
     catalog.preloadIntent(prompt);
     const usage = new AIUsageTracker();
     const recoveryObservation =
@@ -6590,22 +6610,16 @@ return function registerScopedAI(
         inferenceStarted = Date.now();
         inferenceLog = recordActivity({ ...activityIdentity(), model: settings.model, kind: 'inference', status: 'running', summary: isAppleAIEndpoint(settings.endpoint) ? 'Apple on-device response in progress' : 'AI response in progress' });
         compactAIToolContext(messages);
-        const runtimeGuide = catalog.guidance();
-        if (
-          runtimeGuide &&
-          !messages.some(
-            (message) =>
-              message.role === 'system' && message.content === runtimeGuide
-          )
-        )
-          messages.push({ role: 'system', content: runtimeGuide });
-        catalog.recordRequest();
+        const requestMessages = catalog.withGuidance(messages);
+        const greeting = freshGreeting && step === 0;
+        const requestTools = greeting ? [] : catalog.tools();
+        catalog.recordRequest(requestTools);
         // Apple engine-driven loop (spec 4.14, opt-in): the engine owns the task
         // state and asks the on-device model for one guided step per turn.
         const engineTurn =
           isAppleAIEndpoint(settings.endpoint) && appleEngineLoopEnabled()
             ? await appleEngineTurn({
-                messages,
+                messages: requestMessages,
                 tabId: scopeTab(),
                 availableTools: new Set(catalog.tools().map((entry: any) => entry.function?.name)),
                 step: (frame) => appleDaemon().step(currentChat.id, frame, signal),
@@ -6625,9 +6639,11 @@ return function registerScopedAI(
               providerRequest(
                 settings.endpoint,
                 settings.model,
-                isAppleAIEndpoint(settings.endpoint)
+                greeting
+                  ? greetingMessages(prompt)
+                  : isAppleAIEndpoint(settings.endpoint)
                   ? [
-                      ...messages,
+                      ...requestMessages,
                       {
                         role: 'system',
                         content: (() => {
@@ -6649,12 +6665,13 @@ return function registerScopedAI(
                         })(),
                       },
                     ]
-                  : messages,
-                catalog.tools(),
+                  : requestMessages,
+                requestTools,
                 {
                   cacheSystem: true,
                   thinking: settings.thinking,
-                  contextManagement: contextPreference(),
+                  contextManagement: greeting ? false : contextPreference(),
+                  contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
                 }
               )
             ),
@@ -6681,6 +6698,7 @@ return function registerScopedAI(
         if (message?.content) usage.text(String(message.content));
         if (!message)
           throw new Error('Provider returned no assistant message.');
+        if (greeting) assertGreetingReply(message);
         if (
           !message.tool_calls?.length &&
           !String(message.content ?? '').trim()
@@ -6786,7 +6804,8 @@ return function registerScopedAI(
             usage.tool();
             if (['discover_tools', 'update_task_memory'].includes(call.function.name)) localToolLog = recordActivity({ ...activityIdentity(), tabId, tool: call.function.name, kind: 'tool', status: 'running', summary: call.function.name.replace(/_/g, ' ') });
             if (call.function.name === 'discover_tools') {
-              output = catalog.discover(args);
+              const { runtimeGuide: _runtime, workflowGuide: _workflow, ...receipt } = catalog.discover(args);
+              output = receipt; // Full trusted guides enter the next request prefix, once.
             } else if (call.function.name === 'update_task_memory') {
               if (taskId)
                 throw new Error('Working notes are available only in chats.');
@@ -7088,6 +7107,7 @@ return function registerScopedAI(
               {
                 thinking: configuration.thinking,
                 contextManagement: contextPreference(configuration),
+                contextWindow: aiContextWindow(configuration.contextWindowsByModel, configuration.endpoint, configuration.model),
               }
             )
           ),
@@ -7343,7 +7363,13 @@ return function registerScopedAI(
           ? { [contextKey]: patch.contextManagement }
           : {}),
       };
-      const nextConfiguration = { ...nextSettings, contextManagementByModel };
+      const contextWindowsByModel = updateAIContextWindow(
+        settings.contextWindowsByModel,
+        nextSettings.endpoint,
+        nextSettings.model,
+        patch.contextWindow,
+      );
+      const nextConfiguration = { ...nextSettings, contextManagementByModel, contextWindowsByModel };
       if (!nextSettings.model) throw new Error('Model is required.');
       const newKey = typeof patch.key === 'string' ? patch.key.trim() : '';
       if (
@@ -7958,7 +7984,10 @@ return function registerScopedAI(
                 { role: 'user', content: prompt.trim().slice(0, 2000) },
               ],
               [],
-              { contextManagement: contextPreference(configuration) }
+              {
+                contextManagement: contextPreference(configuration),
+                contextWindow: aiContextWindow(configuration.contextWindowsByModel, configuration.endpoint, configuration.model),
+              }
             ),
             max_tokens: 40,
           }),

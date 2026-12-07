@@ -29,6 +29,7 @@ export class AILoopGuard {
     const repeatedReads = new Set([
       'read_page',
       'list_tabs',
+      'get_current_tab',
       'list_groups',
       'get_access',
       'discover_tools',
