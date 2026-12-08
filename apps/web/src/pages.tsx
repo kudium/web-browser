@@ -271,12 +271,28 @@ export function homepage() {
               </div>
             </div>
             <script src="/assets/showcase.js?v=3" defer />
-            <details className="showcase-recording">
-              <summary>See space search in action</summary>
-              <video controls preload="none" poster="/assets/product/demo/space-search.webp?v=15" width="1440" height="940" aria-label="Recorded Kudium Browser space search filtering real website tabs">
-                <source src="/assets/product/demo/space-search.mp4?v=15" type="video/mp4" />
+          </section>
+          <section className="launch-film" aria-labelledby="launch-film-title" data-launch-film>
+            <div className="launch-film-heading">
+              <h2 id="launch-film-title">See Kudium in action.</h2>
+              <span data-film-duration>41 seconds</span>
+            </div>
+            <div className="launch-film-choices" role="group" aria-label="Choose a video">
+              <button type="button" data-film-src="/assets/product/kudium-launch-v1.mp4" data-film-poster="/assets/product/kudium-launch-v1.webp" data-film-label="Kudium Browser overview" data-film-duration="41 seconds" aria-pressed="true" aria-controls="launch-film-video">Overview</button>
+              <button type="button" data-film-src="/assets/product/demo/space-search.mp4?v=15" data-film-poster="/assets/product/demo/space-search.webp?v=15" data-film-label="Kudium Browser space search" data-film-duration="7 seconds" aria-pressed="false" aria-controls="launch-film-video">Space search</button>
+            </div>
+            <div className="launch-film-player">
+              <button className="launch-film-play" type="button" aria-label="Play Kudium Browser launch video (41 seconds)" aria-controls="launch-film-video">
+                <img src="/assets/product/kudium-launch-v1.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" />
+                <span className="launch-film-play-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7Z" fill="currentColor" /></svg></span>
+              </button>
+              <video id="launch-film-video" controls playsInline preload="none" width="1920" height="1080" data-src="/assets/product/kudium-launch-v1.mp4" aria-label="Kudium Browser launch video" tabIndex={0} hidden>
+                Your browser cannot play this video. <a href="/assets/product/kudium-launch-v1.mp4">Watch the launch video</a>.
               </video>
-            </details>
+              <p className="launch-film-error" role="status" hidden>Unable to play the video. <a href="/assets/product/kudium-launch-v1.mp4">Open the video directly</a>.</p>
+            </div>
+            <noscript><a className="text-link" href="/assets/product/kudium-launch-v1.mp4">Watch the overview</a> · <a className="text-link" href="/assets/product/demo/space-search.mp4?v=15">Watch space search</a></noscript>
+            <script src="/assets/launch-film.js?v=2" defer />
           </section>
           <div className="home-feature-stories" id="highlights">
             {homeFeatures.map((feature,index) => feature.id === "appearance" ? <section key={feature.id} id="appearance" className="home-appearance-story" aria-labelledby="feature-appearance">

@@ -2131,10 +2131,6 @@ body.account-page:has(.cloud-workspace) header nav > a[href='/docs'] { display: 
 .home-use-case-links strong { font-size: 24px; line-height: 1.25; letter-spacing: -.035em; font-weight: 550; flex: 1; }
 @media (max-width: 650px) { .home-use-cases { padding: 40px 20px; } .home-use-case-links { grid-template-columns: 1fr; } }
 
-.showcase-recording { max-width: 1080px; margin: 24px auto 0; text-align: left; }
-.showcase-recording summary { cursor: pointer; font-size: 14px; color: var(--muted); padding: 12px 0; }
-.showcase-recording video { display: block; width: 100%; height: auto; border-radius: 16px; background: #202020; }
-.showcase-recording p { font-size: 12px; line-height: 1.6; color: var(--muted); }
 .developer-tool-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 32px 0; }
 .developer-tool-gallery figure { margin: 0; }
 .developer-tool-gallery img { display: block; width: 100%; height: auto; border-radius: 12px; }
@@ -2188,8 +2184,6 @@ header nav > .nav-primary { display: inline-flex; }
 .campaign-hero .hero-line { max-width: 580px; margin: 20px auto 0; font-size: clamp(19px, 2vw, 24px); line-height: 1.5; letter-spacing: -.025em; }
 .hero-slide figcaption { padding-top: 24px; }
 .hero-slide figcaption .text-link { display: inline-block; margin-top: 12px; font-size: 15px; }
-.showcase-recording { max-width: 1160px; margin: 32px auto 0; }
-.showcase-recording summary { color: var(--muted); font-size: 14px; cursor: pointer; }
 .campaign .home-feature-story { display: grid; grid-template-columns: minmax(0,.8fr) minmax(0,1.4fr); align-items: center; gap: 64px; padding: 100px max(24px,calc((100vw - 1240px)/2)); }
 .campaign .home-feature-story:nth-child(odd) { background: var(--surface); }
 .campaign .home-feature-story[data-reverse=true] { grid-template-columns: minmax(0,1.4fr) minmax(0,.8fr); }
@@ -2307,3 +2301,31 @@ header nav > .nav-primary { display: inline-flex; }
   .nav-download-short { display: inline; }
   .footer-navigation { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 28px 20px; }
 }
+
+/* Launch film: reserve its 16:9 frame and fetch media only after Play. */
+.launch-film { max-width: 1208px; margin: 0 auto 80px; padding: 0 24px; }
+.launch-film-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.launch-film-heading h2 { margin: 0; font-size: clamp(26px, 3vw, 36px); line-height: 1.15; letter-spacing: -.04em; font-weight: 650; }
+.launch-film-heading > span { flex-shrink: 0; color: var(--muted); font-size: 14px; }
+.launch-film-player { position: relative; border-radius: 20px; overflow: hidden; background: #0b1719; box-shadow: 0 16px 44px #0000000a; }
+.launch-film-play { position: relative; display: block; width: 100%; padding: 0; border: 0; cursor: pointer; background: transparent; color: white; }
+.launch-film-play img, .launch-film-player video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
+.launch-film-play-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 72px; height: 72px; border: 1px solid #ffffff66; border-radius: 50%; background: #132b2ee6; box-shadow: 0 8px 24px #00000033; }
+.launch-film-play:hover .launch-film-play-icon, .launch-film-play:focus-visible .launch-film-play-icon { background: #25665e; border-color: white; }
+.launch-film-play:focus-visible { outline: 3px solid var(--teal-ink); outline-offset: -4px; }
+.launch-film-player [hidden] { display: none; }
+.launch-film-error { margin: 0; padding: 16px; color: white; font-size: 15px; }
+.launch-film-error a { text-decoration: underline; }
+@media (max-width: 640px) {
+  .launch-film { margin-bottom: 48px; }
+  .launch-film-heading { margin-bottom: 16px; }
+  .launch-film-heading > span { font-size: 12px; }
+  .launch-film-player { border-radius: 14px; }
+  .launch-film-play-icon { width: 56px; height: 56px; }
+}
+
+.launch-film-choices { display: flex; gap: 4px; margin: 0 0 20px; }
+.launch-film-choices button { border: 0; border-radius: 8px; padding: 9px 14px; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.launch-film-choices button[aria-pressed=true] { background: var(--surface); color: var(--ink); font-weight: 600; }
+.launch-film-choices button:hover { color: var(--ink); }
+.launch-film-choices button:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }

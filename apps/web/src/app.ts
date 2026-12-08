@@ -121,7 +121,21 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     c.header('Content-Type', recording ? 'video/mp4' : 'image/webp'); c.header('Cache-Control', 'public, max-age=3600');
     return c.body(await file.arrayBuffer());
   });
-  const productAssets = new Set(['address-picker-detail.webp', 'favorites-detail.webp', 'highlight-workspaces.webp', 'highlight-ai.webp', 'highlight-developer.webp', 'origin-logo.png', 'browser.webp', 'assistant.webp', 'editor.webp', 'kudium-macbook.webp', 'kudium-ai-macbook.webp', 'kudium-imac.webp', 'workspace-detail.webp', 'editor-detail.webp']);
+  app.get('/assets/product/kudium-launch-v1.mp4', async c => {
+    const file = Bun.file(new URL('../public/product/kudium-launch-v1.mp4', import.meta.url));
+    if (!(await file.exists())) return c.notFound();
+    const headers = { 'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=3600', 'Accept-Ranges': 'bytes' };
+    const range = c.req.header('Range');
+    if (!range) return new Response(file.stream(), { headers: { ...headers, 'Content-Length': String(file.size) } });
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    const invalid = () => new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${file.size}` } });
+    if (!match || (!match[1] && !match[2])) return invalid();
+    const start = match[1] ? Number(match[1]) : Math.max(0, file.size - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(Number(match[2]), file.size - 1) : file.size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= file.size || (!match[1] && Number(match[2]) === 0)) return invalid();
+    return new Response(await file.slice(start, end + 1).arrayBuffer(), { status: 206, headers: { ...headers, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${file.size}` } });
+  });
+  const productAssets = new Set(['kudium-launch-v1.webp', 'address-picker-detail.webp', 'favorites-detail.webp', 'highlight-workspaces.webp', 'highlight-ai.webp', 'highlight-developer.webp', 'origin-logo.png', 'browser.webp', 'assistant.webp', 'editor.webp', 'kudium-macbook.webp', 'kudium-ai-macbook.webp', 'kudium-imac.webp', 'workspace-detail.webp', 'editor-detail.webp']);
   app.get('/assets/product/:filename', async c => {
     const filename = c.req.param('filename');
     if (!productAssets.has(filename)) return c.notFound();
@@ -138,6 +152,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/assets/download.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/download.js', import.meta.url)).text()); });
   app.get('/assets/whats-new-fab.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/whats-new-fab.js', import.meta.url)).text()); });
   app.get('/assets/showcase.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/showcase.js', import.meta.url)).text()); });
+  app.get('/assets/launch-film.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/launch-film.js', import.meta.url)).text()); });
   app.get('/assets/navigation.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/navigation.js', import.meta.url)).text()); });
   app.get('/assets/radix-themes.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../node_modules/@radix-ui/themes/styles.css', import.meta.url)).text()); });
   app.get('/assets/ui.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../public/ui.css', import.meta.url)).text()); });
