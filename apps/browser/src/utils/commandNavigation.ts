@@ -8,9 +8,10 @@ export function commandDestination(
   source: IApp | undefined,
   url: string,
   fresh: boolean,
-  spaceId: string
+  spaceId: string,
+  reuseExisting = true
 ): { existing?: IApp; app?: IApp } {
-  if (!fresh) {
+  if (!fresh && reuseExisting) {
     const focused =
       source?.url === url &&
       apps.find((app) => app.id === source.id && !app.archived);

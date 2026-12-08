@@ -1,4 +1,4 @@
-import { matchNavigationTabs } from '../../utils/navigationSuggestions';
+import { matchNavigationTabs, isNavigationAddress } from '../../utils/navigationSuggestions';
 import { Dialog, Kbd, TextField, Text } from '@radix-ui/themes';
 import {
   Globe2,
@@ -170,7 +170,7 @@ export function CommandPalette({
     searchInput.current?.focus();
   };
   const close = () => onOpenChange(false);
-  const navigate = (value: string, createGroup = openInNewGroup) => {
+  const navigate = (value: string, createGroup = openInNewGroup, newTab = false) => {
     try {
       if (parseTabReference(value.trim())) {
         browser.command({ id: '', action: 'open-reference', url: new URL(value.trim()).href });
@@ -199,7 +199,8 @@ export function CommandPalette({
         source,
         url,
         createGroup,
-        active.id
+        active.id,
+        !newTab
       );
       if (destination.existing) select(destination.existing);
       else if (destination.app) {
@@ -281,42 +282,29 @@ export function CommandPalette({
     `${item.title} ${item.detail}`.toLowerCase().includes(term)
   );
   const destinationSource = sourceGroup;
-  const exact =
-    resolved &&
-    apps.find(
-      (app) =>
-        !app.archived &&
-        app.url === resolved &&
-        (!destinationSource ||
-          (groupKey(app) === groupKey(destinationSource) &&
-            (app.spaceId || 'default') ===
-              (destinationSource.spaceId || active.id)))
-    );
   const shared = Boolean(resolved && !openInNewGroup && destinationSource);
   const isAddress =
     !searchScope &&
-    (/^(https?:\/\/|localhost[:/]|[\w-]+\.[\w.-]+)/i.test(query.trim()) || isLocalFileURL(query.trim()) || Boolean(localPathURL(query.trim())));
+    (isNavigationAddress(query) || isLocalFileURL(query.trim()) || Boolean(localPathURL(query.trim())));
   const destinationLabel = shared
     ? `New tab in ${destinationSource?.sessionName || destinationSource?.name}`
     : 'Open in a new group';
   let navigationTitle = `Search for “${query.trim()}”`;
   if (searchScope)
     navigationTitle = `Search ${searchScope.name} for “${query.trim()}”`;
-  else if (isAddress) navigationTitle = query.trim();
+  else if (isAddress) navigationTitle = `Visit ${query.trim()}`;
   const currentChoice: CommandResult = {
     id: 'navigate-current',
     title: navigationTitle,
     detail: `Current group · ${
-      exact
-        ? 'Switch to open tab'
-        : sourceGroup?.sessionName || sourceGroup?.name
+      sourceGroup?.sessionName || sourceGroup?.name
     }`,
     icon: sourceGroup ? (
       <GroupIcon item={sourceGroup} tabs={apps} />
     ) : (
       <Globe2 size={18} />
     ),
-    run: () => navigate(query, false),
+    run: () => navigate(query, false, true),
   };
   const newChoice: CommandResult = {
     id: 'navigate-new',
@@ -515,9 +503,10 @@ export function CommandPalette({
   ];
   if (tagScope) results = tabResults;
   else if (term.startsWith('#')) results = tagResults;
-  else if (groupScope) results = [...tabResults, ...historyResults, ...primary];
+  else if (groupScope) results = query.trim() ? [...primary, ...tabResults, ...historyResults] : [...tabResults, ...historyResults, ...primary];
   else if (term.startsWith('@')) results = groupResults;
   else if (searchScope) results = primary;
+  else if (isAddress) results = [...primary, ...tabResults, ...historyResults, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...spaceResults, ...commandMatches];
   else if (!isAddress && term && commandMatches.length)
     results = [
       ...commandMatches,
@@ -590,6 +579,7 @@ export function CommandPalette({
         >
           <TextField.Root
             ref={searchInput}
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- The command dialog starts with its search input focused.
             autoFocus
             size="3"
             aria-label="Search tabs or enter a website"

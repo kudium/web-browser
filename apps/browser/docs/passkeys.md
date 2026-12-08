@@ -71,6 +71,40 @@ Bitwarden uses its own vault and does not grant access to Apple's iCloud
 Keychain. Do not present a working phone or extension passkey option based on
 virtual authenticator tests.
 
+## Website request feedback
+
+Failed explicit, user-initiated WebAuthn requests now open the shared browser
+feedback dialog. It shows the requesting website, distinguishes security errors,
+unsupported requests, duplicate registration and provider errors, and explains
+ambiguous `NotAllowedError` without guessing that a vault is locked or a passkey
+is missing. It offers Open Bitwarden or Set up Bitwarden for the current login
+profile, plus dismissal to use the website's other sign-in methods. Opening the
+installed extension reuses the existing profile tab creation path; setup reuses
+the store route and ordinary installation and permission review.
+
+A session preload observes the native call in the page world before extension
+content scripts. It forwards the original arguments, receiver, successful result
+and error unchanged. Only fixed error names and the operation cross into the
+isolated preload. No challenge, credential ID, username, signature or vendor error
+text is copied. Conditional autofill, non-WebAuthn calls, aborted requests and
+requests without user activation are silent. The isolated listener permits at
+most one report per trusted pointer/keyboard interaction; the main process treats
+all reports as untrusted, validates the focused owning page and origin, coalesces
+outstanding sheets, and cancels stale feedback on navigation or closure.
+
+The observer covers top-level secure website documents, including private
+sessions and popups. Embedded-frame requests and extensions that entirely replace
+the native credential call retain their own feedback. This feature does not add
+unsupported iCloud, hybrid/phone or PIN entry capabilities, and does not create a
+passkey during a sign-in request.
+
+Run `node_modules/.bin/electron .erb/scripts/passkey-feedback-smoke.cjs` with
+`ELECTRON_RUN_AS_NODE` unset. The disposable fixture checks a real native RP
+validation failure through the observer and IPC, then seeded failure states in
+production dialogs at 760px/360px parent widths in light/dark appearance. Provider
+actions use a fixture adapter, so this check does not prove real vault unlock or a
+physical Touch ID ceremony. Set `KUDIUM_PASSKEY_FEEDBACK_EVIDENCE` to retain images.
+
 ## Bitwarden extension setup
 
 In Settings > Extensions, choose Extension access, then Set up Bitwarden.

@@ -585,6 +585,38 @@ async function openStore(profile: Profile, destination?: string) {
     ...(destination && { url: destination }),
   });
 }
+/** Reuse the owning profile's existing store and tab creation paths. */
+export function bitwardenPasskeyAction(owner: BrowserWindow, contents: WebContents) {
+  const current = getExtensionProfiles().find(profile =>
+    profile.session === contents.session && profile.owner === owner);
+  if (!current) return undefined;
+  const allowed = () => {
+    const item = read().find(item => item.id === BITWARDEN_EXTENSION.id);
+    return !!item && extensionAllowed(item, current.id);
+  };
+  const installed = allowed() ? current.session.extensions.getExtension(BITWARDEN_EXTENSION.id) : undefined;
+  const popup = installed?.manifest.action?.default_popup || installed?.manifest.browser_action?.default_popup;
+  return {
+    label: popup ? 'Open Bitwarden' : 'Set up Bitwarden',
+    open: async () => {
+      if (current.owner !== owner || contents.isDestroyed() ||
+          current.session !== contents.session) return;
+      // Recheck installation and permission scope after the user's choice.
+      const live = allowed() ? current.session.extensions.getExtension(BITWARDEN_EXTENSION.id) : undefined;
+      const livePopup = live?.manifest.action?.default_popup || live?.manifest.browser_action?.default_popup;
+      if (livePopup && current.handlers.createTab) {
+        await current.handlers.createTab({
+          url: new URL(livePopup, `chrome-extension://${BITWARDEN_EXTENSION.id}/`).href,
+          active: true,
+          windowId: owner.id,
+        });
+      } else {
+        await openStore(current, BITWARDEN_EXTENSION.url);
+      }
+    },
+  };
+}
+
 export function setExtensionInstallTarget(
   profileId: string,
   targetId?: string

@@ -74,3 +74,12 @@ it('creates a tab in the target group even if another group has the same URL', (
     url: elsewhere.url,
   });
 });
+
+
+it('creates an explicit new instance without changing its group or login profile', () => {
+  const grouped = { ...source, sessionProfileId: 'shared-profile', folderId: 'collection' };
+  const result = commandDestination([grouped], grouped, grouped.url, false, 'work', false);
+  expect(result.existing).toBeUndefined();
+  expect(result.app).toMatchObject({ url: grouped.url, sessionId: grouped.sessionId, sessionProfileId: 'shared-profile', folderId: 'collection', spaceId: 'work' });
+  expect(result.app?.id).not.toBe(grouped.id);
+});

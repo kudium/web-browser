@@ -1,6 +1,6 @@
 import { PageTranslationButton } from './PageTranslationButton';
 import type { BrowserState } from '../../browser/contracts';
-import { matchNavigationTabs, navigationSuggestionTitle } from '../../utils/navigationSuggestions';
+import { matchNavigationTabs, navigationSuggestionTitle, isNavigationAddress } from '../../utils/navigationSuggestions';
 import { cachedSearchEngines } from '../../utils/navigation';
 import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { matchSearchEngines, searchUrl, validateSearchEngines, type SearchEngine } from '../../browser/searchEngines';
@@ -118,9 +118,9 @@ export function AddressBar({
     if (!suggestionsOpen || privateMode) { setHistory([]); return undefined; }
     let live = true;
     let changed = false;
-    void browser.preferences('get').then(prefs => setEngines(validateSearchEngines(prefs.searchEngines))).catch(() => {});
+    void browser.preferences('get').then(prefs => { if (live) setEngines(validateSearchEngines(prefs.searchEngines)); return null; }).catch(() => {});
     const stop = browser.onHistory(records => { changed = true; if (live) setHistory(records); });
-    void browser.history('get').then(records => { if (live && !changed) setHistory(records); }).catch(() => {});
+    void browser.history('get').then(records => { if (live && !changed) setHistory(records); return null; }).catch(() => {});
     return () => { live = false; stop(); };
   }, [suggestionsOpen, privateMode]);
   const matches = useMemo(() => {
@@ -129,8 +129,8 @@ export function AddressBar({
     const tabs = engine ? [] : matchNavigationTabs(suggestionTabs, query, 4);
     const records = privateMode || engine ? [] : historySuggestions(history, query, { excludedURLs: tabs.map(tab => tab.url), hiddenProfiles: hiddenHistoryProfiles });
     return [
-      { id:'typed', title:engine ? `Search ${engine.name} for “${query}”` : navigationSuggestionTitle(query), detail:engine ? engine.name : 'Current tab', icon:!engine && (isLocalFileURL(query.trim()) || localPathURL(query.trim())) ? FileText : Search, run:() => onSuggestionNavigate?.(engine ? searchUrl(engine, query) : query) },
-      ...tabs.map(tab => ({ id:`tab-${tab.id}`, title:tab.customName || tab.name, detail:`${tab.favorite ? 'Bookmark' : 'Open tab'} · ${tab.url}`, icon:Globe, run:() => onSuggestionTab?.(tab) })),
+      { id:'typed', title:engine ? `Search ${engine.name} for “${query}”` : navigationSuggestionTitle(query), detail:engine ? engine.name : 'Current tab', icon:!engine && (isLocalFileURL(query.trim()) || localPathURL(query.trim())) ? FileText : !engine && isNavigationAddress(query) ? Globe : Search, run:() => onSuggestionNavigate?.(engine ? searchUrl(engine, query) : query) },
+      ...tabs.map(tab => ({ id:`tab-${tab.id}`, title:tab.customName || tab.name, detail:`${tab.favorite ? 'Bookmark' : 'Switch to tab'} · ${tab.url}`, icon:Globe, run:() => onSuggestionTab?.(tab) })),
       ...(!engine ? matchSearchEngines(engines, query).slice(0,2).map(item => ({ id:`engine-${item.id}`, title:`Search ${item.name}`, detail:`${item.keyword || item.name} · Tab to search`, icon:Search, run:() => { setEngine(item); setQuery(''); onEditValue?.(''); setSuggestionsOpen(false); } })) : []),
       ...records.map(record => ({ id:`history-${record.id}`, title:record.title || record.url, detail:`History · ${record.url}`, icon:History, run:() => onSuggestionNavigate?.(record.url) })),
     ].slice(0, 8);

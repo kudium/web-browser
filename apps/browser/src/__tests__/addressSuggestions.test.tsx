@@ -75,3 +75,24 @@ it('offers Chat and the full command dialog without navigating the page', async 
  fireEvent.click(await screen.findByRole('button',{name:'More actions'}));
  expect(more).toHaveBeenCalledWith('Find my groups');
 });
+
+
+it('keeps one navigation action above a matching open domain without automatically switching tabs', async () => {
+  (browser.history as jest.Mock).mockResolvedValue([]);
+  const navigate=jest.fn(), select=jest.fn();
+  render(<Theme><AddressBar {...props} suggestionTabs={[{id:'existing',name:'Example',url:'https://example.com/',icon:''}]} onSuggestionTab={select} onSuggestionNavigate={navigate}/></Theme>);
+  const input=screen.getByRole('combobox');
+  fireEvent.change(input,{target:{value:'example.com'}});
+  const options=await screen.findAllByRole('option');
+  expect(options[0]).toHaveTextContent('Visit example.com');
+  expect(options[1]).toHaveTextContent('Switch to tab');
+  expect(screen.queryByRole('option',{name:/Search the web/})).toBeNull();
+  fireEvent.keyDown(input,{key:'Enter'});
+  expect(navigate).toHaveBeenCalledWith('example.com');
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.change(input,{target:{value:''}});
+  fireEvent.change(input,{target:{value:'example productivity'}});
+  fireEvent.click(await screen.findByRole('option',{name:/Search for “example productivity”/}));
+  expect(navigate).toHaveBeenLastCalledWith('example productivity');
+  expect(select).not.toHaveBeenCalled();
+});

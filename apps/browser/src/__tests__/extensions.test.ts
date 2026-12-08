@@ -11,6 +11,7 @@ import { showBrowserDialog } from '../main/dialogs';
 import * as extensionPackage from '../main/extensionPackage';
 import {
   applyExtensions,
+  bitwardenPasskeyAction,
   configureExtensionStore,
   extensionAllowed,
   extensionMenu,
@@ -618,4 +619,34 @@ it('reuses the validated extension catalog when opening an unchanged menu', () =
   extensionMenu({ id: 1 } as any);
   expect(reads.mock.calls.filter(([file]) => String(file).endsWith('/extensions.json'))).toHaveLength(0);
   reads.mockRestore();
+});
+
+
+it('opens Bitwarden through the shared profile tab path and rechecks scope after the choice', async () => {
+  const id = 'nngceckbapebfimnlniiiahkandclblb';
+  const item = { id, path: '/fixture/bitwarden', name: 'Bitwarden', enabled: true, scope: 'all', profiles: [], excluded: [] };
+  (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify([item]));
+  const extension = { id, path: item.path, manifest: { action: { default_popup: 'popup/index.html' } } };
+  const extensions = Object.assign(new EventEmitter(), {
+    getAllExtensions: () => [extension], getExtension: () => extension,
+    loadExtension: jest.fn(), removeExtension: jest.fn(),
+  });
+  const browserSession = { extensions, serviceWorkers: new EventEmitter() } as any;
+  const owner = { id: 900, webContents: { send: jest.fn() } } as any;
+  const contents = { session: browserSession, isDestroyed: () => false } as any;
+  const createTab = jest.fn();
+  const timer = jest.spyOn(global, 'setInterval').mockReturnValue({ unref: jest.fn() } as any);
+  await applyExtensions(browserSession, 'passkey-profile', 'Passkey profile', owner, { createTab });
+  timer.mockRestore();
+  const action = bitwardenPasskeyAction(owner, contents)!;
+  expect(action.label).toBe('Open Bitwarden');
+  expect(createTab).not.toHaveBeenCalled();
+  await action.open();
+  expect(createTab).toHaveBeenCalledWith({ url: `chrome-extension://${id}/popup/index.html`, active: true, windowId: 900 });
+  createTab.mockClear();
+  (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify([{ ...item, excluded: ['passkey-profile'] }]));
+  await action.open();
+  expect(createTab).not.toHaveBeenCalled();
+  expect(owner.webContents.send).toHaveBeenCalledWith('browser-tab-request', expect.objectContaining({ action: 'store', profileId: 'passkey-profile' }));
+  releaseExtensionOwner(owner);
 });

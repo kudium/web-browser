@@ -10,12 +10,16 @@ import {
   registerPasskeySession,
   selectPasskeyAccount,
   selectPasskeyAuthenticator,
+  showPasskeyFailure,
 } from '../main/passkeys';
+
+jest.mock('../main/dialogs', () => ({ showBrowserDialog: jest.fn() }));
+jest.mock('../main/extensions', () => ({ bitwardenPasskeyAction: jest.fn() }));
 
 jest.mock('child_process', () => ({ execFile: jest.fn() }));
 
 jest.mock('electron', () => ({
-  app: { configureWebAuthn: jest.fn() },
+  app: { configureWebAuthn: jest.fn(), getPath: () => require('os').tmpdir() },
   BrowserWindow: { fromWebContents: jest.fn(), getAllWindows: jest.fn() },
   dialog: { showMessageBox: jest.fn() },
   webContents: { fromFrame: jest.fn() },
@@ -274,9 +278,18 @@ it('cancels requests without an owning frame', async () => {
 });
 
 it('registers each session only once', () => {
-  const target = new EventEmitter();
+  const target = Object.assign(new EventEmitter(), {
+    registerPreloadScript: jest.fn(),
+  });
   registerPasskeySession(target as any);
   registerPasskeySession(target as any);
+  expect(target.registerPreloadScript).toHaveBeenCalledTimes(1);
+  expect(target.registerPreloadScript).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'frame',
+      matches: expect.arrayContaining(['https://*/*']),
+    }),
+  );
   expect(target.listenerCount('select-webauthn-account')).toBe(1);
   expect(target.listenerCount('select-webauthn-authenticator')).toBe(1);
 });
@@ -319,4 +332,116 @@ it('cancels unknown provider choices without showing a picker', async () => {
   );
   expect(r.callback.mock.calls).toEqual([[undefined]]);
   expect(dialog.showMessageBox).not.toHaveBeenCalled();
+});
+
+function failureRequest() {
+  const r = request();
+  Object.assign(r.parent, { isFocused: () => true });
+  Object.assign(r.contents, {
+    mainFrame: r.details.frame,
+    isFocused: () => true,
+    isDestroyed: () => false,
+    getURL: () => 'https://github.com/login',
+  });
+  return {
+    ...r,
+    event: { sender: r.contents, senderFrame: r.details.frame } as any,
+  };
+}
+
+it('explains native failures and opens a provider only after the user chooses it', async () => {
+  const { showBrowserDialog } = require('../main/dialogs');
+  const { bitwardenPasskeyAction } = require('../main/extensions');
+  const r = failureRequest();
+  const open = jest.fn();
+  bitwardenPasskeyAction.mockReturnValue({ label: 'Open Bitwarden', open });
+  showBrowserDialog.mockImplementation(async (_owner: any, options: any) => {
+    expect(open).not.toHaveBeenCalled();
+    expect(options.eyebrow).toBe('github.com');
+    expect(options.detail).toContain(
+      'iCloud Keychain and phone pairing are not available',
+    );
+    return { response: 1 };
+  });
+  await showPasskeyFailure(r.event, {
+    operation: 'get',
+    error: 'NotAllowedError',
+  });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(r.contents.listenerCount('did-start-navigation')).toBe(0);
+});
+
+it.each(['background', 'subframe', 'untrusted scheme', 'unknown error'])(
+  'ignores %s failure reports',
+  async (kind) => {
+    const { showBrowserDialog } = require('../main/dialogs');
+    const r = failureRequest();
+    const report = { operation: 'get', error: 'NotAllowedError' };
+    if (kind === 'background') (r.contents as any).isFocused = () => false;
+    if (kind === 'subframe') r.event.senderFrame = {};
+    if (kind === 'untrusted scheme')
+      (r.contents as any).getURL = () =>
+        'chrome-extension://example/popup.html';
+    if (kind === 'unknown error') report.error = 'invented';
+    await showPasskeyFailure(r.event, report);
+    expect(showBrowserDialog).not.toHaveBeenCalled();
+  },
+);
+
+it('cancels stale feedback and never opens a vault after navigation', async () => {
+  const { showBrowserDialog } = require('../main/dialogs');
+  const { bitwardenPasskeyAction } = require('../main/extensions');
+  const r = failureRequest();
+  const open = jest.fn();
+  bitwardenPasskeyAction.mockReturnValue({ label: 'Open Bitwarden', open });
+  showBrowserDialog.mockImplementation(async (_owner: any, options: any) => {
+    r.contents.emit(
+      'did-start-navigation',
+      {},
+      'https://other.test/',
+      false,
+      true,
+    );
+    expect(options.signal.aborted).toBe(true);
+    return { response: 1 };
+  });
+  await showPasskeyFailure(r.event, {
+    operation: 'get',
+    error: 'NotAllowedError',
+  });
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('bounds duplicate failure reports while the feedback sheet remains open', async () => {
+  const { showBrowserDialog } = require('../main/dialogs');
+  const r = failureRequest();
+  let finish!: (value: any) => void;
+  showBrowserDialog.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const first = showPasskeyFailure(r.event, {
+    operation: 'get',
+    error: 'NotAllowedError',
+  });
+  await showPasskeyFailure(r.event, {
+    operation: 'get',
+    error: 'NotAllowedError',
+  });
+  expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+  finish({ response: 0 });
+  await first;
+});
+
+
+it('shows a useful error when the selected provider action fails', async () => {
+  const { showBrowserDialog } = require('../main/dialogs');
+  const { bitwardenPasskeyAction } = require('../main/extensions');
+  const r = failureRequest();
+  bitwardenPasskeyAction.mockReturnValue({ label: 'Open Bitwarden', open: jest.fn().mockRejectedValue(new Error('group locked')) });
+  showBrowserDialog.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+  await showPasskeyFailure(r.event, { operation: 'get', error: 'NotAllowedError' });
+  expect(showBrowserDialog).toHaveBeenLastCalledWith(r.parent, expect.objectContaining({ message: 'Bitwarden could not be opened' }));
 });

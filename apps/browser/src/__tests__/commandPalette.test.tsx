@@ -488,3 +488,39 @@ it('Backspace on an empty group-scoped input clears the destination', () => {
   fireEvent.submit(input.closest('form')!);
   expect(select.mock.calls[0][0].sessionId).not.toBe('work');
 });
+
+
+it('keeps one navigation action first in a scoped group and opens a duplicate URL as a new tab', () => {
+  const { input, select } = mount(source);
+  fireEvent.change(input, { target: { value: 'example.com' } });
+  const options = screen.getAllByRole('option');
+  expect(options[0]).toHaveTextContent('Visit example.com');
+  expect(options.filter(option => option.textContent?.includes('Visit example.com'))).toHaveLength(1);
+  expect(screen.queryByRole('option', { name: /Search the web/ })).toBeNull();
+  expect(options.some(option => option.textContent?.includes('Switch to tab'))).toBe(true);
+  fireEvent.submit(input.closest('form')!);
+  expect(AppManager.getAll()).toHaveLength(2);
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: source.url, sessionId: source.sessionId }));
+  expect(select.mock.calls[0][0].id).not.toBe(source.id);
+});
+
+it('automatically searches non-address text with the default engine', () => {
+  const { input, select } = mount(source);
+  fireEvent.change(input, { target: { value: 'example productivity' } });
+  fireEvent.click(screen.getByRole('option', { name: /Search for “example productivity”/ }));
+  const selected = select.mock.calls[0][0];
+  expect(new URL(selected.url).searchParams.get('q')).toBe('example productivity');
+  expect(selected.sessionId).toBe(source.sessionId);
+  expect(selected.id).not.toBe(source.id);
+});
+
+it('uses the configured default search engine for the single text action', () => {
+  localStorage.setItem('kudiumbrowser-search-engine', 'google');
+  const { input, select } = mount(source);
+  fireEvent.change(input, { target: { value: 'productivity browser' } });
+  fireEvent.submit(input.closest('form')!);
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({
+    url: 'https://www.google.com/search?q=productivity%20browser',
+    sessionId: source.sessionId,
+  }));
+});

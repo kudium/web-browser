@@ -1,6 +1,21 @@
-import { app, BrowserWindow, dialog, session, webContents } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  session,
+  webContents,
+} from 'electron';
 import type { Session, SelectWebauthnAccountDetails } from 'electron';
 import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import {
+  observePasskeyFailures,
+  passkeyFailureMessage,
+} from '../browser/passkeyFeedback';
+import { showBrowserDialog } from './dialogs';
+import { bitwardenPasskeyAction } from './extensions';
 
 export const LOCAL_PASSKEY_ACCESS_GROUP =
   '79VCL28M9P.com.kudium.kudiumbrowser.webauthn';
@@ -56,6 +71,170 @@ export function configureBrowserPasskeys(): boolean {
 }
 
 const registered = new WeakSet<Session>();
+let systemPasskeys = false;
+let feedbackPreload: string | undefined;
+const feedbackRequests = new WeakMap<Electron.WebContents, number>();
+const feedbackPending = new WeakSet<Electron.WebContents>();
+const pickerCancelled = new WeakMap<Electron.WebContents, number>();
+
+/** Separate session preload also covers private profiles and site popups. */
+function passkeyFeedbackPreload() {
+  if (feedbackPreload) return feedbackPreload;
+  feedbackPreload = path.join(
+    app.getPath('userData'),
+    'passkey-feedback-preload.cjs',
+  );
+  fs.mkdirSync(path.dirname(feedbackPreload), { recursive: true });
+  fs.writeFileSync(
+    feedbackPreload,
+    `
+const { contextBridge, ipcRenderer } = require('electron');
+if (window === window.top && globalThis.isSecureContext) {
+  let interaction = 0, reported = 0;
+  const interacted = event => { if (event.isTrusted) interaction++; };
+  window.addEventListener('pointerdown', interacted, true);
+  window.addEventListener('keydown', interacted, true);
+  window.addEventListener('message', event => {
+    if (event.source !== window || event.origin !== location.origin) return;
+    const data = event.data;
+    if (data?.type !== 'kudium-passkey-failure' || interaction === reported) return;
+    reported = interaction;
+    ipcRenderer.send('passkey-failure', { operation: data.operation, error: data.error });
+  });
+  try { contextBridge.executeInMainWorld({ func: ${observePasskeyFailures.toString()} }); } catch {}
+}
+`,
+  );
+  return feedbackPreload;
+}
+
+/** Reports are untrusted metadata, never authority to install or open a vault. */
+export async function showPasskeyFailure(
+  event: Electron.IpcMainEvent,
+  report: unknown,
+) {
+  const contents = event.sender;
+  const frame = event.senderFrame;
+  if (
+    !report ||
+    typeof report !== 'object' ||
+    contents.isDestroyed() ||
+    frame !== contents.mainFrame ||
+    !contents.isFocused()
+  )
+    return;
+  const { operation, error } = report as {
+    operation?: unknown;
+    error?: unknown;
+  };
+  if (
+    (operation !== 'get' && operation !== 'create') ||
+    typeof error !== 'string' ||
+    ![
+      'NotAllowedError',
+      'NotSupportedError',
+      'OperationError',
+      'UnknownError',
+      'SecurityError',
+      'InvalidStateError',
+    ].includes(error)
+  )
+    return;
+  const url = contents.getURL();
+  let origin: string;
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== 'https:' &&
+      !(
+        parsed.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+      )
+    )
+      return;
+    origin = parsed.origin;
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  if (
+    feedbackPending.has(contents) ||
+    now - (feedbackRequests.get(contents) || 0) < 3000 ||
+    now - (pickerCancelled.get(contents) || 0) < 3000
+  )
+    return;
+  const owner =
+    BrowserWindow.fromWebContents(contents) ||
+    BrowserWindow.getAllWindows().find((window) =>
+      window.contentView.children.some(
+        (view) => 'webContents' in view && view.webContents === contents,
+      ),
+    );
+  if (!owner || owner.isDestroyed() || !owner.isFocused()) return;
+  feedbackRequests.set(contents, now);
+  feedbackPending.add(contents);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const navigate = (
+    _event: unknown,
+    _url: string,
+    sameDocument: boolean,
+    mainFrame: boolean,
+  ) => {
+    if (!sameDocument && mainFrame) cancel();
+  };
+  contents.on('did-start-navigation', navigate);
+  contents.once('destroyed', cancel);
+  contents.once('render-process-gone', cancel);
+  owner.once('closed', cancel);
+  try {
+    const explanation = passkeyFailureMessage(error, operation, systemPasskeys);
+    const action = explanation.providerAction
+      ? bitwardenPasskeyAction(owner, contents)
+      : undefined;
+    const result = await showBrowserDialog(owner, {
+      title: 'Passkey',
+      eyebrow: new URL(origin).host,
+      message: explanation.message,
+      detail: explanation.detail,
+      buttons: [
+        'Use another sign-in method',
+        ...(action ? [action.label] : []),
+      ],
+      cancelId: 0,
+      defaultId: 0,
+      signal: controller.signal,
+    });
+    if (
+      !controller.signal.aborted &&
+      !contents.isDestroyed() &&
+      contents.mainFrame === frame &&
+      contents.getURL() === url &&
+      result.response === 1
+    ) {
+      try {
+        await action?.open();
+      } catch {
+        if (!controller.signal.aborted && !contents.isDestroyed() &&
+            contents.mainFrame === frame && contents.getURL() === url) {
+          await showBrowserDialog(owner, {
+            title: 'Passkey', message: 'Bitwarden could not be opened',
+            detail: 'Try the extension button, or review extension access for this group in Settings.',
+            buttons: ['Done'], signal: controller.signal,
+          });
+        }
+      }
+    }
+  } finally {
+    contents.removeListener('did-start-navigation', navigate);
+    contents.removeListener('destroyed', cancel);
+    contents.removeListener('render-process-gone', cancel);
+    owner.removeListener('closed', cancel);
+    // Keep one outstanding sheet per page, including long-lived dialogs.
+    feedbackPending.delete(contents);
+    feedbackRequests.set(contents, Date.now());
+  }
+}
 
 /** Chromium has already checked the RP and frame before emitting this event. */
 export async function selectPasskeyAccount(
@@ -172,6 +351,7 @@ async function selectPasskeyChoice(
     });
     if (!controller.signal.aborted && !frame.isDestroyed()) {
       selected = choices[result.response - 1]?.id;
+      if (!selected) pickerCancelled.set(contents, Date.now());
     }
   } finally {
     contents.removeListener('did-start-navigation', navigating);
@@ -185,6 +365,11 @@ async function selectPasskeyChoice(
 export function registerPasskeySession(target: Session) {
   if (registered.has(target)) return;
   registered.add(target);
+  target.registerPreloadScript({
+    type: 'frame',
+    filePath: passkeyFeedbackPreload(),
+    matches: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
+  });
   target.on('select-webauthn-account', (_event, details, callback) => {
     // The selection function always consumes the callback, including on errors.
     void selectPasskeyAccount(details, callback).catch(() => {});
@@ -196,9 +381,12 @@ export function registerPasskeySession(target: Session) {
 
 /** Register before creating views so every persistent login profile is covered. */
 export async function registerPasskeys() {
+  ipcMain.on('passkey-failure', (event, report: unknown) => {
+    void showPasskeyFailure(event, report).catch(() => {});
+  });
   registerPasskeySession(session.defaultSession);
   app.on('session-created', registerPasskeySession);
   const local = await configureLocalPasskeys();
-  const system = configureBrowserPasskeys();
-  return local || system;
+  systemPasskeys = configureBrowserPasskeys();
+  return local || systemPasskeys;
 }
