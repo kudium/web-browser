@@ -3044,7 +3044,7 @@ export function registerElectronBrowser(
   });
   ipcMain.on('browser-sync', sync);
   ipcMain.on('browser-command', command);
-  const disposeTabSessionTransfer = registerTabSessionTransfer((event, sourceId, targetId) => {
+  const disposeTabSessionTransfer = registerTabSessionTransfer((event, sourceId, targetId, copySession = true) => {
     const owner = windows?.trusted(event) ||
       (windowOwnsContents(window, event.sender) && event.senderFrame === hostContents.mainFrame ? window : undefined);
     if (!owner) return undefined;
@@ -3059,6 +3059,9 @@ export function registerElectronBrowser(
     const sourceProfile = loginProfileKey(source!);
     const newSessionId = target ? undefined : randomUUID();
     const targetProfile = target ? loginProfileKey(target) : newSessionId!;
+    // A user-approved move without session data still goes through ownership,
+    // lock and removal checks above. It never reads or writes site storage.
+    if (!copySession) return Promise.resolve({result:'empty',...(newSessionId && {sessionId:newSessionId})});
     return copyTabSiteSession(
       sessionForTabProfile(profilePartition(sourceProfile)),
       sessionForTabProfile(profilePartition(targetProfile)),
@@ -3067,6 +3070,7 @@ export function registerElectronBrowser(
         loginProfileKey(configurations.get(sourceId)!) === sourceProfile &&
         (!targetId || (allowed(configurations.get(targetId)) && loginProfileKey(configurations.get(targetId)!) === targetProfile)) &&
         (!contents || (!contents.isDestroyed() && (contents.getURL() || source!.url) === url)),
+      contents && !contents.isDestroyed() ? contents : undefined,
     ).then(result => ({result,...(newSessionId && {sessionId:newSessionId})})).catch(error => { throw tabSessionTransferError(error); });
   });
   const disposeGroupRemoval = privateMode

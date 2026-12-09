@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.41', date: '2026-12-09', title: 'Interactive replies and a cleaner chat composer',
+    highlights: [
+      ['Rich responses you control', 'Chat can show sortable comparisons, expandable details, link cards and selectable replies. Rich responses is on by default in the model picker; turn it off for Markdown replies without the extra rich-response instructions.'],
+      ['One clear reply flow', 'Required questions show one compact list of choices beside the reply input. Change a selection without duplicating your draft, edit it, and send explicitly. Permissions sits inside the scope picker, and inactive controls stay out of the reply flow.'],
+      ['Links open in your group', 'Open response links in a fresh tab in the selected chat group. All groups uses your current group. Link menus and middle clicks follow the same path.'],
+      ['Move or copy tabs', 'Group destination menus distinguish matching names with secondary aliases. Copy to Group preserves the original tab. If session copying fails, choose whether to continue without sign-in data; cancellation preserves the original.'],
+      ['Quieter update reminders', 'Dismiss Update or Restart reminders for the current version. Updates remain available in Settings, and a new version can appear again.'],
+      ['AI-supplied form data', 'AI can enter credentials it already has through the existing action review flow. Filling protected saved credentials still requires local authentication.'],
+    ],
+  },
+  {
     version: '1.0.40', date: '2026-12-07', title: 'Stop AI browser work from Working pages',
     highlights: [
       ['Stop from the page row', 'Hover or focus a working page to stop its AI browser work. Kudium cancels the owned action and dialogs, releases its pages and leaves other agents running.'],

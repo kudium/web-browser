@@ -591,7 +591,7 @@ it('answers an inline question using the existing composer and resumes the waiti
     )
   );
   expect(mock.ai.run).not.toHaveBeenCalled();
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Read the end' })).toBeDisabled());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Read the end' })).not.toBeInTheDocument());
   expect(
     screen.getByRole('button', { name: 'Stop AI task' })
   ).toBeInTheDocument();
@@ -614,8 +614,8 @@ it('clears an inline question when the waiting task stops', async () => {
     mock.event({ type: 'done', text: '' });
   });
   expect(
-    screen.getByRole('button', { name: 'Continue reading' })
-  ).toBeDisabled();
+    screen.queryByRole('button', { name: 'Continue reading' })
+  ).not.toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: 'Send AI task' })
   ).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { duplicateGroup } from '../utils/tabMoves';
+import { copyTabToGroup, duplicateGroup } from '../utils/tabMoves';
 import { moveTab, reorderTabs, moveGroupToSection } from '../utils/tabMoves';
 import { IApp } from '../types';
 
@@ -65,6 +65,47 @@ it('moves a page into another group across websites', () => {
     })
   );
   expect(tabs[1].sessionId).toBe('account-a');
+});
+
+it('copies a tab into the destination session and leaves existing tabs intact', () => {
+  const source = {
+    ...tabs[1], customName: 'Messages', parentTabId: 'a', openerTabId: 'a',
+    sessionSlug: 'personal', aiTrusted: true, aiTier: 'control' as const,
+    protectionGroupId: 'source-lock', restorationId: 'restore',
+    extensionInstallTarget: 'install', tags: ['mail'], tabPinned: true,
+  };
+  const target = {
+    ...tabs[2], sessionProfileId: 'work-login', sessionSlug: 'work-2',
+    spaceId: 'work-space', folderId: 'projects', sessionFocusColor: 'blue',
+    sessionChromeColor: 'green',
+  };
+  const destinationChild = { ...target, id: 'd', parentTabId: 'c' };
+  const apps = [tabs[0], source, target, destinationChild, { ...tabs[0], id: 'last' }];
+  const next = copyTabToGroup(apps, source.id, 'https://example.com/messages', target.id);
+  const copy = next.find(tab => !apps.some(original => original.id === tab.id))!;
+  expect(next.map(tab => tab.id)).toEqual(['a', 'b', 'c', 'd', copy.id, 'last']);
+  expect(next.filter(tab => tab.id !== copy.id)).toEqual(apps);
+  expect(next[1]).toBe(source);
+  expect(copy).toMatchObject({
+    sessionId: target.sessionId, sessionProfileId: 'work-login', sessionSlug: 'work-2',
+    sessionName: 'Work', spaceId: 'work-space', folderId: 'projects',
+    sessionFocusColor: 'blue', sessionChromeColor: 'green',
+    url: 'https://example.com/messages', customName: 'Messages',
+    parentTabId: null, tabPinned: true, tags: ['mail'],
+  });
+  for (const key of ['openerTabId', 'protectionGroupId', 'restorationId', 'extensionInstallTarget', 'aiTrusted', 'aiTier'] as const) {
+    expect(copy[key]).toBeUndefined();
+  }
+  expect(copy.tags).not.toBe(source.tags);
+});
+
+it('does not copy missing or archived tabs or destinations', () => {
+  const apps = [...tabs, { ...tabs[0], id: 'closed', archived: true }];
+  expect(copyTabToGroup(apps, 'missing', tabs[0].url, 'c')).toBe(apps);
+  expect(copyTabToGroup(apps, 'closed', tabs[0].url, 'c')).toBe(apps);
+  expect(copyTabToGroup(apps, 'b', tabs[0].url, 'closed')).toBe(apps);
+  expect(copyTabToGroup(apps, 'b', tabs[0].url, 'missing')).toBe(apps);
+  expect(copyTabToGroup(apps, 'b', tabs[0].url, 'c', 'a')).toBe(apps);
 });
 
 test('moves a group between favorites, pinned and regular without changing its login partition', () => {

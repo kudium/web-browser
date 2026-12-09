@@ -4,7 +4,7 @@ import { EMPTY_SIDEBAR_PANELS } from './sidebarPanels';
 // The renderer uses this contract; transport selection belongs to this adapter.
 export const browser: BrowserClient = {
   onTabThumbnails: callback => window.electron?.browser?.onTabThumbnails?.(callback) ?? (() => {}),
-  transferTabSession: (sourceId, targetId) => window.electron.browser.transferTabSession(sourceId, targetId),
+  transferTabSession: (sourceId, targetId, copySession) => window.electron.browser.transferTabSession(sourceId, targetId, copySession),
   sidebarPanels: (request) => window.electron?.browser?.sidebarPanels?.(request) ?? Promise.resolve(EMPTY_SIDEBAR_PANELS),
   onSidebarPanels: (callback) => window.electron?.browser?.onSidebarPanels?.(callback) ?? (() => {}),
   taskManager: (request) => window.electron.browser.taskManager(request),

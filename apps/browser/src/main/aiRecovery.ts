@@ -22,6 +22,7 @@ const pageActions: readonly AITool[] = [
   'wheel',
 ];
 const observations: readonly AITool[] = [
+  'read_chat_ui',
   'read_hook_api',
   'read_global_hooks',
   'test_hook',

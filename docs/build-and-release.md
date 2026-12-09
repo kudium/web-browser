@@ -198,6 +198,12 @@ keyboard actions, and disabled Stop behavior. Run
 Set `KUDIUM_WORKING_PAGES_EVIDENCE` to save screenshots. Its Stop callback is a
 fixture; controller cancellation and stale-session cleanup have separate tests.
 
+The rich-response and reply-composer fixtures also run before signing. They check
+production CSS, keyboard and pointer selection, bounded comparisons, text recovery,
+the default-on rich-response setting and explicit reply submission in light/dark
+appearance at normal and narrow widths. Run
+`node .erb/scripts/run-ai-chat-ui-smoke.cjs` from `apps/browser`.
+
 Both signed application bundles are submitted to Apple before waiting for review.
 Uploads use the direct S3 endpoint rather than transfer acceleration, with a
 30-minute upload limit. A transport failure stops the release; it never bypasses

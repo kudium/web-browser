@@ -32,6 +32,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/v1/chat/completions') {
     let body = ''; for await (const chunk of req) body += chunk;
     const request = JSON.parse(body);
+    if(request.tools?.length){assert(!request.messages.some(message=>message.role==='system'&&String(message.content).includes('read_chat_ui')),'Opt-out removes prompt hint');assert(!request.tools.some(tool=>tool.function.name==='read_chat_ui'));assert(!request.tools.find(tool=>tool.function.name==='discover_tools').function.description.includes('chat_ui:'));}
     // Chat-title generation is a separate non-tool request.
     if (!request.tools?.length) {
       res.setHeader('Content-Type', 'application/json');
@@ -53,7 +54,7 @@ const server = http.createServer(async (req, res) => {
     }
     assert(request.messages.some(message => message.role === 'tool' && message.content.includes('screenshot')),
       'Deferred screenshot schema must follow a successful discovery result');
-    assert.deepEqual(Object.keys(screenshot.function.parameters.properties),['tabId']);
+    assert.deepEqual(Object.keys(screenshot.function.parameters.properties),['tabId','imageFormat','scale','compareTo','threshold']);
     assert.deepEqual(request.tools.find(tool=>tool.function.name==='type').function.parameters.required,['elementId','text']);
     assert(!request.tools.find(tool=>tool.function.name==='read_page').function.parameters.properties.text);
     assert(['Bearer local-test-key', ...(windowRecoveryPaused ? ['Bearer new-session-key'] : [])].includes(req.headers.authorization));
@@ -123,6 +124,14 @@ const server = http.createServer(async (req, res) => {
   await evaluate(`ai.settings({endpoint:'http://127.0.0.1:${port}/v1',model:'test',key:'local-test-key',remember:false})`);
   assert(!fs.readFileSync(path.join(root, 'ai-settings.json'), 'utf8').includes('local-test-key'));
   assert.deepEqual(await evaluate(`ai.models()`),['test','test-other']);
+  assert.equal((await evaluate('ai.settings()')).richResponses,true,'Rich responses default on');
+  await evaluate(`ai.settings({endpoint:'http://127.0.0.1:${port}/v1',model:'test',richResponses:false})`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'ai-settings.json'),'utf8')).richResponses,false,'Explicit opt-out persists');
+  await assert.rejects(evaluate(`ai.settings({endpoint:'http://127.0.0.1:${port}/v1',model:'test',richResponses:'yes'})`));
+  assert.equal((await evaluate('ai.settings()')).richResponses,false,'Invalid setting leaves preference intact');
+  // Exercise the actual provider request while opted out, then restoration below.
+
+
   await evaluate(`ai.run('Complete the local test')`);
   await Promise.race([completed, sleep(15000).then(() => { throw new Error('AI run timed out'); })]);
   if(recoveryTest || handoffTest) {
@@ -194,6 +203,7 @@ const server = http.createServer(async (req, res) => {
   const disposeReplacement=require(path.join(root,'ai.cjs')).registerAI(replacement,{settingsWindow:(contents)=>contents===settingsContents,tabs:()=>restoredTabs,focused:()=> 'first',contents:()=>restored.webContents});
   await replacement.loadURL('data:text/html,replacement');
   assert((await replacement.webContents.executeJavaScript(`ai.settings()`)).hasKey,'Session-only key must survive browsing window recreation');
+  assert.equal((await replacement.webContents.executeJavaScript(`ai.settings()`)).richResponses,false,'Rich response opt-out survives window recreation');
   if(handoffTest) {
     const restoredStatus=await replacement.webContents.executeJavaScript('ai.status()');assert(restoredStatus.resumable && !restoredStatus.busy);
     assert((await replacement.webContents.executeJavaScript('ai.mcpStatus()')).paused,'Human handoff pause must survive window recreation');

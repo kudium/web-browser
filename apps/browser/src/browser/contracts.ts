@@ -251,7 +251,7 @@ export interface BrowserClient {
   hookVisuals(): Promise<import('./hookVisuals').HookVisualState>;
   onHookVisuals(callback: (state: import('./hookVisuals').HookVisualState) => void): () => void;
   onTabThumbnails(callback: (update: TabThumbnailUpdate) => void): () => void;
-  transferTabSession(sourceId: string, targetId?: string): Promise<TabSessionTransferReply>;
+  transferTabSession(sourceId: string, targetId?: string, copySession?: boolean): Promise<TabSessionTransferReply>;
   sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState>;
   onSidebarPanels(callback: (state: SidebarPanelState) => void): () => void;
   taskManager(request: TaskManagerRequest): Promise<TaskManagerState>;

@@ -65,6 +65,7 @@ import { aiThinking } from '../browser/aiThinking';
 import { isLocalAIEndpoint, isAppleAIEndpoint } from '../browser/aiProviders';
 import { storageRecoveryMessage } from '../browser/storageRecovery';
 import { parseAISuggestions } from '../browser/aiSuggestions';
+import { aiRichInstructions } from '../browser/aiRichCatalog';
 import { getBrowserWindows } from './browserWindows';
 import {
   safeStorage,
@@ -256,7 +257,7 @@ import { aiHandoffReason } from '../browser/aiHandoff';
 import { aiSelectValues, aiOptionRange } from '../browser/aiSelect';
 import { AIToolCatalog } from './aiToolCatalog';
 import { AIUsageTracker } from './aiUsage';
-import { AI_SYSTEM_PROMPT } from './aiSystemPrompt';
+import { aiSystemPrompt } from './aiSystemPrompt';
 import { conversationAIContext } from './aiConversationContext';
 import { AIExecutionTracker } from './aiExecution';
 import { validAITaskMemory } from '../browser/aiTaskMemory';
@@ -303,6 +304,7 @@ let sharedConfiguration:
       settings: typeof AI_DEFAULTS & {
         thinking?: import('../browser/aiThinking').AIThinking;
         contextManagementByModel?: Record<string, boolean>;
+        richResponses?: boolean;
         contextWindowsByModel?: AIContextWindows;
       };
       key: string;
@@ -819,6 +821,11 @@ export function settleAIPage() {
   });
 }
 
+/** The supplied text is agent-owned; vault access stays in protected autofill. */
+export function aiPageActionSource(mode: AIAccessMode, approved = false) {
+  return `function(action,id,text,snapshotId,rebind){return (${actAIPage.toString()})(action,id,text,snapshotId,${approved || mode === 'standard' || mode === 'full'},rebind===true);}`;
+}
+
 export function actAIPage(
   action: string,
   id: number,
@@ -1056,7 +1063,7 @@ export function actAIPage(
         (node.type === 'password' && !allowPassword))
     )
       throw new Error(
-        'Password entry requires Standard or Full access. File and hidden targets use their dedicated tools.'
+        'Password entry requires action approval. File and hidden targets use their dedicated tools.'
       );
     if (action === 'key_focus') node.focus();
     if (
@@ -1138,7 +1145,7 @@ export function actAIPage(
       (node.type === 'password' && !allowPassword))
   )
     throw new Error(
-      'Password entry requires Standard or Full access. File and hidden targets use their dedicated tools.'
+      'Password entry requires action approval. File and hidden targets use their dedicated tools.'
     );
   if (
     node.hasAttribute('readonly') ||
@@ -1409,6 +1416,7 @@ return function registerScopedAI(
   let settings: typeof AI_DEFAULTS & {
     thinking?: import('../browser/aiThinking').AIThinking;
     contextManagementByModel?: Record<string, boolean>;
+    richResponses?: boolean;
     contextWindowsByModel?: AIContextWindows;
   } = activeConfiguration?.settings || { ...AI_DEFAULTS };
   let key = activeConfiguration?.key || '';
@@ -1423,6 +1431,7 @@ return function registerScopedAI(
         endpoint: aiProviderURL(saved.endpoint).replace(/\/$/, ''),
         model: String(saved.model).slice(0, 120),
         thinking: aiThinking(saved.thinking),
+        richResponses: saved.richResponses !== false,
         contextWindowsByModel: readAIContextWindows(saved.contextWindowsByModel),
         contextManagementByModel:
           saved.contextManagementByModel &&
@@ -1510,11 +1519,8 @@ return function registerScopedAI(
     }
     permissionsChanged(true);
   };
-  const actionSource = () =>
-    `function(action,id,text,snapshotId,rebind){return (${actAIPage.toString()})(action,id,text,snapshotId,${[
-      'standard',
-      'full',
-    ].includes(executionState().taskAccessMode ?? accessMode)},rebind===true);}`;
+  const actionSource = (approved = false) =>
+    aiPageActionSource(executionState().taskAccessMode ?? accessMode, approved);
   /**
    * Actions whose target may be re-resolved by fingerprint when the DOM was
    * re-rendered. Uploads, drags and coordinate actions fail closed instead.
@@ -2668,6 +2674,7 @@ return function registerScopedAI(
     model: settings.model,
     thinking: settings.thinking,
     contextManagement: contextPreference(),
+    richResponses: settings.richResponses !== false,
     contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
     hasKey: !!key,
     remembered,
@@ -2942,6 +2949,10 @@ return function registerScopedAI(
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.writeFileSync(destination, lines ? `${lines}\n` : '', { mode: 0o600 });
       return { path: destination, runs: lines ? lines.split('\n').length : 0 };
+    }
+    if (name === 'read_chat_ui') {
+      if (settings.richResponses === false) return { format: 'markdown', instructions: 'Rich responses are disabled. Answer in Markdown without OpenUI fences.' };
+      return { format: 'openui-lang', instructions: aiRichInstructions() };
     }
     if (name === 'list_skills') {
       if (!skills) throw new Error(skillsError);
@@ -6328,14 +6339,14 @@ return function registerScopedAI(
                 enabled: true,
               });
               await runProgram(
-                `(${actionSource()})("key_focus",${target},"",${JSON.stringify(
+                `(${actionSource(true)})("key_focus",${target},"",${JSON.stringify(
                   observed.snapshotId
                 )})`
               );
               // Focus crosses renderer/browser IPC. Validate on a subsequent
               // renderer turn before input, retaining the exact observed node.
               await runProgram(
-                `(${actionSource()})("key_validate",${target},"",${JSON.stringify(
+                `(${actionSource(true)})("key_validate",${target},"",${JSON.stringify(
                   observed.snapshotId
                 )})`
               );
@@ -6432,7 +6443,7 @@ return function registerScopedAI(
           }
           check();
           return actionPageProgram(
-            `(${actionSource()})(${JSON.stringify(
+            `(${actionSource(true)})(${JSON.stringify(
               name
             )},${target},${JSON.stringify(text)},${JSON.stringify(
               observed.snapshotId
@@ -6503,7 +6514,7 @@ return function registerScopedAI(
       taskId || recovery ? undefined : currentChat.taskMemory
     );
     const messages: any[] = recovery?.messages ?? [
-      { role: 'system', content: AI_SYSTEM_PROMPT },
+      { role: 'system', content: aiSystemPrompt(settings.richResponses !== false) },
       {
         role: 'system',
         content: `Current time: ${new Date().toString()}. UTC: ${new Date().toISOString()}. User timezone: ${
@@ -6519,6 +6530,7 @@ return function registerScopedAI(
           : prompt,
       },
     ];
+    if (recovery && settings.richResponses === false) messages.push({ role: 'system', content: 'Rich responses are disabled. Continue in Markdown without OpenUI fences.' });
     if (recovery && prompt) {
       messages.push(
         {
@@ -6540,7 +6552,7 @@ return function registerScopedAI(
       content:
         'Kudium manages execution pauses and continuation. A prior runtime pause is not a blocker or a request to change the task. Continue the original requested work using existing tool results. Ask the user only for genuinely missing information or human action, and report completion only after verifying it.',
     });
-    const catalog = new AIToolCatalog(messages);
+    const catalog = new AIToolCatalog(messages, settings.richResponses === false ? ['read_chat_ui'] : []);
     const freshGreeting = freshOllamaGreeting(settings.endpoint, prompt || '', {
       hasHistory: historyContext.messages.length > 0,
       hasAttachments: attachedContent.length > 0,
@@ -7165,6 +7177,7 @@ return function registerScopedAI(
   });
   // Replace configuration bindings when a new browsing window is attached.
   ipcMain.removeHandler('ai-settings');
+  ipcMain.removeHandler('ai-local-models');
   ipcMain.removeHandler('ai-recover-storage');
   let storageRecoveryBusy = false;
   ipcMain.handle('ai-recover-storage', async (event) => {
@@ -7377,7 +7390,9 @@ return function registerScopedAI(
         nextSettings.model,
         patch.contextWindow,
       );
-      const nextConfiguration = { ...nextSettings, contextManagementByModel, contextWindowsByModel };
+      if (patch.richResponses !== undefined && typeof patch.richResponses !== 'boolean')
+        throw new Error('Choose whether rich responses are enabled.');
+      const nextConfiguration = { ...nextSettings, contextManagementByModel, contextWindowsByModel, richResponses: patch.richResponses ?? settings.richResponses ?? true };
       if (!nextSettings.model) throw new Error('Model is required.');
       const newKey = typeof patch.key === 'string' ? patch.key.trim() : '';
       if (

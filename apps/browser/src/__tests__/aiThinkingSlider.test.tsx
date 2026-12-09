@@ -121,3 +121,13 @@ it('uses a compact thinking selector with only the provider supported choices', 
   fireEvent.change(thinking, { target: { value: 'on' } });
   await waitFor(() => expect(change).toHaveBeenCalledWith('on'));
 });
+
+
+it('defaults rich responses on and saves an explicit opt-out', async () => {
+ const change=jest.fn().mockResolvedValue(undefined);
+ render(<Theme><AIThinkingSlider options={[]} value="auto" disabled={false} onChange={jest.fn()}
+ contextManagement onContextManagementChange={jest.fn()} onRichResponsesChange={change}/></Theme>);
+ const toggle=screen.getByRole('switch',{name:'Rich responses'});
+ expect(toggle).toBeChecked();fireEvent.click(toggle);
+ await waitFor(()=>expect(change).toHaveBeenCalledWith(false));
+});

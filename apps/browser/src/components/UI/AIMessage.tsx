@@ -1,6 +1,6 @@
 /* Functional components use parameter defaults instead of deprecated defaultProps. */
 /* eslint-disable react/require-default-props */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { AIGroup } from '../../browser/aiGroups';
@@ -9,6 +9,10 @@ import { AIReferencePicker } from './AIReferencePicker';
 import { browser } from '../../browser/client';
 import { parseTabReference } from '../../browser/tabReferences';
 import { parseAISuggestions } from '../../browser/aiSuggestions';
+import { splitAIRichResponse } from '../../browser/aiRichResponses';
+import { RenderErrorBoundary } from './RenderErrorBoundary';
+
+const AIRichResponse = lazy(() => import('./AIRichResponse'));
 
 /** Markdown remains presentation data: no raw HTML, active embeds or scripts. */
 export function renderAIMessage(text: string, groups: AIGroup[] = []) {
@@ -138,6 +142,9 @@ export function AIMessage({
   followUps = false,
   onSuggestion,
   onReuse,
+  onOpenLink,
+  rich = false,
+  streaming = false,
 }: {
   text: string;
   groups?: AIGroup[];
@@ -145,19 +152,27 @@ export function AIMessage({
   onTabContextMenu?: (id: string) => void;
   onGroupContextMenu?: (id: string) => void;
   followUps?: boolean;
-  onSuggestion?: (prompt: string) => void;
+  onSuggestion?: (prompt: string, previous?: string) => void;
   onReuse?: (text: string) => void;
+  onOpenLink?: (url: string) => boolean;
+  rich?: boolean;
+  streaming?: boolean;
 }) {
   const reply = useMemo(
     () => (followUps ? parseAISuggestions(text) : { text, suggestions: [] }),
     [text, followUps]
   );
-  const html = useMemo(
-    () => renderAIMessage(reply.text, groups),
-    [reply.text, groups]
-  );
+  const parts = useMemo(() => {
+    const sections = rich ? splitAIRichResponse(reply.text, streaming) : [{ type: 'markdown' as const, text: reply.text }];
+    return sections.map(part => part.type === 'markdown'
+      ? { ...part, html: renderAIMessage(part.text, groups) }
+      : part);
+  }, [reply.text, groups, rich, streaming]);
   const [selected, setSelected] = useState<AIGroup>();
   const [copyError, setCopyError] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const openLink = useRef(onOpenLink);
+  openLink.current = onOpenLink;
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const click = (event: MouseEvent) => {
@@ -198,7 +213,23 @@ export function AIMessage({
       const link = (event.target as HTMLElement).closest(
         'a.ai-inline-reference'
       );
-      if (!link) return;
+      if (!link) {
+        const webLink = (event.target as HTMLElement).closest<HTMLAnchorElement>(
+          'a[href]'
+        );
+        if (!webLink || !/^https?:/i.test(webLink.href)) return;
+        event.preventDefault();
+        setLinkError('');
+        try {
+          if (!openLink.current?.(webLink.href))
+            setLinkError(
+              'Could not open this link. Select an available, unlocked group and try again.'
+            );
+        } catch {
+          setLinkError('Could not open this link. Try again.');
+        }
+        return;
+      }
       event.preventDefault();
       const [groupId, tabId] = (link.getAttribute('href') || '')
         .slice('#kudiumbrowser-reference-'.length)
@@ -214,12 +245,19 @@ export function AIMessage({
     };
     const node = element.current;
     node?.addEventListener('click', click);
-    return () => node?.removeEventListener('click', click);
+    const middleClick = (event: MouseEvent) => {
+      if (event.button === 1) click(event);
+    };
+    node?.addEventListener('auxclick', middleClick);
+    return () => {
+      node?.removeEventListener('click', click);
+      node?.removeEventListener('auxclick', middleClick);
+    };
   }, [groups]);
   return (
     <>
       <div
-        className="ai-markdown"
+        className="ai-message-content"
         ref={element}
         onContextMenu={(event) => {
           const target = event.target as HTMLElement;
@@ -254,7 +292,12 @@ export function AIMessage({
             .nativeMenu([
               ...(safeLink
                 ? [
-                    { id: 'open', label: 'Open link' },
+                    {
+                      id: 'open',
+                      label: /^https?:/i.test(href)
+                        ? 'Open link in new tab'
+                        : 'Open link',
+                    },
                     { id: 'link', label: 'Copy link' },
                     { type: 'separator' as const },
                   ]
@@ -273,7 +316,10 @@ export function AIMessage({
             ])
             .then(async (choice) => {
               if (choice === 'reuse') onReuse?.(text);
-              else if (choice === 'open' && safeLink) link?.click();
+              else if (
+                choice === 'open' && safeLink && link?.isConnected &&
+                element.current?.contains(link)
+              ) link.click();
               else if (choice === 'link' && safeLink)
                 await navigator.clipboard.writeText(href);
               else if (choice === 'selection')
@@ -286,11 +332,18 @@ export function AIMessage({
             })
             .catch(() => setCopyError('Could not copy. Try again.'));
         }}
-        // HTML is parsed Markdown, sanitized with DOMPurify and restricted above.
-        // eslint-disable-next-line react/no-danger
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-      {onSuggestion && !!reply.suggestions.length && (
+      >
+        {parts.map((part, index) => part.type === 'markdown'
+          // HTML is parsed Markdown, sanitized with DOMPurify and restricted above.
+          // eslint-disable-next-line react/no-danger
+          ? <div key={index} className="ai-markdown" dangerouslySetInnerHTML={{ __html: part.html }} />
+          : <RenderErrorBoundary key={index} label="Rich response" recovery={<details className="ai-rich-fallback"><summary>View response as text</summary><pre>{part.source}</pre></details>}>
+              <Suspense fallback={<span className="ai-rich-loading" role="status">Preparing response…</span>}>
+                <AIRichResponse source={part.source} streaming={streaming && !part.closed} onAnswer={onSuggestion} />
+              </Suspense>
+            </RenderErrorBoundary>)}
+      </div>
+      {onSuggestion && !!reply.suggestions.length && !parts.some(part => part.type === 'openui' && /\bChoices\s*\(/.test(part.source)) && (
         <div
           className="ai-follow-up-suggestions"
           aria-label="Suggested follow-ups"
@@ -308,6 +361,7 @@ export function AIMessage({
         </div>
       )}
       {copyError && <p role="alert">{copyError}</p>}
+      {linkError && <p role="alert">{linkError}</p>}
       {selected && (
         <AIReferencePicker
           key={selected.id}

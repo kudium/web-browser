@@ -89,6 +89,36 @@ let host,
       ...extra,
     });
   };
+  if(process.argv.includes('--password-only')) {
+    const passwordValue=()=>view.webContents.executeJavaScript("document.querySelector('[type=password]').value");
+    const reset=()=>view.webContents.executeJavaScript("document.querySelector('[type=password]').value='';undefined");
+    for(const mode of ['ask','standard','full']) {
+      await evaluate(`test.permissions(${JSON.stringify(mode)})`);
+      await reset();
+      let before=approvals;
+      allow=false;
+      const declined=await act('type','Password',{text:'fixture-password'});
+      if(mode==='full') {
+        assert(!declined.isError);
+        assert.equal(await passwordValue(),'fixture-password');
+        assert.equal(approvals,before);
+      } else {
+        assert(declined.isError);
+        assert.equal(await passwordValue(),'');
+        assert.equal(approvals,++before);
+        allow=true;
+        assert(!(await act('type','Password',{text:'fixture-password'})).isError);
+        assert.equal(await passwordValue(),'fixture-password');
+        assert.equal(approvals,++before);
+      }
+      assert(!(await read()).elements.find(e=>e.type==='password').value);
+      assert.equal(await view.webContents.executeJavaScript('document.body.dataset.loggedIn'),undefined,'Typing must not submit the login');
+    }
+    await client.close();dispose();host.destroy();server.close();
+    fs.rmSync(root,{recursive:true,force:true});
+    console.log('PASS agent-supplied password entry via official MCP: approved/declined Ask first and Standard, Full access, value redaction and separate login submission');
+    app.exit(0);return;
+  }
   assert.equal(data(await call('get_access')).effectiveMode, 'standard');
   let before = approvals;
   assert(!(await act('click', 'Search')).isError);

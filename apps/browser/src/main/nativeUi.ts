@@ -21,6 +21,10 @@ import { loadLocalIcon } from './localImage';
 export function registerNativeUi(
   isTrusted: (contents: WebContents) => boolean
 ) {
+  const [macMajor, macMinor] = process.platform === 'darwin' && typeof process.getSystemVersion === 'function'
+    ? process.getSystemVersion().split('.').map(Number)
+    : [0, 0];
+  const supportsSublabel = macMajor > 14 || (macMajor === 14 && macMinor >= 4);
   const pendingMenus = new Map<WebContents, () => void>();
   const pendingIcons = new WeakSet<WebContents>();
   const ownerOf = (event: IpcMainInvokeEvent) => {
@@ -120,7 +124,10 @@ export function registerNativeUi(
           item.type === 'separator'
             ? { type: 'separator' }
             : {
-                label: item.label,
+                label: !supportsSublabel && item.sublabel
+                  ? `${item.label} (${item.sublabel})`
+                  : item.label,
+                sublabel: supportsSublabel ? item.sublabel : undefined,
                 type: item.type,
                 checked: item.checked,
                 role: item.role,

@@ -60,6 +60,7 @@ export const MCP_SESSION_IDLE_MS = 30 * 60 * 1000;
 export const MCP_NAMES = AI_TOOLS;
 export type MCPTool = (typeof MCP_NAMES)[number];
 const descriptions: Record<MCPTool, string> = {
+  read_chat_ui: 'Read the OpenUI language and allowlisted components for optional rich Kudium chat responses. Presentation data only; no website access, scripts or automatic actions.',
   get_project:
     'Discover the selected group’s linked Developer project folder, repository and available project tools. Does not link or expand project access.',
   project_files:

@@ -27,6 +27,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
+import { AIReplyChoices } from './AIReplyChoices';
 import { AIThinkingSlider } from './AIThinkingSlider';
 import { isLocalAIEndpoint, isOllamaEndpoint } from '../../browser/aiProviders';
 import type { AIContextWindow } from '../../browser/aiContextWindow';
@@ -113,6 +114,7 @@ export function AISidebar({
   onTabContextMenu,
   onGroupContextMenu,
   onManageGroup,
+  onOpenLink,
   visible = true,
   sidebarPanels = EMPTY_SIDEBAR_PANELS,
   sidebarPane,
@@ -184,6 +186,7 @@ export function AISidebar({
   onTabContextMenu?: (id: string) => void;
   onGroupContextMenu?: (id: string) => void;
   onManageGroup?: (id: string) => void;
+  onOpenLink?: (url: string, groupId: string | null) => boolean;
 }) {
   const [overlayContainer, setOverlayContainer] = useState<HTMLElement | null>(
     null
@@ -577,6 +580,12 @@ export function AISidebar({
       showError(reason as Error);
     }
   };
+  const changeRichResponses = async (enabled: boolean) => {
+    try {
+      setSettings(await window.electron.ai.settings({endpoint:settings.endpoint,model:settings.model,
+        remember:settings.remembered,richResponses:enabled}));
+    } catch(reason) { showError(reason as Error); }
+  };
   const changeContextWindow = async (contextWindow: AIContextWindow) => {
     try {
       setSettings(
@@ -895,6 +904,7 @@ export function AISidebar({
     }, 400);
     return () => clearTimeout(timer);
   }, [prompt, chatState?.selectedId, changingChat, showError]);
+  const pendingQuestion = feedbackId ? [...events].reverse().find((event): event is AIEvent => event.type === 'message' && event.feedbackId === feedbackId) : undefined;
   const latestReply = [...events]
     .reverse()
     .find(
@@ -983,8 +993,8 @@ export function AISidebar({
     const input = taskInput.current;
     if (!input) return;
     input.style.height = 'auto';
-    input.style.height = `${Math.min(160, Math.max(64, input.scrollHeight))}px`;
-  }, [prompt, pane]);
+    input.style.height = `${Math.min(feedbackId ? 96 : 160, Math.max(feedbackId ? 42 : 52, input.scrollHeight))}px`;
+  }, [prompt, pane, feedbackId]);
   const handledPromptRequest = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -1814,7 +1824,9 @@ export function AISidebar({
                 >
                   <AIMessage
                     text={event.text}
-                    followUps={event.type === 'message'}
+                    rich={event.type === 'message'}
+                    onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
+                    followUps={event.type === 'message' && !event.feedbackId}
                     onReuse={
                       event.type === 'user' && !changingChat
                         ? (text) => {
@@ -1841,9 +1853,11 @@ export function AISidebar({
                       !resumable &&
                       !unavailable &&
                       !external?.running
-                        ? (text) => {
+                        ? (text, previous) => {
                             setPrompt((current) =>
-                              current.trim() ? `${current}\n${text}` : text
+                              previous && (current === previous || current.endsWith(`\n${previous}`))
+                                ? current.slice(0, -previous.length) + text
+                                : current.trim() ? `${current}\n${text}` : text
                             );
                             requestAnimationFrame(() =>
                               taskInput.current?.focus()
@@ -1873,27 +1887,6 @@ export function AISidebar({
                       Retry
                     </button>
                   )}
-                  {event.type === 'message' && event.suggestions?.length ? (
-                    <div className="ai-feedback-suggestions">
-                      {event.suggestions.map((suggestion, optionIndex) => (
-                        <button
-                          type="button"
-                          key={optionIndex}
-                          disabled={
-                            feedbackId !== event.feedbackId || changingChat
-                          }
-                          onClick={() => {
-                            setPrompt(suggestion);
-                            requestAnimationFrame(() =>
-                              taskInput.current?.focus()
-                            );
-                          }}
-                        >
-                          {suggestion}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
                   {showStats &&
                     event.type === 'message' &&
                     (event.usage || event.execution) && (
@@ -1946,7 +1939,13 @@ export function AISidebar({
                 aria-label="AI reply in progress"
                 aria-live="off"
               >
-                <AIMessage text={streamingText} groups={groups} />
+                <AIMessage
+                  text={streamingText}
+                  rich
+                  streaming
+                  groups={groups}
+                  onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
+                />
               </div>
             )}
             {notice && (
@@ -2048,7 +2047,7 @@ export function AISidebar({
             </div>
           )}
           <form
-            className={`ai-composer${dragging ? ' ai-composer-dragging' : ''}`}
+            className={`ai-composer${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
             onSubmit={(event) => {
               event.preventDefault();
               submit();
@@ -2057,13 +2056,20 @@ export function AISidebar({
             <AIWorkingTabsBadge
               tabs={workingTabs}
               activeTabId={activeTabId}
-              waitingForReply={!!feedbackId}
+              waitingForReply={false}
               onSelect={(id) => (onFocusWorkingTab || onFocusTab)?.(id)}
               onStop={onStopWorkingTab}
             />
             {feedbackId && (
-              <div className="ai-feedback-attention" role="alert">
-                The assistant needs your reply. Choose an answer above or type below to continue.
+              <div className="ai-reply-context" role="region" aria-label="Reply to assistant">
+                <span className="ai-reply-label">Your reply</span>
+                {!!pendingQuestion?.suggestions?.length && <AIReplyChoices key={feedbackId}
+                  options={pendingQuestion.suggestions} disabled={changingChat || attaching}
+                  onChoose={(answer,previous) => {
+                    setPrompt(current => previous && (current === previous || current.endsWith(`\n${previous}`))
+                      ? current.slice(0,-previous.length) + answer : current.trim() ? `${current}\n${answer}` : answer);
+                    requestAnimationFrame(() => taskInput.current?.focus());
+                  }} />}
               </div>
             )}
             {(blockedMention || blockedContext) && (
@@ -2237,7 +2243,7 @@ export function AISidebar({
                   addFiles(files);
                 }
               }}
-              rows={3}
+              rows={feedbackId ? 1 : 2}
               aria-label="Task for AI"
               placeholder={
                 (feedbackId && 'Reply to the question…') ||
@@ -2446,7 +2452,7 @@ export function AISidebar({
               </AIComposerSuggestions>
             )}
             <div className="ai-composer-controls">
-              <AIContextPicker
+              {!feedbackId && <AIContextPicker
                 groups={groups}
                 tabs={contextTabs}
                 activeTabId={focusedTabId || activeTabId}
@@ -2454,40 +2460,8 @@ export function AISidebar({
                 filesDisabled={attachments.length >= AI_ATTACHMENT_LIMIT}
                 onAttach={(reference) => addContext(JSON.stringify(reference))}
                 onFiles={pickAttachments}
-              />
-              <div className="ai-context-pickers">
-                <GroupPicker
-                  label="AI permissions"
-                  triggerClassName="ai-access-picker"
-                  contentClassName="ai-access-popover"
-                  searchable={false}
-                  triggerContent={<ShieldCheck size={15} />}
-                  optionIcon={accessIcon}
-                  placeholder="Search access modes…"
-                  disabled={
-                    changingChat ||
-                    busy ||
-                    !!queue.messages.length ||
-                    unavailable
-                  }
-                  options={AI_ACCESS_MODES.map((mode) => ({
-                    id: mode.id,
-                    name: `${mode.name}${
-                      permissions.taskOnly &&
-                      permissions.effectiveMode === mode.id
-                        ? ' · Task'
-                        : ''
-                    }`,
-                    detail: {
-                      ask: 'Review every action',
-                      standard: 'Read freely, review interactions',
-                      full: 'Approve supported actions in scope',
-                    }[mode.id],
-                    hint: mode.detail,
-                  }))}
-                  value={permissions.effectiveMode}
-                  onChange={changePermissions}
-                />
+              />}
+              <div className="ai-context-pickers" hidden={!!feedbackId}>
 
                 <GroupPicker
                   label="AI scope"
@@ -2516,9 +2490,41 @@ export function AISidebar({
                   ]}
                   value={groupId ?? 'all'}
                   onChange={changeScope}
+                  footer={<div className="ai-scope-settings"><GroupPicker
+                  label="AI permissions"
+                  triggerClassName="ai-access-picker"
+                  contentClassName="ai-access-popover"
+                  searchable={false}
+                  triggerContent={<> <ShieldCheck size={15} /> Permissions </>}
+                  optionIcon={accessIcon}
+                  placeholder="Search access modes…"
+                  disabled={
+                    changingChat ||
+                    busy ||
+                    !!queue.messages.length ||
+                    unavailable
+                  }
+                  options={AI_ACCESS_MODES.map((mode) => ({
+                    id: mode.id,
+                    name: `${mode.name}${
+                      permissions.taskOnly &&
+                      permissions.effectiveMode === mode.id
+                        ? ' · Task'
+                        : ''
+                    }`,
+                    detail: {
+                      ask: 'Review every action',
+                      standard: 'Read freely, review interactions',
+                      full: 'Approve supported actions in scope',
+                    }[mode.id],
+                    hint: mode.detail,
+                  }))}
+                  value={permissions.effectiveMode}
+                  onChange={changePermissions}
+                /></div>}
                 />
               </div>
-              {aiConnected && (
+              {aiConnected && !feedbackId && (
                 <GroupPicker
                   label="AI model"
                   triggerClassName="ai-model-picker"
@@ -2562,6 +2568,8 @@ export function AISidebar({
                         settings.contextManagement
                       )}
                       onContextManagementChange={changeContextManagement}
+                      richResponses={settings.richResponses !== false}
+                      onRichResponsesChange={changeRichResponses}
                       contextWindow={settings.contextWindow}
                       onContextWindowChange={
                         isOllamaEndpoint(settings.endpoint)

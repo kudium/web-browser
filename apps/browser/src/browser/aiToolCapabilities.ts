@@ -1,4 +1,5 @@
 export const families = {
+  chat_ui: ['read_chat_ui'],
   groups: ['create_group'],
   notes: ['manage_note', 'create_activity'],
   project: [
@@ -71,6 +72,7 @@ export const families = {
 } as const;
 
 export const hints: Record<string, string> = {
+  chat_ui: 'OpenUI rich response card cards comparison table tables task summary interactive chat presentation render UI follow-up question options choices',
   groups: 'create organize tab groups collections folder stack shared separate login sessions',
   notes: 'save research findings Markdown notes activities alerts notifications',
   project: 'linked files scripts terminal repository commands workspace manifest setup configure group kudium.workspace.json',
@@ -91,6 +93,7 @@ export const hints: Record<string, string> = {
 };
 /** Small model-facing directory; search retains the richer keywords above. */
 export const familyLabels: Record<keyof typeof families, string> = {
+  chat_ui: 'rich chat cards, tables, summaries and question choices',
   groups: 'create groups, collections and shared sessions',
   notes: 'save notes and create activity alerts',
   project: 'linked files, scripts, terminal and workspace setup',

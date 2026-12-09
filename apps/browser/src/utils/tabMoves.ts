@@ -89,6 +89,45 @@ export function moveTab(
   );
 }
 
+/** Add a detached copy to an existing group after its last open tab. */
+export function copyTabToGroup(
+  apps: IApp[],
+  sourceId: string,
+  url: string,
+  targetId: string,
+  copyId: string = crypto.randomUUID(),
+): IApp[] {
+  const source = apps.find(tab => tab.id === sourceId && !tab.archived);
+  const target = apps.find(tab => tab.id === targetId && !tab.archived);
+  if (!source || !target || apps.some(tab => tab.id === copyId)) return apps;
+  const moved = moveTab([source], sourceId, url, target)[0];
+  const copy: IApp = {
+    ...moved,
+    id: copyId,
+    position: undefined,
+    parentTabId: null,
+    openerTabId: undefined,
+    tabLinksCollapsed: undefined,
+    restorationId: undefined,
+    extensionInstallTarget: undefined,
+    protectionGroupId: target.protectionGroupId,
+    sessionSlug: target.sessionSlug,
+    sessionChromeColor: target.sessionChromeColor,
+    sessionChromeCollapsed: target.sessionChromeCollapsed,
+    sessionChromeUngrouped: target.sessionChromeUngrouped,
+    collectionName: target.collectionName,
+    sessionFocusColor: target.sessionFocusColor,
+    aiTrusted: target.aiTrusted,
+    aiTier: target.aiTier,
+    tags: source.tags ? [...source.tags] : undefined,
+  };
+  const members = apps.filter(tab => !tab.archived &&
+    groupKey(tab) === groupKey(target) &&
+    (tab.spaceId || 'default') === (target.spaceId || 'default'));
+  const last = apps.indexOf(members[members.length - 1]);
+  return [...apps.slice(0, last + 1), copy, ...apps.slice(last + 1)];
+}
+
 /** Duplicate open tabs without sharing the original group's login session. */
 export function duplicateGroup(apps: IApp[], sourceId: string): IApp[] {
   const source = apps.find((tab) => tab.id === sourceId && !tab.archived);

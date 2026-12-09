@@ -14,6 +14,8 @@ export function AIThinkingSlider({
   onChange,
   contextManagement,
   onContextManagementChange,
+  richResponses = true,
+  onRichResponsesChange,
   contextWindow = 0,
   onContextWindowChange,
 }: {
@@ -23,6 +25,8 @@ export function AIThinkingSlider({
   onChange: (nextValue: string) => Promise<void>;
   contextManagement: boolean;
   onContextManagementChange: (enabled: boolean) => Promise<void>;
+  richResponses?: boolean;
+  onRichResponsesChange?: (enabled: boolean) => Promise<void>;
   contextWindow?: AIContextWindow;
   onContextWindowChange?: (size: AIContextWindow) => Promise<void>;
 }) {
@@ -102,6 +106,13 @@ export function AIThinkingSlider({
           }}
         />
       </div>
+      {onRichResponsesChange && (
+        <div className="ai-model-setting-row" title="Interactive comparisons, details and reply choices. Loads extra model instructions only when needed; turn off for Markdown-only replies.">
+          <label htmlFor={`${id}-rich`}>Rich responses</label>
+          <Switch id={`${id}-rich`} size="1" aria-label="Rich responses" checked={richResponses} disabled={busy}
+            onCheckedChange={enabled => { void save(() => onRichResponsesChange(enabled)); }} />
+        </div>
+      )}
     </section>
   );
 }

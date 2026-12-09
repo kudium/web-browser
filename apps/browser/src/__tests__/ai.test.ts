@@ -1,5 +1,5 @@
 import { aiURL } from '../browser/ai';
-import { readAIPage, actAIPage } from '../main/ai';
+import { readAIPage, actAIPage, aiPageActionSource } from '../main/ai';
 
 jest.mock('../main/preferences', () => ({
   getBrowserPreferences: () => ({
@@ -42,6 +42,50 @@ it('validates the observed keyboard target after focus without refocusing a chan
 jest.mock('../main/mcp', () => ({ createMCPController: jest.fn() }));
 
 jest.mock('electron', () => ({}));
+it.each([
+  ['ask', false, false],
+  ['ask', true, true],
+  ['standard', false, true],
+  ['full', false, true],
+] as const)('handles agent-supplied passwords in %s with approval %s', (mode, approved, allowed) => {
+  document.body.innerHTML = '<form><input type="password" aria-label="Password"><button>Sign in</button></form>';
+  jest.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 20 }] as any);
+  try {
+    const page = readAIPage();
+    const password = page.elements.find(item => item.type === 'password')!;
+    const input = document.querySelector<HTMLInputElement>('input')!;
+    const submit = jest.fn((event: Event) => event.preventDefault());
+    document.querySelector('form')!.addEventListener('submit', submit);
+    const action = new Function(`return (${aiPageActionSource(mode, approved)});`)();
+    const fill = () => action('type', password.id, 'fictional-agent-password', page.snapshotId);
+    if (allowed) {
+      expect(fill()).not.toContain('fictional-agent-password');
+      expect(input.value).toBe('fictional-agent-password');
+      expect(readAIPage().elements.find(item => item.type === 'password')?.value).toBeUndefined();
+    } else {
+      expect(fill).toThrow('action approval');
+      expect(input.value).toBe('');
+    }
+    expect(submit).not.toHaveBeenCalled();
+  } finally { jest.restoreAllMocks(); }
+});
+
+it('allows approved password keyboard focus while retaining stale-target protection', () => {
+  document.body.innerHTML = '<input type="password" aria-label="Password">';
+  jest.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 20 }] as any);
+  try {
+    const page = readAIPage();
+    const password = page.elements[0];
+    const action = new Function(`return (${aiPageActionSource('ask', true)});`)();
+    action('key_focus', password.id, '', page.snapshotId);
+    expect(document.activeElement).toBe(document.querySelector('input'));
+    expect(() => action('key_validate', password.id, '', page.snapshotId)).not.toThrow();
+    document.querySelector('input')!.replaceWith(document.createElement('input'));
+    expect(() => action('type', password.id, 'fictional-agent-password', page.snapshotId)).toThrow('Target changed');
+    expect(document.querySelector('input')!.value).toBe('');
+  } finally { jest.restoreAllMocks(); }
+});
+
 describe('AI page tools', () => {
   beforeEach(() => {
     document.body.innerHTML =
@@ -67,7 +111,7 @@ describe('AI page tools', () => {
   });
   it('rejects stale elements and password fields', () => {
     readAIPage();
-    expect(() => actAIPage('type', 2, 'secret')).toThrow('Full access');
+    expect(() => actAIPage('type', 2, 'secret')).toThrow('action approval');
     actAIPage('type', 2, 'fixture-secret', undefined, true);
     expect(
       document.querySelector<HTMLInputElement>('[type=password]')!.value

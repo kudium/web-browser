@@ -728,18 +728,19 @@ app
       for(const width of [520,420,380,320,260,240]) {
         await evaluate(main, `document.querySelector('.ai-sidebar').style.width='${width}px';document.querySelector('.ai-panel-slot').style.width='${width+8}px';undefined`);
         await wait(150);
-        const layout=await evaluate(main, `(()=>{const button=document.querySelector('.ai-access-picker'),icon=button.querySelector('svg'),composer=button.closest('.ai-composer'),r=button.getBoundingClientRect(),i=icon.getBoundingClientRect(),c=composer.getBoundingClientRect();return {width:document.querySelector('.ai-sidebar').getBoundingClientRect().width,visible:getComputedStyle(icon).display!=='none'&&i.width>0&&i.height>0,inside:r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom,enabled:!button.disabled};})()`);
-        assert(layout.visible,'AI permission shield must stay visible at '+width+'px');
-        assert(layout.inside,'Permission button must fit inside the composer at '+width+'px');
-        assert(layout.enabled,'Permission button must remain usable at '+width+'px');
-        await evaluate(main, `document.querySelector('.ai-access-picker').click();undefined`);await wait(80);
+        const layout=await evaluate(main, `(()=>{const button=document.querySelector('.ai-group-picker'),composer=button.closest('.ai-composer'),r=button.getBoundingClientRect(),c=composer.getBoundingClientRect();return {width:document.querySelector('.ai-sidebar').getBoundingClientRect().width,visible:r.width>0&&r.height>0,inside:r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom,enabled:!button.disabled};})()`);
+        assert(layout.visible&&layout.inside&&layout.enabled,'Scope picker must fit and remain usable at '+width+'px');
+        await evaluate(main, `document.querySelector('.ai-group-picker').click();undefined`);await wait(80);
+        assert(await evaluate(main, `!!document.querySelector('.ai-scope-settings .ai-access-picker')`),'Permissions available inside scope');
+        await evaluate(main, `document.querySelector('.ai-scope-settings .ai-access-picker').click();undefined`);await wait(80);
         assert(await evaluate(main, `!!document.querySelector('.ai-access-popover')&&['Ask first','Standard','Full access'].every(label=>document.querySelector('.ai-access-popover').textContent.includes(label))`),'Permission menu must open at '+width+'px');
-        await evaluate(main, `document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);await wait(80);
+        await evaluate(main, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);await wait(80);
+        await evaluate(main, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);await wait(80);
         measured.push(layout);
         fs.writeFileSync(path.join(out,'ai-composer-'+width+'.png'),(await main.capturePage()).toPNG());
       }
       fs.writeFileSync(path.join(out,'ai-composer-layout-results.json'),JSON.stringify({outcome:'passed',measured},null,2));
-      console.log('PASS: AI permissions remain visible, contained and usable at 240–520px. Screenshots: '+out);
+      console.log('PASS: Scope and nested permissions remain contained and usable at 240–520px. Screenshots: '+out);
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--task-manager-only')) {

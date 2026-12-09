@@ -85,7 +85,14 @@ export class AIToolCatalog {
       .map((tool) => tool.function.name),
   );
 
-  constructor(messages: any[] = []) {
+  constructor(messages: any[] = [], excluded: readonly string[] = []) {
+    if (excluded.length) {
+      this.all = this.all.filter(tool => !excluded.includes(tool.function.name));
+      this.registered = new Set(this.all.map(tool => tool.function.name));
+      this.searchIndex = this.searchIndex.filter(tool => this.registered.has(tool.name));
+      this.loaded = new Set([...this.loaded].filter(name => this.registered.has(name)));
+      this.directory = this.discoveryTool();
+    }
     // Restore discovery and previously used definitions after pause/restart.
     messages.forEach((message) =>
       message.tool_calls?.forEach((call: any) => {
@@ -173,7 +180,8 @@ export class AIToolCatalog {
 
   private discoveryTool() {
     // The directory uses the same registry as executable provider schemas.
-    const directory = Object.keys(families)
+    const availableFamilies = Object.keys(families).filter(family => families[family as keyof typeof families].some(name => this.registered.has(name)));
+    const directory = availableFamilies
       .map(
         (family) =>
           `${family}: ${familyLabels[family as keyof typeof families]}`,
@@ -187,7 +195,7 @@ export class AIToolCatalog {
         parameters: {
           type: 'object',
           properties: {
-            family: { type: 'string', enum: Object.keys(families) },
+            family: { type: 'string', enum: availableFamilies },
             query: { type: 'string', minLength: 1, maxLength: 240 },
           },
           required: [] as string[],

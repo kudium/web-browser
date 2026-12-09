@@ -32,9 +32,15 @@ export function parseNativeMenu(value: unknown): NativeMenuItem[] {
         throw new Error('Invalid menu role');
       if (item.enabled !== undefined && typeof item.enabled !== 'boolean')
         throw new Error('Invalid menu state');
+      if (
+        item.sublabel !== undefined &&
+        (typeof item.sublabel !== 'string' || item.sublabel.length > 200)
+      )
+        throw new Error('Invalid menu sublabel');
       if (item.type === 'separator') {
         if (
           item.id !== undefined ||
+          item.sublabel !== undefined ||
           item.submenu !== undefined ||
           item.role !== undefined
         )
@@ -55,6 +61,7 @@ export function parseNativeMenu(value: unknown): NativeMenuItem[] {
       }
       return {
         label: item.label,
+        ...(item.sublabel ? { sublabel: item.sublabel } : {}),
         ...(item.type === 'checkbox'
           ? { type: 'checkbox' as const, checked: item.checked === true }
           : {}),

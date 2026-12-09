@@ -245,7 +245,7 @@ test('tab session transfer resolves profiles from trusted workspace tabs and cre
     ipcMain.emit('browser-unobserve-tab-thumbnails',event);
     expect(contents.listenerCount('destroyed')).toBe(listenerCount);
     await expect(invoke(event,source.id,target.id)).resolves.toEqual({result:'copied'});
-    expect(copy).toHaveBeenLastCalledWith({partition:'persist:kudiumbrowser-source-profile'},{partition:'persist:kudiumbrowser-target-profile'},source.url,expect.any(Function));
+    expect(copy).toHaveBeenLastCalledWith({partition:'persist:kudiumbrowser-source-profile'},{partition:'persist:kudiumbrowser-target-profile'},source.url,expect.any(Function),undefined);
     await expect(invoke(event,source.id,source.id)).resolves.toEqual({result:'shared'});
     const fresh = await invoke(event,source.id);
     expect(fresh.result).toBe('copied');

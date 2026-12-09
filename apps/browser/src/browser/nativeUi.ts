@@ -1,6 +1,7 @@
 export interface NativeMenuItem {
   id?: string;
   label?: string;
+  sublabel?: string;
   enabled?: boolean;
   type?: 'normal' | 'separator' | 'checkbox';
   checked?: boolean;

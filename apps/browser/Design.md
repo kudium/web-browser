@@ -40,6 +40,75 @@ transparent pointer focus, hover/keyboard controls and disabled Stop behavior at
 screenshots for inspection. The fixture uses disposable data and a mocked Stop
 callback; session cancellation is covered by the controller tests.
 
+## Native group destination menus
+
+Keep Move to Group and Copy to Group together in the shared tab context menu.
+Build their destination list only when the menu is requested, using cached group
+metadata. Deduplicate open groups and exclude the source group.
+
+Show the group name as the primary native label and its `@alias` as a secondary
+native sublabel. Do not concatenate equally emphasized name and alias text.
+On platforms without native sublabel support, use `Name (@alias)` as a fallback.
+Reuse this same destination list and identity treatment for both operations.
+
+Copy keeps the original tab intact and creates a detached tab in the destination
+group. Reuse the guarded site-session transfer, including confirmation, deadlines,
+stale-target checks and preservation of the destination's existing site session.
+The copy inherits destination group identity and trust settings, not source group
+permissions. Native popup windows require native-menu verification; renderer page
+screenshots alone do not capture them.
+
+If site-session copying fails, use the shared native confirmation to offer Move
+or Copy without session data. Explain that sign-in may be required and that the
+original group's storage is kept. Cancellation leaves the tab in place. A
+confirmed fallback must revalidate native ownership, locks and availability,
+and stale or unauthorized requests must never offer this fallback. Show safe
+user-facing errors without Electron IPC prefixes or native storage values.
+
+Session copying should reuse a loaded source tab through an isolated JavaScript
+world only when both its native session and origin match. Keep destination writes
+in the sandboxed origin probe. Cancellation and deadlines must close only the
+auxiliary probes, never the user's tab. Preserve fixed diagnostic messages for
+the failing cookie/storage step; do not display native errors containing values.
+
+## Rich AI chat responses
+
+Chat keeps Markdown for ordinary answers, code and user messages. Optional
+`openui-lang` fences use the lazy OpenUI renderer and the shared catalog in
+`src/browser/aiRichCatalog.ts`. Model instructions load through `read_chat_ui`
+only when needed. Rich responses defaults on in the model picker. An explicit
+opt-out persists, removes its system hint and discovery catalog from new requests,
+and leaves older rich responses readable. Do not preload a large component catalog on every request.
+
+Use the browser's typography, theme variables and shared `AIReplyChoices`
+selector. Each question has one set of options, never repeated as follow-up
+metadata. A changed selection replaces its previous draft answer while preserving
+user edits. Required feedback choices live in the compact composer; the question
+stays in the conversation. Hide inactive model/scope/attachment controls while
+replying, and put permissions inside the scope picker. Link cards reuse the current chat group's new-tab path; table regions
+remain keyboard-scrollable and support sorting without altering supplied facts.
+Details uses a collapsed native disclosure for supporting prose. Choices fill the composer, preserve its draft and
+require the user to send. Old, busy and streaming choices are disabled. Use the
+existing `request_user_feedback` flow when the agent must wait for an answer.
+
+Generated UI is static, bounded presentation data. Allow only the registered
+components; never enable generated HTML, scripts, remote embeds, expressions,
+state, Query/Mutation tools or automatic actions. Task summaries are neither
+saved todos nor proof that work completed. Preserve plain Markdown and original
+source on invalid output. A malformed sibling may be omitted from the rich
+render while valid blocks remain, without guessing values or retrying the model.
+
+Verify complete/partial output, question choices, safe links, keyboard focus,
+long text, table scrolling and text fallback with production styles at normal
+and narrow widths in light/dark. The focused rich-response tests cover catalog
+discovery, schema limits, streaming, inert unsafe output and choice callbacks.
+Run `electron .erb/scripts/ai-rich-responses-smoke.cjs` from `apps/browser` for
+native keyboard/pointer verification with the production stylesheet.
+`electron .erb/scripts/ai-reply-layout-smoke.cjs` verifies the production composer,
+model setting, required reply selection and explicit submission. Set
+`KUDIUM_RICH_RESPONSE_EVIDENCE` to save captures for visual inspection.
+Both fixtures run through `run-ai-chat-ui-smoke.cjs` before signed releases.
+
 ## Intent
 Preferences should feel like a calm desktop utility: clear labels, restrained color, familiar controls, and predictable spacing. Use Apple’s hierarchy and progressive disclosure as inspiration while retaining Kudium Browser’s existing behavior.
 

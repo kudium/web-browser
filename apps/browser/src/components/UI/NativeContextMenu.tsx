@@ -17,6 +17,7 @@ const MenuContext = createContext<(() => void) | null>(null);
 
 interface PartProps {
   children?: ReactNode;
+  sublabel?: string;
   onSelect?: () => void;
   disabled?: boolean;
   color?: string;
@@ -91,6 +92,9 @@ export async function showNativeContextMenu(
           {
             id,
             label: text(node.props.children).slice(0, 200),
+            ...(node.props.sublabel
+              ? { sublabel: node.props.sublabel.slice(0, 200) }
+              : {}),
             enabled: !node.props.disabled,
           },
         ];

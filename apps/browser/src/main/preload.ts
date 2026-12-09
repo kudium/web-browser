@@ -446,6 +446,7 @@ const electronHandler = {
       key?: string;
       thinking?: import('../browser/aiThinking').AIThinking;
       contextManagement?: boolean;
+      richResponses?: boolean;
       contextWindow?: import('../browser/aiContextWindow').AIContextWindow;
       remember?: boolean;
       clear?: boolean;
@@ -857,8 +858,8 @@ const electronHandler = {
         if (!thumbnailSubscriptions) ipcRenderer.send('browser-unobserve-tab-thumbnails');
       };
     },
-    transferTabSession(sourceId: string, targetId?: string): Promise<import('../browser/contracts').TabSessionTransferReply> {
-      return ipcRenderer.invoke('browser-transfer-tab-session', sourceId, targetId);
+    transferTabSession(sourceId: string, targetId?: string, copySession?: boolean): Promise<import('../browser/contracts').TabSessionTransferReply> {
+      return ipcRenderer.invoke('browser-transfer-tab-session', sourceId, targetId, copySession);
     },
     taskManager(request: TaskManagerRequest): Promise<TaskManagerState> {
       return ipcRenderer.invoke('browser-task-manager', request);

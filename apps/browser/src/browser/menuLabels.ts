@@ -24,6 +24,7 @@ export const nativeMenuLabels = {
   setCurrentPageAsHome: 'Set Current Page as Home',
   removeGroup: 'Remove Group…',
   moveTabToGroup: 'Move to Group',
+  copyTabToGroup: 'Copy to Group',
   moveTabToANewGroup: 'Move to New Group',
   renameTab: 'Rename',
   useWebsiteTitle: 'Use Website Title',

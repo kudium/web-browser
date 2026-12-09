@@ -79,11 +79,22 @@ app.whenReady().then(async()=>{
   const originalSet=failureTarget.cookies.set.bind(failureTarget.cookies);
   let writes=0;
   failureTarget.cookies.set=details=>++writes===2?Promise.reject(new Error('Fixture write failure')):originalSet(details);
-  await assert.rejects(copyTabSiteSession(failureSource,failureTarget,'https://app.example.com/'),/Fixture write failure/);
+  await assert.rejects(copyTabSiteSession(failureSource,failureTarget,'https://app.example.com/'),/sign-in cookies could not be saved/);
   failureTarget.cookies.set=originalSet;
   assert.equal((await failureTarget.cookies.get({})).length,0);
   assert.equal(await copyTabSiteSession(failureSource,failureTarget,'https://app.example.com/'),'copied');
   console.log('PASS failed cookie writes roll back and allow retry');
+  for(const phase of ['source','destination']) {
+    const brokenSource=fresh(),brokenTarget=fresh();
+    const cookies=(phase==='source'?brokenSource:brokenTarget).cookies;
+    const get=cookies.get.bind(cookies);
+    cookies.get=()=>Promise.reject(new Error('Native failure with fictional-secret-value'));
+    await assert.rejects(copyTabSiteSession(brokenSource,brokenTarget,'https://app.example.com/'),error=>
+      error.message=== (phase==='source' ? 'The website’s sign-in cookies could not be read.' : 'The destination group’s sign-in cookies could not be checked.') && !error.message.includes('fictional-secret-value'));
+    cookies.get=get;
+    assert.equal((await brokenTarget.cookies.get({})).length,0);
+  }
+  console.log('PASS native failures identify the failing step without revealing cookie values');
   const unsupported=fresh(),untouched=fresh();
   await probe(unsupported,`(async()=>{
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:128},false,['encrypt']);
@@ -111,6 +122,48 @@ app.whenReady().then(async()=>{
   assert.equal((await slow.cookies.get({})).length,0);
   assert.equal(await copyTabSiteSession(source,slow,'https://app.example.com/'),'copied');
   console.log('PASS protected and oversized storage leave destination untouched; five-second deadline rejects late work and allows retry');
+  const cyclic=fresh(),cycleTarget=fresh();
+  await probe(cyclic,`(async()=>{
+    const db=await new Promise(resolve=>{const r=indexedDB.open('cyclic');r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);});
+    const value={};value.self=value;
+    await new Promise(resolve=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').put(value,'cycle');tx.oncomplete=resolve;});db.close();
+  })()`);
+  await assert.rejects(copyTabSiteSession(cyclic,cycleTarget,'https://app.example.com/'),/cannot be transferred safely/);
+  assert.equal(await probe(cycleTarget,'indexedDB.databases().then(d=>d.length)'),0);
+  const repeated=fresh(),repeatTarget=fresh();
+  await probe(repeated,`(async()=>{
+    const db=await new Promise(resolve=>{const r=indexedDB.open('repeated');r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);});
+    const shared={name:'same'};
+    await new Promise(resolve=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').put([shared,shared],'value');tx.oncomplete=resolve;});db.close();
+  })()`);
+  assert.equal(await copyTabSiteSession(repeated,repeatTarget,'https://app.example.com/'),'copied');
+  console.log('PASS cyclic storage reports a safe reason without writing, while repeated references remain transferable');
+  const liveSession=fresh(),liveDestination=fresh();
+  liveSession.protocol.handle('https',()=>new Response('<title>Live storage fixture</title>'));
+  const liveView=new WebContentsView({webPreferences:{session:liveSession,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  views.add(liveView);
+  await liveView.webContents.loadURL('https://app.example.com/live');
+  await liveView.webContents.executeJavaScript(`localStorage.setItem('live','fictional-live');Object.entries=()=>{throw new Error('Website replacement must not run');};undefined`);
+  let auxiliaryPages=0;
+  const created=()=>auxiliaryPages++;
+  app.on('web-contents-created',created);
+  try {
+    assert.equal(await copyTabSiteSession(liveSession,liveDestination,'https://app.example.com/live',()=>true,liveView.webContents),'copied');
+    assert.equal(auxiliaryPages,1,'A loaded source must need only the destination storage probe');
+    assert.equal(liveView.webContents.isDestroyed(),false,'Transfer cleanup must retain the live source page');
+    assert.equal(await probe(liveDestination,`localStorage.getItem('live')`),'fictional-live');
+    const staleDestination=fresh();
+    await assert.rejects(copyTabSiteSession(liveSession,staleDestination,'https://app.example.com/live',()=>false,liveView.webContents),/changed/);
+    assert.equal(liveView.webContents.isDestroyed(),false,'Cancellation must retain the live source page');
+    await liveView.webContents.loadURL('https://other.example.com/');
+    await liveView.webContents.executeJavaScript(`localStorage.setItem('live','foreign-origin');undefined`);
+    auxiliaryPages=0;
+    const scopedDestination=fresh();
+    assert.equal(await copyTabSiteSession(liveSession,scopedDestination,'https://app.example.com/live',()=>true,liveView.webContents),'copied');
+    assert.equal(auxiliaryPages,2,'A page from a different origin must not be used as the live source');
+    assert.equal(await probe(scopedDestination,`localStorage.getItem('live')`),'fictional-live');
+  } finally {app.removeListener('web-contents-created',created);liveView.webContents.close();views.delete(liveView);}
+  console.log('PASS isolated live-source reads ignore website API replacements and require only one auxiliary renderer');
   clearTimeout(timer);app.quit();
 }).catch(error=>{console.error(error);app.exit(1);});
 app.on('will-quit',()=>{for(const view of views){const contents=view.webContents;if(contents&&!contents.isDestroyed())contents.close();}fs.rmSync(profile,{recursive:true,force:true});});

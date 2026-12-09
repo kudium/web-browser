@@ -8,6 +8,7 @@ const cookie = (domain: string, hostOnly = false): Cookie => ({domain,hostOnly,n
 test('storage errors sent to the renderer never expose native error details or session values', () => {
   expect(tabSessionTransferError(new Error('Native write failed: fictional-secret-cookie')).message).toBe('The website session could not be copied. The tab was not moved.');
   expect(tabSessionTransferError(new Error('The tab or group changed. Try the move again.')).message).toBe('The tab or group changed. Try the move again.');
+  expect(tabSessionTransferError(new Error('The website’s stored data could not be read.')).message).toBe('The website’s stored data could not be read.');
 });
 
 test('copies matching host and parent-domain cookies without crossing website boundaries', () => {
@@ -35,6 +36,9 @@ test('shares one IPC handler, rejects invalid and unowned requests, and removes 
   expect(ipcMain.handle).toHaveBeenCalledTimes(1);
   const invoke = (ipcMain.handle as jest.Mock).mock.calls[0][1];
   expect(() => invoke({},null,'target')).toThrow('Invalid tab move');
+  expect(() => invoke({},'source','target','false')).toThrow('Invalid tab move');
+  await expect(invoke({},'source','target',false)).resolves.toEqual({result:'existing'});
+  expect(second).toHaveBeenLastCalledWith({},'source','target',false);
   await expect(invoke({},'source','target')).resolves.toEqual({result:'existing'});
   await expect(invoke({},'source')).resolves.toEqual({result:'existing'});
   stopSecond();

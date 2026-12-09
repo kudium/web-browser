@@ -1,10 +1,11 @@
-Faster local chat, complete tool discovery and compact model settings.
+Interactive replies and a cleaner chat composer.
 
-- Fresh standalone Ollama greetings use a small request, while ordinary tasks retain the full tool discovery and permission flow.
-- Reduce initial system instructions and tool schemas by 48% in static character counts. Load complete workflow guides and exact schemas on demand, with all 93 registered tools reachable and restored across pauses or model changes. This is a request-size measurement, not a guaranteed response-time improvement.
-- Choose Model default, 8K, 16K, 32K or 64K context windows per Ollama model. Thinking, Context window and Manage context share compact settings rows.
-- Identify the focused tab with All groups and no attachment. Metadata discovery respects AI scope and never selects an unrelated fallback tab.
-- Preserve incremental Ollama replies, cancellation, tool calls and usage reporting when using explicit thinking or context settings.
-- Keep complete selected tool schemas and relevant workflow guidance when context management is enabled. Existing access scope, protected fills and native review remain enforced.
+- Optional rich chat responses include sortable comparisons, expandable details, link cards and selectable replies. Rich responses is enabled by default in the model picker. Turning it off removes rich-response instructions and discovery from new requests, while older responses stay readable.
+- Required questions use one compact reply selector and an editable draft. Changing a choice replaces the previous selection, and sending remains explicit. Inactive controls hide during replies, with permissions available inside the scope picker.
+- Chat links, middle clicks and link-menu actions open a fresh tab in the selected group. All groups uses the current group.
+- Move to Group and Copy to Group share destination menus with secondary aliases. Copy preserves the original tab. Failed session transfers offer a reviewed fallback without sign-in data; cancellation leaves the source intact.
+- Update and Restart reminders can be dismissed for the current version without disabling updates in Settings.
+- AI-supplied credentials follow the selected action review mode. Protected saved autofill retains local authentication.
+- Fix local-model settings registration when reopening a browser window.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

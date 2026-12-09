@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AISidebar } from '../components/UI/AISidebar';
 
 beforeEach(() => {
@@ -50,6 +50,8 @@ it('selects scope and model in the composer and expands scope explicitly for men
     },
   ];
   let scope: string | null = null;
+  let emit!: (event: any) => void;
+  const openLink = jest.fn(() => true);
   const settings = {
     endpoint: 'https://api.test/v1',
     model: 'cheap',
@@ -92,7 +94,7 @@ it('selects scope and model in the composer and expands scope explicitly for men
       return Promise.resolve({ groupId: scope, groups });
     }),
     onScope: () => () => {},
-    onEvent: () => () => {},
+    onEvent: (listener: (event: any) => void) => { emit = listener; return () => {}; },
     onMCP: () => () => {},
     onSettings: () => () => {},
     mcpStatus: jest.fn().mockResolvedValue({ running: false }),
@@ -113,10 +115,11 @@ it('selects scope and model in the composer and expands scope explicitly for men
   Object.assign(window, {
     electron: { ai, ipcRenderer: { on: jest.fn(() => () => {}), sendMessage: jest.fn() }, siteDeveloper: { files: projectFiles } },
   });
-  const { rerender } = render(<AISidebar />);
+  const { rerender } = render(<AISidebar onOpenLink={openLink} />);
   await screen.findByRole('button', { name: 'AI model' });
   rerender(
     <AISidebar
+      onOpenLink={openLink}
       contextRequest={{
         reference: { kind: 'group', id: 'home' },
         token: 1,
@@ -133,12 +136,17 @@ it('selects scope and model in the composer and expands scope explicitly for men
   expect(ai.attachContext).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox', { name: 'Task for AI' })).toHaveValue('');
 
-  fireEvent.click(screen.getByRole('button', { name: 'AI permissions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AI scope' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'AI permissions' }));
   fireEvent.click(await screen.findByRole('option', { name: /Full access/ }));
   await waitFor(() => expect(ai.permissions).toHaveBeenCalledWith('full'));
+  fireEvent.keyDown(document.activeElement || document.body, {key:'Escape'});
   fireEvent.click(screen.getByRole('button', { name: 'AI scope' }));
   fireEvent.click(await screen.findByRole('option', { name: /Work/ }));
   await waitFor(() => expect(ai.groups).toHaveBeenCalledWith('work'));
+  act(() => emit({ type: 'message', text: '[Project docs](https://example.com/docs)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Project docs' }));
+  expect(openLink).toHaveBeenLastCalledWith('https://example.com/docs', 'work');
   fireEvent.click(screen.getByRole('button', { name: 'AI model' }));
   fireEvent.click(await screen.findByRole('option', { name: 'fast' }));
   await waitFor(() =>
@@ -178,6 +186,11 @@ it('selects scope and model in the composer and expands scope explicitly for men
   expect(screen.getByRole('button', { name: 'Send AI task' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Use All groups' }));
   await waitFor(() => expect(ai.groups).toHaveBeenCalledWith(null));
+  fireEvent.click(screen.getByRole('link', { name: 'Project docs' }));
+  expect(openLink).toHaveBeenLastCalledWith('https://example.com/docs', null);
+  act(() => emit({ type: 'partial', text: '[Live preview](http://localhost:3000)' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Live preview' }));
+  expect(openLink).toHaveBeenLastCalledWith('http://localhost:3000/', null);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Send AI task' })).toBeEnabled()
   );
@@ -194,6 +207,7 @@ it('selects scope and model in the composer and expands scope explicitly for men
   });
   rerender(
     <AISidebar
+      onOpenLink={openLink}
       promptRequest={{ text: 'Selected website text', append: true, token: 1 }}
     />
   );
@@ -202,6 +216,21 @@ it('selects scope and model in the composer and expands scope explicitly for men
       'My existing draft\n\nSelected website text'
     )
   );
+  expect(ai.run).toHaveBeenCalledTimes(1);
+  act(() => {
+    emit({ type: 'message', text: 'Choose a model.\n```openui-lang\nroot = Stack([Choices("Which model?", ["Local Qwen", "Cloud model"])])\n```' });
+    emit({ type: 'done', text: '' });
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Local Qwen' }));
+  expect(screen.getByRole('textbox', { name: 'Task for AI' })).toHaveValue('My existing draft\n\nSelected website text\nLocal Qwen');
+  fireEvent.click(screen.getByRole('button', {name:'Cloud model'}));
+  expect(input).toHaveValue('My existing draft\n\nSelected website text\nCloud model');
+  expect(ai.run).toHaveBeenCalledTimes(1);
+  act(() => {emit({type:'message',text:'Which account?',feedbackId:'reply-1',suggestions:['Work account','Personal account']});emit({type:'feedback',text:'',feedbackId:'reply-1'});});
+  expect(screen.getAllByRole('button',{name:'Work account'})).toHaveLength(1);
+  expect(screen.queryByRole('button',{name:'AI model'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Work account'}));
+  expect((input as HTMLTextAreaElement).value).toContain('Work account');
   expect(ai.run).toHaveBeenCalledTimes(1);
 });
 

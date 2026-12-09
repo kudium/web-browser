@@ -4,6 +4,58 @@ import { AIMessage, renderAIMessage } from '../components/UI/AIMessage';
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({ browser: { nativeMenu: jest.fn() } }));
+it('opens explicit and automatic web links only after a click, using the workspace callback', () => {
+  const open = jest.fn(() => true);
+  const view = render(<AIMessage text="[**Release**](https://example.com/release) and http://localhost:3000" onOpenLink={open} />);
+  expect(open).not.toHaveBeenCalled();
+  expect(fireEvent.click(screen.getByText('Release'))).toBe(false);
+  expect(open).toHaveBeenLastCalledWith('https://example.com/release');
+  const next = jest.fn(() => true);
+  view.rerender(<AIMessage text="[Release](https://example.com/release) and http://localhost:3000" onOpenLink={next} />);
+  fireEvent.click(screen.getByRole('link', { name: 'http://localhost:3000' }));
+  expect(next).toHaveBeenCalledWith('http://localhost:3000/');
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+it('routes middle clicks through the same new-tab path and ignores right clicks', () => {
+  const open = jest.fn(() => true);
+  render(<AIMessage text="[Example](https://example.com)" onOpenLink={open} />);
+  const link = screen.getByRole('link', { name: 'Example' });
+  const middle = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true });
+  expect(link.dispatchEvent(middle)).toBe(false);
+  link.dispatchEvent(new MouseEvent('auxclick', { button: 2, bubbles: true }));
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+it('reports unavailable groups without navigating chat, and clears feedback on successful retry', () => {
+  const open = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<AIMessage text="[Example](https://example.com)" onOpenLink={open} />);
+  fireEvent.click(screen.getByRole('link', { name: 'Example' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('unlocked group');
+  fireEvent.click(screen.getByRole('link', { name: 'Example' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('opens links selected from the context menu through the same workspace callback', async () => {
+  (browser.nativeMenu as jest.Mock).mockResolvedValueOnce('open');
+  const open = jest.fn(() => true);
+  render(<AIMessage text="[Example](https://example.com/path)" onOpenLink={open} />);
+  fireEvent.contextMenu(screen.getByRole('link', { name: 'Example' }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('https://example.com/path'));
+  expect((browser.nativeMenu as jest.Mock).mock.calls.at(-1)[0][0].label).toBe('Open link in new tab');
+});
+
+it('ignores a context-menu open choice after the response has changed', async () => {
+  let finish!: (choice: string) => void;
+  (browser.nativeMenu as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const open = jest.fn(() => true);
+  const view = render(<AIMessage text="[Example](https://example.com/path)" onOpenLink={open} />);
+  fireEvent.contextMenu(screen.getByRole('link', { name: 'Example' }));
+  view.rerender(<AIMessage text="Updated response" onOpenLink={open} />);
+  finish('open');
+  await waitFor(() => expect(screen.getByText('Updated response')).toBeVisible());
+  expect(open).not.toHaveBeenCalled();
+});
 it('allows validated tab links and opens them only on an explicit click', () => {
   const open = jest.fn(); window.addEventListener('kudiumbrowser-open-tab-reference', open);
   const link = 'kudium://tab/page?group=work&space=default';

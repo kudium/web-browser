@@ -8,6 +8,7 @@ export interface AISettings {
   remembered: boolean;
   thinking?: AIThinking;
   contextManagement?: boolean;
+  richResponses?: boolean;
   contextWindow?: import('./aiContextWindow').AIContextWindow;
 }
 export interface AIUsage {
@@ -101,6 +102,7 @@ export const AI_WORKSPACE_TOOLS = [
 ] as const;
 export type AIWorkspaceTool = (typeof AI_WORKSPACE_TOOLS)[number];
 export const AI_TOOLS = [
+  'read_chat_ui',
   'list_skills',
   'read_skill',
   ...AI_PROJECT_TOOLS,

@@ -218,9 +218,11 @@ import { PageCaptureDialog } from '../../UI/PageCaptureDialog';
 import type { PageCaptureMode } from '../../../browser/pageCapture';
 import { ExtensionToolbar } from '../../../browser/ExtensionToolbar';
 import { resolveAddress } from '../../../utils/navigation';
+import { prepareTabSessionTransfer } from '../../../browser/tabSessionTransfer';
 import { isLocalFileURL, documentTitle, browserDocumentPath } from '../../../utils/localFileURL';
 import {
   moveTab,
+  copyTabToGroup,
   reorderTabs,
   moveGroupToSection,
   SidebarSection,
@@ -2831,19 +2833,21 @@ export function Main() {
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
   }, []);
-  const transferTab = async (source: IApp, target?: IApp) => {
+  const transferTab = async (source: IApp, target?: IApp, copy = false) => {
+    if (copy && !target) return;
+    const verb = copy ? 'Copy' : 'Move';
     const url = states[source.id]?.url || source.url;
     const approved =
       target && loginProfileKey(source) === loginProfileKey(target)
         ? true
         : await browser.confirm({
             message: target
-              ? `Move this tab to ${target.sessionName || target.name}?`
+              ? `${verb} this tab to ${target.sessionName || target.name}?`
               : 'Move this tab to a new group?',
             detail: target
-              ? 'This tab will move out of its current group. Its website session will be copied if the selected group has no existing session for this site; otherwise the selected group’s session will be used.'
+              ? `${copy ? 'The original tab will stay in its current group.' : 'This tab will move out of its current group.'} Its website session will be copied if the selected group has no existing session for this site; otherwise the selected group’s session will be used.`
               : 'This tab will move out of its current group. Its website session will be copied into a separate session for the new group.',
-            confirm: 'Move tab',
+            confirm: `${verb} tab`,
           });
     if (!approved) return;
     if (
@@ -2854,37 +2858,50 @@ export function Main() {
       return;
     }
     let transferredSessionId: string | undefined;
-    setMoveMessage('Moving tab…');
+    setMoveMessage(copy ? 'Copying tab…' : 'Moving tab…');
     {
       try {
-        transferredSessionId = (await browser.transferTabSession(source.id, target?.id)).sessionId;
+        const result = await prepareTabSessionTransfer(browser, source.id, target?.id, copy);
+        if (!result) {
+          setMoveMessage(copy ? 'Copy cancelled' : 'Move cancelled');
+          return;
+        }
+        transferredSessionId = result.sessionId;
       } catch (error) {
-        setMoveMessage(`Tab was not moved: ${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? error.message : String(error);
+        setMoveMessage(copy
+          ? `Tab was not copied: ${message.replace('The tab was not moved.', '').replace('Try the move again.', 'Try copying again.').trim()}`
+          : message);
         return;
       }
       const currentSource = AppManager.getAll().find(app => app.id === source.id && !app.archived);
       const currentTarget = target && AppManager.getAll().find(app => app.id === target.id && !app.archived);
       if (!currentSource || loginProfileKey(currentSource) !== loginProfileKey(source) ||
           (target && (!currentTarget || loginProfileKey(currentTarget) !== loginProfileKey(target))) || (states[source.id]?.url || currentSource.url) !== url) {
-        setMoveMessage('The tab or group changed. Try the move again.');
+        setMoveMessage(`The tab or group changed. Try ${copy ? 'copying' : 'the move'} again.`);
         return;
       }
     }
-    const next = moveTab(
-      AppManager.getAll(),
+    const copyId = copy ? crypto.randomUUID() : undefined;
+    const currentApps = AppManager.getAll();
+    const currentTarget = target && currentApps.find(app => app.id === target.id)!;
+    const next = copy && currentTarget
+      ? copyTabToGroup(currentApps, source.id, url, currentTarget.id, copyId)
+      : moveTab(
+      currentApps,
       source.id,
       url,
-      target
-        ? { ...target, url: states[target.id]?.url || target.url }
+      currentTarget
+        ? { ...currentTarget, url: states[currentTarget.id]?.url || currentTarget.url }
         : undefined,
       active.id
-    ).map(item => transferredSessionId && item.id === source.id ? {...item,sessionId:transferredSessionId} : item);
+    ).map(item => !copy && transferredSessionId && item.id === source.id ? {...item,sessionId:transferredSessionId} : item);
     AppManager.set(next);
-    const moved = next.find((item) => item.id === source.id);
+    const moved = next.find((item) => item.id === (copyId || source.id));
     if (moved) select(moved);
     setMoveMessage(
       target
-        ? `Moved to ${target.sessionName || target.name}`
+        ? `${copy ? 'Copied' : 'Moved'} to ${currentTarget?.sessionName || currentTarget?.name}`
         : 'Opened in a new group'
     );
   };
@@ -4077,6 +4094,33 @@ export function Main() {
       try { AppManager.set(setTabParent(AppManager.getAll(), item.id, parentId)); }
       catch (error) { setMoveMessage(String(error)); }
     };
+    const seenDestinations = new Set<string>([groupKey(item)]);
+    const destinations = appList.filter(candidate => {
+      const key = groupKey(candidate);
+      if (candidate.archived || seenDestinations.has(key)) return false;
+      seenDestinations.add(key);
+      return true;
+    });
+    const destinationMenu = (copy: boolean) => (
+      <ContextMenu.Sub>
+        <ContextMenu.SubTrigger>
+          {copy ? nativeMenuLabels.copyTabToGroup : nativeMenuLabels.moveTabToGroup}
+        </ContextMenu.SubTrigger>
+        <ContextMenu.SubContent>
+          {destinations.map(candidate => (
+            <ContextMenu.Item
+              key={candidate.id}
+              sublabel={candidate.sessionSlug ? `@${candidate.sessionSlug}` : undefined}
+              onSelect={() => {
+                transferTab(item, candidate, copy).catch(error => setMoveMessage(String(error)));
+              }}
+            >
+              {candidate.sessionName || candidate.name}
+            </ContextMenu.Item>
+          ))}
+        </ContextMenu.SubContent>
+      </ContextMenu.Sub>
+    );
     return (
     <ContextMenu.Content>
       {fromDeveloper && (
@@ -4137,34 +4181,8 @@ export function Main() {
           {parents.map(branch => <ContextMenu.Item key={branch.tab.id} disabled={tabParentId(item) === branch.tab.id} onSelect={() => moveParent(branch.tab.id)}>{branch.tab.customName || branch.tab.name}</ContextMenu.Item>)}
         </ContextMenu.SubContent>
       </ContextMenu.Sub>}
-      <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>
-          {nativeMenuLabels.moveTabToGroup}
-        </ContextMenu.SubTrigger>
-        <ContextMenu.SubContent>
-          {appList
-            .filter(
-              (candidate, index, all) =>
-                !candidate.archived &&
-                groupKey(candidate) !== groupKey(item) &&
-                all.findIndex(
-                  (entry) => groupKey(entry) === groupKey(candidate)
-                ) === index
-            )
-            .map((candidate) => (
-              <ContextMenu.Item
-                key={candidate.id}
-                onSelect={() => {
-                  transferTab(item, candidate).catch((error) =>
-                    setMoveMessage(String(error))
-                  );
-                }}
-              >
-                {candidate.sessionName || candidate.name}
-              </ContextMenu.Item>
-            ))}
-        </ContextMenu.SubContent>
-      </ContextMenu.Sub>
+      {destinationMenu(false)}
+      {destinationMenu(true)}
       <ContextMenu.Item
         onSelect={() => {
           transferTab(item).catch((error) => setMoveMessage(String(error)));
@@ -6047,6 +6065,14 @@ export function Main() {
                 menuPaneRequest={menuPaneRequest}
                 promptRequest={aiPromptRequest}
                 focusedTabId={selected?.id}
+                onOpenLink={(url, groupId) => {
+                  if (groupId === null) return openDiscoveryLink(url);
+                  const item = terminalLinkTab(AppManager.getAll(), groupId, url, active.id);
+                  if (!item || lockedGroup(item)) return false;
+                  AppManager.add(item);
+                  select(item);
+                  return true;
+                }}
                 onFocusTab={(id) => {
                   const target = AppManager.getAll().find((item) => item.id === id);
                   if (target) {

@@ -60,3 +60,17 @@ it('copies formatting checkmarks and allows only native text editing roles', () 
   ).toThrow();
   expect(() => parseNativeMenu([{ label: 'One', checked: true }])).toThrow();
 });
+
+it('preserves bounded secondary labels and rejects malformed renderer metadata', () => {
+  expect(parseNativeMenu([
+    { id: 'one', label: 'Browser', sublabel: '@browser-1' },
+    { id: 'two', label: 'Browser', sublabel: '@browser-2' },
+  ])).toEqual([
+    { id: 'one', label: 'Browser', sublabel: '@browser-1', enabled: true },
+    { id: 'two', label: 'Browser', sublabel: '@browser-2', enabled: true },
+  ]);
+  for (const sublabel of [false, {}, 'x'.repeat(201)]) {
+    expect(() => parseNativeMenu([{ label: 'Browser', sublabel }])).toThrow();
+  }
+  expect(() => parseNativeMenu([{ type: 'separator', sublabel: '@browser' }])).toThrow();
+});

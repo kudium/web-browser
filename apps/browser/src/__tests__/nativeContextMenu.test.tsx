@@ -3,6 +3,31 @@ import { NativeContextMenu as Menu } from '../components/UI/NativeContextMenu';
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({ browser: { nativeMenu: jest.fn() } }));
+
+it('preserves secondary group identities and selects the correct duplicate name', async () => {
+  const { showNativeContextMenu } = await import('../components/UI/NativeContextMenu');
+  const first = jest.fn();
+  const second = jest.fn();
+  (browser.nativeMenu as jest.Mock).mockClear().mockResolvedValue('1');
+  await showNativeContextMenu(
+    <Menu.Sub>
+      <Menu.SubTrigger>Copy to Group</Menu.SubTrigger>
+      <Menu.SubContent>
+        <Menu.Item sublabel="@browser-1" onSelect={first}>Browser</Menu.Item>
+        <Menu.Item sublabel="@browser-2" onSelect={second}>Browser</Menu.Item>
+      </Menu.SubContent>
+    </Menu.Sub>
+  );
+  expect(browser.nativeMenu).toHaveBeenCalledWith([{
+    label: 'Copy to Group', enabled: true, submenu: [
+      { id: '0', label: 'Browser', sublabel: '@browser-1', enabled: true },
+      { id: '1', label: 'Browser', sublabel: '@browser-2', enabled: true },
+    ],
+  }]);
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledTimes(1);
+});
+
 it('gives items without callbacks independent IDs instead of selecting another action', async () => {
   const action = jest.fn();
   (browser.nativeMenu as jest.Mock)

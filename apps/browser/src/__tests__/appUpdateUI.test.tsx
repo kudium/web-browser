@@ -18,6 +18,7 @@ jest.mock('../browser/client', () => ({
 let update: (state: AppUpdateState) => void;
 const unsubscribe = jest.fn();
 beforeEach(() => {
+  localStorage.clear();
   jest.clearAllMocks();
   (browser.onAppUpdates as jest.Mock).mockImplementation((listener) => {
     update = listener;
@@ -28,6 +29,55 @@ beforeEach(() => {
     currentVersion: '1.0.1',
     version: '1.0.2',
   });
+});
+it.each(['available', 'ready'] as const)('dismisses the %s reminder without starting an update and retains dismissal on remount', async status => {
+  (browser.appUpdates as jest.Mock).mockResolvedValue({status,currentVersion:'1.0.1',version:'1.0.2'});
+  const view = render(<AppUpdateBanner />);
+  fireEvent.click(await screen.findByRole('button',{name:'Dismiss update reminder'}));
+  expect(screen.queryByRole('button',{name:/Download update|Restart to update/})).toBeNull();
+  expect(browser.appUpdates).not.toHaveBeenCalledWith('download');
+  expect(browser.appUpdates).not.toHaveBeenCalledWith('install');
+  view.unmount();
+  render(<AppUpdateBanner />);
+  await waitFor(()=>expect(browser.appUpdates).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('button',{name:'Dismiss update reminder'})).toBeNull();
+  act(()=>update({status:'ready',currentVersion:'1.0.1',version:'1.0.3'}));
+  expect(screen.getByRole('button',{name:'Update ready. Restart to update'})).toBeEnabled();
+});
+
+it('synchronizes dismissal across banner instances and keeps updates accessible in Settings', async () => {
+  render(<><AppUpdateBanner /><AppUpdateBanner /></>);
+  fireEvent.click((await screen.findAllByRole('button',{name:'Dismiss update reminder'}))[0]);
+  expect(screen.queryByRole('button',{name:'Dismiss update reminder'})).toBeNull();
+  render(<Theme><AppUpdateSettings /></Theme>);
+  expect(await screen.findByRole('button',{name:'Download update'})).toBeEnabled();
+});
+
+it('can hide download progress while leaving the update operation running', async () => {
+  render(<AppUpdateBanner />);
+  await screen.findByRole('button',{name:'Dismiss update reminder'});
+  act(()=>update({status:'downloading',currentVersion:'1.0.1',version:'1.0.2',progress:42}));
+  fireEvent.click(screen.getByRole('button',{name:'Dismiss update reminder'}));
+  expect(screen.queryByRole('button',{name:/Downloading/})).toBeNull();
+  expect(browser.appUpdates).toHaveBeenCalledTimes(1);
+});
+it('synchronizes a reminder dismissed in another window', async () => {
+  render(<AppUpdateBanner />);
+  await screen.findByRole('button', { name: 'Dismiss update reminder' });
+  act(() => window.dispatchEvent(new StorageEvent('storage', {
+    key: 'kudiumbrowser-app-update-dismissed', newValue: '1.0.2',
+  })));
+  expect(screen.queryByRole('button', { name: 'Dismiss update reminder' })).toBeNull();
+});
+
+it('still dismisses for this session when storage is unavailable', async () => {
+  render(<AppUpdateBanner />);
+  await screen.findByRole('button', { name: 'Dismiss update reminder' });
+  const save = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage unavailable'); });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss update reminder' }));
+    expect(screen.queryByRole('button', { name: 'Dismiss update reminder' })).toBeNull();
+  } finally { save.mockRestore(); }
 });
 it('offers download then restart, keeps progress disabled and unsubscribes', async () => {
   const { unmount } = render(<AppUpdateBanner />);
@@ -138,6 +188,7 @@ it('shows restart feedback immediately while installation is pending and keeps i
   fireEvent.click(await screen.findByRole('button',{name:'Update ready. Restart to update'}));
   expect(screen.getByRole('button',{name:/Restarting browser/})).toBeDisabled();
   expect(screen.getByRole('status')).toHaveTextContent('Restarting browser…');
+  expect(screen.queryByRole('button', { name: 'Dismiss update reminder' })).toBeNull();
   await act(async()=>finish({status:'restarting',currentVersion:'1.0.1',version:'1.0.2'}));
   expect(screen.getByRole('button',{name:/Restarting browser/})).toBeDisabled();
 });
