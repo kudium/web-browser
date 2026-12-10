@@ -6,11 +6,15 @@ export class AIGroupContextPermission {
   private declined = false;
   private generation = 0;
   private pending?: Promise<boolean>;
+  /** Cancel an in-flight review without forgetting the session's decision. */
+  invalidate() {
+    this.pending = undefined;
+    this.generation++;
+  }
   reset() {
     this.granted = false;
     this.declined = false;
-    this.pending = undefined;
-    this.generation++;
+    this.invalidate();
   }
   async authorize(options: {
     policy: AIGroupContextPolicy;

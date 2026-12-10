@@ -185,6 +185,7 @@ it('keeps one MCP session per client, ends it on DELETE and still serves session
     expect(execute).toHaveBeenCalledWith('list_tabs', {}, expect.any(AbortSignal), {
       sessionId: session,
       sessionName: 'test',
+      clientIdentity: expect.any(String),
     });
     // An unknown or foreign session is refused rather than silently recreated.
     expect((await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, 'nope')).status).toBe(404);
@@ -367,11 +368,14 @@ it('pairs a named client with its own token, hands its identity and ceiling to t
     expect((await call(cursorToken, 1)).status).toBe(200);
     expect(execute).toHaveBeenLastCalledWith('list_tabs', {}, expect.any(AbortSignal), {
       client: { id: clients[0].id, name: 'Cursor', ceiling: 'standard' },
+      clientIdentity: expect.any(String),
+      sessionName: undefined,
     });
-    // The in-app token keeps working and carries no client identity.
+    // The in-app token keeps working with no paired-client authority.
     expect((await call(shared, 2)).status).toBe(200);
     expect(execute).toHaveBeenLastCalledWith('list_tabs', {}, expect.any(AbortSignal), {
       sessionName: undefined,
+      clientIdentity: expect.any(String),
     });
     const initialize = await drained(
       fetch(`http://127.0.0.1:${port}/mcp`, {
@@ -404,6 +408,8 @@ it('pairs a named client with its own token, hands its identity and ceiling to t
       expect((await call(claudeToken, 6)).status).toBe(200);
       expect(execute).toHaveBeenLastCalledWith('list_tabs', {}, expect.any(AbortSignal), {
         client: expect.objectContaining({ name: 'Claude Code', ceiling: 'ask' }),
+        clientIdentity: expect.any(String),
+        sessionName: undefined,
       });
     } finally {
       await restored.dispose();

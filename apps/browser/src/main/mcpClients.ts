@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'crypto';
-import type { AIAccessMode } from '../browser/aiPermissions';
+import { aiEffectiveAccessMode, type AIAccessMode } from '../browser/aiPermissions';
 
 /**
  * Per-agent identity for external MCP clients (spec 4.11). Each named client
@@ -35,7 +35,6 @@ export interface MCPClientContext {
 
 export const MCP_DEFAULT_CLIENT_ID = 'default';
 export const MCP_DEFAULT_CLIENT_NAME = 'Connector';
-const MODE_RANK: Record<AIAccessMode, number> = { ask: 0, standard: 1, full: 2 };
 const TOKEN = /^[a-f0-9]{64}$/;
 
 export function mcpClientName(value: unknown, fallback = MCP_DEFAULT_CLIENT_NAME): string {
@@ -56,8 +55,7 @@ export function mcpClientCeiling(value: unknown): AIAccessMode | undefined {
 
 /** The mode a client may act at: never above its ceiling. */
 export function mcpCappedMode(mode: AIAccessMode, ceiling: AIAccessMode | undefined): AIAccessMode {
-  if (!ceiling) return mode;
-  return MODE_RANK[mode] > MODE_RANK[ceiling] ? ceiling : mode;
+  return aiEffectiveAccessMode(mode, ceiling);
 }
 
 export class MCPClientRegistry {

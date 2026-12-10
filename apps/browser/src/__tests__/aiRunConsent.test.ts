@@ -141,7 +141,7 @@ it('adds no run consent for runs Standard mode already performs silently', () =>
   const reads = { classes: ['read', 'navigate', 'project-read'] as const, origins: ['http://127.0.0.1:5173'] };
   expect(aiRunNeedsConsent('standard', { classes: [...reads.classes], origins: [...reads.origins] })).toBe(false);
   expect(aiRunNeedsConsent('standard', { classes: ['read', 'type'], origins: [] })).toBe(true);
-  expect(aiRunNeedsConsent('standard', { classes: ['navigate-cross-origin'], origins: [] })).toBe(true);
+  expect(aiRunNeedsConsent('standard', { classes: ['navigate-cross-origin'], origins: [] })).toBe(false);
   expect(aiRunNeedsConsent('full', { classes: ['type', 'shell'], origins: [] })).toBe(false);
   expect(aiRunNeedsConsent('ask', { classes: ['type'], origins: [] })).toBe(false);
 });
@@ -155,4 +155,19 @@ it('allows explicit scope changes in Full access, but never escalates the access
   expect(aiScopeNeedsReview(null, 'work', 'standard')).toBe(false);
   expect(aiHardFloor('set_scope')).toBe(false);
   expect(aiHardFloor('request_access')).toBe(true);
+});
+
+it('does not add a generic run review to steps with their own concrete approval', () => {
+  for (const classes of [['read','navigate','upload'],['saved-data'],['shell'],['scope'],['close-tab']]) {
+    expect(aiRunNeedsConsent('standard',{classes:classes as any,origins:[]})).toBe(false);
+  }
+  expect(aiRunNeedsConsent('standard',{classes:['upload','interact'],origins:[]})).toBe(true);
+  expect(aiRunNeedsConsent('full',{classes:['upload','interact'],origins:[]})).toBe(false);
+});
+
+it('a generic run never substitutes for concrete file, command or data approval', () => {
+  const consent = new AIRunConsent('workflow',{classes:['interact','shell','upload','saved-data'],origins:['https://app.test']},'standard');
+  expect(consent.covers('interact','https://app.test')).toBe(true);
+  for (const action of ['shell','upload','saved-data'] as const) expect(consent.covers(action,'https://app.test')).toBe(false);
+  expect(new AIRunConsent('command',{classes:['shell'],origins:[]},'standard').covers('shell',undefined)).toBe(false);
 });

@@ -143,7 +143,11 @@ All AI-driven scope changes use the same main-process permission check, includin
 `set_scope`, run group switches and automatic scope changes after group creation.
 Session approval covers available groups for one chat or external AI connection,
 including later turns. Grants stay in memory, never in saved history, and end on
-session disposal, browser restart, Stop or explicit human scope/access changes.
+session disposal, browser restart, Stop or a change to the Group context policy.
+Human group selections and website access-mode changes keep the session decision.
+They invalidate pending reviews, not completed approvals or refusals. Selecting
+the current group is a no-op. Keep the native approval compact: agent name in the
+title, one short session/safeguard sentence, and Allow for session or Keep context.
 New chats and reconnected external clients ask independently. A declined session
 request must not repeat. Disallow leaves context intact and tells the AI to ask
 the user in chat to select a group or change the setting. No policy bypasses group
@@ -158,7 +162,15 @@ the model picker. Set `KUDIUM_GROUP_CONTEXT_EVIDENCE` to save settings captures.
 External AI settings also shows each live external session's group with the shared
 `GroupPicker`, separate from paired-client permission ceilings and the chat scope.
 Reuse the compact preference label/value rows and `EmptyState`. Long names truncate
-with their full tooltip; duplicate names carry a small session number. Show the
+with their full tooltip. Group connections by the server-derived authenticated
+client identity, never by display name. Multiple connections use one collapsed AI
+row with a connection count and activity summary. Expanded connections show a
+stable short ID, last tool, target title and last-used time, with timestamps in
+the tooltip. Reuse `ExternalAIClientRow` for the hover/focus Disconnect action.
+Disconnect affects only that connection, cancels its work and removes it. Display
+grouping never shares controllers, session consent, taint or group context.
+Transport close and idle expiry remove ended connections, while an active request
+prevents idle expiry. Label retained idle connections Idle, not active or Ready. Show the
 current group separately only while a different selection is pending, avoiding
 repeating the picker value on every row.
 
@@ -785,3 +797,32 @@ Never poll status or rescan agent installations on every tool event. Preserve
 unsaved port edits and ignore stale initial status requests. The non-secret MCP
 credentialRevision invalidates copied configuration after token resets; do not
 keep stale credentials visible or expose a token in status metadata.
+
+
+## One AI browser permission policy
+
+Reuse `src/browser/aiPermissions.ts` for effective modes, client/relay ceilings
+and browser-action review decisions. Full access automatically approves supported
+in-scope browser actions even when the AI already has shared private context.
+Do not add another website-consent store, checkbox or per-action override for it.
+Saved-data disclosure/authentication, locked groups, explicit scope policy and
+forced project/script checks stay in their existing owners. `chooseAccess` is
+the only writer for the persisted browser mode. Requesting an already effective
+mode is a no-op; requests above a client ceiling return an actionable explanation
+without a futile global-permission dialog. Task-only chat access remains local
+to that chat; external session rows show their actual capped mode and limit.
+
+Standard runs should not add generic consent when their declared actions already
+have concrete upload, saved-data, shell, group-change, tab-close or cross-origin
+navigation reviews. Their generic run consent cannot substitute for those reviews.
+Ordinary interaction runs retain their single up-front approval. Private-context
+navigation and page-action gates must call the shared policy, not downgrade Full
+access with independently maintained private-data flags.
+
+
+`ai-permission-policy-smoke.cjs` verifies the real main process with local MCP
+clients and synthetic pages/files: repeated clicks and interaction/upload runs
+produce zero reviews in Full access even with a persisted private-context marker,
+including a new connection. It also verifies no-op mode requests, capped-client
+feedback, concrete Standard upload review and persisted mode changes. Its native
+review responses are stubbed; it does not use live accounts or a released app.

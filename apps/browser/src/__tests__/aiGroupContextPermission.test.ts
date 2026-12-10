@@ -117,3 +117,61 @@ it('does not retain approval after cancellation, authority changes or a reset du
     expect(retry.review).toHaveBeenCalledTimes(1);
   }
 });
+
+it('preserves the approved session decision through context and website authority invalidations', async () => {
+  const permission = new AIGroupContextPermission(),
+    request = options();
+  await permission.authorize(request);
+  for (const next of ['home', 'another', null]) {
+    permission.invalidate();
+    await permission.authorize({ ...request, next });
+  }
+  expect(request.review).toHaveBeenCalledTimes(1);
+});
+
+it('preserves a declined session decision without repeatedly asking after authority changes', async () => {
+  const permission = new AIGroupContextPermission(),
+    request = options({ review: jest.fn().mockResolvedValue(false) });
+  await expect(permission.authorize(request)).rejects.toThrow('User declined');
+  permission.invalidate();
+  await expect(
+    permission.authorize({ ...request, next: null }),
+  ).rejects.toThrow('Do not request approval again');
+  expect(request.review).toHaveBeenCalledTimes(1);
+});
+
+it('invalidates an old pending review without sharing it with a request under new authority', async () => {
+  const permission = new AIGroupContextPermission();
+  let finishOld!: (allowed: boolean) => void,
+    finishNew!: (allowed: boolean) => void;
+  const old = options({
+    review: jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishOld = resolve;
+        }),
+    ),
+  });
+  const oldApproval = permission.authorize(old);
+  const rejection = expect(oldApproval).rejects.toThrow('permission changed');
+  permission.invalidate();
+  const next = options({
+    review: jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishNew = resolve;
+        }),
+    ),
+  });
+  const newApproval = permission.authorize(next);
+  expect(next.review).toHaveBeenCalledTimes(1);
+  finishOld(true);
+  await rejection;
+  finishNew(true);
+  await newApproval;
+  await permission.authorize(
+    options({
+      review: jest.fn().mockRejectedValue(new Error('Unexpected repeat')),
+    }),
+  );
+});

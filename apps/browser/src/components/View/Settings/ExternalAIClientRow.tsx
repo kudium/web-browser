@@ -5,6 +5,7 @@ import { Unplug } from 'lucide-react';
 export function ExternalAIClientRow({
   name,
   detail,
+  detailTitle,
   children,
   busy,
   pending,
@@ -13,6 +14,7 @@ export function ExternalAIClientRow({
 }: {
   name: string;
   detail?: string;
+  detailTitle?: string;
   children: ReactNode;
   busy: boolean;
   pending?: boolean;
@@ -24,7 +26,7 @@ export function ExternalAIClientRow({
       <div className="ai-client-identity">
         <span title={name}>
           {name}
-          {detail && <small title={detail}>{detail}</small>}
+          {detail && <small title={detailTitle || detail}>{detail}</small>}
         </span>
         <button
           type="button"

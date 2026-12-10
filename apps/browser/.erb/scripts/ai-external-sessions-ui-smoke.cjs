@@ -14,9 +14,9 @@ fs.writeFileSync(
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';
 import {ExternalAISessions} from '${project}/src/components/View/Settings/ExternalAISessions';
-let state={groups:[{id:'work',name:'Work',slug:'work'}],sessions:[{id:'one',name:'Codex',groupId:'work',working:true,stopped:false},{id:'two',name:'Claude Code with a long workspace name',groupId:'work',working:false,stopped:false}]};
-window.calls=[];window.finishScope=()=>{state={...state,sessions:state.sessions.map(s=>s.id==='one'?{...s,groupId:null,working:false,pendingGroupId:undefined}:s)};window.emit(state);};
-window.electron={ai:{externalSessions:async request=>{window.calls.push(request);if(request){state={...state,sessions:state.sessions.map(s=>s.id===request.id?{...s,pendingGroupId:request.groupId}:s)};}return state;},onExternalSessions:f=>{window.emit=f;return()=>{};}}} as any;
+let state={groups:[{id:'work',name:'Work',slug:'work'}],sessions:[{id:'one',name:'Codex',accessMode:'full',groupId:'work',working:true,stopped:false},{id:'two',name:'Claude Code with a long workspace name',accessMode:'standard',accessLimit:'Client permission ceiling',groupId:'work',working:false,stopped:false}]};
+window.addConnections=()=>{state={...state,sessions:Array.from({length:6},(_,i)=>({id:'muse000'+i+'-connection',clientId:'muse-client',name:'Muse',accessMode:'full',groupId:'work',working:i===0,stopped:false,lastTool:'read_page',tabName:'Project dashboard with a long title',startedAt:Date.now()-60000,lastUsedAt:Date.now()}))};window.emit(state);};window.calls=[];window.finishScope=()=>{state={...state,sessions:state.sessions.map(s=>s.id==='one'?{...s,groupId:null,working:false,pendingGroupId:undefined}:s)};window.emit(state);};
+window.electron={ai:{externalSessions:async request=>{window.calls.push(request);if(request){state={...state,sessions:request.action==='disconnect'?state.sessions.filter(s=>s.id!==request.id):state.sessions.map(s=>s.id===request.id?{...s,pendingGroupId:request.groupId}:s)};}return state;},onExternalSessions:f=>{window.emit=f;return()=>{};}}} as any;
 createRoot(document.getElementById('root')).render(<Theme appearance={new URLSearchParams(location.search).get('theme') as any}><div className="preferences-shell" style={{display:'block',height:'100vh',overflow:'auto'}}><main className="preferences-main" style={{padding:16}}><div className="ai-preferences"><ExternalAISessions/></div></main></div></Theme>);
 `,
 );
@@ -113,6 +113,89 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         ),
       );
       await capture('changed');
+      await run('window.addConnections()');
+      await pause(80);
+      assert(
+        await run(
+          `document.querySelectorAll('.ai-external-client-summary').length===1 && document.querySelector('.ai-external-client-summary').textContent.includes('6 connections') && !document.querySelector('.ai-external-connections')`,
+        ),
+        'Six connections show one collapsed AI',
+      );
+      await capture('grouped');
+      await run(
+        `document.querySelector('.ai-external-client-summary').click()`,
+      );
+      await pause(80);
+      assert(
+        await run(
+          `document.querySelectorAll('.ai-external-connections .ai-client-row').length===6`,
+        ),
+      );
+      const bounds = await run(
+        `(()=>{const e=document.querySelector('.ai-client-identity > span');const r=e.getBoundingClientRect();return {x:r.x,width:r.width};})()`,
+      );
+      assert.equal(
+        await run(
+          `getComputedStyle(document.querySelector('.ai-client-revoke')).opacity`,
+        ),
+        '0',
+        'Disconnect hidden at rest',
+      );
+      const target = await run(
+        `(()=>{const r=document.querySelector('.ai-client-identity').getBoundingClientRect();return {x:r.x+8,y:r.y+8};})()`,
+      );
+      win.focus();
+      win.webContents.focus();
+      win.webContents.debugger.attach('1.3');
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: target.x,
+        y: target.y,
+      });
+      for (let attempt = 0; attempt < 30; attempt++) {
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: target.x,
+          y: target.y,
+        });
+        if (
+          await run(
+            `Number(getComputedStyle(document.querySelector('.ai-client-revoke')).opacity) > 0.99`,
+          )
+        )
+          break;
+        await pause(50);
+      }
+      assert(
+        await run(
+          `Number(getComputedStyle(document.querySelector('.ai-client-revoke')).opacity) > 0.99`,
+        ),
+        'Hover shows shared action',
+      );
+      assert.deepEqual(
+        await run(
+          `(()=>{const r=document.querySelector('.ai-client-identity > span').getBoundingClientRect();return {x:r.x,width:r.width};})()`,
+        ),
+        bounds,
+        'Hover keeps label width',
+      );
+      await capture('hover');
+      await run(`document.querySelector('.ai-client-revoke').focus()`);
+      assert(
+        await run(
+          `Number(getComputedStyle(document.querySelector('.ai-client-revoke')).opacity) > 0.99`,
+        ),
+        'Keyboard shows shared action',
+      );
+      await capture('focus');
+      await run(`document.querySelector('.ai-client-revoke').click()`);
+      await pause(80);
+      assert(
+        await run(
+          `document.querySelectorAll('.ai-external-connections .ai-client-row').length===5`,
+        ),
+        'Disconnect removes only one connection',
+      );
       win.destroy();
       console.log(
         'PASS external session context ' +

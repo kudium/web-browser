@@ -253,6 +253,21 @@ let approval = 0,
     beforeSession + 1,
     'One browser-wide approval per connection',
   );
+  // Human-selected context and website access are not new AI sessions.
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: client.transport.sessionId, groupId: home })})`,
+  );
+  assert(!(await call('set_scope', { groupId: work })).isError);
+  await evaluate("test.permissions('standard')");
+  assert(!(await call('set_scope', { groupId: null })).isError);
+  await evaluate("test.permissions('full')");
+  assert(!(await call('set_scope', { groupId: home })).isError);
+  assert(!(await call('set_scope', { groupId: work })).isError);
+  assert.equal(
+    approval,
+    beforeSession + 1,
+    'Session approval survives human context and website permission changes',
+  );
   const other = new Client({ name: 'second-scope-fixture', version: '1' });
   await other.connect(
     new StreamableHTTPClientTransport(new URL(connection.url), {
@@ -308,6 +323,41 @@ let approval = 0,
     1,
     'Closed connections do not remain in the session picker',
   );
+  const extra = new Client({ name: 'scope-fixture', version: '1' });
+  await extra.connect(
+    new StreamableHTTPClientTransport(new URL(connection.url), {
+      requestInit: { headers: connection.headers },
+    }),
+  );
+  await extra.callTool({ name: 'list_tabs', arguments: {} });
+  const connections = (await evaluate('test.externalSessions()')).sessions;
+  assert.equal(connections.length, 2);
+  assert.equal(
+    connections[0].clientId,
+    connections[1].clientId,
+    'Same authenticated client groups its connections',
+  );
+  assert.notEqual(
+    connections[0].id,
+    connections[1].id,
+    'Connection permissions remain isolated',
+  );
+  const extraId = extra.transport.sessionId;
+  const extraInfo = connections.find((session) => session.id === extraId);
+  assert.equal(extraInfo.lastTool, 'list_tabs');
+  assert(extraInfo.lastUsedAt >= extraInfo.startedAt);
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'disconnect', id: extraId })})`,
+  );
+  assert.equal(
+    (await evaluate('test.externalSessions()')).sessions.length,
+    1,
+    'Disconnect removes only the chosen connection',
+  );
+  await assert.rejects(() =>
+    extra.callTool({ name: 'list_tabs', arguments: {} }),
+  );
+  await extra.close();
   const sessionId = sessions.sessions[0].id;
   await evaluate(
     `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: null })})`,
@@ -563,6 +613,14 @@ let approval = 0,
     approval,
     beforeChat + 1,
     'Approval survives another turn in the same chat',
+  );
+  await evaluate(`test.groups(${JSON.stringify(home)})`);
+  await evaluate("test.permissions('standard')");
+  await runScopes([work, null]);
+  assert.equal(
+    approval,
+    beforeChat + 1,
+    'The same chat keeps its approval after human scope and website access changes',
   );
   await evaluate("test.chats({action:'create'})");
   await runScopes([home]);

@@ -1,46 +1,54 @@
 import { useEffect, useRef, useState } from 'react';
-import { Layers, LoaderCircle } from 'lucide-react';
-import type { AIExternalSessions } from '../../../browser/aiExternalSessions';
+import { ChevronRight, Layers, LoaderCircle } from 'lucide-react';
+import type {
+  AIExternalSession,
+  AIExternalSessions,
+} from '../../../browser/aiExternalSessions';
 import { GroupPicker } from '../../UI/GroupPicker';
 import { EmptyState } from '../../UI/EmptyState';
 import { PreferenceHint } from '../../UI/PreferenceHint';
+import { AI_ACCESS_MODES } from '../../../browser/aiPermissions';
+import { ExternalAIClientRow } from './ExternalAIClientRow';
 
 export function ExternalAISessions({ active = true }: { active?: boolean }) {
   const [value, setValue] = useState<AIExternalSessions>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState<string>();
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const version = useRef(0);
   const alive = useRef(false);
   const available = !!window.electron.ai.externalSessions;
   useEffect(() => {
     if (!available || !active) return undefined;
     alive.current = true;
+    const generations = version;
     const load = () => {
-      const revision = version.current;
+      const revision = generations.current;
       window.electron.ai
         .externalSessions()
         .then((next) => {
-          if (alive.current && revision === version.current) {
+          if (alive.current && revision === generations.current) {
             setValue(next);
             setError('');
           }
+          return next;
         })
         .catch(() => {
-          if (alive.current && revision === version.current)
+          if (alive.current && revision === generations.current)
             setError('Could not load external AI sessions.');
         });
     };
     const off = window.electron.ai.onExternalSessions((next) => {
       if (!alive.current) return;
-      version.current++;
+      generations.current++;
       setValue(next);
     });
     load();
     window.addEventListener('focus', load);
     return () => {
       alive.current = false;
-      version.current++;
+      generations.current++;
       off();
       window.removeEventListener('focus', load);
     };
@@ -69,21 +77,131 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
       if (alive.current) setSaving(undefined);
     }
   };
+  const clients = new Map<string, AIExternalSession[]>();
+  for (const session of value?.sessions || []) {
+    // Display grouping never combines controllers, consent or selected scopes.
+    const key = session.clientId || session.id;
+    const connections = clients.get(key) || [];
+    connections.push(session);
+    clients.set(key, connections);
+  }
+  const disconnect = async (session: AIExternalSession) => {
+    setSaving(session.id);
+    setError('');
+    const revision = version.current;
+    try {
+      const next = await window.electron.ai.externalSessions({
+        action: 'disconnect',
+        id: session.id,
+      });
+      if (alive.current && revision === version.current) setValue(next);
+    } catch {
+      if (alive.current)
+        setError('Could not disconnect this connection. Try again.');
+    } finally {
+      if (alive.current) setSaving(undefined);
+    }
+  };
+  const status = (session: AIExternalSession) =>
+    session.stopped ? 'Stopped' : session.working ? 'Working' : 'Idle';
+  const activity = (session: AIExternalSession) =>
+    [
+      status(session),
+      AI_ACCESS_MODES.find((mode) => mode.id === session.accessMode)?.name,
+      session.lastTool?.replace(/_/g, ' '),
+      session.lastUsedAt
+        ? new Date(session.lastUsedAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : undefined,
+      session.tabName,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  const renderSession = (
+    session: AIExternalSession,
+    index: number,
+    multiple: boolean,
+  ) => {
+    const current =
+      value!.groups.find((group) => group.id === session.groupId)?.name ||
+      (session.groupId === null ? 'All groups' : 'Unavailable group');
+    const pending = session.pendingGroupId !== undefined;
+    const label = multiple
+      ? `Connection ${session.id.slice(0, 8)}`
+      : session.name;
+    return (
+      <ExternalAIClientRow
+        key={session.id}
+        name={label}
+        detail={activity(session)}
+        detailTitle={[
+          session.startedAt
+            ? `Started ${new Date(session.startedAt).toLocaleString()}`
+            : undefined,
+          session.lastUsedAt
+            ? `Last used ${new Date(session.lastUsedAt).toLocaleString()}`
+            : undefined,
+          session.tabName,
+          session.accessLimit,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        busy={saving !== undefined}
+        pending={saving === session.id}
+        revokeLabel={`Disconnect ${session.name} connection ${session.id.slice(0, 8)}`}
+        onRevoke={() => {
+          void disconnect(session);
+        }}
+      >
+        <div className="ai-external-session-context">
+          <GroupPicker
+            label={`Group for ${session.name} (${index + 1})`}
+            value={
+              (pending ? session.pendingGroupId : session.groupId) ?? 'all'
+            }
+            options={[
+              {
+                id: 'all',
+                name: 'All groups',
+                leadingIcon: <Layers size={14} />,
+              },
+              ...value!.groups.map((group) => ({
+                id: group.id,
+                name: group.name,
+                detail: `@${group.slug}`,
+              })),
+            ]}
+            disabled={saving !== undefined}
+            onChange={(groupId) => {
+              void choose(session.id, groupId);
+            }}
+          />
+          {pending && (
+            <p role="status">
+              Current: {current}. Changing after the current action…
+            </p>
+          )}
+          {session.error && <p role="alert">{session.error}</p>}
+        </div>
+      </ExternalAIClientRow>
+    );
+  };
   return (
     <section
       className="preference-card ai-external-sessions"
       aria-label="External AI sessions"
     >
       <div className="ai-external-sessions-heading preference-label">
-        <strong>Active sessions</strong>
+        <strong>Connected AI</strong>
         <PreferenceHint label="External AI group context">
-          Each external connection has its own group context. Changing the chat
-          group does not change these sessions. Group changes here apply after
-          the current action finishes. Website permissions, client ceilings and
-          group protections still apply.
+          An AI can open several connections. Expand it to see activity and
+          manage each connection. Group context and approvals stay separate per
+          connection.
         </PreferenceHint>
         {!!value?.sessions.length && (
-          <span className="ai-settings-count">{value.sessions.length}</span>
+          <span className="ai-settings-count">{clients.size}</span>
         )}
       </div>
       {error && (
@@ -114,62 +232,67 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
         </p>
       ) : !value.sessions.length ? (
         <EmptyState
-          title="No active sessions"
+          title="No connected AI"
           description="Connected sessions appear when they start using the browser."
         />
       ) : (
-        value.sessions.map((session, index) => {
-          const current =
-            value.groups.find((group) => group.id === session.groupId)?.name ||
-            (session.groupId === null ? 'All groups' : 'Unavailable group');
-          const pending = session.pendingGroupId !== undefined;
-          return (
-            <div className="preference-row" key={session.id}>
-              <div>
-                <strong className="ai-external-session-name">
-                  <span title={session.name}>{session.name}</span>
-                  {value.sessions.filter((item) => item.name === session.name)
-                    .length > 1 && (
-                    <small className="ai-external-session-number">
-                      {index + 1}
-                    </small>
-                  )}
-                </strong>
-                <p>
-                  {pending && <>Current: {current} · </>}
-                  {session.stopped
-                    ? 'Stopped'
-                    : session.working
-                      ? 'Working'
-                      : 'Ready'}
-                </p>
-                {pending && (
-                  <p role="status">Changing after the current action…</p>
+        [...clients].map(([id, sessions]) => {
+          if (sessions.length === 1)
+            return (
+              <ul className="ai-external-connections" key={id}>
+                {renderSession(
+                  sessions[0],
+                  value.sessions.indexOf(sessions[0]),
+                  false,
                 )}
-                {session.error && <p role="alert">{session.error}</p>}
-              </div>
-              <GroupPicker
-                label={`Group for ${session.name} (${index + 1})`}
-                value={
-                  (pending ? session.pendingGroupId : session.groupId) ?? 'all'
+              </ul>
+            );
+          const latest = sessions.reduce((a, b) =>
+            (b.lastUsedAt || 0) > (a.lastUsedAt || 0) ? b : a,
+          );
+          const working = sessions.filter((session) => session.working).length;
+          const open = expanded.has(id);
+          return (
+            <div className="ai-external-client" key={id}>
+              <button
+                type="button"
+                className="ai-external-client-summary"
+                aria-expanded={open}
+                onClick={() =>
+                  setExpanded((previous) => {
+                    const next = new Set(previous);
+                    if (open) next.delete(id);
+                    else next.add(id);
+                    return next;
+                  })
                 }
-                options={[
-                  {
-                    id: 'all',
-                    name: 'All groups',
-                    leadingIcon: <Layers size={14} />,
-                  },
-                  ...value.groups.map((group) => ({
-                    id: group.id,
-                    name: group.name,
-                    detail: `@${group.slug}`,
-                  })),
-                ]}
-                disabled={saving !== undefined}
-                onChange={(groupId) => {
-                  void choose(session.id, groupId);
-                }}
-              />
+              >
+                <ChevronRight size={14} aria-hidden="true" />
+                <span>
+                  <strong title={latest.name}>{latest.name}</strong>
+                  <small>
+                    {working ? `${working} working` : 'Idle'} ·{' '}
+                    {sessions.length} connections
+                    {latest.accessMode
+                      ? ` · ${AI_ACCESS_MODES.find((mode) => mode.id === latest.accessMode)?.name}`
+                      : ''}
+                    {latest.lastTool
+                      ? ` · ${latest.lastTool.replace(/_/g, ' ')}`
+                      : ''}
+                  </small>
+                </span>
+              </button>
+              {open && (
+                <ul className="ai-external-connections">
+                  {sessions.map((session) =>
+                    renderSession(
+                      session,
+                      value.sessions.indexOf(session),
+                      true,
+                    ),
+                  )}
+                </ul>
+              )}
             </div>
           );
         })

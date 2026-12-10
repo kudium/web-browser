@@ -1,9 +1,17 @@
+import type { AIAccessMode } from './aiPermissions';
 import type { AIGroup } from './aiGroups';
 
 export interface AIExternalSession {
   id: string;
   name: string;
   groupId: string | null;
+  clientId?: string;
+  accessMode?: AIAccessMode;
+  accessLimit?: string;
+  startedAt?: number;
+  lastUsedAt?: number;
+  lastTool?: string;
+  tabName?: string;
   working: boolean;
   stopped: boolean;
   pendingGroupId?: string | null;
@@ -13,8 +21,10 @@ export interface AIExternalSessions {
   sessions: AIExternalSession[];
   groups: Pick<AIGroup, 'id' | 'name' | 'slug'>[];
 }
-export type AIExternalSessionRequest = {
-  action: 'scope';
-  id: string;
-  groupId: string | null;
-};
+export type AIExternalSessionRequest =
+  | { action: 'disconnect'; id: string }
+  | {
+      action: 'scope';
+      id: string;
+      groupId: string | null;
+    };

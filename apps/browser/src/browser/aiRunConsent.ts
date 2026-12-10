@@ -91,9 +91,13 @@ export function aiActionClass(tool: string): AIActionClass | undefined {
  */
 export function aiSensitiveAction(
   tool: string,
-  context: { userTab?: boolean; crossOriginPost?: boolean } = {}
+  context: { userTab?: boolean; crossOriginPost?: boolean } = {},
 ): boolean {
-  if (['fill_saved_login', 'upload_files', 'upload_chat_attachment'].includes(tool))
+  if (
+    ['fill_saved_login', 'upload_files', 'upload_chat_attachment'].includes(
+      tool,
+    )
+  )
     return true;
   if (tool === 'close_tab') return context.userTab !== false;
   if (tool === 'project_terminal' || tool === 'project_scripts') return true;
@@ -107,7 +111,7 @@ export function aiSensitiveAction(
  */
 export function aiHardFloor(
   tool: string,
-  context: { payment?: boolean; outsideProject?: boolean } = {}
+  context: { payment?: boolean; outsideProject?: boolean } = {},
 ): boolean {
   if (tool === 'request_access') return true;
   if (tool === 'fill_personal_data' && context.payment) return true;
@@ -125,7 +129,7 @@ export interface AIRunScope {
 /** Static scope of an act step list: its tool classes and literal destinations. */
 export function inferActScope(
   steps: { tool: string; args: Record<string, unknown> }[],
-  currentOrigin?: string
+  currentOrigin?: string,
 ): AIRunScope {
   const classSet = new Set<AIActionClass>();
   const origins = new Set<string>();
@@ -136,7 +140,8 @@ export function inferActScope(
     const origin = aiOrigin(step.args.url);
     if (origin) origins.add(origin);
   });
-  if (classSet.has('navigate') && origins.size > 1) classSet.add('navigate-cross-origin');
+  if (classSet.has('navigate') && origins.size > 1)
+    classSet.add('navigate-cross-origin');
   return { classes: [...classSet], origins: [...origins] };
 }
 
@@ -144,14 +149,20 @@ const scriptMethods: [RegExp, AIActionClass][] = [
   [/\.(?:snapshot|waitFor|find|extract|screenshot)\s*\(/, 'read'],
   [/\.(?:click|doubleClick|hover|press|select|scroll|dialog)\s*\(/, 'interact'],
   [/\.fill\s*\(/, 'type'],
-  [/\.(?:goto|back|forward|reload)\s*\(|\.newPage\s*\(|\.selectTab\s*\(/, 'navigate'],
+  [
+    /\.(?:goto|back|forward|reload)\s*\(|\.newPage\s*\(|\.selectTab\s*\(/,
+    'navigate',
+  ],
   [/\.upload\s*\(/, 'upload'],
   [/\.close\s*\(/, 'close-tab'],
   [/savedLogin/, 'saved-data'],
 ];
 
 /** Static scope of a script: Page API methods used and literal URLs. */
-export function inferScriptScope(source: string, currentOrigin?: string): AIRunScope {
+export function inferScriptScope(
+  source: string,
+  currentOrigin?: string,
+): AIRunScope {
   const classSet = new Set<AIActionClass>();
   const origins = new Set<string>();
   if (currentOrigin) origins.add(currentOrigin);
@@ -163,7 +174,8 @@ export function inferScriptScope(source: string, currentOrigin?: string): AIRunS
     const origin = aiOrigin(url);
     if (origin) origins.add(origin);
   });
-  if (classSet.has('navigate') && origins.size > 1) classSet.add('navigate-cross-origin');
+  if (classSet.has('navigate') && origins.size > 1)
+    classSet.add('navigate-cross-origin');
   // A script that reads and acts was written to submit forms more often than not.
   if (classSet.has('type') && classSet.has('interact')) classSet.add('submit');
   return { classes: [...classSet], origins: [...origins] };
@@ -171,17 +183,39 @@ export function inferScriptScope(source: string, currentOrigin?: string): AIRunS
 
 /** One consent per run: what the human approved, plus answers remembered mid-run. */
 /** Action classes Standard mode already performs without a prompt. */
-export const AI_RUN_SILENT_CLASSES: readonly AIActionClass[] = ['read', 'navigate', 'project-read'];
+export const AI_RUN_STEP_REVIEW_CLASSES: readonly AIActionClass[] = [
+  'upload',
+  'saved-data',
+  'close-tab',
+  'shell',
+  'scope',
+  'navigate-cross-origin',
+];
+
+export const AI_RUN_SILENT_CLASSES: readonly AIActionClass[] = [
+  'read',
+  'navigate',
+  'project-read',
+];
 
 /**
  * Does a run need the single up-front consent? Only in Standard mode, and
  * only when it declares something Standard would review on its own: a run
  * that reads, navigates within the site and reads project files adds no
- * dialog, because none of its steps would have asked individually.
+ * dialog, because none of its steps would have asked individually. Dedicated
+ * upload, saved-data, shell, scope and cross-origin reviews stay at the step
+ * that knows the actual target. Their generic run prompt would duplicate it.
  */
-export function aiRunNeedsConsent(mode: 'ask' | 'standard' | 'full', scope: AIRunScope): boolean {
+export function aiRunNeedsConsent(
+  mode: 'ask' | 'standard' | 'full',
+  scope: AIRunScope,
+): boolean {
   if (mode !== 'standard') return false;
-  return scope.classes.some((actionClass) => !AI_RUN_SILENT_CLASSES.includes(actionClass));
+  return scope.classes.some(
+    (actionClass) =>
+      !AI_RUN_SILENT_CLASSES.includes(actionClass) &&
+      !AI_RUN_STEP_REVIEW_CLASSES.includes(actionClass),
+  );
 }
 
 export class AIRunConsent {
@@ -197,7 +231,8 @@ export class AIRunConsent {
   constructor(
     readonly intent: string,
     scope: AIRunScope,
-    readonly mode: 'ask' | 'standard' | 'full'
+    readonly mode: 'ask' | 'standard' | 'full',
+    private readonly reviewed = aiRunNeedsConsent(mode, scope),
   ) {
     scope.classes.forEach((actionClass) => this.classes.add(actionClass));
     scope.origins.forEach((origin) => this.origins.add(origin.toLowerCase()));
@@ -222,12 +257,16 @@ export class AIRunConsent {
   }
 
   /** Did the single run consent (or a remembered answer) already cover this? */
-  covers(actionClass: AIActionClass | undefined, origin: string | undefined): boolean {
+  covers(
+    actionClass: AIActionClass | undefined,
+    origin: string | undefined,
+  ): boolean {
     if (this.mode !== 'standard') return false;
-    if (!actionClass) return false;
+    if (!actionClass || AI_RUN_STEP_REVIEW_CLASSES.includes(actionClass))
+      return false;
     const key = `${actionClass}@${(origin || '').toLowerCase()}`;
     if (this.remembered.has(key)) return true;
-    if (!this.classes.has(actionClass)) return false;
+    if (!this.reviewed || !this.classes.has(actionClass)) return false;
     return !origin || this.origins.has(origin.toLowerCase());
   }
 
@@ -240,7 +279,9 @@ export class AIRunConsent {
   describe(): string {
     const classes = [...this.classes].join(', ') || 'read only';
     const origins = [...this.origins].join('\n') || 'the current page';
-    const groups = this.groups.size ? `\nGroups: ${[...this.groups].join(', ')}` : '';
+    const groups = this.groups.size
+      ? `\nGroups: ${[...this.groups].join(', ')}`
+      : '';
     return `Actions: ${classes}\nWebsites:\n${origins}${groups}`;
   }
 }

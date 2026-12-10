@@ -493,6 +493,8 @@ export interface MCPExecuteContext {
   sessionId?: string;
   /** Display-only initialize metadata; never used to authorize a request. */
   sessionName?: string;
+  /** Display grouping only, derived from the authenticated credential, never grants. */
+  clientIdentity?: string;
   connector?: RelayConnectorContext;
   /** The paired client behind the token: its name and permission ceiling. */
   client?: MCPClientContext;
@@ -562,6 +564,7 @@ export function createMCPController(options: {
     close: () => void;
   }
   const sessions = new Map<string, MCPSession>();
+  const credentialIdentities = new Map<string, string>();
   const registerSession = (
     id: string,
     transport: StreamableHTTPServerTransport,
@@ -579,12 +582,16 @@ export function createMCPController(options: {
       requests,
       touch: () => {
         clearTimeout(timer);
-        timer = setTimeout(() => entry.close(), MCP_SESSION_IDLE_MS);
+        timer = setTimeout(() => {
+          if (entry.requests.size) entry.touch();
+          else entry.close();
+        }, MCP_SESSION_IDLE_MS);
         timer.unref?.();
       },
       close: () => {
         clearTimeout(timer);
-        if (sessions.get(id) === entry) sessions.delete(id);
+        if (sessions.get(id) !== entry) return;
+        sessions.delete(id);
         requests.forEach((controller) => controller.abort());
         requests.clear();
         options.sessionClosed?.(id);
@@ -593,6 +600,14 @@ export function createMCPController(options: {
       },
     };
     sessions.set(id, entry);
+    const onclose = transport.onclose;
+    let closed = false;
+    transport.onclose = () => {
+      if (closed) return;
+      closed = true;
+      entry.close();
+      onclose?.();
+    };
     entry.touch();
     return entry;
   };
@@ -696,9 +711,14 @@ export function createMCPController(options: {
       const connector = parseRelayConnectorHeader(request.headers[RELAY_CONNECTOR_HEADER]);
       const client = accepted ? clients.context(accepted, connectorToken) : undefined;
       if (accepted) clients.touch(accepted);
-      return connector || client
-        ? { ...(connector ? { connector } : {}), ...(client ? { client } : {}) }
-        : undefined;
+      if (!accepted) return undefined;
+      let credentialId = credentialIdentities.get(accepted);
+      if (!credentialId) {
+        credentialId = randomUUID();
+        credentialIdentities.set(accepted, credentialId);
+      }
+      return { clientIdentity: `${credentialId}:${connector?.id || 'local'}`,
+        ...(connector ? { connector } : {}), ...(client ? { client } : {}) };
     };
     /** One MCP server per session (or per request for sessionless clients). */
     const buildServer = (
@@ -1094,6 +1114,12 @@ export function createMCPController(options: {
   return {
     status,
     ready,
+    closeSession: (id: string) => {
+      const session = sessions.get(id);
+      if (!session) return false;
+      session.close();
+      return true;
+    },
     privateDataDisclosed: () => privateDataDisclosed,
     markPrivateDataDisclosed: () => {
       if (privateDataDisclosed && privateDataPersisted) return;

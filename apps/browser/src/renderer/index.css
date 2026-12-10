@@ -7437,14 +7437,20 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 
 .ai-external-sessions-heading { padding:12px 16px; font-size:13px; }
 .ai-external-sessions > .ai-model-help { margin:0; padding:8px 16px; }
-.ai-external-session-number { color:var(--gray-10); font-size:11px; font-weight:400; margin-left:4px; }
-.ai-external-session-name { display:flex; align-items:baseline; gap:4px; min-width:0; }
-.ai-external-session-name > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ai-external-session-name > small { flex-shrink:0; }
-.ai-preferences .ai-external-sessions .preference-row { grid-template-columns:minmax(0,1fr) minmax(0,220px); border-top:1px solid var(--gray-a4); }
+.ai-external-connections { list-style:none; margin:0; padding:0; }
+.ai-external-connections .ai-client-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,220px); align-items:center; gap:12px; padding:12px 16px; border-top:1px solid var(--gray-a4); }
+.ai-external-client-summary { display:flex; align-items:center; gap:8px; width:100%; padding:12px 16px; text-align:left; border:0; border-radius:0; border-top:1px solid var(--gray-a4); background:transparent; color:var(--gray-12); }
+.ai-external-client-summary:is(:hover,:focus-visible) { background:var(--gray-a3); }
+.ai-external-client-summary[aria-expanded="true"] > svg { transform:rotate(90deg); }
+.ai-external-client-summary > svg { flex-shrink:0; }
+.ai-external-client-summary > span { flex:1; min-width:0; }
+.ai-external-client-summary :is(strong,small) { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ai-external-client-summary strong { font-size:13px; font-weight:500; }
+.ai-external-client-summary small { font-size:12px; color:var(--gray-11); margin-top:3px; }
 .ai-external-sessions .group-picker-trigger { width:100%; min-width:0; }
-.ai-external-sessions .preference-row strong { overflow-wrap:anywhere; }
-@media(max-width:600px) { .ai-preferences .ai-external-sessions .preference-row { grid-template-columns:1fr; } }
+.ai-external-session-context { min-width:0; }
+.ai-external-session-context p { margin:4px 0 0; font-size:12px; color:var(--gray-11); }
+@media(max-width:600px) { .ai-external-connections .ai-client-row { grid-template-columns:1fr; gap:8px; } }
 
 /* External AI: one service control, distinct sessions and client authorizations. */
 .external-ai-settings { display:flex; flex-direction:column; gap:12px; }
@@ -7466,7 +7472,7 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 .external-ai-settings :is(.ai-clients,.ai-relay-connectors) .ai-client-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,220px); gap:12px; padding:12px 16px; }
 .ai-client-identity { position:relative; min-width:0; }
 .ai-client-identity > span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--gray-12); font-size:13px; }
-.ai-client-identity small { display:block; color:var(--gray-11); font-size:12px; }
+.ai-client-identity small { display:block; overflow:hidden; text-overflow:ellipsis; color:var(--gray-11); font-size:12px; }
 .ai-client-revoke { position:absolute; top:50%; right:0; transform:translateY(-50%); opacity:0; pointer-events:none; }
 .ai-client-row:is(:hover,:focus-within,[data-pending]) .ai-client-revoke { opacity:1; pointer-events:auto; }
 .ai-client-row:is(:hover,:focus-within,[data-pending]) .ai-client-identity > span { mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent); }

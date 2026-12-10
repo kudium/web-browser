@@ -12,7 +12,7 @@ export const AI_ACCESS_MODES = [
     id: 'full',
     name: 'Full access',
     detail:
-      'Automatically approve supported actions in scope. Actions after saved-data disclosure still need review.',
+      'Automatically approve supported browser actions in scope, including actions using previously shared context.',
   },
 ] as const;
 export type AIAccessMode = (typeof AI_ACCESS_MODES)[number]['id'];
@@ -31,7 +31,7 @@ export function aiAccessMode(value: unknown): AIAccessMode {
 export function userTaskAccess(prompt: string): AIAccessMode | undefined {
   const match =
     /^(?:please\s+)?(?:use|enable|grant(?: you)?|i grant you|i give you|you have)\s+(full access|full control|standard(?: access)?|ask first)(?:\s+for (?:this|the) task)?(?:[.!:,;]|$)/i.exec(
-      prompt.trim()
+      prompt.trim(),
     );
   if (match) {
     if (/^full/i.test(match[1])) return 'full';
@@ -39,7 +39,7 @@ export function userTaskAccess(prompt: string): AIAccessMode | undefined {
   }
   if (
     /^(?:please\s+)?you (?:can|may) do anything(?:\s+for (?:this|the) task)?(?:[.!:,;]|$)/i.test(
-      prompt.trim()
+      prompt.trim(),
     )
   )
     return 'full';
@@ -49,7 +49,7 @@ export function userTaskAccess(prompt: string): AIAccessMode | undefined {
 export function requiresAIApproval(
   mode: AIAccessMode,
   tool: AITool,
-  safeInteraction = false
+  safeInteraction = false,
 ) {
   if (mode === 'full') return false;
   if (mode === 'ask') return true;
@@ -76,7 +76,7 @@ export function requiresAIApproval(
 export function requiresAINavigationApproval(
   mode: AIAccessMode,
   source: string,
-  destination: string
+  destination: string,
 ) {
   if (mode === 'full') return false;
   if (mode === 'ask') return true;
@@ -94,11 +94,55 @@ export function requiresAINavigationApproval(
 /** Local view changes do not send saved context to a website. */
 export function requiresAIPrivateReview(tool: AITool): boolean {
   return !['select_tab', 'scroll', 'wheel', 'set_page_appearance'].includes(
-    tool
+    tool,
   );
 }
 
 /** Full access already delegates browser control, including explicit scope changes. */
-export function aiScopeNeedsReview(current: string | null, next: string | null, mode: AIAccessMode): boolean {
+export function aiScopeNeedsReview(
+  current: string | null,
+  next: string | null,
+  mode: AIAccessMode,
+): boolean {
   return current !== null && current !== next && mode !== 'full';
+}
+
+/** Shared effective mode for chat, local MCP, relay and their settings displays. */
+export function aiEffectiveAccessMode(
+  mode: AIAccessMode,
+  ...ceilings: (AIAccessMode | undefined)[]
+): AIAccessMode {
+  const rank: Record<AIAccessMode, number> = { ask: 0, standard: 1, full: 2 };
+  return ceilings.reduce<AIAccessMode>(
+    (effective, ceiling) =>
+      ceiling && rank[ceiling] < rank[effective] ? ceiling : effective,
+    mode,
+  );
+}
+
+/** Private context does not downgrade explicit Full browser access. */
+export function requiresAIPrivateActionReview(
+  mode: AIAccessMode,
+  privateContext: boolean,
+): boolean {
+  return mode !== 'full' && privateContext;
+}
+
+/** One browser-action review decision. Dedicated vault and scope gates stay in their owners. */
+export function requiresAIActionReview(request: {
+  mode: AIAccessMode;
+  tool: AITool;
+  privateContext?: boolean;
+  hardFloor?: boolean;
+  scopeReview?: boolean;
+  forceReview?: boolean;
+  safeInteraction?: boolean;
+}): boolean {
+  if (request.hardFloor || request.scopeReview) return true;
+  if (request.mode === 'full') return false;
+  return (
+    !!request.forceReview ||
+    requiresAIPrivateActionReview(request.mode, !!request.privateContext) ||
+    requiresAIApproval(request.mode, request.tool, request.safeInteraction)
+  );
 }

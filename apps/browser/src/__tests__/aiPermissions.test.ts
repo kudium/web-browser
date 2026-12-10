@@ -1,5 +1,8 @@
 import {
   aiAccessMode,
+  aiEffectiveAccessMode,
+  requiresAIActionReview,
+  requiresAIPrivateActionReview,
   requiresAIApproval,
   requiresAINavigationApproval,
   userTaskAccess,
@@ -22,24 +25,24 @@ it('reviews every action in Ask first and auto-approves supported actions in Ful
 
 it('reviews stateful controls in Standard regardless of page hints', () => {
   ['hover', 'wheel', 'navigate', 'scroll', 'set_page_appearance'].forEach(
-    (name) => expect(requiresAIApproval('standard', name as any)).toBe(false)
+    (name) => expect(requiresAIApproval('standard', name as any)).toBe(false),
   );
   expect(requiresAIApproval('standard', 'click', true)).toBe(true);
   expect(requiresAIApproval('standard', 'click')).toBe(true);
   expect(requiresAIApproval('standard', 'type', true)).toBe(true);
   expect(requiresAIApproval('standard', 'type')).toBe(true);
   ['create_task', 'upload_files', 'handle_dialog', 'close_tab'].forEach(
-    (name) => expect(requiresAIApproval('standard', name as any)).toBe(true)
+    (name) => expect(requiresAIApproval('standard', name as any)).toBe(true),
   );
 });
 
 it('accepts a leading direct chat grant without recognizing quotes, negation or incidental mentions', () => {
   expect(
-    userTaskAccess('You have full access for this task. Open GitHub.')
+    userTaskAccess('You have full access for this task. Open GitHub.'),
   ).toBe('full');
   expect(userTaskAccess('Use ask first: read the page')).toBe('ask');
   expect(userTaskAccess('You can do anything. Search for a release')).toBe(
-    'full'
+    'full',
   );
   [
     'Do not use full access.',
@@ -63,7 +66,7 @@ it('does not grant control authority from semantic hints', () => {
     'drag_at',
   ].forEach((tool) => {
     [true, false].forEach((hint) =>
-      expect(requiresAIApproval('standard', tool as any, hint)).toBe(true)
+      expect(requiresAIApproval('standard', tool as any, hint)).toBe(true),
     );
   });
 });
@@ -74,8 +77,8 @@ it('reviews new origins in Standard and every navigation in Ask first', () => {
     requiresAINavigationApproval(
       'standard',
       source,
-      'https://example.com/other?q=x'
-    )
+      'https://example.com/other?q=x',
+    ),
   ).toBe(false);
   [
     'https://other.example/',
@@ -84,14 +87,60 @@ it('reviews new origins in Standard and every navigation in Ask first', () => {
     'invalid',
   ].forEach((destination) => {
     expect(requiresAINavigationApproval('standard', source, destination)).toBe(
-      true
+      true,
     );
     expect(requiresAINavigationApproval('full', source, destination)).toBe(
-      false
+      false,
     );
   });
   expect(requiresAINavigationApproval('standard', 'about:blank', source)).toBe(
-    true
+    true,
   );
   expect(requiresAINavigationApproval('ask', source, source)).toBe(true);
+});
+
+it('Full access is automatic with private context, using the same browser action policy', () => {
+  for (const tool of [
+    'click',
+    'type',
+    'navigate',
+    'upload_files',
+    'act',
+    'run_script',
+    'select_tab',
+  ] as const) {
+    expect(
+      requiresAIActionReview({
+        mode: 'full',
+        tool,
+        privateContext: true,
+        forceReview: true,
+      }),
+    ).toBe(false);
+    expect(
+      requiresAIActionReview({ mode: 'standard', tool, privateContext: true }),
+    ).toBe(true);
+  }
+  expect(requiresAIPrivateActionReview('full', true)).toBe(false);
+  expect(
+    requiresAIActionReview({
+      mode: 'full',
+      tool: 'fill_personal_data',
+      hardFloor: true,
+    }),
+  ).toBe(true);
+  expect(
+    requiresAIActionReview({
+      mode: 'full',
+      tool: 'navigate',
+      scopeReview: true,
+    }),
+  ).toBe(true);
+});
+
+it('uses one effective-mode calculation for chat and every external client limit', () => {
+  expect(aiEffectiveAccessMode('full', undefined, 'full')).toBe('full');
+  expect(aiEffectiveAccessMode('full', 'standard', 'full')).toBe('standard');
+  expect(aiEffectiveAccessMode('standard', 'full')).toBe('standard');
+  expect(aiEffectiveAccessMode('full', 'standard', 'ask')).toBe('ask');
 });
