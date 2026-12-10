@@ -5,9 +5,9 @@ import {
 import { APPLE_AI_ENDPOINT } from '../browser/aiProviders';
 import { providerRequest } from '../main/aiTransport';
 
-it('defaults on only for Apple and respects explicit overrides', () => {
+it('defaults on for every provider and respects explicit overrides', () => {
   expect(aiContextManagement(APPLE_AI_ENDPOINT)).toBe(true);
-  expect(aiContextManagement('https://api.openai.com/v1')).toBe(false);
+  expect(aiContextManagement('https://api.openai.com/v1')).toBe(true);
   expect(aiContextManagement(APPLE_AI_ENDPOINT, false)).toBe(false);
   expect(aiContextManagement('http://localhost:11434/v1', true)).toBe(true);
 });
@@ -34,7 +34,7 @@ it('only sends the Apple internal preference to the native transport', () => {
     })
   ).not.toHaveProperty('kudium_context_management');
 });
-it('keeps cloud requests unchanged when disabled and avoids orphan tools when enabled', () => {
+it('keeps complete tool exchanges unchanged when they fit, with an internal opt-out', () => {
   const messages = [
     { role: 'user', content: 'What tab am I on?' },
     {
@@ -68,7 +68,7 @@ it('keeps cloud requests unchanged when disabled and avoids orphan tools when en
     (enabled.messages as any[]).some(
       (message) => message.role === 'tool' || message.tool_calls?.length
     )
-  ).toBe(false);
+  ).toBe(true);
   expect(JSON.stringify(enabled.messages)).toContain('focused');
   expect(messages[2].role).toBe('tool');
 });

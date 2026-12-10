@@ -951,6 +951,7 @@ browser-action-list::part(action):focus-visible {
 .ai-rich-choices .ai-feedback-suggestions { margin:0; }
 .ai-rich-choices button[aria-pressed=true] { background:var(--accent-a4); border-color:var(--accent-a7); }
 .ai-rich-fallback { min-width:0; color:var(--gray-11); font-size:inherit; }
+.ai-rich-recovery-notice { margin:8px 0 4px; color:var(--gray-11); font:inherit; }
 .ai-rich-fallback summary { cursor:pointer; }
 .ai-rich-fallback pre { max-width:100%; max-height:260px; overflow:auto; padding:10px; border:1px solid var(--gray-a4); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--gray-12); font:inherit; }
 .ai-markdown .task-list-item { list-style:none; }
@@ -983,7 +984,7 @@ browser-action-list::part(action):focus-visible {
 .ai-composer .ai-context-pickers { display:contents; }
 .ai-composer .group-picker-trigger { min-width:0; max-width:100%; box-shadow:none; white-space:nowrap; justify-content:flex-start; font-size:11px; background:transparent; }
 .ai-composer .ai-context-pickers .group-picker-trigger { box-sizing:border-box; padding:0 3px; gap:4px; }
-.ai-composer .ai-context-pickers .ai-access-picker { flex:0 0 30px; width:30px; min-width:30px; padding:0; justify-content:center; }
+.ai-composer .ai-context-pickers .ai-access-picker { flex:0 1 auto; width:auto; min-width:30px; max-width:130px; padding:0 6px; justify-content:center; }
 .ai-composer .ai-context-pickers .ai-group-picker { flex:0 1 128px; min-width:48px; max-width:128px; padding:0 6px; gap:6px; }
 .ai-composer .group-picker-trigger svg { flex-shrink:0; }
 .ai-composer .group-icon { width:18px; height:18px; }
@@ -998,9 +999,9 @@ browser-action-list::part(action):focus-visible {
 .ai-composer .group-icons .app-icon img, .ai-composer .group-icons .app-icon svg { width:10px; height:10px; border-radius:2px; }
 .ai-composer .ai-composer-controls { flex-shrink:0; }
 .ai-composer .ai-composer-controls { display:flex; align-items:center; gap:4px; min-width:0; padding-top:2px; }
-.ai-composer .ai-model-picker { box-sizing:border-box; flex:0 1 230px; min-width:64px; max-width:230px; margin-left:auto; padding:0 7px; gap:6px; }
+.ai-composer .ai-model-picker { box-sizing:border-box; flex:0 1 auto; width:auto; min-width:64px; max-width:230px; margin-left:auto; padding:0 7px; gap:6px; }
 .ai-composer .ai-model-picker .group-picker-label { flex:0 1 auto; }
-.ai-composer .ai-model-picker .group-picker-detail { border:0; padding:2px 5px; border-radius:4px; background:var(--gray-a3); font-size:9px; line-height:14px; color:var(--gray-11); }
+.ai-composer .ai-model-picker .group-picker-detail { flex-shrink:0; border:0; padding:2px 5px; border-radius:4px; background:var(--gray-a3); font-size:9px; line-height:14px; color:var(--gray-11); }
 .ai-composer .ai-model-picker > svg:last-child, .ai-composer .ai-group-picker > svg:last-child { width:12px; height:12px; opacity:.65; }
 @container (max-width:380px) { .ai-composer .ai-model-picker .group-picker-detail { display:none; } }
 .ai-composer-state { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
@@ -1015,8 +1016,9 @@ browser-action-list::part(action):focus-visible {
 .ai-attachment-type { font-size:9px; font-weight:500; color:var(--gray-11); }
 .ai-composer .ai-attachment button { position:absolute; top:-3px; right:-3px; min-width:18px; width:18px; min-height:18px; height:18px; padding:0; border:1px solid var(--gray-a5); border-radius:50%; background:var(--gray-2); color:var(--gray-11); }
 .ai-composer .ai-attachment button:hover { background:var(--gray-4); }
-/* Only the scope chevron collapses; the permission shield is its control label. */
+/* Keep permissions separate and reachable on the same row in narrow panels. */
 @container (max-width:420px) { .ai-composer .ai-context-pickers .ai-group-picker > svg:last-child { display:none; } .ai-composer .ai-composer-controls { gap:4px; } }
+@container (max-width:420px) { .ai-composer .ai-context-pickers .ai-access-picker { flex:0 0 30px; width:30px; padding:0; } .ai-composer .ai-access-picker .group-picker-label, .ai-composer .ai-access-picker > svg:last-child { display:none; } }
 @container (max-width:260px) {
   .ai-composer { padding:10px 8px; }
   .ai-composer .ai-composer-controls { flex-wrap:wrap; }
@@ -3887,6 +3889,10 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 .ai-model-setting-row select:hover { background:var(--gray-a4); }
 .ai-model-setting-row select:focus-visible { outline:2px solid var(--accent-8); outline-offset:2px; }
 .ai-model-setting-row select:disabled { opacity:.5; }
+.ai-preferences .ai-group-context-control { flex-wrap:nowrap; }
+.ai-preferences .ai-group-context-control select { width:auto; max-width:180px; min-width:0; }
+.ai-preferences .ai-group-context-control select:focus-visible,
+.ai-model-settings .ai-group-context-control select:focus-visible { box-shadow:0 0 0 2px var(--accent-8); }
 .ai-model-popover .rt-TextFieldInput { background:transparent; }
 
 /* Keep navigation compact and the hook editor readable in utility windows. */
@@ -7424,9 +7430,67 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 .ai-composer .ai-reply-choices button { flex-shrink:0; font-size:var(--app-text-size); }
 .ai-composer-reply textarea { min-height:42px; }
 .ai-composer-reply .ai-composer-controls { justify-content:flex-end; margin-top:6px; }
-.ai-scope-settings { border-top:1px solid var(--gray-a4); margin-top:6px; padding-top:6px; }
-.ai-scope-settings .group-picker-trigger { width:100%; justify-content:flex-start; }
 .ai-composer-reply textarea { flex:0 0 auto; max-height:96px; }
 .ai-rich-table th button:disabled { cursor:default; }
 .ai-rich-table th button { position:relative; display:block; white-space:nowrap; }
 .ai-rich-table th button svg { position:absolute; right:0; top:50%; transform:translateY(-50%); background:var(--gray-2); }
+
+.ai-external-sessions-heading { padding:12px 16px; font-size:13px; }
+.ai-external-sessions > .ai-model-help { margin:0; padding:8px 16px; }
+.ai-external-session-number { color:var(--gray-10); font-size:11px; font-weight:400; margin-left:4px; }
+.ai-external-session-name { display:flex; align-items:baseline; gap:4px; min-width:0; }
+.ai-external-session-name > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai-external-session-name > small { flex-shrink:0; }
+.ai-preferences .ai-external-sessions .preference-row { grid-template-columns:minmax(0,1fr) minmax(0,220px); border-top:1px solid var(--gray-a4); }
+.ai-external-sessions .group-picker-trigger { width:100%; min-width:0; }
+.ai-external-sessions .preference-row strong { overflow-wrap:anywhere; }
+@media(max-width:600px) { .ai-preferences .ai-external-sessions .preference-row { grid-template-columns:1fr; } }
+
+/* External AI: one service control, distinct sessions and client authorizations. */
+.external-ai-settings { display:flex; flex-direction:column; gap:12px; }
+.external-ai-settings .personal-agent-settings { margin:0; }
+.external-ai-settings .personal-agent-heading { margin:0 0 8px; }
+.external-ai-settings .personal-agent-heading h2 { font-size:13px; }
+.external-ai-settings .external-ai-setup-command { margin-top:8px; padding:6px 8px; }
+.external-ai-settings .ai-manual-connection { margin:0; }
+.external-ai-settings .ai-manual-connection > summary { padding:8px 4px; }
+.external-ai-settings > .rt-CalloutRoot { margin:0; }
+.external-ai-settings .ai-external-sessions .feature-empty-state { align-items:flex-start; text-align:left; padding:12px 16px; gap:4px; }
+.external-ai-settings .ai-external-sessions .feature-empty-state h3 { font-size:13px; }
+.external-ai-settings .ai-external-sessions .feature-empty-state p { font-size:12px; }
+.ai-settings-count { margin-left:auto; color:var(--gray-10); font-size:12px; font-weight:400; }
+.ai-settings-loading { display:inline-block; margin-right:6px; vertical-align:-2px; animation:page-loading-spin 1s linear infinite; }
+.external-ai-settings .ai-clients { padding:0; }
+.external-ai-settings .ai-clients-header { margin:0; padding:12px 16px; }
+.external-ai-settings .ai-clients ul { margin:0; }
+.external-ai-settings :is(.ai-clients,.ai-relay-connectors) .ai-client-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,220px); gap:12px; padding:12px 16px; }
+.ai-client-identity { position:relative; min-width:0; }
+.ai-client-identity > span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--gray-12); font-size:13px; }
+.ai-client-identity small { display:block; color:var(--gray-11); font-size:12px; }
+.ai-client-revoke { position:absolute; top:50%; right:0; transform:translateY(-50%); opacity:0; pointer-events:none; }
+.ai-client-row:is(:hover,:focus-within,[data-pending]) .ai-client-revoke { opacity:1; pointer-events:auto; }
+.ai-client-row:is(:hover,:focus-within,[data-pending]) .ai-client-identity > span { mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent); }
+.external-ai-settings .ai-clients li > label { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+.external-ai-settings .ai-clients li select { width:100%; }
+@media(max-width:600px) {
+  .external-ai-settings :is(.ai-clients,.ai-relay-connectors) .ai-client-row { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .external-ai-settings .ai-config-toolbar { gap:8px; }
+}
+@media(hover:none) {
+  .ai-client-revoke { opacity:1; pointer-events:auto; }
+  .ai-client-identity > span { mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent); }
+}
+@media(prefers-reduced-motion:reduce) { .ai-settings-loading { animation:none; } }
+
+.preferences-shell .external-ai-settings .ai-coding-agent-setup > .preference-row { grid-template-columns:minmax(0,1fr); }
+.ai-setup-command-row { position:relative; margin-top:8px; min-width:0; }
+.external-ai-settings .ai-setup-command-row .external-ai-setup-command { width:100%; margin:0; }
+.ai-setup-copy { position:absolute; top:50%; right:6px; transform:translateY(-50%); opacity:0; pointer-events:none; }
+.ai-setup-command-row:is(:hover,:focus-within) .ai-setup-copy { opacity:1; pointer-events:auto; }
+.ai-setup-command-row:is(:hover,:focus-within) code > span { mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent); }
+@media(hover:none) {
+  .ai-setup-copy { opacity:1; pointer-events:auto; }
+  .ai-setup-command-row code > span { mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent); }
+}
+
+.ai-setup-command-row code > span { display:block; width:100%; }

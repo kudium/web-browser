@@ -158,7 +158,7 @@ it('does not compact or retry Apple inference when context management is off', a
     JSON.stringify({ error: 'Too much context', code: 'context_limit' })
   );
   child.emit('close', 1);
-  await expect(pending).rejects.toThrow('Enable Context window management');
+  await expect(pending).rejects.toThrow('Select a model with a larger context');
   expect(spawn).toHaveBeenCalledTimes(1);
 });
 

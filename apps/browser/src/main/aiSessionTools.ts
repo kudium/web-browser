@@ -40,7 +40,7 @@ export interface AISessionToolsContext {
   /** Signed-in origins for one partition (names only); cached by the caller. */
   sessionsFor: (member: IApp, origins: string[]) => Promise<AISessionIdentity[]>;
   activeRun?: { consent: AIRunConsent };
-  setScope: (groupId: string | null) => void;
+  setScope: (groupId: string | null) => void | Promise<void>;
   /** The last completed run's steps, for save_flow from "last-run". */
   lastRunTrace?: AIFlowTraceStep[];
   skills?: AISkillsStore;
@@ -125,7 +125,7 @@ export async function aiSessionTool(context: AISessionToolsContext): Promise<unk
           ? `This run did not declare group “${target.name}”. Declare it in groups or use set_scope outside the run.`
           : 'switch_group works inside a run that declared groups; use set_scope otherwise.'
       );
-    context.setScope(target.id);
+    await context.setScope(target.id);
     return { groupId: target.id, name: target.name, changed: true };
   }
   if (name === 'read_clipboard') {

@@ -1,7 +1,7 @@
-import { managedProviderContext } from './aiAppleContext';
+import { budgetedProviderContext } from './aiContextBudget';
 import { aiContextManagement } from '../browser/aiContextManagement';
 import { aiThinking, thinkingOptions, AIThinking } from '../browser/aiThinking';
-import { validAIContextWindow, type AIContextWindow } from '../browser/aiContextWindow';
+import { aiContextBudget, validAIContextWindow, type AIContextWindow } from '../browser/aiContextWindow';
 import {
   isOllamaEndpoint,
   isLocalAIEndpoint,
@@ -59,11 +59,6 @@ export function providerRequest(
     endpoint,
     options.contextManagement
   );
-  if (manageContext && !isAppleAIEndpoint(endpoint)) {
-    const context = managedProviderContext({ messages, tools });
-    messages = context.messages;
-    tools = context.tools;
-  }
   const thinking = aiThinking(options.thinking);
   const supported = thinkingOptions(endpoint, model).some(
     (option) => option.id === thinking
@@ -72,6 +67,15 @@ export function providerRequest(
     supported && ['low', 'medium', 'high'].includes(thinking)
       ? (thinking as 'low' | 'medium' | 'high')
       : undefined;
+  const claudeOutput = Math.min(
+    level ? { low: 4096, medium: 8192, high: 16384 }[level] : 4096,
+    Math.floor(aiContextBudget(endpoint, options.contextWindow) / 2),
+  );
+  if (manageContext && !isAppleAIEndpoint(endpoint)) {
+    const context = budgetedProviderContext(endpoint, messages, tools, options.contextWindow, isClaude(endpoint) ? claudeOutput : undefined);
+    messages = context.messages;
+    tools = context.tools;
+  }
   let reasoning: Record<string, unknown> = {};
   if (isOllamaEndpoint(endpoint) && supported && thinking !== 'auto')
     reasoning = { think: level || thinking === 'on' };
@@ -93,12 +97,12 @@ export function providerRequest(
     };
   return {
     model,
-    max_tokens: level ? { low: 4096, medium: 8192, high: 16384 }[level] : 4096,
+    max_tokens: claudeOutput,
     ...(level
       ? {
           thinking: {
             type: 'enabled',
-            budget_tokens: { low: 1024, medium: 4096, high: 8192 }[level],
+            budget_tokens: Math.min({ low: 1024, medium: 4096, high: 8192 }[level], claudeOutput - 1024),
           },
         }
       : {}),

@@ -1,6 +1,7 @@
 import { aiProviderTools } from '../browser/aiToolSchemas';
 import { AI_TASK_MEMORY_TOOL } from '../browser/aiTaskMemory';
 import { AI_TOOL_GUIDES } from '../browser/aiToolGuides';
+import { aiRichInstructions } from '../browser/aiRichCatalog';
 
 import {
   families,
@@ -145,6 +146,8 @@ export class AIToolCatalog {
           (names as readonly string[]).some((name) => this.loaded.has(name)),
       )
       .map(([id]) => ({ id, text: AI_TOOL_GUIDES[id] }));
+    if (this.loaded.has('read_chat_ui'))
+      guides.push({ id: 'chat_ui', text: aiRichInstructions() });
     if (
       (families.site_customization as readonly string[]).some((name) =>
         this.loaded.has(name),

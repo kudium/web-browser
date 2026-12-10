@@ -1,3 +1,4 @@
+import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import type { AIActivityLogEntry } from '../browser/aiActivityLog';
 import type { ProjectGitRequest, ProjectGitResult } from '../browser/projectGit';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
@@ -344,6 +345,14 @@ const electronHandler = {
         ipcRenderer.removeListener('ai-tasks-changed', callback);
       };
     },
+    externalSessions(request?: AIExternalSessionRequest): Promise<AIExternalSessions> {
+      return invokeWhenReady('ai-external-sessions', request);
+    },
+    onExternalSessions(callback: (value: AIExternalSessions) => void) {
+      const listener = (_event: IpcRendererEvent, value: AIExternalSessions) => callback(value);
+      ipcRenderer.on('ai-external-sessions-changed', listener);
+      return () => ipcRenderer.removeListener('ai-external-sessions-changed', listener);
+    },
     mcpStatus(): Promise<MCPStatus> {
       return invokeWhenReady('ai-mcp', 'status');
     },
@@ -447,6 +456,7 @@ const electronHandler = {
       thinking?: import('../browser/aiThinking').AIThinking;
       contextManagement?: boolean;
       richResponses?: boolean;
+      groupContextPolicy?: import('../browser/aiGroupContextPolicy').AIGroupContextPolicy;
       contextWindow?: import('../browser/aiContextWindow').AIContextWindow;
       remember?: boolean;
       clear?: boolean;

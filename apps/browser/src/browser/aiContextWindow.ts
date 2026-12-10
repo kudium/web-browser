@@ -1,7 +1,7 @@
-import { isOllamaEndpoint } from './aiProviders';
+import { isAppleAIEndpoint } from './aiProviders';
 import { aiContextModelKey } from './aiContextManagement';
 
-export const AI_CONTEXT_WINDOWS = [0, 8192, 16384, 32768, 65536] as const;
+export const AI_CONTEXT_WINDOWS = [0, 4096, 8192, 16384, 32768, 65536] as const;
 export type AIContextWindow = (typeof AI_CONTEXT_WINDOWS)[number];
 export type AIContextWindows = Record<string, AIContextWindow>;
 
@@ -23,9 +23,8 @@ export function aiContextWindow(
   endpoint: string,
   model: string,
 ): AIContextWindow {
-  return isOllamaEndpoint(endpoint)
-    ? (windows?.[aiContextModelKey(endpoint, model)] ?? 0)
-    : 0;
+  const value = windows?.[aiContextModelKey(endpoint, model)] ?? 0;
+  return isAppleAIEndpoint(endpoint) && value > 4096 ? 0 : value;
 }
 
 export function updateAIContextWindow(
@@ -38,10 +37,16 @@ export function updateAIContextWindow(
   if (value === undefined) return next;
   if (!validAIContextWindow(value))
     throw new Error('Choose a supported context window.');
-  if (value && !isOllamaEndpoint(endpoint))
-    throw new Error('Context window sizing is available for Ollama models.');
+  if (isAppleAIEndpoint(endpoint) && value > 4096)
+    throw new Error('Apple on-device AI has a fixed 4K context window.');
   const key = aiContextModelKey(endpoint, model);
   if (value === 0) delete next[key];
   else next[key] = value;
   return next;
+}
+
+/** Request budgets, not claims about an unknown provider's native capacity. */
+export function aiContextBudget(endpoint: string, size: AIContextWindow = 0): number {
+  if (isAppleAIEndpoint(endpoint)) return 4096;
+  return size || 32768;
 }

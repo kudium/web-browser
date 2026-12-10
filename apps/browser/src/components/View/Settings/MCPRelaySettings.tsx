@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@radix-ui/themes';
 import type { MCPRelayStatus, RelayCeiling } from '../../../browser/mcpRelay';
 import { RELAY_CEILINGS, RELAY_DEFAULT_URL } from '../../../browser/mcpRelay';
+import { ExternalAIClientRow } from './ExternalAIClientRow';
 import { PreferenceHint } from '../../UI/PreferenceHint';
 
 const message = (reason: unknown) =>
   (reason as Error).message.replace(
     /^Error invoking remote method '[^']+': (Error: )?/,
-    ''
+    '',
   );
 
 /**
@@ -18,13 +19,13 @@ const message = (reason: unknown) =>
  * user raises it here.
  */
 export function MCPRelaySettings({
+  active = true,
   externalEnabled,
   onQuickTunnelChange,
-  onEnableExternal,
   onOpenAccount,
 }: {
+  active?: boolean;
   externalEnabled: boolean;
-  onEnableExternal?: () => Promise<boolean>;
   onOpenAccount?: () => void;
   onQuickTunnelChange?: (status: MCPRelayStatus['quickTunnel']) => void;
 }) {
@@ -33,13 +34,17 @@ export function MCPRelaySettings({
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [connectorPending, setConnectorPending] = useState<string>();
   const revision = useRef(0);
   const acting = useRef(false);
   const apply = async (
-    request: Parameters<typeof window.electron.ai.mcpRelay>[0]
+    request: Parameters<typeof window.electron.ai.mcpRelay>[0],
   ) => {
     if (acting.current) return undefined;
     acting.current = true;
+    setConnectorPending(
+      'connectorId' in request ? request.connectorId : undefined,
+    );
     revision.current += 1;
     setBusy(true);
     setError('');
@@ -53,28 +58,12 @@ export function MCPRelaySettings({
       return undefined;
     } finally {
       acting.current = false;
-      setBusy(false);
-    }
-  };
-  const enableExternal = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      if (!onEnableExternal)
-        throw new Error(
-          'Enable external control above before connecting the relay.'
-        );
-      if (!(await onEnableExternal()))
-        setError(
-          'External control could not start. Check the local port setting and try again.'
-        );
-    } catch (reason) {
-      setError(message(reason));
-    } finally {
+      setConnectorPending(undefined);
       setBusy(false);
     }
   };
   useEffect(() => {
+    if (!active) return undefined;
     let alive = true;
     // Older preloads (and settings tests) have no relay API: render nothing live.
     if (
@@ -89,22 +78,30 @@ export function MCPRelaySettings({
       const current = revision.current;
       try {
         const value = await window.electron.ai.mcpRelay({ action: 'status' });
-        if (alive && current === revision.current) { setStatus(value); setRelayUrl(value.relayUrl); }
+        if (alive && current === revision.current) {
+          setStatus(value);
+          setRelayUrl(value.relayUrl);
+        }
       } catch (reason) {
         if (alive && current === revision.current) setError(message(reason));
-      } finally { refreshing = false; }
+      } finally {
+        refreshing = false;
+      }
     };
     void refresh();
     window.addEventListener('focus', refresh);
     const stop = window.electron.ai.onMCPRelay((value) => {
-      if (alive) setStatus(value);
+      if (alive) {
+        revision.current++;
+        setStatus(value);
+      }
     });
     return () => {
       alive = false;
       window.removeEventListener('focus', refresh);
       stop();
     };
-  }, []);
+  }, [active]);
   useEffect(() => {
     if (status?.quickTunnel) onQuickTunnelChange?.(status.quickTunnel);
   }, [status?.quickTunnel, onQuickTunnelChange]);
@@ -151,9 +148,18 @@ export function MCPRelaySettings({
           {(error || status?.error) && (
             <p className="ai-model-help" role="alert">
               {error || status?.error}
-              {onOpenAccount && /session expired|sign in|unauthorized/i.test(error || status?.error || '') && (
-                <Button variant="ghost" disabled={busy} onClick={onOpenAccount}>Sign in again</Button>
-              )}
+              {onOpenAccount &&
+                /session expired|sign in|unauthorized/i.test(
+                  error || status?.error || '',
+                ) && (
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={onOpenAccount}
+                  >
+                    Sign in again
+                  </Button>
+                )}
             </p>
           )}
         </div>
@@ -176,20 +182,18 @@ export function MCPRelaySettings({
               : signedOut
                 ? 'Sign in to Kudium to link this browser. Encrypted sync can stay off.'
                 : !externalEnabled
-                  ? 'Enable external control to let a cloud assistant connect to this browser.'
+                  ? 'Turn on External control above to connect a cloud assistant.'
                   : 'Connect using your Kudium account. No device token is needed.'}
           </p>
           {!accountUnavailable && (
             <Button
               variant="soft"
-              disabled={busy || !status}
+              disabled={busy || !status || (!signedOut && !externalEnabled)}
               onClick={async () => {
                 if (signedOut) {
                   if (onOpenAccount) onOpenAccount();
                   else
                     setError('Open Preferences → Sync to sign in to Kudium.');
-                } else if (!externalEnabled) {
-                  await enableExternal();
                 } else await apply({ action: 'connect' });
               }}
             >
@@ -197,9 +201,7 @@ export function MCPRelaySettings({
                 ? 'Connecting…'
                 : signedOut
                   ? 'Sign in to Kudium'
-                  : !externalEnabled
-                    ? 'Enable external control'
-                    : 'Connect cloud relay'}
+                  : 'Connect cloud relay'}
             </Button>
           )}
           {apiAvailable && (
@@ -244,9 +246,15 @@ export function MCPRelaySettings({
                 </Button>
                 <p className="ai-model-help">
                   Create a token in the{' '}
-                  <a href="https://browser.kudium.com/account#devices" target="_blank" rel="noreferrer">account dashboard</a>
-                  {' '}under Devices → Browser connections. Custom relay tokens
-                  come from its administrator. Never share device tokens with AI.
+                  <a
+                    href="https://browser.kudium.com/account#devices"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    account dashboard
+                  </a>{' '}
+                  under Devices → Browser connections. Custom relay tokens come
+                  from its administrator. Never share device tokens with AI.
                 </p>
               </div>
             </details>
@@ -257,13 +265,8 @@ export function MCPRelaySettings({
           {!externalEnabled && (
             <div className="ai-relay-onboarding">
               <p className="ai-model-help">
-                External control is off. Enable it to resume cloud connections.
+                Turn on External control above to resume cloud connections.
               </p>
-              {onEnableExternal && (
-                <Button variant="soft" disabled={busy} onClick={enableExternal}>
-                  Enable external control
-                </Button>
-              )}
             </div>
           )}
           {status.urls && (
@@ -307,17 +310,17 @@ export function MCPRelaySettings({
           {status.connectors.length ? (
             <ul className="ai-relay-connectors">
               {status.connectors.map((connector) => (
-                <li key={connector.id} className="preference-row">
-                  <div>
-                    <strong>{connector.name}</strong>
-                    <p className="ai-model-help">
-                      {connector.requests} request
-                      {connector.requests === 1 ? '' : 's'}
-                      {connector.lastSeen
-                        ? ` · last ${new Date(connector.lastSeen).toLocaleString()}`
-                        : ''}
-                    </p>
-                  </div>
+                <ExternalAIClientRow
+                  key={connector.id}
+                  name={connector.name}
+                  busy={busy}
+                  pending={connectorPending === connector.id}
+                  detail={`${connector.requests} request${connector.requests === 1 ? '' : 's'}${connector.lastSeen ? ` · last ${new Date(connector.lastSeen).toLocaleString()}` : ''}`}
+                  revokeLabel={`Revoke ${connector.name} cloud connector`}
+                  onRevoke={() =>
+                    void apply({ action: 'revoke', connectorId: connector.id })
+                  }
+                >
                   <select
                     aria-label={`Ceiling for ${connector.name}`}
                     value={connector.ceiling}
@@ -340,16 +343,7 @@ export function MCPRelaySettings({
                       </option>
                     ))}
                   </select>
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() =>
-                      apply({ action: 'revoke', connectorId: connector.id })
-                    }
-                  >
-                    Revoke
-                  </Button>
-                </li>
+                </ExternalAIClientRow>
               ))}
             </ul>
           ) : (

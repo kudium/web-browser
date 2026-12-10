@@ -1,6 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 function patchSource(source) {
+  if (!source.includes('// Kudium: runtime contexts v1')) {
+    const anchor = '              openOptionsPage: invokeExtension2("runtime.openOptionsPage"),';
+    if (!source.includes(anchor)) throw new Error('Runtime contexts need dependency review');
+    source = source.replace(anchor, `// Kudium: runtime contexts v1\n              getContexts: globalThis[Symbol.for('kudium.sharedExtensionStorageEnabled')] ? invokeExtension2("runtime.getContexts") : base.getContexts,\n` + anchor);
+  }
   if (source.includes('// Kudium: browser APIs v1')) return source;
   const anchor = '      const apiDefinitions = {';
   if (

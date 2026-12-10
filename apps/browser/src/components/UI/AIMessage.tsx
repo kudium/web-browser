@@ -11,6 +11,7 @@ import { parseTabReference } from '../../browser/tabReferences';
 import { parseAISuggestions } from '../../browser/aiSuggestions';
 import { splitAIRichResponse } from '../../browser/aiRichResponses';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
+import { AIRichFallback } from './AIRichFallback';
 
 const AIRichResponse = lazy(() => import('./AIRichResponse'));
 
@@ -337,9 +338,9 @@ export function AIMessage({
           // HTML is parsed Markdown, sanitized with DOMPurify and restricted above.
           // eslint-disable-next-line react/no-danger
           ? <div key={index} className="ai-markdown" dangerouslySetInnerHTML={{ __html: part.html }} />
-          : <RenderErrorBoundary key={index} label="Rich response" recovery={<details className="ai-rich-fallback"><summary>View response as text</summary><pre>{part.source}</pre></details>}>
+          : <RenderErrorBoundary key={index} label="Rich response" recovery={<AIRichFallback source={part.source} />}>
               <Suspense fallback={<span className="ai-rich-loading" role="status">Preparing response…</span>}>
-                <AIRichResponse source={part.source} streaming={streaming && !part.closed} onAnswer={onSuggestion} />
+                <AIRichResponse source={part.source} streaming={streaming} onAnswer={onSuggestion} />
               </Suspense>
             </RenderErrorBoundary>)}
       </div>

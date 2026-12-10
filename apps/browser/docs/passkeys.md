@@ -73,14 +73,19 @@ virtual authenticator tests.
 
 ## Website request feedback
 
-Failed explicit, user-initiated WebAuthn requests now open the shared browser
-feedback dialog. It shows the requesting website, distinguishes security errors,
-unsupported requests, duplicate registration and provider errors, and explains
-ambiguous `NotAllowedError` without guessing that a vault is locked or a passkey
-is missing. It offers Open Bitwarden or Set up Bitwarden for the current login
-profile, plus dismissal to use the website's other sign-in methods. Opening the
-installed extension reuses the existing profile tab creation path; setup reuses
-the store route and ordinary installation and permission review.
+Failed explicit, user-initiated WebAuthn requests open the shared browser
+feedback dialog. Sign-in feedback says “No passkey available” with one short
+next step and Done. It offers Open Bitwarden only when the reviewed extension
+is installed and allowed in the current profile. That action opens the existing
+retained vault panel. Failure does not advertise an installation or unavailable
+system providers. Security errors and duplicate registration keep separate,
+plain-language messages.
+
+This feedback observes the result of a native request; it does not search a
+Bitwarden vault or establish that the user's account has no matching passkey.
+Cancellation, provider availability and missing credentials can produce the same
+WebAuthn error. Website error text remains controlled by the website, and the
+original DOMException still reaches its caller.
 
 A session preload observes the native call in the page world before extension
 content scripts. It forwards the original arguments, receiver, successful result
@@ -295,3 +300,114 @@ Native acceptance requires an approved signed app using the patched runtime:
 - Check ordinary USB keys separately; PIN-required keys remain an Electron gap.
 
 No native passkey success is established by a virtual test or signing inspection.
+
+## Bitwarden panel and restart verification
+
+Bitwarden 2026.11.0 ships an empty `sidepanel-disabled.html` and disables its
+native side panel during startup. Its `sidepanel` mode serves temporary diagnostics;
+its full vault uses `sidebar` mode, including the vendor's Refresh suggestions control.
+The reviewed adapter exposes its existing
+`popup/index.html?uilocation=sidebar` vault mode through Kudium's shared native
+panel registry. The toolbar opens that retained panel by default. Incidental popup defaults saved
+by the older adapter migrate for this reviewed package; explicit behavior
+choices retain their saved value. Temporary
+vendor panels, including autofill triage, keep their own standard options.
+Closing the vault hides its view instead of recreating it. The shared header,
+group picker, docking and extension navigation paths remain responsible for
+presentation and ownership. Unknown versions retain their original behavior
+until their resource paths and panel mode are reviewed. No vendor code or vault
+settings are modified.
+
+Bitwarden reloads its extension when locking the vault. Extension load events
+advance the retained document's content key, so a reload replaces the invalid
+document even when its resource URL is unchanged. Ordinary panel hiding and
+tab changes retain the document. This also applies to other extension panels.
+
+Installation offers **All groups** by default or **This group**. All groups share
+one extension account and settings store, including future groups, while website
+cookies stay in their existing login profiles. This group keeps native extension
+storage separate. `sharedExtensionStorage.ts` uses a resource-only native Chrome
+storage identity per extension, not a second vault implementation or background
+worker. Its opt-in compatibility adapter shares persistent `storage.local` and
+transient `storage.session`; native profile mirrors preserve content-script access
+and Chrome's storage access levels. Managed policy storage stays separate. Sync
+preferences retain the existing local fallback.
+
+Bitwarden adopts the first existing signed-in vault when the shared store has no
+account. It never combines independent accounts. Host migration metadata prevents
+an unopened group's old account from reappearing after a global logout. Global
+unlock state stays in native session memory and resets on browser restart.
+Bitwarden's configured lock and timeout behavior still applies. The account is
+retained, so a restart can ask to unlock the vault without requiring another
+account sign-in.
+
+Run `node .erb/scripts/run-shared-bitwarden-storage-smoke.cjs` for two-process
+native verification of account migration, shared unlock/settings/events, generic
+extension sharing, cross-extension isolation, selected-group isolation, logout
+protection, unchanged website cookies and native frame/worker access. These tests
+use fictional data. `run-extension-storage-smoke.cjs` separately verifies native
+storage for hosts that have not opted into Kudium's workspace adapter.
+
+`bitwarden-vault-smoke.cjs --panel --panel-only` checks the actual vendor vault
+panel, native onboarding controls, 320/500px viewport fit and retained input.
+`--panel --session-phase=initial --full-flow` and
+`--panel --session-phase=restored --full-flow` support
+a two-process real-vault restart check using the same disposable
+`KUDIUM_BITWARDEN_PROBE_ROOT`. The initial phase must complete before restored
+runs. Both preserve the fixture directory; remove it after both processes exit.
+Device verification accepts an owner-only six-digit `verification-code` file
+inside the fixture directory after writing `verification-needed`; the code is
+deleted after use and redacted from diagnostics. The dedicated sandbox vault's
+email verification completed during the acceptance run.
+
+The two-process report in `docs/benchmarks/bitwarden-vault.json` records the
+final fixture hash for both phases. Both verify sign-in, 320/500px signed-in
+layout, close/reopen document retention, lock/unlock, native Refresh and password
+autofill, passkey creation, cryptographically verified authentication, and
+cancellation. Restart retains the account and requests vault unlock without
+asking for account sign-in. The fixture updates only its named dummy login's
+website to its local test origin. These checks use production adapters with
+Bitwarden's actual UI and service, not an installed Kudium release or KudiTrust's
+website error rendering.
+
+Native clicks require the test window and its view to acquire focus within
+3 seconds. A later repeat was stopped by that macOS focus deadline before vault
+interaction; the report records it separately from the two completed runs.
+Focus failure never falls back to scripted button activation.
+
+## KudiTrust profile verification
+
+The running development browser was also checked against
+`https://kuditrust.com/dashboard/profile` with the user-provided test account.
+The official Bitwarden prompt showed **Save passkey** and **Choose a login to
+save this passkey to**. Selecting the existing `kuditrust.com` login item saved
+the passkey; the website reported **Passkey added** and **1 enabled**. The login
+list is the vendor's passkey destination picker, even though its entries also
+hold passwords. A new login can instead be created through the vendor's New action.
+
+After website sign-out, **Sign in with passkey** opened Bitwarden's **Log in with
+passkey?** picker. Selecting the same item restored access to the profile, which
+still showed one enabled passkey. The real website flow used Kudium's scoped MCP
+page controls and macOS accessibility actions on the testing process's Bitwarden
+window, without entering a password or exposing credential material. Completed
+extension prompt windows were dismissed with their own native close controls.
+This verifies the development instance, not an installed production release.
+The sanitized outcome is recorded in `docs/benchmarks/bitwarden-kuditrust.json`.
+
+## Cross-group prompt verification
+
+The December 9 investigation found that the affected group's native Bitwarden
+profile was on its first-run welcome screen, while the earlier inspected panel
+belonged to a different login profile. After enabling shared extension storage,
+the affected group retained the existing account. A real KudiTrust **Sign in with
+passkey** click opened Bitwarden's 480px vault-unlock window in that group's
+profile. Completing this authentication still requires the user's vault unlock;
+the cross-group success is not established by the prompt alone. The disposable
+real-vault test reached email device verification but could not complete without
+the verification code.
+
+The adapter also implements `runtime.getContexts` for registered native panel,
+popup, extension-tab and worker contexts. Chromium's own context enumeration does
+not consistently classify Kudium's embedded views. Context filters and stable
+context identity allow Bitwarden to find its actual prompt window, while storage
+helper documents remain excluded.

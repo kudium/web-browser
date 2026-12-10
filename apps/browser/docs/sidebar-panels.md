@@ -126,7 +126,7 @@ classic/module service workers.
 Supported APIs are `getOptions`, `setOptions`, `getPanelBehavior`,
 `setPanelBehavior`, `open`, `close`, `getLayout`, `onOpened`, and `onClosed`.
 Extensions must declare `sidePanel`. `side_panel.default_path` supplies the
-initial resource. Global options and toolbar behavior persist per profile;
+initial resource. Panel options and toolbar behavior persist per profile;
 tab-specific options are tied to live tab IDs and discarded on tab removal.
 
 Only resources inside the loaded extension package may be panel documents.
@@ -189,7 +189,40 @@ create/update/remove/removeAll, visibility and title changes, scoped parent
 trees, and checkbox/radio state with `checked` and `wasChecked` click data.
 Menu IDs belong to their extension, so identical IDs cannot collide between
 extensions. Use the shared `attachPanelContextMenu` to combine extension entries
-with native editing and link actions; do not create another menu registry.
+with the shared browser page menu; do not create another menu registry.
+
+Right-clicking native panel content uses `showBrowserContextMenu` against that
+panel's WebContents and its current native window, including after undocking.
+Navigation, editing, link/image actions and inspection target the panel.
+HTTP(S) documents also offer page saving and printing. Privileged extension and
+hook documents keep page exports disabled; native system sharing is omitted from
+panel menus so its OS-owned actions cannot outlive panel authorization. New links use the
+provider's existing group/profile route; new-group choices require a provider
+that supports that operation. Panel selections do not invoke tab-bound AI or
+vault workflows on the main page behind them. Form also offers **Generate password**:
+it fills the clicked, editable password field or copies a password when no
+eligible target is available. The shared field bridge captures only that target,
+with an 8 ms scan budget and a 60 ms wait deadline, and rechecks it before filling.
+Generation runs only on choice, uses cryptographic randomness, respects field
+length limits (12 to 128 characters), and neither saves nor submits the password.
+Trusted app fields retain the
+smaller `shellContextMenu` editing menu.
+
+Menus are built only on the native context-menu event. Choices, including nested
+extension entries, recheck document revision, URL, availability and native
+ownership. Navigation and destruction dismiss the menu; hidden views reject old
+choices. Saving rechecks the document after the file picker returns. These paths
+perform no authentication or network work while constructing menus. Only an
+editable password target receives the bounded field-handle probe; it reads no value.
+
+Run `node .erb/scripts/run-panel-context-menu-smoke.cjs` from `apps/browser` for
+real native right-click events, page/link/image/edit menus, password filling,
+clipboard destination, panel history,
+docked/floating ownership and stale nested/extension/hidden-action rejection.
+The disposable fixture substitutes cached browser search preferences and intercepts
+clipboard writes to protect the user's clipboard. It
+uses real WebContents and native menus; its parent removes the profile after
+Electron exits. It does not sign in to a vault or exercise system print/save dialogs.
 
 A validated native menu choice supplies the existing side-panel user gesture
 gate before dispatching the extension worker's `onClicked` event. Page clicks
@@ -766,3 +799,20 @@ claims and activity views. Pending website dialogs retain ownership until
 handled or stopped. A disconnected request cannot claim pages or clear a
 replacement session's ownership when its delayed work finishes. Terminal
 activity events also remove the matching renderer entry as a fallback.
+
+## Installation scope and extension account state
+
+Installation defaults to **All groups**, which shares the extension's account,
+settings and native unlock session across approved groups. **This group** keeps
+extension data in that login profile. Website cookies and browsing storage remain
+separate in both modes. Shared storage uses the installed extension's identity and
+the existing catalog's access policy; disabling or excluding a profile prevents it
+from reading or receiving shared changes. Native content-script storage mirrors
+retain Chrome's access-level checks, and managed policy storage is separate.
+
+The native adapter supplies `runtime.getContexts` for its registered panel and
+popup documents, extension tabs and running workers. It validates filters, keeps
+context IDs stable within a document, rotates them on navigation, and removes
+closed documents. Offscreen storage helpers are not user extension contexts and
+are omitted. This prevents providers from relying on Chromium's incomplete
+classification of embedded Kudium views.

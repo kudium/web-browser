@@ -49,40 +49,30 @@ export function observePasskeyFailures() {
 export function passkeyFailureMessage(
   error: string,
   operation: 'get' | 'create',
-  system: boolean,
+  _system: boolean,
 ) {
   if (error === 'SecurityError')
     return {
       message: 'This website could not request a passkey',
-      detail:
-        'The request did not meet WebAuthn security requirements. Use another sign-in method or contact the website. Kudium cannot override these checks.',
+      detail: 'Try another sign-in method, or contact the website for help.',
       providerAction: false,
     };
   if (error === 'InvalidStateError' && operation === 'create')
     return {
       message: 'A passkey may already exist',
       detail:
-        'The authenticator rejected this registration because a matching credential already exists. Try signing in with that passkey or use another sign-in method.',
+        'Try signing in with your existing passkey.',
       providerAction: false,
     };
   return {
     message:
       operation === 'create'
         ? 'Passkey was not added'
-        : 'Passkey sign-in did not complete',
-    detail: [
-      error === 'NotSupportedError'
-        ? 'The available authenticator could not support this request.'
-        : ['OperationError', 'UnknownError'].includes(error)
-          ? 'The passkey provider could not complete the request. Try again or use another sign-in method.'
-          : 'No passkey was returned. The request may have been cancelled, timed out, or found no matching passkey.',
-      !system
-        ? 'iCloud Keychain and phone pairing are not available in this version of Kudium.'
-        : '',
-      'For Bitwarden, open and unlock your vault, then retry on this website.',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+        : 'No passkey available',
+    // A generic failure does not establish whether a particular vault has one.
+    detail: operation === 'create'
+      ? 'Try again, or use another sign-in method.'
+      : 'Try another sign-in method, or unlock your password manager and try again.',
     providerAction: true,
   };
 }

@@ -15,6 +15,8 @@ import {
 } from '../../../browser/aiProviders';
 import { AI_DEFAULTS, AISettings } from '../../../browser/ai';
 import { useAIPagePreference } from '../../../utils/useAIPagePreference';
+import { AIGroupContextControl } from '../../UI/AIGroupContextControl';
+import { aiGroupContextPolicy, type AIGroupContextPolicy } from '../../../browser/aiGroupContextPolicy';
 
 const providers = AI_PROVIDERS;
 const errorText = (reason: Error) =>
@@ -45,6 +47,17 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
   const [modelError, setModelError] = useState('');
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
+  const [policyError, setPolicyError] = useState('');
+  const changeGroupContextPolicy = async (groupContextPolicy: AIGroupContextPolicy) => {
+    setBusy(true);
+    setPolicyError('');
+    try {
+      setSaved(await window.electron.ai.settings({ endpoint: saved.endpoint, model: saved.model,
+        remember: saved.remembered, groupContextPolicy }));
+    } catch (reason) { setPolicyError(errorText(reason as Error)); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => window.electron.ai.onSettings?.(value => setSaved(value)), []);
   useEffect(() => {
     let alive = true;
     setError('');
@@ -220,7 +233,7 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
         aria-labelledby="ai-external-tab"
         hidden={tab !== 'external'}
       >
-        <ExternalAISettings onOpenAccount={onOpenAccount} />
+        <ExternalAISettings onOpenAccount={onOpenAccount} active={tab === 'external'} />
       </div>
       <div
         role="tabpanel"
@@ -458,6 +471,9 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
         </form>
       </div>
       <div className="preference-card ai-display-preferences">
+        <AIGroupContextControl className="preference-row" value={aiGroupContextPolicy(saved.groupContextPolicy)}
+          disabled={!ready || busy} onChange={policy => { void changeGroupContextPolicy(policy); }} />
+        {policyError && <p role="alert" className="ai-model-help">{policyError}<StorageRecoveryAction message={policyError} /></p>}
         <div className="preference-row">
           <div>
             <strong id="ai-show-stats-label">Show stats</strong>

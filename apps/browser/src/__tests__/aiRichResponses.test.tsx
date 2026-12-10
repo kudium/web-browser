@@ -42,6 +42,43 @@ it('keeps the rich catalog deferred and discoverable, with only a small hint in 
   expect(aiRichInstructions().length).toBeLessThan(3800);
 });
 
+it('supplies exact presentation instructions before generating explicitly requested rich UI', () => {
+  const prompt = 'Use rich UI to compare React, Vue and Svelte in a sortable table. Add an expandable explanation of the trade-offs, then ask which framework I prefer with three selectable answers.';
+  const catalog = new AIToolCatalog();
+  expect(catalog.preloadIntent(prompt)).toContain('read_chat_ui');
+  const history = [{ role: 'system', content: AI_SYSTEM_PROMPT }, { role: 'user', content: prompt }];
+  const request = catalog.withGuidance(history);
+  expect(request[1]).toMatchObject({ role: 'system', kudiumToolGuide: 'chat_ui', content: aiRichInstructions() });
+  expect(request[2]).toBe(history[1]);
+  expect(catalog.withGuidance(request)).toEqual(request);
+  expect(history).toHaveLength(2);
+  expect(aiRichInstructions()).toContain('write the fenced block directly in your assistant response');
+  expect(aiRichInstructions()).toContain('Details("Inference location", "Local runs on this Mac; hosted runs on a provider.")');
+});
+
+it.each([{ family: 'chat_ui' }, { query: 'read_chat_ui' }])('loads the same exact guide through discovery and restores it after a pause: %j', (args) => {
+  const catalog = new AIToolCatalog();
+  const receipt = catalog.discover(args);
+  expect(receipt.workflowGuide).toContain(aiRichInstructions());
+  expect(catalog.withGuidance([])[0].content).toBe(aiRichInstructions());
+  const restored = new AIToolCatalog([{ tool_calls: [{ function: {
+    name: 'discover_tools', arguments: JSON.stringify(args),
+  } }] }]);
+  expect(restored.guidance()).toBe(aiRichInstructions());
+});
+
+it('keeps ordinary prompts light and excludes the guide when rich responses are disabled', () => {
+  const ordinary = new AIToolCatalog();
+  expect(ordinary.preloadIntent('Hello, explain React to me')).toEqual([]);
+  expect(ordinary.guidance()).toBe('');
+  const disabled = new AIToolCatalog([], ['read_chat_ui']);
+  expect(disabled.preloadIntent('Use rich UI with a sortable table')).toEqual([]);
+  expect(disabled.discover({ family: 'chat_ui' }).loaded).toEqual([]);
+  expect(disabled.guidance()).toBe('');
+  const restored = new AIToolCatalog([{ tool_calls: [{ function: { name: 'read_chat_ui' } }] }], ['read_chat_ui']);
+  expect(restored.guidance()).toBe('');
+});
+
 it('splits mixed Markdown and real OpenUI fences without interpreting nested examples', () => {
   expect(splitAIRichResponse(message(source)).map((part) => part.type)).toEqual(
     ['markdown', 'openui', 'markdown'],
@@ -61,6 +98,14 @@ it('splits mixed Markdown and real OpenUI fences without interpreting nested exa
   expect(
     splitAIRichResponse(repeated).filter((part) => part.type === 'openui'),
   ).toHaveLength(3);
+});
+
+it.each(['OpenUI', 'OPENUI-LANG', 'openui-lang'])('recognizes rich fences with Windows line endings and case variants: %s', language => {
+  const text = `Before\r\n\r\n\`\`\`${language}\r\n${source}\r\n\`\`\`\r\n\r\nAfter`;
+  const parts = splitAIRichResponse(text);
+  expect(parts.map(part => part.type)).toEqual(['markdown', 'openui', 'markdown']);
+  expect(parts[1]).toMatchObject({ closed: true, source: source + '\r\n' });
+  expect(parts[2]).toMatchObject({ text: '\n\r\nAfter' });
 });
 
 it('renders supported components and routes explicit link clicks through the existing group callback', async () => {
@@ -128,7 +173,8 @@ it.each([
   'root = Stack([Text(constructor)])',
   'root = Stack([Text("a" + "b")])',
   'root = Stack([Table(["One", "Two"], [["Missing cell"]])])',
-  'root = Text("Wrong root")',
+  'root = Stack([])',
+  'root = Stack([Text("")])',
   'root = Stack([Text("Unfinished',
 ])('falls back to inert text for unsafe or invalid rich output: %s', (code) => {
   const { container } = render(
@@ -183,6 +229,57 @@ it('streams progressively but cannot activate incomplete links, and retains the 
     await screen.findByRole('link', { name: /Project docs/ }),
   ).toHaveAttribute('href', 'https://example.com/docs');
   if (card) expect(view.container.querySelector('.ai-rich-link')).toBe(card);
+});
+
+it('recovers saved named-argument replies locally and keeps unrelated valid content visible', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const code = fs.readFileSync(path.join(__dirname, 'fixtures/openui-rejected-named-arguments.txt'), 'utf8');
+  render(<AIRichResponse source={code} streaming={false} />);
+  expect(screen.getByRole('table')).toHaveTextContent('Framework Comparison');
+  expect(screen.getByText('Trade-offs')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'React' })).toBeDisabled();
+  expect(screen.queryByText('View response as text')).toBeNull();
+});
+
+it.each([
+  'root = Stack([Table("wrong type", [])',
+  'root = Stack([Choices("Pick?", "wrong type")',
+  'root = Stack([Tasks([["Work", "Ready"]])',
+])('does not render malformed partial props or flash a final error while streaming: %s', code => {
+  render(<AIRichResponse source={code} streaming />);
+  expect(screen.getByRole('status')).toHaveTextContent('Building response');
+  expect(screen.queryByText('View response as text')).toBeNull();
+});
+
+it('retains safe streamed siblings while an invalid next component is incomplete', () => {
+  render(<AIRichResponse source={'root = Stack([Table(["C"],[["Visible"]]), Choices("Pick?", "wrong type")'} streaming />);
+  expect(screen.getByRole('table')).toHaveTextContent('Visible');
+  expect(screen.getByRole('button', { name: 'Sort by C' })).toBeDisabled();
+  expect(screen.queryByText('View response as text')).toBeNull();
+});
+
+it('keeps links and choices inactive after a closed fence until the entire response finishes', async () => {
+  const choose = jest.fn();
+  const text = message('root = Stack([LinkCard("Docs","https://example.com"),Choices("Pick?",["A","B"])])');
+  const view = render(<AIMessage text={text} rich streaming onSuggestion={choose} />);
+  const button = await screen.findByRole('button', { name: 'A' });
+  expect(button).toBeDisabled();
+  expect(screen.queryByRole('link')).toBeNull();
+  view.rerender(<AIMessage text={text} rich onSuggestion={choose} />);
+  expect(await screen.findByRole('link', { name: /Docs/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'A' })).toBeEnabled();
+});
+
+it('does not carry a selected answer into a different question rendered in the same position', () => {
+  const choose = jest.fn();
+  const view = render(<AIRichResponse source={'Stack([Choices("First question?", ["A", "B"])])'} streaming={false} onAnswer={choose} />);
+  fireEvent.click(screen.getByRole('button', { name: 'A' }));
+  expect(screen.getByRole('button', { name: 'A' })).toHaveAttribute('aria-pressed', 'true');
+  view.rerender(<AIRichResponse source={'Stack([Choices("Second question?", ["A", "C"])])'} streaming={false} onAnswer={choose} />);
+  expect(screen.getByRole('button', { name: 'A' })).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(screen.getByRole('button', { name: 'C' }));
+  expect(choose).toHaveBeenLastCalledWith('C', undefined);
 });
 
 it('handles every progressive prefix without a runtime failure or premature active link', async () => {

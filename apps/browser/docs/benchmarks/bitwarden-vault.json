@@ -9,8 +9,14 @@
     "version": "2026.11.0"
   },
   "outcome": "passed-vault-flows",
+  "sessionPhase": "restored",
+  "presentation": "retained-native-panel",
+  "startupVaultState": "locked",
   "verified": [
+    "restart retains the signed-in account without entering the email again",
+    "restart requires vault unlock while retaining the account session",
     "real sandbox vault sign-in",
+    "signed-in panel fits 320/500px and retains its document after close/reopen",
     "vault lock and master-password unlock",
     "dummy username and password autofill",
     "passkey saved in Bitwarden through its confirmation UI",
@@ -23,30 +29,76 @@
       "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
     },
     {
-      "phase": "sign-in",
-      "message": "Error refreshing access token:  Error: Cannot refresh access token, no refresh token or api keys are stored."
-    },
-    {
-      "phase": "sign-in",
-      "message": "Uncaught (in promise) Error: Cannot refresh access token, no refresh token or api keys are stored."
-    },
-    {
-      "phase": "lock-unlock",
+      "phase": "startup",
       "message": "Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'"
     },
     {
       "phase": "lock-unlock",
-      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
-    },
-    {
-      "phase": "passkey-create",
-      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
-    },
-    {
-      "phase": "passkey-cancel",
-      "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+      "message": "Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'"
     }
   ],
   "scope": "Dedicated sandbox vault on a disposable Electron profile using production adapters. No iCloud Keychain, vendor desktop pairing, real credentials, or installed-app release verified.",
-  "probeSha256": "59439e96fa9b3f139372b9a0001acb32176558eff969002f7bc5c62f48818883"
+  "probeSha256": "c02d325d57cf88ea62fed0e51dc2ee9fe036db3b89437e97a6bfa87c02e3e914",
+  "restart": {
+    "outcome": "passed-two-process-vault-flows",
+    "initial": {
+      "runtime": {
+        "electron": "45.5.0",
+        "chromium": "156.0.8078.109",
+        "arch": "arm64"
+      },
+      "extension": {
+        "id": "nngceckbapebfimnlniiiahkandclblb",
+        "version": "2026.11.0"
+      },
+      "outcome": "passed-vault-flows",
+      "sessionPhase": "initial",
+      "presentation": "retained-native-panel",
+      "startupVaultState": "locked",
+      "verified": [
+        "real sandbox vault sign-in",
+        "signed-in panel fits 320/500px and retains its document after close/reopen",
+        "vault lock and master-password unlock",
+        "dummy username and password autofill",
+        "passkey saved in Bitwarden through its confirmation UI",
+        "same passkey signs in with verified signature, RP, origin, challenge, presence and verification flags",
+        "closing the passkey prompt and aborting the ceremony preserves the workspace"
+      ],
+      "vendorWarnings": [
+        {
+          "phase": "startup",
+          "message": "Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist."
+        },
+        {
+          "phase": "startup",
+          "message": "Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'"
+        },
+        {
+          "phase": "lock-unlock",
+          "message": "Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'"
+        }
+      ],
+      "scope": "Dedicated sandbox vault on a disposable Electron profile using production adapters. No iCloud Keychain, vendor desktop pairing, real credentials, or installed-app release verified.",
+      "probeSha256": "c02d325d57cf88ea62fed0e51dc2ee9fe036db3b89437e97a6bfa87c02e3e914"
+    },
+    "restored": {
+      "verified": [
+        "restart retains the signed-in account without entering the email again",
+        "restart requires vault unlock while retaining the account session",
+        "real sandbox vault sign-in",
+        "signed-in panel fits 320/500px and retains its document after close/reopen",
+        "vault lock and master-password unlock",
+        "dummy username and password autofill",
+        "passkey saved in Bitwarden through its confirmation UI",
+        "same passkey signs in with verified signature, RP, origin, challenge, presence and verification flags",
+        "closing the passkey prompt and aborting the ceremony preserves the workspace"
+      ],
+      "startupVaultState": "locked"
+    }
+  },
+  "followupNativeFocus": {
+    "outcome": "stopped-before-vault-interaction",
+    "reason": "macOS did not activate the test window within the 3-second focus deadline. Both completed vault processes above passed.",
+    "browserChangesAfterCompletedRuns": false
+  }
 }

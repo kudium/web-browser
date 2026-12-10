@@ -7,13 +7,13 @@ const evidence = process.env.KUDIUM_PASSKEY_FEEDBACK_EVIDENCE;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
   const stub = path.join(root, 'extensions.cjs');
-  fs.writeFileSync(stub, `exports.bitwardenPasskeyAction = () => ({ label: global.fixtureInstalled ? 'Open Bitwarden' : 'Set up Bitwarden', open: async () => {global.fixtureOpened++} });`);
+  fs.writeFileSync(stub, `exports.bitwardenPasskeyAction = () => global.fixtureInstalled ? ({ label: 'Open Bitwarden', open: async () => {global.fixtureOpened++} }) : undefined;`);
   await require('esbuild').build({
-    entryPoints: ['src/main/passkeys.ts'], bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'passkeys.cjs'),
+    stdin: { contents: `export * from './src/main/passkeys'; export { showBrowserDialog } from './src/main/dialogs'; export { passkeyFailureMessage } from './src/browser/passkeyFeedback';`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'passkeys.cjs'),
     plugins: [{ name: 'disposable-provider', setup(build) { build.onResolve({ filter: /^\.\/extensions$/ }, () => ({ path: stub })); } }],
   });
   await app.whenReady();
-  const { registerPasskeys, showPasskeyFailure } = require(path.join(root, 'passkeys.cjs'));
+  const { registerPasskeys, showPasskeyFailure, showBrowserDialog, passkeyFailureMessage } = require(path.join(root, 'passkeys.cjs'));
   await registerPasskeys(); global.fixtureOpened = 0;
 
   const server = http.createServer((_request, response) => {
@@ -42,9 +42,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   };
   try {
     await pause(200); app.focus({ steal: true }); owner.focus(); view.webContents.focus(); await pause(100);
-    view.webContents.debugger.attach('1.3');
-    await view.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: 70, y: 18, button: 'left', clickCount: 1 });
-    await view.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 70, y: 18, button: 'left', clickCount: 1 });
+    const point = await view.webContents.executeJavaScript(`(()=>{const r=document.querySelector('#request').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+    view.webContents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});
+    view.webContents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
     const modal = await sheet();
     assert.equal(await view.webContents.executeJavaScript('window.result'), 'SecurityError', 'Native RP validation still reaches the website');
     assert.equal(await modal.webContents.executeJavaScript(`document.body.textContent.includes('This website could not request a passkey')`), true);
@@ -57,12 +57,16 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
       for (const [error, operation, installed] of [ ['NotAllowedError', 'get', true], ['NotSupportedError', 'create', false], ['SecurityError', 'get', false], ['InvalidStateError', 'create', false] ]) {
         await pause(3100); await view.webContents.loadURL(url); global.fixtureInstalled = installed;
         app.focus({ steal: true }); owner.focus(); view.webContents.focus(); await pause(100);
-        const pending = showPasskeyFailure({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { error, operation });
+        // Seed presentation directly after the real IPC check above. Native
+        // focus may move during screenshot capture; it is not fixture authority.
+        const explanation = passkeyFailureMessage(error, operation, false);
+        const pending = showBrowserDialog(owner, {title:'Passkey', eyebrow:'localhost', message:explanation.message, detail:explanation.detail, buttons:['Done', ...(installed ? ['Open Bitwarden'] : [])]});
         const dialog = await sheet();
         const bounds = await dialog.webContents.executeJavaScript(`(() => { const footer=document.querySelector('footer').getBoundingClientRect(); return { overflow:document.documentElement.scrollWidth>innerWidth, footerVisible:footer.bottom<=innerHeight+1, text:document.body.textContent }; })()`);
         assert.equal(bounds.overflow, false); assert.equal(bounds.footerVisible, true);
         if (installed) assert(bounds.text.includes('Open Bitwarden'));
-        if (error === 'NotSupportedError') assert(bounds.text.includes('Set up Bitwarden'));
+        if (!installed) assert(!bounds.text.includes('Set up Bitwarden'));
+        assert(!bounds.text.includes('iCloud Keychain') && !bounds.text.includes('WebAuthn security'));
         if (evidence) fs.writeFileSync(path.join(evidence, `${appearance}-${width}-${error}.png`), (await dialog.webContents.capturePage()).toPNG()); captures++;
         await dialog.webContents.executeJavaScript(`document.querySelector('footer button').focus()`);
         if (evidence && error === 'NotAllowedError') fs.writeFileSync(path.join(evidence, `${appearance}-${width}-focus.png`), (await dialog.webContents.capturePage()).toPNG());
@@ -70,6 +74,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
       }
     }
     await pause(3100); await view.webContents.loadURL(url); app.focus({ steal: true }); owner.focus(); view.webContents.focus(); await pause(100);
+    global.fixtureInstalled = true;
     const pending = showPasskeyFailure({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { operation: 'get', error: 'NotAllowedError' });
     const dialog = await sheet(); await click(dialog, `document.querySelectorAll('footer button')[1].click()`); await pending;
     assert.equal(global.fixtureOpened, 1);

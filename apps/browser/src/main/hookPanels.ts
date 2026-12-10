@@ -293,7 +293,7 @@ export function showHookPanel(binding: Binding, input: unknown) {
             binding.groupId,
           );
       };
-      attachPanelContextMenu(view.webContents, link, () => available(e), (params) => {
+      attachPanelContextMenu(view.webContents, link, () => available(e) && view.getVisible(), (params) => {
         if (params.isEditable) return [];
         const content = e.output.content;
         const text = content.type === 'json' ? JSON.stringify(content.value, null, 2)

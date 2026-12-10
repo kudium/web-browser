@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.42', date: '2026-12-09', title: 'Shared extension accounts and steadier AI',
+    highlights: [
+      ['One extension account across groups', 'Extensions installed for All groups share account and settings storage, with persistent data retained after restart. Choose This group for separate extension data. Website sign-in data remains scoped to its group. Vault unlock follows your password manager settings.'],
+      ['A better Bitwarden panel', 'Bitwarden opens in a retained, resizable panel. Improved extension context discovery helps verification dialogs find their panel, and passkey feedback uses short, clear messages.'],
+      ['Generate passwords from a form', 'Choose Form, then Generate password in the context menu to fill a password field or copy a generated password when no field is available. Web pages in panels use the shared browser context menu.'],
+      ['Automatic AI context management', 'AI requests use a bounded context budget and preserve protected instructions and completed actions. Choose Auto or a supported context window, and control group context access per AI session.'],
+      ['More reliable rich replies', 'Bounded formatting recovery helps display supported interactive replies, with a readable fallback when a response cannot be rendered.'],
+      ['Manage external AI sessions', 'External AI settings show active connections and their group scope, with clearer local and tunnel connection controls.'],
+    ],
+  },
+  {
     version: '1.0.41', date: '2026-12-09', title: 'Interactive replies and a cleaner chat composer',
     highlights: [
       ['Rich responses you control', 'Chat can show sortable comparisons, expandable details, link cards and selectable replies. Rich responses is on by default in the model picker; turn it off for Markdown replies without the extra rich-response instructions.'],

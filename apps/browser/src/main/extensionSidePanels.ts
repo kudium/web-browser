@@ -8,9 +8,27 @@ import {
 import type { Extension, WebFrameMain } from 'electron';
 import type { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { attachPanelContextMenu } from './shellContextMenu';
 import { sidebarPanelsFor, sidebarPanelHostFor } from './sidebarPanels';
+import { extensionPanelDefaults } from './extensionPanelDefaults';
+
+const panelOpeners = new WeakMap<
+  ElectronChromeExtensions,
+  (extensionId: string, window: BrowserWindow) => void
+>();
+
+/** Browser-owned actions use the same registered panel and profile validation. */
+export function openExtensionSidePanel(
+  api: ElectronChromeExtensions,
+  window: BrowserWindow,
+  extensionId: string,
+) {
+  const open = panelOpeners.get(api);
+  if (!open) throw new Error('Extension panel is unavailable');
+  open(extensionId, window);
+}
 
 interface PanelOptions {
   enabled?: boolean;
@@ -38,6 +56,7 @@ interface Context {
     >;
   };
   store: {
+    tabs?: Set<WebContents>;
     windows: Set<BrowserWindow>;
     lastFocusedWindowId?: number;
     addWindow(window: BrowserWindow): void;
@@ -138,6 +157,56 @@ export function attachExtensionSidePanels(
     };
   }
   const popupWindows = new WeakMap<WebContents, BrowserWindow>();
+  const pageContexts = new Map<WebContents, { contextId: string; type: 'POPUP' | 'SIDE_PANEL'; owner: BrowserWindow; extensionId: string }>();
+  const contextIds = new WeakMap<WebContents, string>();
+  const workerContextIds = new Map<number, string>();
+  const recordContext = (contents: WebContents, extensionId: string, owner: BrowserWindow, type: 'POPUP' | 'SIDE_PANEL') => {
+    pageContexts.set(contents, { contextId: randomUUID(), extensionId, owner, type });
+    contents.once('destroyed', () => pageContexts.delete(contents));
+    contents.on('did-start-navigation', (event) => {
+      if (event.isSameDocument || event.isMainFrame === false) return;
+      const context = pageContexts.get(contents);
+      if (context) context.contextId = randomUUID();
+    });
+  };
+  handle('runtime.getContexts', (event, filter = {}) => {
+    object(filter);
+    const extension = event.extension && ctx.session.extensions.getExtension(event.extension.id);
+    if (!extension) throw new Error('Extension is unavailable');
+    const keys = new Set(['contextTypes', 'contextIds', 'documentIds', 'documentUrls', 'documentOrigins', 'tabIds', 'windowIds', 'frameIds', 'incognito']);
+    if (Object.keys(filter).some(key => !keys.has(key))) throw new Error('Invalid extension context filter');
+    for (const [key, value] of Object.entries(filter)) {
+      if (key === 'incognito' ? typeof value !== 'boolean' : !Array.isArray(value) || value.length > 100 || value.some(v => ['tabIds', 'windowIds', 'frameIds'].includes(key) ? !Number.isSafeInteger(v) : typeof v !== 'string'))
+        throw new Error('Invalid extension context filter');
+    }
+    const contexts: Array<Record<string, any>> = [];
+    const addPage = (contents: WebContents, contextId: string, contextType: string, owner?: BrowserWindow) => {
+      if (contents.isDestroyed()) return;
+      const url = contents.getURL();
+      if (!url.startsWith(`chrome-extension://${extension.id}/`)) return;
+      contexts.push({ contextId, contextType, tabId: ctx.store.tabs?.has(contents) ? contents.id : -1,
+        windowId: owner?.id ?? -1, frameId: 0, incognito: false, documentUrl: url,
+        documentOrigin: `chrome-extension://${extension.id}` });
+    };
+    for (const [contents, context] of pageContexts) {
+      if (context.extensionId === extension.id) addPage(contents, context.contextId, context.type, popupWindows.get(contents) || context.owner);
+    }
+    for (const contents of ctx.store.tabs || []) {
+      if (!contextIds.has(contents)) {
+        contextIds.set(contents, randomUUID());
+        contents.on('did-start-navigation', event => { if (!event.isSameDocument && event.isMainFrame !== false) contextIds.set(contents, randomUUID()); });
+      }
+      addPage(contents, contextIds.get(contents)!, 'TAB', ctx.store.tabToWindow.get(contents));
+    }
+    for (const [version, worker] of Object.entries(ctx.session.serviceWorkers?.getAllRunning() || {})) {
+      if (!worker.scriptUrl.startsWith(`chrome-extension://${extension.id}/`)) continue;
+      const versionId = Number(version);
+      if (!workerContextIds.has(versionId)) workerContextIds.set(versionId, randomUUID());
+      contexts.push({ contextId: workerContextIds.get(versionId), contextType: 'BACKGROUND', tabId: -1, windowId: -1, frameId: -1, incognito: false });
+    }
+    const fields: Record<string, string> = { contextTypes: 'contextType', contextIds: 'contextId', documentIds: 'documentId', documentUrls: 'documentUrl', documentOrigins: 'documentOrigin', tabIds: 'tabId', windowIds: 'windowId', frameIds: 'frameId' };
+    return contexts.filter(context => Object.entries(filter).every(([key, value]) => key === 'incognito' ? context.incognito === value : (value as unknown[]).includes(context[fields[key]])));
+  });
   const currentWindowHandler = ctx.router.handlers.get('windows.getCurrent');
   const queryTabsHandler = ctx.router.handlers.get('tabs.query');
   if (queryTabsHandler) {
@@ -167,6 +236,8 @@ export function attachExtensionSidePanels(
     };
   }
   const globalOptions = new Map<string, PanelOptions>();
+  // Reloading an extension invalidates its retained documents even at the same URL.
+  const extensionGenerations = new Map<string, number>();
   const tabOptions = new Map<string, Map<number, PanelOptions>>();
   const behaviors = new Map<string, boolean>();
   const gestures = new Map<string, number>();
@@ -180,7 +251,11 @@ export function attachExtensionSidePanels(
   );
   type Settings = Record<
     string,
-    { options?: PanelOptions; openPanelOnActionClick?: boolean }
+    {
+      options?: PanelOptions;
+      openPanelOnActionClick?: boolean;
+      actionBehaviorExplicit?: boolean;
+    }
   >;
   const readSettings = (): Settings => {
     try {
@@ -194,12 +269,22 @@ export function attachExtensionSidePanels(
     }
   };
   let settings = readSettings();
+  const actionOpensPanel = (extensionId: string) => {
+    const extension = ctx.session.extensions.getExtension(extensionId);
+    return (
+      behaviors.get(extensionId) ??
+      (extension ? extensionPanelDefaults(extension).openOnAction : false)
+    );
+  };
   const save = (extensionId: string) => {
     // Read current records so other profiles' writes are preserved.
     settings = readSettings();
     settings[`${profileId}:${extensionId}`] = {
       options: globalOptions.get(extensionId),
-      openPanelOnActionClick: behaviors.get(extensionId) || false,
+      ...(behaviors.has(extensionId) && {
+        openPanelOnActionClick: behaviors.get(extensionId),
+        actionBehaviorExplicit: true,
+      }),
     };
     fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
     fs.writeFileSync(settingsFile + '.tmp', JSON.stringify(settings), {
@@ -226,16 +311,28 @@ export function attachExtensionSidePanels(
   const currentOptions = (extension: Extension, window: BrowserWindow) => {
     const tab = ctx.store.getActiveTabFromWindow(window);
     const override = tab && tabOptions.get(extension.id)?.get(tab.id);
+    const options = getOptions(extension, tab?.id);
+    const vault = extensionPanelDefaults(extension);
+    if (
+      vault.openOnAction &&
+      (options.enabled === false ||
+        options.path === extension.manifest.side_panel?.default_path)
+    )
+      return {
+        tab,
+        scope: 'vault' as const,
+        options: { enabled: true, path: vault.path },
+      };
     return {
       tab,
       scope: override ? tab!.id : undefined,
-      options: getOptions(extension, tab?.id),
+      options,
     };
   };
   const panelId = (
     extensionId: string,
     window: BrowserWindow,
-    scope?: number,
+    scope?: number | 'vault',
   ) =>
     `extension:${profileId}:${extensionId}:${window.id}:${scope === undefined ? 'global' : scope}`;
   const recordInput = (
@@ -257,7 +354,10 @@ export function attachExtensionSidePanels(
     extension: Extension,
     window: BrowserWindow,
     available: () => boolean,
+    menuVisible: () => boolean = () => true,
+    contextType: 'POPUP' | 'SIDE_PANEL' = 'SIDE_PANEL',
   ) => {
+    recordContext(contents, extension.id, window, contextType);
     ctx.store.tabToWindow.set(contents, window);
     contents.once('destroyed', () => ctx.store.tabToWindow.delete(contents));
     recordInput(contents, extension.id, window);
@@ -275,7 +375,7 @@ export function attachExtensionSidePanels(
         /* Reject invalid or privileged destinations. */
       }
     };
-    attachPanelContextMenu(contents, openLink, available, (params) =>
+    attachPanelContextMenu(contents, openLink, () => available() && menuVisible(), (params) =>
       api.getContextMenuItems(contents, params),
     );
     contents.setWindowOpenHandler(({ url: destination }) => {
@@ -375,7 +475,7 @@ export function attachExtensionSidePanels(
       !window.isDestroyed() &&
       !!ctx.session.extensions.getExtension(extension.id);
     const contents = popup.webContents;
-    configureExtensionPage(contents, extension, window, available);
+    configureExtensionPage(contents, extension, window, available, () => true, 'POPUP');
     popups.set(popup, extension.id);
     popupWindows.set(contents, popup);
     const close = () => {
@@ -416,17 +516,30 @@ export function attachExtensionSidePanels(
         if (window.isDestroyed()) continue;
         const host = sidebarPanelHostFor(window);
         if (!host) continue;
-        const scopes: Array<number | undefined> = [
+        const scopes: Array<number | 'vault' | undefined> = [
           undefined,
+          ...(extensionPanelDefaults(extension).openOnAction
+            ? ['vault' as const]
+            : []),
           ...(tabOptions.get(extension.id)?.keys() || []),
         ];
         for (const scope of scopes) {
           if (
-            scope !== undefined &&
+            typeof scope === 'number' &&
             ctx.store.tabToWindow.get(ctx.store.getTabById(scope)!) !== window
           )
             continue;
-          const options = getOptions(extension, scope);
+          const options =
+            scope === 'vault'
+              ? { enabled: true, path: extensionPanelDefaults(extension).path }
+              : getOptions(extension, scope);
+          // The reviewed vault mode replaces Bitwarden's empty placeholder.
+          if (
+            scope === undefined &&
+            extensionPanelDefaults(extension).openOnAction &&
+            options.path === extension.manifest.side_panel?.default_path
+          )
+            continue;
           if (!options.path || options.enabled === false) continue;
           let url: string;
           try {
@@ -438,7 +551,7 @@ export function attachExtensionSidePanels(
           wanted.add(key);
           const details = () => ({
             windowId: window.id,
-            ...(scope !== undefined && { tabId: scope }),
+            ...(typeof scope === 'number' && { tabId: scope }),
             path: options.path,
           });
           host.register({
@@ -457,7 +570,7 @@ export function attachExtensionSidePanels(
                   )
               : undefined,
             groupId: `extension:${extension.id}`,
-            contentKey: url,
+            contentKey: `${url}:${extensionGenerations.get(extension.id) || 0}`,
             available: () => {
               const current = currentOptions(extension, window);
               return Boolean(
@@ -491,6 +604,7 @@ export function attachExtensionSidePanels(
                     current.options.enabled !== false
                   );
                 },
+                () => view.getVisible(),
               );
               void view.webContents.loadURL(url).catch(() => {});
               return view;
@@ -559,6 +673,20 @@ export function attachExtensionSidePanels(
       panelId(extension.id, window, current.scope),
     );
   };
+  panelOpeners.set(api, (extensionId, window) => {
+    const extension = ctx.session.extensions.getExtension(extensionId);
+    const host = sidebarPanelHostFor(window);
+    if (
+      !extension ||
+      !extension.manifest.permissions?.includes('sidePanel') ||
+      window.isDestroyed() ||
+      !ctx.store.windows.has(window) ||
+      !host ||
+      host.activeSession !== ctx.session
+    )
+      throw new Error('Extension panel is unavailable in this group');
+    open(extension, window);
+  });
   const apiOptions = { permission: 'sidePanel' };
   handle(
     'sidePanel.getOptions',
@@ -608,7 +736,7 @@ export function attachExtensionSidePanels(
   handle(
     'sidePanel.getPanelBehavior',
     (event) => ({
-      openPanelOnActionClick: behaviors.get(extensionFor(event).id) || false,
+      openPanelOnActionClick: actionOpensPanel(extensionFor(event).id),
     }),
     apiOptions,
   );
@@ -639,6 +767,14 @@ export function attachExtensionSidePanels(
         5000
       )
         throw new Error('sidePanel.open requires a user gesture');
+      // A browser-owned vault fallback must not override an extension's explicit
+      // disabled options when it calls the standard sidePanel API itself.
+      const optionsForTab = getOptions(
+        extension,
+        ctx.store.getActiveTabFromWindow(window)?.id,
+      );
+      if (optionsForTab.enabled === false || !optionsForTab.path)
+        throw new Error('Side panel is disabled or has no path');
       open(extension, window);
     },
     apiOptions,
@@ -677,7 +813,7 @@ export function attachExtensionSidePanels(
     ) {
       gestures.set(`${extension.id}:${window.id}`, Date.now());
       if (
-        behaviors.get(extension.id) &&
+        actionOpensPanel(extension.id) &&
         extension.manifest.permissions?.includes('sidePanel')
       ) {
         open(extension, window);
@@ -693,12 +829,14 @@ export function attachExtensionSidePanels(
       gestures.set(`${extensionId}:${window.id}`, Date.now());
   });
   api.on('browser-action-popup-created', (popup) => {
-    if (popup.browserWindow && popup.parent)
+    if (popup.browserWindow && popup.parent) {
+      recordContext(popup.browserWindow.webContents, popup.extensionId, popup.parent, 'POPUP');
       recordInput(
         popup.browserWindow.webContents,
         popup.extensionId,
         popup.parent,
       );
+    }
   });
   const restore = (extension: Extension) => {
     const saved = settings?.[`${profileId}:${extension.id}`];
@@ -716,10 +854,23 @@ export function attachExtensionSidePanels(
       }
       globalOptions.set(extension.id, options);
     }
-    if (typeof saved?.openPanelOnActionClick === 'boolean')
+    // Older saves recorded false merely because the worker disabled its blank
+    // side panel. The reviewed Bitwarden package never sets action behavior.
+    const legacyBitwardenDefault =
+      extensionPanelDefaults(extension).openOnAction &&
+      saved?.openPanelOnActionClick === false &&
+      !saved.actionBehaviorExplicit;
+    if (
+      typeof saved?.openPanelOnActionClick === 'boolean' &&
+      !legacyBitwardenDefault
+    )
       behaviors.set(extension.id, saved.openPanelOnActionClick);
   };
   ctx.session.extensions.on('extension-loaded', (_event, extension) => {
+    extensionGenerations.set(
+      extension.id,
+      (extensionGenerations.get(extension.id) || 0) + 1,
+    );
     restore(extension);
     refresh();
   });

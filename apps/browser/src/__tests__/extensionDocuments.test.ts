@@ -7,6 +7,9 @@ import {
   assertExtensionDocument,
 } from '../main/extensionDocuments';
 jest.mock('electron', () => ({}));
+jest.mock('../main/shellContextMenu', () => ({
+  attachPanelContextMenu: jest.fn(),
+}));
 
 test('extension document addresses reject credentials, ports and other privileged protocols', () => {
   const id = 'a'.repeat(32);

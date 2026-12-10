@@ -6,12 +6,15 @@ import {
   attachExtensionSidePanels,
   extensionPanelURL,
   extensionActiveTab,
+  openExtensionSidePanel,
 } from '../main/extensionSidePanels';
+import { extensionPanelDefaults } from '../main/extensionPanelDefaults';
 
 let mockRoot: string;
 const mockHosts = new Map<any, any>();
 const mockViews: any[] = [];
 const mockWindows: any[] = [];
+jest.mock('../main/preferences', () => ({ getBrowserPreferences: () => ({}) }));
 jest.mock('../main/sidebarPanels', () => ({
   sidebarPanelsFor: (window: any) => mockHosts.get(window),
   sidebarPanelHostFor: (window: any) => mockHosts.get(window),
@@ -53,19 +56,37 @@ jest.mock('electron', () => ({
   }),
 }));
 
-function fixture(extraHandlers: Array<[string, any]> = [], manage?: any) {
+function fixture(
+  extraHandlers: Array<[string, any]> = [],
+  manage?: any,
+  bitwarden = false,
+) {
   const extension = {
-    id: 'a'.repeat(32),
+    id: bitwarden ? 'nngceckbapebfimnlniiiahkandclblb' : 'a'.repeat(32),
     name: 'Panel fixture',
     path: path.join(mockRoot, 'extension'),
     manifest: {
       permissions: ['sidePanel'],
-      side_panel: { default_path: 'panel.html' },
+      side_panel: {
+        default_path: bitwarden ? 'sidepanel-disabled.html' : 'panel.html',
+      },
+      ...(bitwarden && {
+        version: '2026.11.0',
+        action: { default_popup: 'popup/index.html' },
+      }),
     },
   };
   fs.mkdirSync(extension.path);
   for (const file of ['panel.html', 'alternate.html'])
     fs.writeFileSync(path.join(extension.path, file), '<title>Panel</title>');
+  if (bitwarden) {
+    fs.mkdirSync(path.join(extension.path, 'popup'));
+    fs.writeFileSync(
+      path.join(extension.path, 'popup/index.html'),
+      '<title>Vault</title>',
+    );
+    fs.writeFileSync(path.join(extension.path, 'sidepanel-disabled.html'), '');
+  }
   const window = Object.assign(new EventEmitter(), {
     id: 1,
     isDestroyed: () => false,
@@ -149,6 +170,7 @@ function fixture(extraHandlers: Array<[string, any]> = [], manage?: any) {
     originalActivate,
     profileSession,
     api,
+    reload: () => extensions.emit('extension-loaded', {}, extension),
     unload: () => {
       loaded = false;
       extensions.emit('extension-unloaded', {}, extension);
@@ -272,6 +294,17 @@ test('toolbar action behavior opens the shared host and its view retains profile
   Object.defineProperty(view, 'webContents', { value: undefined });
   expect(() => contents.emit('destroyed')).not.toThrow();
   expect(f.store.tabToWindow.has(contents)).toBe(false);
+});
+
+test('extension reload replaces its document key while ordinary refresh retains it', () => {
+  const f = fixture();
+  const original = [...f.providers.values()][0];
+  f.setTab(11);
+  expect([...f.providers.values()][0].contentKey).toBe(original.contentKey);
+  f.reload();
+  const reloaded = [...f.providers.values()][0];
+  expect(reloaded.contentKey).not.toBe(original.contentKey);
+  expect(reloaded.info.id).toBe(original.info.id);
 });
 
 test('extension unloading destroys its registrations', () => {
@@ -465,4 +498,80 @@ test('unloading an extension or closing its owner releases its popup without clo
     create(f.event, { type: 'popup', url: 'panel.html' }),
   ).rejects.toThrow('unavailable');
   expect(f.window.isDestroyed()).toBe(false);
+});
+
+test('Bitwarden opens a retained vault panel even when its vendor side panel is disabled', () => {
+  const f = fixture([], undefined, true);
+  expect(f.call('getOptions').path).toBe('sidepanel-disabled.html');
+  f.call('setOptions', { enabled: false });
+  const vault = [...f.providers.values()].find((provider) =>
+    provider.info.id.endsWith(':vault'),
+  );
+  expect(vault.contentKey).toContain('popup/index.html?uilocation=sidebar');
+  expect(vault.available()).toBe(true);
+  expect(f.call('getPanelBehavior')).toEqual({ openPanelOnActionClick: true });
+  f.click();
+  expect(f.host.activate).toHaveBeenCalledWith(vault.info.id);
+  expect(f.originalActivate).not.toHaveBeenCalled();
+  openExtensionSidePanel(f.api as any, f.window as any, f.extension.id);
+  f.host.activeSession = {};
+  expect(() =>
+    openExtensionSidePanel(f.api as any, f.window as any, f.extension.id),
+  ).toThrow('unavailable');
+});
+
+test('reviewed panel defaults preserve unknown versions and explicit popup behavior', () => {
+  const f = fixture([], undefined, true);
+  expect(
+    extensionPanelDefaults({
+      ...f.extension,
+      manifest: { ...f.extension.manifest, version: '2027.1.0' },
+    } as any).openOnAction,
+  ).toBe(false);
+  f.call('setPanelBehavior', { openPanelOnActionClick: false });
+  f.click();
+  expect(f.originalActivate).toHaveBeenCalled();
+});
+
+test('Bitwarden migrates an incidental saved popup default and preserves explicit choices', () => {
+  const key = 'profile-a:nngceckbapebfimnlniiiahkandclblb';
+  fs.writeFileSync(
+    path.join(mockRoot, 'extension-side-panels.json'),
+    JSON.stringify({
+      [key]: { options: { enabled: false }, openPanelOnActionClick: false },
+    }),
+  );
+  const f = fixture([], undefined, true);
+  expect(f.call('getPanelBehavior')).toEqual({ openPanelOnActionClick: true });
+  f.click();
+  expect(f.originalActivate).not.toHaveBeenCalled();
+  f.call('setPanelBehavior', { openPanelOnActionClick: false });
+  const saved = JSON.parse(
+    fs.readFileSync(path.join(mockRoot, 'extension-side-panels.json'), 'utf8'),
+  )[key];
+  expect(saved.actionBehaviorExplicit).toBe(true);
+  expect(saved.openPanelOnActionClick).toBe(false);
+});
+
+test('runtime contexts identify retained panels, keep document identity stable, and remove closed documents', () => {
+  const f = fixture();
+  f.reload();
+  const provider = [...f.providers.values()][0];
+  const view = provider.createView();
+  const url = `chrome-extension://${f.extension.id}/panel.html`;
+  view.webContents.getURL = () => url;
+  view.webContents.isDestroyed = () => false;
+  const query = (filter: any = {}) => f.router.handlers.get('runtime.getContexts').callback(f.event, filter);
+  const [context] = query({ contextTypes: ['SIDE_PANEL'] });
+  expect(context).toMatchObject({ contextType: 'SIDE_PANEL', windowId: f.window.id, tabId: -1, documentUrl: url });
+  expect(query()[0].contextId).toBe(context.contextId);
+  expect(query({ contextTypes: ['POPUP'] })).toEqual([]);
+  expect(query({ documentUrls: [url] })).toHaveLength(1);
+  expect(() => query({ documentUrls: 'invalid' })).toThrow('filter');
+  view.webContents.emit('did-start-navigation', { isSameDocument: true });
+  expect(query()[0].contextId).toBe(context.contextId);
+  view.webContents.emit('did-start-navigation', { isSameDocument: false });
+  expect(query()[0].contextId).not.toBe(context.contextId);
+  view.webContents.emit('destroyed');
+  expect(query()).toEqual([]);
 });

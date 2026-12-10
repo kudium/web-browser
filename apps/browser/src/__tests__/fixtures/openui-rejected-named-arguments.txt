@@ -1,0 +1,5 @@
+root = Stack([Table(["Framework", "Compiler", "Learning Curve", "Virtual DOM"], [
+  ["React", "Partial", "Steep", "Full"],
+  ["Vue", "Partial", "Moderate", "Full"],
+  ["Svelte", "Full", "Gentle", "None"]
+]), Details(title="Trade-offs", text="React uses a virtual DOM which adds a reconciliation step on every update, making it powerful but sometimes slower. Vue also uses a virtual DOM, offering a sweet spot between React's ecosystem and Svelte's raw speed. Svelte shifts most work to compile-time, eliminating the virtual DOM and delivering silky-smooth performance—though you trade some ecosystem magic. Choose React if you want the largest community and component marketplace; Vue for balanced tooling and gentle adoption; Svelte for raw performance and smaller bundle sizes."), Choices("Which framework do you prefer?", ["React", "Vue", "Svelte"])]), title="Framework Comparison"}

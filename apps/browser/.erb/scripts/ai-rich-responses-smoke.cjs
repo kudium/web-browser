@@ -7,6 +7,9 @@ const assert = require('node:assert/strict');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-rich-response-'));
 app.setPath('userData', temporary);
 const evidence = process.env.KUDIUM_RICH_RESPONSE_EVIDENCE;
+const generated = fs.readFileSync(process.env.KUDIUM_RICH_GENERATED_RESPONSE ||
+  path.resolve(__dirname, '../../src/__tests__/fixtures/openui-corrected-named-arguments.txt'), 'utf8');
+const savedBroken = fs.readFileSync(path.resolve(__dirname, '../../src/__tests__/fixtures/openui-rejected-named-arguments.txt'), 'utf8');
 process.chdir(path.resolve(__dirname, '../..'));
 const source = 'root = Stack([LinkCard("Atlas Studio project documentation and API reference", "https://example.test/docs", "Review the project before choosing the next step."), Table(["Model", "Location", "Cost"], [["Local Qwen", "This Mac", "No provider fee"], ["Cloud model", "Hosted", "Metered"]], "Model comparison"), Tasks([["Inspect project", "done"], ["Choose model", "pending"]], "Next steps"), Details("Why these options", "Local keeps inference on this Mac. Cloud uses a hosted provider."), Choices("Which model should we use?", ["Local Qwen", "Cloud model"])])';
 const reply = code => `Here are the options for Atlas Studio.\n\n\`\`\`openui-lang\n${code}\n\`\`\``;
@@ -118,6 +121,43 @@ app.whenReady().then(async () => {
       assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'),false);
       await evaluate(`document.querySelector('.ai-rich-table').focus();document.querySelector('.ai-rich-table').scrollLeft=200`);
       await capture('table-scroll');
+      if (generated) {
+        await evaluate(`window.setFixture({active:true,text:${JSON.stringify(generated)}})`);
+        await until('.ai-rich-table');
+        assert.equal(await evaluate('document.querySelectorAll(".ai-rich-fallback").length'), 0);
+        assert.equal(await evaluate('document.querySelectorAll(".ai-rich-table tbody tr").length'), 3);
+        assert.deepEqual(await evaluate('[...document.querySelectorAll(".ai-rich-choices button")].map(button=>button.textContent)'), ['React', 'Vue', 'Svelte']);
+        await evaluate(`document.querySelector('.ai-rich-details').open=true;document.querySelector('.ai-rich-table th button').click();document.querySelectorAll('.ai-rich-choices button')[1].focus()`);
+        assert.equal(await evaluate('document.querySelector(".ai-rich-table th").getAttribute("aria-sort")'), 'ascending');
+        assert(await evaluate('document.querySelector(".ai-rich-details").textContent.toLowerCase().includes("virtual dom")'));
+        await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+        await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {type:'char',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});
+        await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+        await wait(50);
+        assert.equal(await evaluate('document.querySelector("textarea").value'), 'Vue');
+        assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'),false);
+        await capture('generated-comparison');
+      }
+      await evaluate(`window.setFixture({active:false,streaming:false,text:${JSON.stringify(reply(savedBroken))}})`);
+      await until('.ai-rich-table');
+      assert.equal(await evaluate('document.querySelectorAll(".ai-rich-fallback").length'),0);
+      assert.equal(await evaluate('document.querySelector("caption").textContent'),'Framework Comparison');
+      assert(await evaluate('[...document.querySelectorAll(".ai-rich-choices button")].every(button=>button.disabled)'));
+      await capture('saved-reply-recovery');
+
+      const malformedStream = 'root = Stack([Table(["Column"], [["Still visible"]]), Choices("Pick?", "invalid options")';
+      await evaluate(`window.setFixture({active:true,streaming:true,text:${JSON.stringify('```openui-lang\n'+malformedStream)}})`);
+      await until('.ai-rich-table');
+      assert.equal(await evaluate('document.querySelector("tbody").textContent'),'Still visible');
+      assert.equal(await evaluate('document.querySelector("th button").disabled'),true);
+      assert.equal(await evaluate('document.querySelectorAll(".ai-rich-fallback").length'),0);
+      await capture('streaming-recovery');
+
+      await evaluate(`window.setFixture({streaming:false,text:${JSON.stringify(reply('root = Stack([])'))}})`);
+      await until('.ai-rich-fallback');
+      assert.equal(await evaluate('document.querySelector(".ai-rich-recovery-notice").textContent'),'This rich response could not be displayed.');
+      await evaluate('document.querySelector(".ai-rich-fallback").open=true');
+      await capture('empty-response-recovery');
       assert.equal(popups,0);
       console.log(`PASS ${width}px ${appearance}: lazy chunk, cards/tables/tasks/choices, native keyboard/pointer, no automatic actions, disabled streaming/history, bounded table and text recovery`);
     }

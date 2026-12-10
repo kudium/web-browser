@@ -6,7 +6,6 @@ import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
 import type { SidebarPageWidths } from '../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageColumns } from './SidebarPageColumns';
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { aiContextManagement } from '../../browser/aiContextManagement';
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
@@ -29,7 +28,8 @@ import {
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
 import { AIReplyChoices } from './AIReplyChoices';
 import { AIThinkingSlider } from './AIThinkingSlider';
-import { isLocalAIEndpoint, isOllamaEndpoint } from '../../browser/aiProviders';
+import { aiGroupContextPolicy, type AIGroupContextPolicy } from '../../browser/aiGroupContextPolicy';
+import { isLocalAIEndpoint, isAppleAIEndpoint } from '../../browser/aiProviders';
 import type { AIContextWindow } from '../../browser/aiContextWindow';
 import { SidebarPanelHost } from './SidebarPanelHost';
 import type { RecentTabsSource } from './RecentTabsPanel';
@@ -566,25 +566,17 @@ export function AISidebar({
       showError(reason as Error);
     }
   };
-  const changeContextManagement = async (enabled: boolean) => {
-    try {
-      setSettings(
-        await window.electron.ai.settings({
-          endpoint: settings.endpoint,
-          model: settings.model,
-          remember: settings.remembered,
-          contextManagement: enabled,
-        })
-      );
-    } catch (reason) {
-      showError(reason as Error);
-    }
-  };
   const changeRichResponses = async (enabled: boolean) => {
     try {
       setSettings(await window.electron.ai.settings({endpoint:settings.endpoint,model:settings.model,
         remember:settings.remembered,richResponses:enabled}));
     } catch(reason) { showError(reason as Error); }
+  };
+  const changeGroupContextPolicy = async (groupContextPolicy: AIGroupContextPolicy) => {
+    try {
+      setSettings(await window.electron.ai.settings({ endpoint: settings.endpoint, model: settings.model,
+        remember: settings.remembered, groupContextPolicy }));
+    } catch (reason) { showError(reason as Error); }
   };
   const changeContextWindow = async (contextWindow: AIContextWindow) => {
     try {
@@ -2490,12 +2482,12 @@ export function AISidebar({
                   ]}
                   value={groupId ?? 'all'}
                   onChange={changeScope}
-                  footer={<div className="ai-scope-settings"><GroupPicker
+                />
+                <GroupPicker
                   label="AI permissions"
                   triggerClassName="ai-access-picker"
                   contentClassName="ai-access-popover"
                   searchable={false}
-                  triggerContent={<> <ShieldCheck size={15} /> Permissions </>}
                   optionIcon={accessIcon}
                   placeholder="Search access modes…"
                   disabled={
@@ -2521,7 +2513,6 @@ export function AISidebar({
                   }))}
                   value={permissions.effectiveMode}
                   onChange={changePermissions}
-                /></div>}
                 />
               </div>
               {aiConnected && !feedbackId && (
@@ -2563,19 +2554,13 @@ export function AISidebar({
                         unavailable
                       }
                       onChange={changeThinking}
-                      contextManagement={aiContextManagement(
-                        settings.endpoint,
-                        settings.contextManagement
-                      )}
-                      onContextManagementChange={changeContextManagement}
                       richResponses={settings.richResponses !== false}
+                      groupContextPolicy={aiGroupContextPolicy(settings.groupContextPolicy)}
+                      onGroupContextPolicyChange={changeGroupContextPolicy}
                       onRichResponsesChange={changeRichResponses}
                       contextWindow={settings.contextWindow}
-                      onContextWindowChange={
-                        isOllamaEndpoint(settings.endpoint)
-                          ? changeContextWindow
-                          : undefined
-                      }
+                      onContextWindowChange={changeContextWindow}
+                      contextWindowLimit={isAppleAIEndpoint(settings.endpoint) ? 4096 : undefined}
                     />
                   }
                 />

@@ -11,6 +11,7 @@ import {
 import { nativeMenuLabels, openTargetLabel } from '../browser/menuLabels';
 import { getBrowserPreferences } from './preferences';
 import { cleanLink } from '../utils/cleanLink';
+import { passwordGenerationMenu } from './passwordGenerationMenu';
 import {
   defaultSearchEngines,
   searchUrl,
@@ -21,12 +22,62 @@ import {
 export function fillFormMenu(
   loginActions: MenuItemConstructorOptions[],
   withAI: () => void,
-  personalDataActions: MenuItemConstructorOptions[] = []
+  personalDataActions: MenuItemConstructorOptions[] = [],
 ): MenuItemConstructorOptions {
   return {
     label: 'Form',
-    submenu: [{ label: 'Fill with AI', click: withAI }, ...personalDataActions, ...loginActions],
+    submenu: [
+      { label: 'Fill with AI', click: withAI },
+      ...personalDataActions,
+      ...loginActions,
+    ],
   };
+}
+
+export interface BrowserContextMenuOptions {
+  openInNewGroup?: boolean;
+  searchWithAI?: boolean;
+  pageActions?: boolean;
+  sharing?: boolean;
+  /** Rechecked on selection, including nested and extension-provided actions. */
+  isCurrent?: () => boolean;
+  useFrame?: boolean;
+  passwordGenerationAvailable?: () => boolean;
+}
+
+function guardContextActions(
+  entries: (MenuItemConstructorOptions | MenuItem)[],
+  isCurrent: () => boolean,
+): (MenuItemConstructorOptions | MenuItem)[] {
+  return entries.map((entry) => {
+    const click = entry.click;
+    const guarded = click
+      ? (
+          ...args: Parameters<NonNullable<MenuItemConstructorOptions['click']>>
+        ) => {
+          if (isCurrent()) Reflect.apply(click, entry, args);
+        }
+      : undefined;
+    if (typeof MenuItem === 'function' && entry instanceof MenuItem) {
+      // Extension entries are fresh native items from the shared menu registry.
+      if (guarded) entry.click = guarded;
+      if (entry.submenu) guardContextActions(entry.submenu.items, isCurrent);
+      return entry;
+    }
+    const template = entry as MenuItemConstructorOptions;
+    if (template.submenu && !Array.isArray(template.submenu))
+      guardContextActions(template.submenu.items, isCurrent);
+    return {
+      ...template,
+      ...(guarded && { click: guarded }),
+      ...(Array.isArray(template.submenu) && {
+        submenu: guardContextActions(
+          template.submenu,
+          isCurrent,
+        ) as MenuItemConstructorOptions[],
+      }),
+    };
+  });
 }
 
 /** Build native menus against the clicked web contents, including split panes. */
@@ -35,12 +86,13 @@ export function showBrowserContextMenu(
   contents: WebContents,
   params: ContextMenuParams,
   openTab: (url: string, newSession?: boolean) => void,
-  extensions: MenuItem[] = [],
+  extensions: (MenuItem | MenuItemConstructorOptions)[] = [],
   pictureInPicture: (() => void) | undefined = undefined,
   hookActions: MenuItemConstructorOptions[] = [],
   inspect: (() => void) | undefined = undefined,
   addSelection?: (kind: 'note' | 'today' | 'append', text: string) => void,
-  appendKind?: 'note' | 'todo'
+  appendKind?: 'note' | 'todo',
+  options: BrowserContextMenuOptions = {},
 ) {
   const items: (MenuItemConstructorOptions | MenuItem)[] = [];
   const group = (entries: (MenuItemConstructorOptions | MenuItem)[]) => {
@@ -57,18 +109,22 @@ export function showBrowserContextMenu(
   };
   const openingActions = (
     target: string,
-    url: string
+    url: string,
   ): MenuItemConstructorOptions[] => [
     {
       label: openTargetLabel(target, false),
       enabled: canOpen(url),
       click: () => openTab(url),
     },
-    {
-      label: openTargetLabel(target, true),
-      enabled: canOpen(url),
-      click: () => openTab(url, true),
-    },
+    ...(options.openInNewGroup === false
+      ? []
+      : [
+          {
+            label: openTargetLabel(target, true),
+            enabled: canOpen(url),
+            click: () => openTab(url, true),
+          },
+        ]),
   ];
   const openActions = [
     ...(params.linkURL ? openingActions('link', params.linkURL) : []),
@@ -79,7 +135,14 @@ export function showBrowserContextMenu(
   if (openActions.length) {
     group([
       ...openActions,
-      { label: 'Creates a new tab with separate cookies and login state', enabled: false },
+      ...(options.openInNewGroup === false
+        ? []
+        : [
+            {
+              label: 'Creates a new tab with separate cookies and login state',
+              enabled: false,
+            },
+          ]),
     ]);
   }
   if (params.linkURL) {
@@ -93,14 +156,39 @@ export function showBrowserContextMenu(
         label: nativeMenuLabels.copyLinkAddress,
         click: () => clipboard.writeText(params.linkURL),
       },
-      { label: 'Copy Clean Link', enabled: canOpen(params.linkURL),
-        click: () => clipboard.writeText(cleanLink(params.linkURL)) },
+      {
+        label: 'Copy Clean Link',
+        enabled: canOpen(params.linkURL),
+        click: () => clipboard.writeText(cleanLink(params.linkURL)),
+      },
     ]);
   }
   // All opening actions lead; keep form actions ahead of page and editing commands.
-  const formActions = hookActions.filter(action => action.label === 'Form');
-  const translationActions = hookActions.filter(action => action.label?.startsWith('Translate to ') || action.label === 'Show original language');
-  group(formActions);
+  const formActions = hookActions.filter((action) => action.label === 'Form');
+  const translationActions = hookActions.filter(
+    (action) =>
+      action.label?.startsWith('Translate to ') ||
+      action.label === 'Show original language',
+  );
+  const generation = passwordGenerationMenu(
+    window,
+    contents,
+    params,
+    () =>
+      (options.isCurrent?.() ?? true) &&
+      (options.passwordGenerationAvailable?.() ?? true),
+  );
+  group(
+    formActions.length
+      ? formActions.map((action) => ({
+          ...action,
+          submenu: [
+            ...(Array.isArray(action.submenu) ? action.submenu : []),
+            generation,
+          ],
+        }))
+      : [{ label: 'Form', submenu: [generation] }],
+  );
   const selection = params.selectionText.trim();
   const link = canOpen(params.linkURL) ? params.linkURL : '';
   const selectedContent = selection
@@ -108,16 +196,38 @@ export function showBrowserContextMenu(
     : link;
   if (!params.isEditable && selectedContent && addSelection) {
     const text = selectedContent;
-    items.push({ label: 'Add to', submenu: [
-      {label:'New note', enabled:text.length <= 30000, click:() => addSelection('note', text)},
-      {label: 'Today’s to-do', enabled:text.length <= 30000, click:() => addSelection('today', text)},
-      ...(appendKind ? [{label:appendKind === 'todo' ? 'Append to current to-do list' : 'Append to current note',enabled:text.length<=30000,click:()=>addSelection('append',text)}] : []),
-    ] });
+    items.push({
+      label: 'Add to',
+      submenu: [
+        {
+          label: 'New note',
+          enabled: text.length <= 30000,
+          click: () => addSelection('note', text),
+        },
+        {
+          label: 'Today’s to-do',
+          enabled: text.length <= 30000,
+          click: () => addSelection('today', text),
+        },
+        ...(appendKind
+          ? [
+              {
+                label:
+                  appendKind === 'todo'
+                    ? 'Append to current to-do list'
+                    : 'Append to current note',
+                enabled: text.length <= 30000,
+                click: () => addSelection('append', text),
+              },
+            ]
+          : []),
+      ],
+    });
   }
   if (params.selectionText) {
     const preferences = getBrowserPreferences();
     const engines = validateSearchEngines(
-      preferences.searchEngines || defaultSearchEngines
+      preferences.searchEngines || defaultSearchEngines,
     );
     const engine =
       engines.find((entry) => entry.id === preferences.searchEngine) ||
@@ -134,24 +244,28 @@ export function showBrowserContextMenu(
       {
         label: 'Search With',
         submenu: [
-          {
-            label: 'Kudium AI',
-            enabled: params.selectionText.trim().length <= 30000,
-            click: () => {
-              if (!window.isDestroyed())
-                window.webContents.send(
-                  'browser-ai-selection',
-                  params.selectionText.trim()
-                );
-            },
-          },
-          { type: 'separator' },
+          ...(options.searchWithAI === false
+            ? []
+            : [
+                {
+                  label: 'Kudium AI',
+                  enabled: params.selectionText.trim().length <= 30000,
+                  click: () => {
+                    if (!window.isDestroyed())
+                      window.webContents.send(
+                        'browser-ai-selection',
+                        params.selectionText.trim(),
+                      );
+                  },
+                },
+                { type: 'separator' as const },
+              ]),
           ...[engine, ...engines.filter((entry) => entry.id !== engine.id)].map(
             (entry) => ({
               label: entry.name,
               click: () =>
                 openTab(searchUrl(entry, params.selectionText.trim())),
-            })
+            }),
           ),
         ],
       },
@@ -202,7 +316,7 @@ export function showBrowserContextMenu(
           label: nativeMenuLabels.addToDictionary,
           click: () =>
             contents.session.addWordToSpellCheckerDictionary(
-              params.misspelledWord
+              params.misspelledWord,
             ),
         },
       ]);
@@ -253,42 +367,63 @@ export function showBrowserContextMenu(
     ]);
   }
   group([
-    ...(!params.isEditable && params.selectionText ? [{ label: 'Copy', click: () => contents.copy() }] : []),
-    {
-      label: nativeMenuLabels.savePageAs,
-      click: async () => {
-        const result = await dialog.showSaveDialog(window, {
-          defaultPath: `${
-            contents.getTitle().replace(/[<>:"/\\|?*]/g, '_') || 'Page'
-          }.html`,
-          filters: [{ name: 'Web Page, Complete', extensions: ['html'] }],
-        });
-        if (result.canceled || !result.filePath || contents.isDestroyed())
-          return;
-        try {
-          await contents.savePage(result.filePath, 'HTMLComplete');
-        } catch {
-          if (!window.isDestroyed())
-            dialog.showErrorBox(
-              'Unable to Save Page',
-              'The page could not be saved. Please try again.'
-            );
-        }
-      },
-    },
-    { label: nativeMenuLabels.print, click: () => contents.print() },
-    { label: 'Copy Clean Page Link', enabled: canOpen(contents.getURL()),
-      click: () => clipboard.writeText(cleanLink(contents.getURL())) },
+    ...(!params.isEditable && params.selectionText
+      ? [{ label: 'Copy', click: () => contents.copy() }]
+      : []),
+    ...(options.pageActions === false
+      ? []
+      : [
+          {
+            label: nativeMenuLabels.savePageAs,
+            click: async () => {
+              const result = await dialog.showSaveDialog(window, {
+                defaultPath: `${
+                  contents.getTitle().replace(/[<>:"/\\|?*]/g, '_') || 'Page'
+                }.html`,
+                filters: [{ name: 'Web Page, Complete', extensions: ['html'] }],
+              });
+              if (
+                result.canceled ||
+                !result.filePath ||
+                contents.isDestroyed() ||
+                options.isCurrent?.() === false
+              )
+                return;
+              try {
+                await contents.savePage(result.filePath, 'HTMLComplete');
+              } catch {
+                if (!window.isDestroyed())
+                  dialog.showErrorBox(
+                    'Unable to Save Page',
+                    'The page could not be saved. Please try again.',
+                  );
+              }
+            },
+          },
+          { label: nativeMenuLabels.print, click: () => contents.print() },
+          {
+            label: 'Copy Clean Page Link',
+            enabled: canOpen(contents.getURL()),
+            click: () => clipboard.writeText(cleanLink(contents.getURL())),
+          },
+        ]),
     ...translationActions,
   ]);
-  items.push(...hookActions.filter(action => !formActions.includes(action) && !translationActions.includes(action)), ...extensions);
+  items.push(
+    ...hookActions.filter(
+      (action) =>
+        !formActions.includes(action) && !translationActions.includes(action),
+    ),
+    ...extensions,
+  );
   group([
     {
       label: nativeMenuLabels.inspect,
-      click: () => inspect ? inspect() : contents.inspectElement(params.x, params.y),
+      click: () =>
+        inspect ? inspect() : contents.inspectElement(params.x, params.y),
     },
   ]);
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && options.sharing !== false) {
     items.push(
       ...(params.selectionText
         ? [
@@ -314,5 +449,12 @@ export function showBrowserContextMenu(
     );
   }
   contents.focus();
-  Menu.buildFromTemplate(items).popup({ window });
+  const menu = Menu.buildFromTemplate(
+    options.isCurrent ? guardContextActions(items, options.isCurrent) : items,
+  );
+  menu.popup({
+    window,
+    ...(options.useFrame && { frame: contents.mainFrame }),
+  });
+  return menu;
 }

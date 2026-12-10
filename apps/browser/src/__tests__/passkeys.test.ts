@@ -358,9 +358,8 @@ it('explains native failures and opens a provider only after the user chooses it
   showBrowserDialog.mockImplementation(async (_owner: any, options: any) => {
     expect(open).not.toHaveBeenCalled();
     expect(options.eyebrow).toBe('github.com');
-    expect(options.detail).toContain(
-      'iCloud Keychain and phone pairing are not available',
-    );
+    expect(options.message).toBe('No passkey available');
+    expect(options.detail).not.toMatch(/iCloud|WebAuthn|timed out/);
     return { response: 1 };
   });
   await showPasskeyFailure(r.event, {

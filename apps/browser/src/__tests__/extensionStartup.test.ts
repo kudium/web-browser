@@ -1,6 +1,10 @@
 import { EventEmitter } from 'events';
 jest.mock('../main/extensionSidePanels', () => ({ attachExtensionSidePanels: jest.fn() }));
 jest.mock('../main/extensionBrowserAPIs', () => ({ attachExtensionBrowserAPIs: jest.fn() }));
+jest.mock('../main/sharedExtensionStorage', () => ({
+  configureSharedExtensionStorageSession: jest.fn(),
+  attachSharedExtensionStorage: jest.fn(),
+}));
 import fs from 'fs';
 import { waitFor } from '@testing-library/react';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';

@@ -1,0 +1,28 @@
+{
+  "outcome": "passed-live-site-passkey-registration-and-sign-in",
+  "site": "https://kuditrust.com/dashboard/profile",
+  "runtime": "running Kudium development browser",
+  "interaction": {
+    "website": "scoped Kudium MCP controls on the user-provided test tab",
+    "extension": "native macOS accessibility actions on the testing process's Bitwarden window"
+  },
+  "registration": {
+    "prompt": "Save passkey",
+    "instruction": "Choose a login to save this passkey to",
+    "selection": "existing kuditrust.com login item",
+    "websiteConfirmation": "Passkey added",
+    "websiteStatus": "1 enabled"
+  },
+  "authentication": {
+    "websiteSignOut": true,
+    "passwordEntered": false,
+    "prompt": "Log in with passkey?",
+    "instruction": "Choose a passkey to log in with",
+    "result": "authenticated profile restored with one enabled passkey"
+  },
+  "limits": [
+    "Production installation and release publication were not tested.",
+    "Completed extension prompt windows were dismissed using their own native close controls.",
+    "The passkey remains available in the user-provided test account."
+  ]
+}

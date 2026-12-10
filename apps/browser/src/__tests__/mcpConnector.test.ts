@@ -63,7 +63,9 @@ it('requires approval, excludes website origins and revokes connector access', a
     expect(
       (await request(`${url}/mcp`, { method: 'POST', headers, body })).status
     ).toBe(200);
+    const credentialRevision = controller.status().credentialRevision ?? 0;
     await controller.update({ enabled: true, rotate: true });
+    expect(controller.status().credentialRevision).toBeGreaterThan(credentialRevision);
     expect(
       (await request(`${url}/mcp`, { method: 'POST', headers, body })).status
     ).toBe(401);

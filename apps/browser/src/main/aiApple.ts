@@ -158,7 +158,7 @@ export async function fetchAppleAI(
       if (!(error instanceof AppleAIContextError)) throw error;
       if (!managed)
         throw new Error(
-          'Apple local AI reached its context limit. Enable Context window management in the AI model dialog, or select a model with a larger context. No cloud fallback was used.',
+          'Apple local AI reached its context limit. Select a model with a larger context. No cloud fallback was used.',
         );
       if (level === 3)
         throw new Error(

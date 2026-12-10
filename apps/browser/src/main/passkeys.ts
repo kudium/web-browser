@@ -198,7 +198,7 @@ export async function showPasskeyFailure(
       message: explanation.message,
       detail: explanation.detail,
       buttons: [
-        'Use another sign-in method',
+        'Done',
         ...(action ? [action.label] : []),
       ],
       cancelId: 0,

@@ -16,12 +16,12 @@ export const aiRichURL = (value: string) => {
     return undefined;
   }
 };
-const title = z.string().max(160);
+const title = z.string().min(1).max(160);
 const Text = defineComponent({
   name: 'Text',
   description: 'Plain response text',
   component: null,
-  props: z.object({ text: z.string().max(2000) }),
+  props: z.object({ text: z.string().min(1).max(2000).refine(value => !!value.trim()) }),
 });
 const LinkCard = defineComponent({
   name: 'LinkCard',
@@ -120,6 +120,7 @@ export function aiRichInstructions() {
     .map(({ signature, description }) => `${signature}: ${description}`)
     .join('\n');
   instructions = `Answer concisely in Markdown. When a card, comparison or question helps, include a fenced \`\`\`openui-lang block plus a short Markdown summary. Ordinary replies and code stay Markdown. Do not explain this format to the user.
+To display rich UI in this chat, write the fenced block directly in your assistant response. Kudium renders it automatically. Do not use browser tools to type, install or display the chat response on a website. Use only the signatures below, never guessed components or properties. If you cannot produce the supported format, give the actual information in Markdown instead of claiming an invisible UI was displayed.
 
 Component Signatures (positional arguments, optional trailing arguments may be omitted):
 ${signatures}
@@ -134,7 +135,7 @@ Use only supplied or observed facts. No invented features, costs or statuses. Ma
 
 Complete example:
 \`\`\`openui-lang
-root = Stack([Table(["Model", "Location", "Cost"], [["Local Qwen", "Local", "No provider fee"], ["Cloud model", "Hosted", "Metered"]], "Models"), Choices("Which model should we use?", ["Local Qwen", "Cloud model"])])
+root = Stack([Table(["Model", "Location", "Cost"], [["Local Qwen", "Local", "No provider fee"], ["Cloud model", "Hosted", "Metered"]], "Models"), Details("Inference location", "Local runs on this Mac; hosted runs on a provider."), Choices("Which model should we use?", ["Local Qwen", "Cloud model"])])
 \`\`\`
 Another example:
 \`\`\`openui-lang
@@ -144,7 +145,7 @@ root = Stack([LinkCard("Project docs", "https://example.com/docs", "API referenc
 }
 
 /** Reject active language features before the renderer sees any source. */
-export function aiRichStaticSource(source: string) {
+function staticSource(source: string, allowUnbalanced: boolean) {
   if (!source.trim() || source.length > AI_RICH_SOURCE_LIMIT) return false;
   try {
     const tokens = tokenize(source);
@@ -164,13 +165,21 @@ export function aiRichStaticSource(source: string) {
       )
         return false;
       if ([1, 3].includes(token.t) && ++depth > 10) return false;
-      if ([2, 4].includes(token.t) && --depth < 0) return false;
+      if ([2, 4].includes(token.t) && --depth < 0 && !allowUnbalanced) return false;
     }
     return true;
   } catch {
     return false;
   }
 }
+
+export const aiRichStaticSource = (source: string) => staticSource(source, false);
+/** Formatting may fix delimiters, including one stray trailing brace. Object
+ * openers, active features and unknown components remain disallowed. The raw
+ * source never reaches the renderer without the full validation gate.
+ */
+export const aiRichRepairableSource = (source: string) =>
+  staticSource(source.replace(/}\s*$/, ''), true);
 
 export function aiRichValidTree(result: ParseResult, streaming: boolean) {
   if (
@@ -194,12 +203,13 @@ export function aiRichValidTree(result: ParseResult, streaming: boolean) {
     const component =
       aiRichComponents[node.typeName as keyof typeof aiRichComponents];
     if (!component) return false;
-    // Partial children can be absent until their statement arrives.
-    if (streaming && node.partial) return true;
+    // Missing children may wait for another statement, but present leaf props
+    // must already have safe renderer types, even while their source is partial.
     if (node.typeName === 'Stack') {
       const children = node.props.children;
       return (
         Array.isArray(children) &&
+        (streaming || children.length > 0) &&
         children.length <= 12 &&
         children.every((child) =>
           child ? visit(child as ElementNode, depth + 1) : streaming,
@@ -222,13 +232,13 @@ export function aiRichValidTree(result: ParseResult, streaming: boolean) {
 /** Preserve valid static blocks when a model supplies a malformed sibling.
  * Active language never reaches this path. No repair request or inferred data.
  */
-export function aiRichRecoverSource(result: ParseResult) {
+export function aiRichRecoverSource(result: ParseResult, streaming = false) {
   if (
     result.rootExpression ||
     result.queryStatements.length ||
     result.mutationStatements.length ||
     Object.keys(result.stateDeclarations).length ||
-    result.meta.incomplete ||
+    (!streaming && result.meta.incomplete) ||
     result.meta.statementCount > 64
   )
     return undefined;
@@ -241,7 +251,7 @@ export function aiRichRecoverSource(result: ParseResult) {
     const isolated: ParseResult = {
       ...result,
       root: { ...result.root, props: { children: [child] } },
-      meta: { ...result.meta, errors: [], unresolved: [] },
+      meta: { ...result.meta, errors: [], unresolved: [], incomplete: false },
     };
     if (!aiRichValidTree(isolated, false)) continue;
     const component =

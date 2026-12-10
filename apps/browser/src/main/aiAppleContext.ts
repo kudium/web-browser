@@ -142,60 +142,7 @@ export function appleAIContext(request: any, tight: boolean | number = false) {
       }
     }
   }
-  const savedLoginCalls = new Set(
-    messages
-      .slice(latestUser)
-      .flatMap((message) =>
-        (message.tool_calls ?? [])
-          .filter((call: any) => call.function?.name === 'list_saved_logins')
-          .map((call: any) => call.id),
-      ),
-  );
-  const accountIds: string[] = [];
-  for (const message of messages) {
-    if (message.role === 'tool' && savedLoginCalls.has(message.tool_call_id)) {
-      try {
-        for (const item of JSON.parse(message.content))
-          if (typeof item.accountId === 'string')
-            accountIds.push(item.accountId);
-      } catch {
-        /* No authorized login metadata available. */
-      }
-    }
-  }
-  const recordIds: string[] = [];
-  const personalSearchCalls = new Set(
-    messages
-      .slice(latestUser)
-      .flatMap((message) =>
-        (message.tool_calls ?? [])
-          .filter((call: any) =>
-            ['search_personal_data', 'list_autofill_data'].includes(
-              call.function?.name,
-            ),
-          )
-          .map((call: any) => call.id),
-      ),
-  );
-  for (const message of messages.slice(latestUser)) {
-    if (message.role === 'tool') {
-      try {
-        const result = JSON.parse(message.content);
-        if (
-          personalSearchCalls.has(message.tool_call_id) &&
-          Array.isArray(result)
-        ) {
-          for (const item of result)
-            if (typeof (item?.recordId ?? item?.id) === 'string')
-              recordIds.push(item.recordId ?? item.id);
-        }
-        if (typeof result.recordId === 'string')
-          recordIds.push(result.recordId);
-      } catch {
-        /* Only actual structured receipts supply private record IDs. */
-      }
-    }
-  }
+  const { accountIds, recordIds } = protectedAIContextIds(messages);
   const actionRequested = appleActionRequested(query);
   const searching = actionRequested && /\bsearch\b/i.test(query);
   const tools = (request.tools ?? [])
@@ -478,4 +425,64 @@ export function managedProviderContext(request: any) {
       } };
     }),
   };
+}
+
+/** Only native lookup receipts from the current user turn supply protected IDs. */
+export function protectedAIContextIds(messages: any[]) {
+  const latestUser = messages.map(message => message.role).lastIndexOf('user');
+  const savedLoginCalls = new Set(
+    messages
+      .slice(latestUser)
+      .flatMap((message) =>
+        (message.tool_calls ?? [])
+          .filter((call: any) => call.function?.name === 'list_saved_logins')
+          .map((call: any) => call.id),
+      ),
+  );
+  const accountIds: string[] = [];
+  for (const message of messages) {
+    if (message.role === 'tool' && savedLoginCalls.has(message.tool_call_id)) {
+      try {
+        for (const item of JSON.parse(message.content))
+          if (typeof item.accountId === 'string')
+            accountIds.push(item.accountId);
+      } catch {
+        /* No authorized login metadata available. */
+      }
+    }
+  }
+  const recordIds: string[] = [];
+  const personalSearchCalls = new Set(
+    messages
+      .slice(latestUser)
+      .flatMap((message) =>
+        (message.tool_calls ?? [])
+          .filter((call: any) =>
+            ['search_personal_data', 'list_autofill_data'].includes(
+              call.function?.name,
+            ),
+          )
+          .map((call: any) => call.id),
+      ),
+  );
+  for (const message of messages.slice(latestUser)) {
+    if (message.role === 'tool') {
+      try {
+        const result = JSON.parse(message.content);
+        if (
+          personalSearchCalls.has(message.tool_call_id) &&
+          Array.isArray(result)
+        ) {
+          for (const item of result)
+            if (typeof (item?.recordId ?? item?.id) === 'string')
+              recordIds.push(item.recordId ?? item.id);
+        }
+        if (typeof result.recordId === 'string')
+          recordIds.push(result.recordId);
+      } catch {
+        /* Only actual structured receipts supply private record IDs. */
+      }
+    }
+  }
+  return { accountIds: [...new Set(accountIds)], recordIds: [...new Set(recordIds)] };
 }

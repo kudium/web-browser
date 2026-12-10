@@ -54,10 +54,40 @@ type VaultOperation =
   | { action: 'notes' }
   | { action: 'todos'; all?: boolean }
   | { action: 'hookSuggestions'; groupId?: string }
-  | { action: 'hookSuggestionRun'; id:string; groupId?:string }
-  | { action: 'todoChange'; id: string; taskId: string; change: 'complete' | 'undo' | 'today' | 'removeToday' | 'next' | 'delete' | 'rename' | 'up' | 'down' | 'move' | 'schedule'; date?: string; title?:string; markdown?:string; beforeTaskId?: string; todayOrder?: number }
-  | { action: 'todoDeleteCompleted'; tasks: {noteId:string;taskId:string;scope?:string}[] }
-  | { action: 'todoAdd'; id?: string; title: string; today?: boolean; initialNote?: VaultItem }
+  | { action: 'hookSuggestionRun'; id: string; groupId?: string }
+  | {
+      action: 'todoChange';
+      id: string;
+      taskId: string;
+      change:
+        | 'complete'
+        | 'undo'
+        | 'today'
+        | 'removeToday'
+        | 'next'
+        | 'delete'
+        | 'rename'
+        | 'up'
+        | 'down'
+        | 'move'
+        | 'schedule';
+      date?: string;
+      title?: string;
+      markdown?: string;
+      beforeTaskId?: string;
+      todayOrder?: number;
+    }
+  | {
+      action: 'todoDeleteCompleted';
+      tasks: { noteId: string; taskId: string; scope?: string }[];
+    }
+  | {
+      action: 'todoAdd';
+      id?: string;
+      title: string;
+      today?: boolean;
+      initialNote?: VaultItem;
+    }
   | { action: 'moveNote'; id: string; destination?: string }
   | { action: 'status' | 'lock' | 'authenticate' | 'createOS' }
   | { action: 'migrateOS'; password: string }
@@ -82,7 +112,13 @@ export interface DataOverride {
   patch: Partial<
     Pick<
       VaultItem,
-      'title' | 'origin' | 'loginURL' | 'username' | 'password' | 'notes' | 'allowAI'
+      | 'title'
+      | 'origin'
+      | 'loginURL'
+      | 'username'
+      | 'password'
+      | 'notes'
+      | 'allowAI'
     >
   >;
   fields?: VaultField[];
@@ -97,7 +133,7 @@ export interface PersonalMatch {
 }
 
 export function recordSource(
-  item: Pick<VaultItem, 'scope' | 'overridden' | 'inherited'>
+  item: Pick<VaultItem, 'scope' | 'overridden' | 'inherited'>,
 ) {
   if (item.scope) return 'Local to group';
   if (item.overridden) return 'Customized for group';
@@ -118,7 +154,7 @@ export function isProtectedField(field: VaultField) {
         field.name,
         ...(field.aliases || []),
         ...inferredFieldAliases(field.name),
-      ].join(' ')
+      ].join(' '),
     )
   );
 }
@@ -133,7 +169,7 @@ export function entryForEditor(item: VaultItem): VaultItem {
       { name: 'username', value: item.username, secret: false },
       { name: 'password', value: item.password, secret: true },
       ...item.fields.filter(
-        (field) => !['username', 'password'].includes(field.name.toLowerCase())
+        (field) => !['username', 'password'].includes(field.name.toLowerCase()),
       ),
     ],
   };
@@ -147,7 +183,7 @@ export function entryForSave(item: VaultItem): VaultItem {
       item.fields.find((field) => field.name.trim())?.name.trim() ||
       'Saved information',
     fields: item.fields.filter(
-      (field) => field.name.trim() || field.value.trim()
+      (field) => field.name.trim() || field.value.trim(),
     ),
     origin: origin && !origin.includes('://') ? `https://${origin}` : origin,
     allowAI: item.allowAI === true,
@@ -162,14 +198,44 @@ export function entryForSave(item: VaultItem): VaultItem {
       item.fields.find((field) => field.name.toLowerCase() === 'password')
         ?.value || '',
     fields: item.fields.filter(
-      (field) => !['username', 'password'].includes(field.name.toLowerCase())
+      (field) => !['username', 'password'].includes(field.name.toLowerCase()),
     ),
   };
 }
 
-export function generatePassword(random: Pick<Crypto, 'getRandomValues'>) {
+export function generatePassword(
+  random: Pick<Crypto, 'getRandomValues'>,
+  length?: number,
+) {
+  if (length !== undefined) {
+    if (!Number.isInteger(length) || length < 12 || length > 128)
+      throw new Error('Invalid password length.');
+    const groups = [
+      'ABCDEFGHJKLMNPQRSTUVWXYZ',
+      'abcdefghijkmnopqrstuvwxyz',
+      '23456789',
+      '!@#$%&*',
+    ];
+    const index = (size: number) => {
+      const limit = Math.floor(0x100000000 / size) * size;
+      let value: number;
+      do {
+        value = random.getRandomValues(new Uint32Array(1))[0];
+      } while (value >= limit);
+      return value % size;
+    };
+    const alphabet = groups.join('');
+    const characters = groups.map((group) => group[index(group.length)]);
+    while (characters.length < length)
+      characters.push(alphabet[index(alphabet.length)]);
+    for (let i = characters.length - 1; i > 0; i -= 1) {
+      const j = index(i + 1);
+      [characters[i], characters[j]] = [characters[j], characters[i]];
+    }
+    return characters.join('');
+  }
   const bytes = random.getRandomValues(new Uint8Array(18));
   return `Aa1!${Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, '0')
+    byte.toString(16).padStart(2, '0'),
   ).join('')}`;
 }

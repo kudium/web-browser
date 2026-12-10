@@ -43,9 +43,8 @@ it('rejects invalid changes before saving and ignores corrupt saved values', () 
     good: 8192,
   });
   expect(readAIContextWindows([8192])).toEqual({});
-  expect(() =>
-    updateAIContextWindow({}, 'https://api.openai.com/v1', 'gpt', 8192),
-  ).toThrow('Ollama');
+  const cloud = updateAIContextWindow({}, 'https://api.openai.com/v1', 'gpt', 8192);
+  expect(aiContextWindow(cloud, 'https://api.openai.com/v1', 'gpt')).toBe(8192);
 });
 
 it('sends an explicit Ollama limit even with Auto thinking, preserving defaults and other providers', () => {
@@ -62,4 +61,12 @@ it('sends an explicit Ollama limit even with Auto thinking, preserving defaults 
       contextWindow: 32768,
     }),
   ).not.toHaveProperty('kudium_context_window');
+});
+
+it('keeps Apple at its native limit and ignores oversized restored selections', () => {
+  const { APPLE_AI_ENDPOINT } = require('../browser/aiProviders');
+  expect(() => updateAIContextWindow({}, APPLE_AI_ENDPOINT, 'apple-on-device', 8192)).toThrow('fixed 4K');
+  const saved = updateAIContextWindow({}, APPLE_AI_ENDPOINT, 'apple-on-device', 4096);
+  expect(aiContextWindow(saved, APPLE_AI_ENDPOINT, 'apple-on-device')).toBe(4096);
+  expect(aiContextWindow({ ...saved, [JSON.stringify([APPLE_AI_ENDPOINT, 'apple-on-device'])]: 32768 }, APPLE_AI_ENDPOINT, 'apple-on-device')).toBe(0);
 });

@@ -92,7 +92,7 @@ beforeEach(() => {
       tabs.push(tab('n1', url, { sessionId: 'g2', sessionName: name }));
       return { groupId: G2, tabId: 'n1' };
     },
-    selectGroup: (id) => calls.push(`select ${id}`),
+    selectGroup: (id) => { calls.push(`select ${id}`); },
     updateGroup: async (changes) => {
       calls.push(`update ${JSON.stringify(changes)}`);
       changes.forEach(({ id, changes: patch }) => Object.assign(tabs.find((entry) => entry.id === id)!, patch));
@@ -232,6 +232,17 @@ it('reuses the group already linked to the folder and needs a first tab for a ne
   await expect(run('setup_project', { folder: root, manifest: { version: 1 } })).rejects.toThrow('first website');
   await expect(run('setup_project', { folder: 'relative' })).rejects.toThrow('absolute');
   await expect(run('setup_project', { folder: path.join(root, 'nope') })).rejects.toThrow('existing project folder');
+});
+
+it('waits for group-context approval before reusing a project and leaves it untouched on denial', async () => {
+  links.set(G1, root);
+  dialog.mockResolvedValueOnce({ response: 1 });
+  context.selectGroup = jest.fn(async () => { throw new Error('AI group context changes are disabled'); });
+  await expect(run('setup_project', { folder: root, manifest: { version: 1, tabs: [{ url: 'https://example.com/' }] } }))
+    .rejects.toThrow('group context changes are disabled');
+  expect(calls).toEqual(['approval on', 'approval off']);
+  expect(tabs).toHaveLength(1);
+  expect(fs.existsSync(path.join(root, 'kudium.workspace.json'))).toBe(false);
 });
 
 it('hides account and network preferences, and reviews every preference write', async () => {

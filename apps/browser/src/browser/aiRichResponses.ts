@@ -1,5 +1,5 @@
 export const AI_RICH_DISCOVERY_HINT =
-  'Optional rich chat: discover read_chat_ui for OpenUI link cards, comparison tables, task summaries and question choices. Ordinary answers stay Markdown. ';
+  'Optional rich chat: load chat_ui or read_chat_ui before writing OpenUI. Use its exact component signatures in your response, never guessed components. Ordinary answers stay Markdown. ';
 
 export type AIRichPart =
   | { type: 'markdown'; text: string }
@@ -17,9 +17,9 @@ export function splitAIRichResponse(
   let opening: RegExpExecArray | null;
   while ((opening = fences.exec(text))) {
     const marker = opening[1];
-    const language = opening[2].trim();
+    const language = opening[2].trim().toLowerCase();
     const closePattern = new RegExp(
-      `^ {0,3}${marker[0]}{${marker.length},}[ \\t]*$`,
+      `^ {0,3}${marker[0]}{${marker.length},}[ \\t\\r]*$`,
       'gm',
     );
     closePattern.lastIndex = fences.lastIndex;

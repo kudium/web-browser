@@ -1,5 +1,7 @@
 import { Switch } from '@radix-ui/themes';
 import { useId, useState } from 'react';
+import { AIGroupContextControl } from './AIGroupContextControl';
+import type { AIGroupContextPolicy } from '../../browser/aiGroupContextPolicy';
 import {
   AI_CONTEXT_WINDOWS,
   type AIContextWindow,
@@ -12,23 +14,25 @@ export function AIThinkingSlider({
   value,
   disabled,
   onChange,
-  contextManagement,
-  onContextManagementChange,
   richResponses = true,
   onRichResponsesChange,
   contextWindow = 0,
   onContextWindowChange,
+  contextWindowLimit,
+  groupContextPolicy = 'ask-per-session',
+  onGroupContextPolicyChange,
 }: {
   options: ThinkingOption[];
   value: string;
   disabled: boolean;
   onChange: (nextValue: string) => Promise<void>;
-  contextManagement: boolean;
-  onContextManagementChange: (enabled: boolean) => Promise<void>;
   richResponses?: boolean;
   onRichResponsesChange?: (enabled: boolean) => Promise<void>;
   contextWindow?: AIContextWindow;
+  contextWindowLimit?: number;
   onContextWindowChange?: (size: AIContextWindow) => Promise<void>;
+  groupContextPolicy?: AIGroupContextPolicy;
+  onGroupContextPolicyChange?: (policy: AIGroupContextPolicy) => Promise<void>;
 }) {
   const id = useId();
   const [saving, setSaving] = useState(false);
@@ -70,7 +74,9 @@ export function AIThinkingSlider({
       {onContextWindowChange && (
         <div
           className="ai-model-setting-row"
-          title="Smaller windows use less memory and retain less history."
+          title={contextWindowLimit === 4096
+            ? "Apple uses its fixed 4K window. Context is managed automatically."
+            : "Auto uses a 32K request budget without overriding the model’s native window. History is managed automatically. Manual sizes also configure Ollama’s window. Token sizes are estimated; provider limits still apply."}
         >
           <label htmlFor={`${id}-window`}>Context window</label>
           <select
@@ -82,30 +88,14 @@ export function AIThinkingSlider({
               void save(() => onContextWindowChange(size));
             }}
           >
-            {AI_CONTEXT_WINDOWS.map((size) => (
+            {AI_CONTEXT_WINDOWS.filter(size => !contextWindowLimit || size <= contextWindowLimit).map((size) => (
               <option key={size} value={size}>
-                {size ? `${size / 1024}K` : 'Model default'}
+                {size ? `${size / 1024}K` : 'Auto'}
               </option>
             ))}
           </select>
         </div>
       )}
-      <div
-        className="ai-model-setting-row"
-        title="Trim older history and keep relevant tools. Completed actions stay recorded."
-      >
-        <label htmlFor={`${id}-manage`}>Manage context</label>
-        <Switch
-          id={`${id}-manage`}
-          size="1"
-          aria-label="Manage context"
-          checked={contextManagement}
-          disabled={busy}
-          onCheckedChange={(enabled) => {
-            void save(() => onContextManagementChange(enabled));
-          }}
-        />
-      </div>
       {onRichResponsesChange && (
         <div className="ai-model-setting-row" title="Interactive comparisons, details and reply choices. Loads extra model instructions only when needed; turn off for Markdown-only replies.">
           <label htmlFor={`${id}-rich`}>Rich responses</label>
@@ -113,6 +103,8 @@ export function AIThinkingSlider({
             onCheckedChange={enabled => { void save(() => onRichResponsesChange(enabled)); }} />
         </div>
       )}
+      {onGroupContextPolicyChange && <AIGroupContextControl value={groupContextPolicy} disabled={busy}
+        onChange={policy => { void save(() => onGroupContextPolicyChange(policy)); }} />}
     </section>
   );
 }

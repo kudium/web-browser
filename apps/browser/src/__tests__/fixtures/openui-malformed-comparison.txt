@@ -1,0 +1,3 @@
+```openui-lang
+root = Stack([Table(["Feature", "React", "Vue", "Svelte"], ["Mental model", "Component tree", "Component tree", "CSS-first"]), Table(["State", "Hooks (useEffect, useState)", "Composition (mixins)", "Reactivity"]), Table(["Learning curve", "Steep (JSX)", "Moderate", "Gentle"]], "Frontend Framework Comparison"), Details("React relies on the Virtual DOM and hooks for state management, Vue offers a declarative syntax with composition API, while Svelte compiles components away at build time for lighter weight.", "Trade-offs"), Choices("Which framework do I prefer?", ["React", "Vue", "Svelte"])])
+```

@@ -23,8 +23,9 @@ import { showBrowserDialog } from './dialogs';
 import { watchIPCRequest } from './ipcRequestBinding';
 import { prepareExtensionPackage } from './extensionPackage';
 import { configureExtensionStoreCompatibility } from './extensionStoreCompatibility';
-import { attachExtensionSidePanels } from './extensionSidePanels';
+import { attachExtensionSidePanels, openExtensionSidePanel } from './extensionSidePanels';
 import { attachExtensionBrowserAPIs } from './extensionBrowserAPIs';
+import { attachSharedExtensionStorage, configureSharedExtensionStorageSession } from './sharedExtensionStorage';
 
 function packageName(
   prepared: Awaited<ReturnType<typeof prepareExtensionPackage>>
@@ -464,6 +465,7 @@ export async function applyExtensions(
   }
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
   const handlers = { ...callbacks };
+  configureSharedExtensionStorageSession(browserSession);
   const api = new ElectronChromeExtensions({
     session: browserSession,
     createTab: (details) => {
@@ -480,6 +482,11 @@ export async function applyExtensions(
     Menu.buildFromTemplate(extensionMenu(owner, contents, extensionId, profileId)).popup({ window: owner });
   });
   attachExtensionBrowserAPIs(api);
+  attachSharedExtensionStorage(api, (extensionId) => {
+    const item = read().find(item => item.id === extensionId);
+    if (!item || !extensionAllowed(item, profileId)) return undefined;
+    return item.scope === 'all' ? 'shared' : 'profile';
+  });
   const profile: Profile = {
     revision: 0,
     id: profileId,
@@ -585,7 +592,7 @@ async function openStore(profile: Profile, destination?: string) {
     ...(destination && { url: destination }),
   });
 }
-/** Reuse the owning profile's existing store and tab creation paths. */
+/** Open the installed vault in the owning profile's retained panel. */
 export function bitwardenPasskeyAction(owner: BrowserWindow, contents: WebContents) {
   const current = getExtensionProfiles().find(profile =>
     profile.session === contents.session && profile.owner === owner);
@@ -596,23 +603,17 @@ export function bitwardenPasskeyAction(owner: BrowserWindow, contents: WebConten
   };
   const installed = allowed() ? current.session.extensions.getExtension(BITWARDEN_EXTENSION.id) : undefined;
   const popup = installed?.manifest.action?.default_popup || installed?.manifest.browser_action?.default_popup;
+  if (!popup) return undefined;
   return {
-    label: popup ? 'Open Bitwarden' : 'Set up Bitwarden',
+    label: 'Open Bitwarden',
     open: async () => {
       if (current.owner !== owner || contents.isDestroyed() ||
           current.session !== contents.session) return;
       // Recheck installation and permission scope after the user's choice.
       const live = allowed() ? current.session.extensions.getExtension(BITWARDEN_EXTENSION.id) : undefined;
       const livePopup = live?.manifest.action?.default_popup || live?.manifest.browser_action?.default_popup;
-      if (livePopup && current.handlers.createTab) {
-        await current.handlers.createTab({
-          url: new URL(livePopup, `chrome-extension://${BITWARDEN_EXTENSION.id}/`).href,
-          active: true,
-          windowId: owner.id,
-        });
-      } else {
-        await openStore(current, BITWARDEN_EXTENSION.url);
-      }
+      if (!livePopup) throw new Error('Bitwarden is unavailable in this group');
+      openExtensionSidePanel(current.api, owner, BITWARDEN_EXTENSION.id);
     },
   };
 }
@@ -755,13 +756,13 @@ export function configureExtensionStore(
           technicalDetail: `Extension: ${id}\nVersion: ${
             prepared.manifest.version
           }\n${prepared.permissions.join('\n')}`,
-          detail: 'Each group keeps separate extension data.',
+          detail: 'All groups share this extension’s account and settings. Choose this group to keep its extension data separate.',
           scope: [
             { label: 'All groups, including future groups', response: 2 },
             {
-              label: destination.name
+              label: `This group: ${destination.name
                 .replace(/(?: \(new session\))+$/g, '')
-                .slice(0, 80),
+                .slice(0, 80)}`,
               response: 1,
             },
           ],

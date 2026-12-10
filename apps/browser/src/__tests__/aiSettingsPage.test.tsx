@@ -55,6 +55,61 @@ beforeEach(() => {
     },
   });
 });
+it('defaults group context to per-session approval and saves it without applying unsaved provider edits', async () => {
+  const settings = window.electron.ai.settings as jest.Mock;
+  settings.mockImplementation(async (patch) => ({
+    ...AI_DEFAULTS,
+    hasKey: false,
+    remembered: false,
+    groupContextPolicy: patch?.groupContextPolicy || 'ask-per-session',
+  }));
+  render(
+    <Theme>
+      <AISettingsPage />
+    </Theme>,
+  );
+  const control = await screen.findByRole('combobox', {
+    name: 'Group context',
+  });
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(control).toHaveValue('ask-per-session');
+  fireEvent.change(screen.getByLabelText('API endpoint'), {
+    target: { value: 'https://unsaved.example/v1' },
+  });
+  fireEvent.change(control, { target: { value: 'disallow' } });
+  await waitFor(() =>
+    expect(settings).toHaveBeenLastCalledWith({
+      ...AI_DEFAULTS,
+      remember: false,
+      groupContextPolicy: 'disallow',
+    }),
+  );
+  await waitFor(() => expect(control).toHaveValue('disallow'));
+  expect(screen.getByLabelText('API endpoint')).toHaveValue(
+    'https://unsaved.example/v1',
+  );
+});
+
+it('keeps the saved group policy and shows errors if the change is rejected', async () => {
+  const settings = window.electron.ai.settings as jest.Mock;
+  render(
+    <Theme>
+      <AISettingsPage />
+    </Theme>,
+  );
+  const control = await screen.findByRole('combobox', {
+    name: 'Group context',
+  });
+  await waitFor(() => expect(control).toBeEnabled());
+  settings.mockRejectedValueOnce(
+    new Error('Stop the current run before changing settings.'),
+  );
+  fireEvent.change(control, { target: { value: 'always-allow' } });
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Stop the current run',
+  );
+  expect(control).toHaveValue('ask-per-session');
+});
 it('expands Ollama setup inside Provider and checks local models only on request', async () => {
   const localModels = jest.fn().mockResolvedValue({
     installed: false,
@@ -66,10 +121,18 @@ it('expands Ollama setup inside Provider and checks local models only on request
     licenceAcknowledged: {},
   });
   window.electron.ai.localModels = localModels;
-  render(<Theme><AISettingsPage /></Theme>);
-  const toggle = screen.getByRole('button', { name: 'Optional: Set up Ollama' });
+  render(
+    <Theme>
+      <AISettingsPage />
+    </Theme>,
+  );
+  const toggle = screen.getByRole('button', {
+    name: 'Optional: Set up Ollama',
+  });
   await waitFor(() => expect(toggle).toBeEnabled());
-  expect(toggle.closest('.preference-card')).toContainElement(screen.getByLabelText('Provider'));
+  expect(toggle.closest('.preference-card')).toContainElement(
+    screen.getByLabelText('Provider'),
+  );
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(localModels).not.toHaveBeenCalled();
   fireEvent.click(toggle);
@@ -77,7 +140,9 @@ it('expands Ollama setup inside Provider and checks local models only on request
   expect(localModels).toHaveBeenCalledWith({ action: 'status' });
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(toggle);
-  expect(screen.queryByRole('button', { name: 'Open download page' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Open download page' }),
+  ).not.toBeInTheDocument();
   expect(localModels).toHaveBeenCalledTimes(1);
 });
 
@@ -85,7 +150,7 @@ it('discovers models, saves a selected model and never retains the entered key',
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('API key'), {
@@ -109,18 +174,18 @@ it('discovers models, saves a selected model and never retains the entered key',
       model: 'model-b',
       key: 'test-key',
       remember: true,
-    })
+    }),
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toHaveValue(''));
 });
 it('supports custom model IDs when discovery is unavailable', async () => {
   (window.electron.ai.models as jest.Mock).mockRejectedValue(
-    new Error('Model discovery unavailable')
+    new Error('Model discovery unavailable'),
   );
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('API key'), {
@@ -141,7 +206,7 @@ it('switches providers with matching endpoints and models', async () => {
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('Provider')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('API key'), {
@@ -151,28 +216,28 @@ it('switches providers with matching endpoints and models', async () => {
     target: { value: 'gemini' },
   });
   expect(screen.getByLabelText('API endpoint')).toHaveValue(
-    'https://generativelanguage.googleapis.com/v1beta/openai'
+    'https://generativelanguage.googleapis.com/v1beta/openai',
   );
   expect(screen.getByLabelText('Model')).toHaveValue('gemini-3.8-flash');
   expect(screen.getByLabelText('API key')).toHaveValue('');
   expect(
-    screen.queryByText('Your browser, with a little assistance.')
+    screen.queryByText('Your browser, with a little assistance.'),
   ).not.toBeInTheDocument();
 });
 
 it('lets the user retry loading settings after a service error', async () => {
   (window.electron.ai.settings as jest.Mock).mockRejectedValueOnce(
-    new Error('Settings unavailable')
+    new Error('Settings unavailable'),
   );
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await screen.findByText('Settings unavailable');
   expect(screen.getByLabelText('Provider')).toBeDisabled();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Retry loading settings' })
+    screen.getByRole('button', { name: 'Retry loading settings' }),
   );
   await waitFor(() => expect(screen.getByLabelText('Provider')).toBeEnabled());
   expect(screen.queryByText('Settings unavailable')).not.toBeInTheDocument();
@@ -182,7 +247,7 @@ it('switches settings tabs with the keyboard and keeps only the selected panel v
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   const modelTab = screen.getByRole('tab', { name: 'Model settings' });
   const externalTab = screen.getByRole('tab', { name: 'External AI' });
@@ -192,7 +257,7 @@ it('switches settings tabs with the keyboard and keeps only the selected panel v
   expect(externalTab).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('tabpanel')).toHaveAttribute(
     'id',
-    'ai-external-panel'
+    'ai-external-panel',
   );
   fireEvent.keyDown(externalTab, { key: 'Home' });
   expect(modelTab).toHaveFocus();
@@ -204,14 +269,14 @@ it('offers current Gemini models without an API key and lets users choose Flash-
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('Provider')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
     target: { value: 'gemini' },
   });
   expect(
-    screen.getByRole('option', { name: 'gemini-4-argon' })
+    screen.getByRole('option', { name: 'gemini-4-argon' }),
   ).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Model'), {
     target: { value: 'gemini-3.5-flash-lite' },
@@ -224,14 +289,14 @@ it('configures Meta Muse and lets users select Wonder with their own API key', a
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('Provider')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
     target: { value: 'meta' },
   });
   expect(screen.getByLabelText('API endpoint')).toHaveValue(
-    'https://api.meta.ai/v1'
+    'https://api.meta.ai/v1',
   );
   expect(screen.getByLabelText('Model')).toHaveValue('muse-spark-1.3');
   fireEvent.change(screen.getByLabelText('Model'), {
@@ -247,7 +312,7 @@ it('configures Meta Muse and lets users select Wonder with their own API key', a
       model: 'muse-wonder-1.0',
       key: 'fixture-meta-key',
       remember: true,
-    })
+    }),
   );
 });
 
@@ -256,7 +321,7 @@ it('remembers the Show stats setting independently of provider settings', async 
   const view = render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   const toggle = screen.getByRole('switch', { name: 'Show stats' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -267,11 +332,11 @@ it('remembers the Show stats setting independently of provider settings', async 
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   expect(screen.getByRole('switch', { name: 'Show stats' })).toHaveAttribute(
     'aria-checked',
-    'false'
+    'false',
   );
   localStorage.removeItem('kudiumbrowser-ai-page-showStats');
 });
@@ -280,7 +345,7 @@ it('automatically discovers installed Ollama models and saves without an API key
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
@@ -303,7 +368,7 @@ it('automatically discovers installed Ollama models and saves without an API key
       model: 'model-b',
       key: '',
       remember: true,
-    })
+    }),
   );
 });
 
@@ -312,7 +377,7 @@ it('explains how to recover when Ollama has no installed models', async () => {
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
@@ -328,12 +393,12 @@ it('ignores discovery from Ollama after switching providers', async () => {
   (window.electron.ai.models as jest.Mock).mockReturnValue(
     new Promise<string[]>((resolve) => {
       complete = resolve;
-    })
+    }),
   );
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('API key')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
@@ -345,10 +410,10 @@ it('ignores discovery from Ollama after switching providers', async () => {
   });
   complete(['local-only']);
   await waitFor(() =>
-    expect(screen.getByLabelText('Model')).toHaveValue('gpt-6.1-sol')
+    expect(screen.getByLabelText('Model')).toHaveValue('gpt-6.1-sol'),
   );
   expect(
-    screen.queryByRole('option', { name: 'local-only' })
+    screen.queryByRole('option', { name: 'local-only' }),
   ).not.toBeInTheDocument();
 });
 
@@ -359,7 +424,7 @@ it('offers Apple local AI without credentials and shows availability errors', as
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() => expect(screen.getByLabelText('Provider')).toBeEnabled());
   fireEvent.change(screen.getByLabelText('Provider'), {
@@ -382,10 +447,10 @@ it('selects the first provider for a new configuration', async () => {
   render(
     <Theme>
       <AISettingsPage />
-    </Theme>
+    </Theme>,
   );
   await waitFor(() =>
-    expect(screen.getByLabelText('Provider')).toHaveValue('openai')
+    expect(screen.getByLabelText('Provider')).toHaveValue('openai'),
   );
   expect(screen.getByLabelText('Model')).toHaveValue(NEW_AI_DEFAULTS.model);
   expect(screen.getByLabelText('API key')).toBeInTheDocument();

@@ -75,8 +75,10 @@ the failing cookie/storage step; do not display native errors containing values.
 
 Chat keeps Markdown for ordinary answers, code and user messages. Optional
 `openui-lang` fences use the lazy OpenUI renderer and the shared catalog in
-`src/browser/aiRichCatalog.ts`. Model instructions load through `read_chat_ui`
-only when needed. Rich responses defaults on in the model picker. An explicit
+`src/browser/aiRichCatalog.ts`. Model instructions accompany the `chat_ui` family
+or `read_chat_ui` as trusted request-only guidance. Explicit rich UI requests
+preload this guide before generation, so models never need to guess the component
+language. Other requests discover it only when needed. Rich responses defaults on in the model picker. An explicit
 opt-out persists, removes its system hint and discovery catalog from new requests,
 and leaves older rich responses readable. Do not preload a large component catalog on every request.
 
@@ -85,7 +87,11 @@ selector. Each question has one set of options, never repeated as follow-up
 metadata. A changed selection replaces its previous draft answer while preserving
 user edits. Required feedback choices live in the compact composer; the question
 stays in the conversation. Hide inactive model/scope/attachment controls while
-replying, and put permissions inside the scope picker. Link cards reuse the current chat group's new-tab path; table regions
+replying. Permissions has its own control on the same composer footer row as the
+group and model pickers, never nested inside the group picker. Show the selected
+access mode when space allows and a shield with the current-mode tooltip in
+narrow panels. The model trigger fits its content and sits beside Send; truncate
+long model names without reserving empty space after its chevron. Link cards reuse the current chat group's new-tab path; table regions
 remain keyboard-scrollable and support sorting without altering supplied facts.
 Details uses a collapsed native disclosure for supporting prose. Choices fill the composer, preserve its draft and
 require the user to send. Old, busy and streaming choices are disabled. Use the
@@ -95,8 +101,23 @@ Generated UI is static, bounded presentation data. Allow only the registered
 components; never enable generated HTML, scripts, remote embeds, expressions,
 state, Query/Mutation tools or automatic actions. Task summaries are neither
 saved todos nor proof that work completed. Preserve plain Markdown and original
-source on invalid output. A malformed sibling may be omitted from the rich
-render while valid blocks remain, without guessing values or retrying the model.
+source on invalid output. Before a final built-in chat response, malformed static
+syntax first uses the shared bounded data normalizer. It also recovers saved
+replies locally: named or literal-object props, a single component root, nested
+Stacks and scalar table cells become validated canonical catalog calls. No
+evaluation, new facts or network requests are involved. Invalid siblings leave
+valid components visible with a concise recovery notice and the original source.
+Never pass unvalidated partial prop types into the renderer. Keep completed safe
+siblings visible while the next component streams, with all links and choices
+disabled until the entire assistant reply finishes, even after a closed fence.
+An empty final Stack must show recovery rather than silently rendering nothing.
+After local normalization, remaining malformed static
+blocks may receive one tool-free formatting correction with a 30-second deadline.
+Accept it only when every replacement passes the catalog and uses original string
+values without additions or duplication. Valid output and ordinary Markdown need
+no correction request. Active language, unknown components and oversized output
+never enter this path. Cancellation stops the correction with the run. If it fails,
+a malformed sibling may be omitted while valid blocks and original source remain.
 
 Verify complete/partial output, question choices, safe links, keyboard focus,
 long text, table scrolling and text fallback with production styles at normal
@@ -108,6 +129,52 @@ native keyboard/pointer verification with the production stylesheet.
 model setting, required reply selection and explicit submission. Set
 `KUDIUM_RICH_RESPONSE_EVIDENCE` to save captures for visual inspection.
 Both fixtures run through `run-ai-chat-ui-smoke.cjs` before signed releases.
+
+## AI group context permissions
+
+Reuse `AIGroupContextControl` in AI preferences and the model picker's existing
+settings rows. Keep one compact label and selector, with supporting session
+details in its tooltip. The four choices are Ask per AI session (default), Always
+allow, Disallow and Ask every time. Keep this policy independent of website action
+permissions and context-window settings. Saving must preserve unsaved provider
+form edits, retain the previous value on failure and show an actionable error.
+
+All AI-driven scope changes use the same main-process permission check, including
+`set_scope`, run group switches and automatic scope changes after group creation.
+Session approval covers available groups for one chat or external AI connection,
+including later turns. Grants stay in memory, never in saved history, and end on
+session disposal, browser restart, Stop or explicit human scope/access changes.
+New chats and reconnected external clients ask independently. A declined session
+request must not repeat. Disallow leaves context intact and tells the AI to ask
+the user in chat to select a group or change the setting. No policy bypasses group
+locks, connector ceilings, declared-run restrictions or website action review.
+
+Verify native approval counts, cancellation and connection/chat isolation using
+`ai-scope-remote-smoke.cjs`. `ai-group-context-ui-smoke.cjs` checks the settings row
+with production CSS at normal/narrow widths in light/dark, including keyboard
+focus, saving and failure. `ai-reply-layout-smoke.cjs` checks the same control in
+the model picker. Set `KUDIUM_GROUP_CONTEXT_EVIDENCE` to save settings captures.
+
+External AI settings also shows each live external session's group with the shared
+`GroupPicker`, separate from paired-client permission ceilings and the chat scope.
+Reuse the compact preference label/value rows and `EmptyState`. Long names truncate
+with their full tooltip; duplicate names carry a small session number. Show the
+current group separately only while a different selection is pending, avoiding
+repeating the picker value on every row.
+
+Human selections target one existing authenticated controller. They apply
+immediately when idle, or after its current request and owned dialogs settle.
+Never change an in-flight action's target, create a session from an unknown ID,
+resume a stopped agent or raise its permission ceiling. Revalidate groups when
+applying queued selections; reject unavailable or locked targets. Selecting the
+current group cancels a pending switch. Stop cancels pending selections, and ended
+connections disappear. Keep this state in memory and use events rather than polling.
+Refresh cached group metadata on initial load, focus and scope changes; validate
+against current browser data when acting. Opening a picker must do no IPC loading.
+`ai-scope-remote-smoke.cjs` checks real MCP isolation and request boundaries;
+`ai-external-sessions-ui-smoke.cjs` verifies production styles and pending feedback
+at normal/narrow widths in both appearances. `KUDIUM_EXTERNAL_SESSIONS_EVIDENCE`
+saves its captures.
 
 ## Intent
 Preferences should feel like a calm desktop utility: clear labels, restrained color, familiar controls, and predictable spacing. Use Apple’s hierarchy and progressive disclosure as inspiration while retaining Kudium Browser’s existing behavior.
@@ -673,3 +740,48 @@ Hook inspector refinement reviewed in production-component Electron fixtures at 
 Personal Data uses its original full-width saved-item table, with Add item and Import beside search. Groups and Spaces use their original full-width lists and directly accessible creation controls. Do not apply the generic split SettingsLibrary navigation/detail layout to these Preferences pages. Keep the Notes entry point and storage recovery behavior.
 
 The restored layouts were rendered in disposable Electron fixtures at 620/360px for Personal Data and 1000/760px for Workspace, in light/dark appearance. Reviewed populated/empty records and group/space lists; Workspace selection and removal checks passed. Nine editor and bulk-action regression tests and TypeScript passed. Notes rendering, authentication, native import and picker popovers were not visually re-audited in this rollback.
+
+## AI context window
+
+Use one Context window selector in the shared model settings. Auto is the default;
+there is no separate Manage context toggle. Save selections by endpoint and model.
+Apple uses its fixed 4K window and native context adapter. Other providers use a
+conservative 32K request budget in Auto; this does not claim or override an unknown
+model's native capacity. Manual sizes set the request budget and, for Ollama, its
+actual num_ctx option. Do not make network requests when opening the selector.
+
+Context trimming runs automatically. Preserve exact system guidance, original and
+latest requests, complete tool exchanges, discovery receipts, completed actions
+and their results. Keep selected schemas intact and discovery reachable. If required context and
+the full callable catalog cannot fit together, rank optional tools by the current
+request while pinning discovery, current calls and exact-name discoveries. Full
+capability families remain discoverable; never truncate a callable schema. Trim
+older optional turns only when needed; never change canonical saved history.
+Reserve output space and describe token budgets as estimates, since provider
+tokenizers and image costs differ. If required context exceeds the budget, report
+the limit and offer a larger window or a new chat rather than erasing action
+receipts, fabricating a summary or repeating an action.
+
+## External AI settings
+
+Use one External control switch, with Resume only when paused and Retry only
+after an error. Keep live sessions and saved client authorizations distinct:
+Active sessions selects each connection's group; Paired clients sets permission
+ceilings and revokes tokens. A ceiling never increases the active browser
+permission. These controls stay visible without opening manual setup. Do not
+repeat the Enable action in relay onboarding or the connection disclosure.
+
+Keep the main setup command at full row width, with the shared hover/focus Copy
+overlay instead of a button column that wraps it on narrow screens. Protocols, ports, certificates, relay
+pairing and configuration JSON stay in the Connection options disclosure. Use
+shared preference rows, GroupPicker, PreferenceHint and EmptyState. Hide empty
+client authorizations instead of repeating the empty session state. Local and cloud authorizations reuse ExternalAIClientRow. Revoke
+uses the shared hover/focus action overlay, keeps the name at full width and
+stays visible while pending. Verify light/dark, normal/narrow, hover/focus and
+pending states with `.erb/scripts/ai-external-settings-ui-smoke.cjs`.
+
+Subscribe to live status events and load on focus only while the panel is active.
+Never poll status or rescan agent installations on every tool event. Preserve
+unsaved port edits and ignore stale initial status requests. The non-secret MCP
+credentialRevision invalidates copied configuration after token resets; do not
+keep stale credentials visible or expose a token in status metadata.

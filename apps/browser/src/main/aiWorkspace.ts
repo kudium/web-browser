@@ -65,7 +65,7 @@ export interface AIWorkspaceContext {
     url: string,
     display?: 'folder' | 'stack'
   ) => Promise<{ groupId: string; tabId: string }>;
-  selectGroup: (groupId: string) => void;
+  selectGroup: (groupId: string) => void | Promise<void>;
   updateGroup?: (changes: { id: string; changes: Partial<IApp> }[]) => Promise<void>;
   /** Links the folder to the group of `sourceTabId` (the Developer panel's own path). */
   linkFolder: (sourceTabId: string, folder: string) => Promise<void>;
@@ -378,7 +378,7 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
       let opened: string[] = [];
       if (existing) {
         groupId = existing.id;
-        context.selectGroup(groupId);
+        await context.selectGroup(groupId);
         const member = context.tabs().find((tab) => !tab.archived && aiGroupId(tab) === groupId);
         if (!member) throw new Error('Group is no longer available.');
         sourceTabId = member.id;

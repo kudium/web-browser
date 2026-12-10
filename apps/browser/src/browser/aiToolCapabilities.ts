@@ -117,6 +117,11 @@ export const hookRuntimeGuide =
 export const intentBundles = [
   {
     pattern:
+      /\b(?:openui|rich (?:ui|responses?)|interactive (?:chat|response|comparison)|sortable (?:comparison|table)|selectable (?:answers|replies))\b/i,
+    tools: ['read_chat_ui'],
+  },
+  {
+    pattern:
       /\b(?:log[ -]?in|sign[ -]?in|credentials|password)\b|\bfill\b.{0,100}\bform\b/i,
     tools: [
       'list_autofill_data',

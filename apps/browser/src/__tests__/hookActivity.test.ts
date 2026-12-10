@@ -12,6 +12,15 @@ import { saveNoteWithActivity } from '../main/noteActivity';
 import { getGroupLocks } from '../main/groupLocks';
 import { onSiteSettingsChanged } from '../main/siteSettings';
 
+jest.mock('../main/hookPanels', () => ({
+  showHookPanel: jest.fn(),
+  closeHookPanel: jest.fn(),
+  removeHookPanels: jest.fn(),
+  respondHookPanel: jest.fn(),
+  retainHookPanels: jest.fn(),
+  finishHookPanelRefresh: jest.fn(),
+}));
+
 const mockConfig = {
   enabled: true,
   before: '',

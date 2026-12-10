@@ -9,6 +9,7 @@ export interface AISettings {
   thinking?: AIThinking;
   contextManagement?: boolean;
   richResponses?: boolean;
+  groupContextPolicy?: import('./aiGroupContextPolicy').AIGroupContextPolicy;
   contextWindow?: import('./aiContextWindow').AIContextWindow;
 }
 export interface AIUsage {

@@ -1,10 +1,16 @@
+import { ExternalAISessions } from './ExternalAISessions';
 import type { MCPRelayStatus } from '../../../browser/mcpRelay';
 import type { MCPConnection } from '../../../browser/mcp';
-import { normalizeMCPTunnelURL, mcpTunnelConnection } from '../../../browser/mcpTunnel';
+import {
+  normalizeMCPTunnelURL,
+  mcpTunnelConnection,
+} from '../../../browser/mcpTunnel';
 /* eslint jsx-a11y/label-has-associated-control: ["error", { "assert": "htmlFor" }] */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Switch, Callout } from '@radix-ui/themes';
 import type { MCPStatus } from '../../../browser/mcp';
+import { ExternalAIClientRow } from './ExternalAIClientRow';
+import { Copy, LoaderCircle } from 'lucide-react';
 import { PreferenceHint } from '../../UI/PreferenceHint';
 import { PersonalAgentSettings } from './PersonalAgentSettings';
 import { MCPRelaySettings } from './MCPRelaySettings';
@@ -12,20 +18,28 @@ import { MCPRelaySettings } from './MCPRelaySettings';
 const message = (reason: unknown) =>
   (reason as Error).message.replace(
     /^Error invoking remote method '[^']+': (Error: )?/,
-    ''
+    '',
   );
 
-export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => void } = {}) {
+export function ExternalAISettings({
+  onOpenAccount,
+  active = true,
+}: { onOpenAccount?: () => void; active?: boolean } = {}) {
   const [status, setStatus] = useState<MCPStatus>();
   const [port, setPort] = useState(43187);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [statusError, setStatusError] = useState('');
   const [notice, setNotice] = useState('');
-  const [format, setFormat] = useState<'http' | 'https' | 'stdio' | 'tunnel' | 'quick'>('http');
-  const [quickTunnel, setQuickTunnel] = useState<MCPRelayStatus['quickTunnel']>();
+  const [clientPending, setClientPending] = useState<string>();
+  const [format, setFormat] = useState<
+    'http' | 'https' | 'stdio' | 'tunnel' | 'quick'
+  >('http');
+  const [quickTunnel, setQuickTunnel] =
+    useState<MCPRelayStatus['quickTunnel']>();
   useEffect(() => {
     if (quickTunnel?.ready && quickTunnel.url) setFormat('quick');
-    else setFormat((current) => current === 'quick' ? 'http' : current);
+    else setFormat((current) => (current === 'quick' ? 'http' : current));
   }, [quickTunnel?.ready, quickTunnel?.url]);
   const [tunnelDraft, setTunnelDraft] = useState<string>();
   const [tunnelError, setTunnelError] = useState('');
@@ -33,12 +47,25 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
   const [configError, setConfigError] = useState('');
   const [revision, setRevision] = useState(0);
   const [manualOpen, setManualOpen] = useState(false);
+  const statusVersion = useRef(0);
+  const portEdited = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      statusVersion.current++;
+    };
+  }, []);
   const validPort = Number.isInteger(port) && port >= 1024 && port <= 65535;
   const refresh = async () => {
+    setStatusError('');
+    const current = ++statusVersion.current;
     setBusy(true);
     setError('');
     try {
       const value = await window.electron.ai.mcpStatus();
+      if (!mounted.current || current !== statusVersion.current) return;
       setStatus(value);
       setPort(value.port);
       setRevision((current) => current + 1);
@@ -49,53 +76,48 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
     }
   };
   useEffect(() => {
+    if (!active) return undefined;
     let alive = true;
-    window.electron.ai
-      .mcpStatus()
-      .then((value) => {
-        if (alive) {
+    let loading = false;
+    const syncStatus = async () => {
+      if (loading) return;
+      loading = true;
+      const current = ++statusVersion.current;
+      try {
+        const value = await window.electron.ai.mcpStatus();
+        if (alive && current === statusVersion.current) {
           setStatus(value);
-          setPort(value.port);
+          if (!portEdited.current) setPort(value.port);
+          setStatusError('');
         }
-        return undefined;
-      })
-      .catch((reason) => {
-        if (alive) setError(message(reason));
-      });
-    const syncStatus = () => {
-      window.electron.ai
-        .mcpStatus()
-        .then((value) => {
-          if (alive) {
-            setStatus(value);
-            setError('');
-          }
-          return undefined;
-        })
-        .catch((reason) => {
-          if (alive) setError(message(reason));
-        });
+      } catch (reason) {
+        if (alive && current === statusVersion.current)
+          setStatusError(message(reason));
+      } finally {
+        loading = false;
+      }
     };
-    window.addEventListener('focus', syncStatus);
-    const timer = window.setInterval(syncStatus, 5000);
     const cleanup = window.electron.ai.onMCP((value) => {
       if (!alive) return;
+      statusVersion.current++;
       setStatus(value);
-      setError('');
-      setRevision((current) => current + 1);
+      if (!portEdited.current) setPort(value.port);
+      setStatusError('');
     });
+    void syncStatus();
+    window.addEventListener('focus', syncStatus);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      statusVersion.current++;
       cleanup();
       window.removeEventListener('focus', syncStatus);
     };
-  }, []);
+  }, [active]);
   useEffect(() => {
     let alive = true;
     setConfiguration('');
     setConfigError('');
-    if (status?.running && manualOpen) {
+    if (active && status?.running && manualOpen) {
       const request: Promise<unknown> =
         format === 'stdio'
           ? window.electron.ai.mcpStdio()
@@ -105,12 +127,29 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
           if (alive) {
             let shown = value;
             if (format === 'quick') {
-              if (!quickTunnel?.ready || !quickTunnel.url) throw new Error('Start Quick tunnel and wait for it to connect.');
-              shown = mcpTunnelConnection(value as MCPConnection, `${quickTunnel.url}/mcp`);
-            } else if (format === 'tunnel') shown = mcpTunnelConnection(value as MCPConnection, status.tunnelUrl || '');
+              if (!quickTunnel?.ready || !quickTunnel.url)
+                throw new Error(
+                  'Start Quick tunnel and wait for it to connect.',
+                );
+              shown = mcpTunnelConnection(
+                value as MCPConnection,
+                `${quickTunnel.url}/mcp`,
+              );
+            } else if (format === 'tunnel')
+              shown = mcpTunnelConnection(
+                value as MCPConnection,
+                status.tunnelUrl || '',
+              );
             else if (format === 'https' && status.httpsUrl) {
               const connection = value as MCPConnection;
-              shown = { mcpServers: { kudiumbrowser: { ...connection.mcpServers.kudiumbrowser, url: status.httpsUrl } } };
+              shown = {
+                mcpServers: {
+                  kudiumbrowser: {
+                    ...connection.mcpServers.kudiumbrowser,
+                    url: status.httpsUrl,
+                  },
+                },
+              };
             }
             setConfiguration(JSON.stringify(shown, null, 2));
           }
@@ -123,8 +162,21 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
     return () => {
       alive = false;
     };
-  }, [status?.running, status?.url, status?.tunnelUrl, status?.httpsUrl, format, revision, manualOpen, quickTunnel?.url, quickTunnel?.ready]);
+  }, [
+    status?.running,
+    status?.url,
+    status?.tunnelUrl,
+    status?.httpsUrl,
+    status?.credentialRevision,
+    format,
+    revision,
+    manualOpen,
+    active,
+    quickTunnel?.url,
+    quickTunnel?.ready,
+  ]);
   const update = async (enabled: boolean, rotate = false) => {
+    statusVersion.current++;
     setBusy(true);
     setError('');
     setNotice('');
@@ -132,10 +184,16 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
     try {
       const next = await window.electron.ai.mcpUpdate({
         enabled,
-        port: !enabled && !validPort ? status?.port ?? 43187 : port,
+        port: !enabled && !validPort ? (status?.port ?? 43187) : port,
         rotate,
       });
       setStatus(next);
+      if (next.enabled && !next.running)
+        setError(
+          next.error ||
+            'External control could not start. Check the local port setting and try again.',
+        );
+      portEdited.current = false;
       setPort(next.port);
       setRevision((value) => value + 1);
       return next.running && next.enabled;
@@ -148,17 +206,30 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
     }
   };
   const saveTunnel = async () => {
+    statusVersion.current++;
     setTunnelError('');
     try {
-      const tunnelUrl = normalizeMCPTunnelURL(tunnelDraft ?? status?.tunnelUrl ?? '');
+      const tunnelUrl = normalizeMCPTunnelURL(
+        tunnelDraft ?? status?.tunnelUrl ?? '',
+      );
       setBusy(true);
-      const next = await window.electron.ai.mcpUpdate({ enabled: status?.enabled || false, tunnelUrl });
+      const next = await window.electron.ai.mcpUpdate({
+        enabled: status?.enabled || false,
+        tunnelUrl,
+      });
       setStatus(next);
       setTunnelDraft(undefined);
-      setRevision(value => value + 1);
-      setNotice(tunnelUrl ? 'Tunnel endpoint saved. Reachability has not been checked.' : 'Tunnel endpoint removed.');
-    } catch (reason) { setTunnelError(message(reason)); }
-    finally { setBusy(false); }
+      setRevision((value) => value + 1);
+      setNotice(
+        tunnelUrl
+          ? 'Tunnel endpoint saved. Reachability has not been checked.'
+          : 'Tunnel endpoint removed.',
+      );
+    } catch (reason) {
+      setTunnelError(message(reason));
+    } finally {
+      setBusy(false);
+    }
   };
   const copy = async () => {
     try {
@@ -169,18 +240,23 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
     }
   };
   const toggleHttps = async (https: boolean) => {
+    statusVersion.current++;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const next = await window.electron.ai.mcpUpdate({ enabled: status?.enabled || false, port: status?.port, https });
+      const next = await window.electron.ai.mcpUpdate({
+        enabled: status?.enabled || false,
+        port: status?.port,
+        https,
+      });
       setStatus(next);
       setRevision((current) => current + 1);
       if (https)
         setNotice(
           next.httpsTrusted
             ? 'https ready: the local certificate authority is trusted for localhost only.'
-            : 'https ready. The certificate authority could not be trusted automatically; see the note below.'
+            : 'https ready. The certificate authority could not be trusted automatically; see the note below.',
         );
       else setNotice('Local https turned off.');
     } catch (reason) {
@@ -189,61 +265,57 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
       setBusy(false);
     }
   };
+  const changeClient = async (
+    id: string,
+    ceiling?: 'ask' | 'standard' | 'full',
+    limit = false,
+  ) => {
+    statusVersion.current++;
+    setClientPending(id);
+    setBusy(true);
+    setError('');
+    try {
+      const clients = limit
+        ? await window.electron.ai.mcpClientCeiling(id, ceiling)
+        : await window.electron.ai.mcpRevokeClient(id);
+      if (mounted.current)
+        setStatus((current) => (current ? { ...current, clients } : current));
+    } catch (reason) {
+      if (mounted.current) setError(message(reason));
+    } finally {
+      if (mounted.current) {
+        setBusy(false);
+        setClientPending(undefined);
+      }
+    }
+  };
   let connectionState = 'MCP service off';
   if (status?.enabled) connectionState = 'Connection unavailable';
   if (status?.running)
     connectionState = status.paused ? 'Paused by you' : 'Running';
-  if (!status && !error) connectionState = 'Checking connection…';
-  let serviceAction = 'Enable';
-  if (status?.enabled) serviceAction = 'Retry';
-  if (busy) serviceAction = 'Connecting…';
+  if (!status && !error && !statusError)
+    connectionState = 'Checking connection…';
   return (
     <section className="external-ai-settings" aria-label="External AI control">
       <div className="preference-card">
         <div className="preference-row">
           <div>
             <div className="preference-label">
-              <strong>Connect your coding agent</strong>
-              <PreferenceHint label="Coding agent setup">
-                Run npx @kudiumbrowser/mcp setup after enabling external
-                control. Supports Codex, Claude Code, Cursor and VS Code with
-                Node 22+. Approve in Kudium, then restart your agent.
+              <strong>External control</strong>
+              <PreferenceHint label="External control">
+                Allow connected agents to use the browser. Each session has its
+                own group; access is limited by the active browser permission
+                and its client ceiling.
               </PreferenceHint>
             </div>
-            <p className="ai-model-help">Enable control, then run setup.</p>
-            <code className="external-ai-setup-command">
-              npx @kudiumbrowser/mcp setup
-            </code>
-          </div>
-          <Button
-            variant="soft"
-            onClick={() =>
-              navigator.clipboard
-                .writeText('npx @kudiumbrowser/mcp setup')
-                .then(() => setNotice('Setup command copied.'))
-                .catch((reason) => setError(message(reason)))
-            }
-          >
-            Copy setup command
-          </Button>
-        </div>
-      </div>
-      {notice && (
-        <p role="status" className="ai-model-help">
-          {notice}
-        </p>
-      )}
-      <PersonalAgentSettings
-        revision={revision}
-        busy={busy}
-        onBusy={setBusy}
-        onUpdated={refresh}
-      />
-      <div className="preference-card">
-        <div className="preference-row">
-          <div>
-            <strong>External control</strong>
             <p className="ai-model-help" role="status">
+              {!status && !error && !statusError && (
+                <LoaderCircle
+                  size={12}
+                  className="ai-settings-loading"
+                  aria-hidden="true"
+                />
+              )}
               {connectionState}
             </p>
           </div>
@@ -262,18 +334,6 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
                 Resume
               </Button>
             )}
-            {!status?.running && (
-              <Button
-                variant="soft"
-                disabled={busy || !validPort}
-                onClick={() => update(true)}
-              >
-                {serviceAction}
-              </Button>
-            )}
-            <Button variant="ghost" disabled={busy} onClick={refresh}>
-              Check status
-            </Button>
             <Switch
               aria-label="Enable external control"
               checked={status?.enabled || false}
@@ -283,10 +343,10 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
           </div>
         </div>
       </div>
-      {(error || status?.error) && (
+      {(error || statusError || status?.error) && (
         <Callout.Root color="red" role="alert">
           <Callout.Text>
-            {error || status?.error}{' '}
+            {error || statusError || status?.error}{' '}
             <Button
               type="button"
               variant="surface"
@@ -299,6 +359,123 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
           </Callout.Text>
         </Callout.Root>
       )}
+      <ExternalAISessions active={active} />
+      {notice && (
+        <p role="status" className="ai-model-help">
+          {notice}
+        </p>
+      )}
+      {!!status?.clients?.length && (
+        <div className="preference-card ai-clients">
+          <div className="ai-clients-header">
+            <div className="preference-label">
+              <strong>Paired clients</strong>
+              <PreferenceHint label="Client access limits">
+                Saved client authorizations, separate from active sessions. A
+                ceiling limits the browser permission; it never grants more
+                access. Revoke removes this client’s authorization.
+              </PreferenceHint>
+            </div>
+            <Button
+              size="1"
+              variant="soft"
+              disabled={busy}
+              onClick={() =>
+                window.electron.ai
+                  .mcpExportAudit()
+                  .then((result) => {
+                    if (result.exported)
+                      setNotice(
+                        `Exported ${result.runs ?? 0} runs to ${result.path}.`,
+                      );
+                    return result;
+                  })
+                  .catch((reason) => setError(message(reason)))
+              }
+            >
+              Export audit log
+            </Button>
+          </div>
+          <ul aria-label="Paired clients">
+            {status.clients.map((client) => (
+              <ExternalAIClientRow
+                key={client.id}
+                name={client.name}
+                detail={client.shared ? 'Shared token' : undefined}
+                busy={busy}
+                pending={clientPending === client.id}
+                onRevoke={() => void changeClient(client.id)}
+              >
+                <label htmlFor={`ai-client-ceiling-${client.id}`}>
+                  Access limit{' '}
+                  <select
+                    id={`ai-client-ceiling-${client.id}`}
+                    aria-label={`Permission ceiling for ${client.name}`}
+                    value={client.ceiling || ''}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void changeClient(
+                        client.id,
+                        (event.target.value || undefined) as
+                          'ask' | 'standard' | 'full' | undefined,
+                        true,
+                      )
+                    }
+                  >
+                    <option value="">Use browser permission</option>
+                    <option value="ask">Ask first</option>
+                    <option value="standard">Standard</option>
+                    <option value="full">Full access</option>
+                  </select>
+                </label>
+              </ExternalAIClientRow>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="preference-card ai-coding-agent-setup">
+        <div className="preference-row">
+          <div>
+            <div className="preference-label">
+              <strong>Connect your coding agent</strong>
+              <PreferenceHint label="Coding agent setup">
+                Run npx @kudiumbrowser/mcp setup after enabling external
+                control. Supports Codex, Claude Code, Cursor and VS Code with
+                Node 22+. Approve in Kudium, then restart your agent.
+              </PreferenceHint>
+            </div>
+            <p className="ai-model-help">
+              Codex, Claude Code, Cursor &amp; VS Code.
+            </p>
+            <div className="ai-setup-command-row">
+              <code className="external-ai-setup-command">
+                <span>npx @kudiumbrowser/mcp setup</span>
+              </code>
+              <button
+                type="button"
+                className="chrome-icon-button workspace-row-action ai-setup-copy"
+                aria-label="Copy setup command"
+                title="Copy setup command"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText('npx @kudiumbrowser/mcp setup')
+                    .then(() => setNotice('Setup command copied.'))
+                    .catch((reason) => setError(message(reason)))
+                }
+              >
+                <Copy size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <PersonalAgentSettings
+        active={active}
+        revision={revision}
+        busy={busy}
+        onBusy={setBusy}
+        onUpdated={refresh}
+      />
       <details className="ai-manual-connection" open={manualOpen}>
         <summary
           onClick={(event) => {
@@ -306,7 +483,7 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
             setManualOpen((value) => !value);
           }}
         >
-          Other agents &amp; manual setup
+          Connection options
         </summary>
         <div className="ai-manual-content">
           <div className="preference-card">
@@ -322,7 +499,10 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
                   aria-invalid={!validPort}
                   aria-describedby={!validPort ? 'ai-port-error' : undefined}
                   disabled={busy}
-                  onChange={(event) => setPort(Number(event.target.value))}
+                  onChange={(event) => {
+                    portEdited.current = true;
+                    setPort(Number(event.target.value));
+                  }}
                 />
                 <Button
                   disabled={busy || !validPort || port === status?.port}
@@ -348,8 +528,8 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
             <div className="preference-row">
               <div>
                 <div className="preference-label">
-                  <strong>Use https locally</strong>
-                  <PreferenceHint label="Local https">
+                  <strong>Local HTTPS</strong>
+                  <PreferenceHint label="Local HTTPS">
                     For clients that refuse plain http. Kudium creates a
                     certificate authority that can only sign for localhost,
                     127.0.0.1 and ::1, trusts it for your user account, proves
@@ -373,172 +553,152 @@ export function ExternalAISettings({ onOpenAccount }: { onOpenAccount?: () => vo
                 ) : (
                   <p className="ai-model-help">
                     {status?.https
-                      ? status.httpsNotice || 'Enable external control to start https.'
+                      ? status.httpsNotice ||
+                        'Enable external control to start https.'
                       : 'Off. http on 127.0.0.1 stays available either way.'}
                   </p>
                 )}
               </div>
-              <Button
-                variant="soft"
+              <Switch
+                aria-label="Local HTTPS"
+                checked={!!status?.https}
                 disabled={busy || !status?.enabled}
-                onClick={() => toggleHttps(!status?.https)}
-              >
-                {status?.https ? 'Turn off https' : 'Use https locally'}
-              </Button>
+                onCheckedChange={(enabled) => void toggleHttps(enabled)}
+              />
             </div>
           </div>
-          <MCPRelaySettings externalEnabled={!!status?.enabled && !!status?.running} onEnableExternal={() => update(true)} onOpenAccount={onOpenAccount} onQuickTunnelChange={setQuickTunnel} />
+          <MCPRelaySettings
+            active={active && manualOpen}
+            externalEnabled={!!status?.enabled && !!status?.running}
+            onOpenAccount={onOpenAccount}
+            onQuickTunnelChange={setQuickTunnel}
+          />
           {status?.running ? (
             <>
-            <div className="ai-connection-config">
-              <div className="ai-config-toolbar">
-                <label htmlFor="ai-mcp-format">Client configuration</label>
-                <select
-                  id="ai-mcp-format"
-                  value={format}
-                  onChange={(event) =>
-                    setFormat(event.target.value as 'http' | 'https' | 'stdio' | 'tunnel' | 'quick')
-                  }
-                >
-                  <option value="http">HTTP</option>
-                  {quickTunnel?.ready && quickTunnel.url && <option value="quick">Quick tunnel HTTPS</option>}
-                  {status?.httpsUrl && <option value="https">Local HTTPS</option>}
-                  <option value="tunnel">Custom HTTPS / tunnel</option>
-                  <option value="stdio">stdio · Node 22+</option>
-                </select>
-                <Button variant="soft" disabled={busy || !configuration} onClick={copy}>
-                  Copy
-                </Button>
-              </div>
-              {format === 'tunnel' && (
-                <div className="preference-card">
-                  <div className="preference-row">
-                    <label htmlFor="ai-mcp-tunnel">Custom HTTPS endpoint</label>
-                    <div className="ai-port-controls ai-tunnel-controls">
-                      <input id="ai-mcp-tunnel" type="url" placeholder="https://your-tunnel.example/mcp"
-                        value={tunnelDraft ?? status?.tunnelUrl ?? ''} disabled={busy}
-                        onChange={event => { setTunnelDraft(event.target.value); setTunnelError(''); }}
-                        aria-invalid={!!tunnelError} aria-describedby="ai-mcp-tunnel-help" />
-                      <Button disabled={busy || !status || (tunnelDraft ?? status.tunnelUrl ?? '') === (status.tunnelUrl ?? '')} onClick={saveTunnel}>Save endpoint</Button>
-                    </div>
-                  </div>
-                  <p id="ai-mcp-tunnel-help" className="ai-model-help">
-                    Paste the MCP URL from your tunnel service. Kudium does not start the tunnel.
-                  </p>
-                  <details>
-                    <summary>Tunnel requirements</summary>
-                    <p className="ai-model-help">
-                      Forward to {status?.url}, preserve Authorization and streaming, and set the upstream Host to 127.0.0.1:{status?.port}.
-                      OAuth-only clients need an OAuth gateway. Your tunnel provider can see forwarded traffic.
-                    </p>
-                  </details>
-                  {tunnelError && <p role="alert">{tunnelError}</p>}
-                </div>
-              )}
-              <div className="ai-config-address">
-                <span>Endpoint</span>
-                <code>{format === 'quick' ? `${quickTunnel?.url}/mcp` : format === 'tunnel' ? status.tunnelUrl || 'No tunnel endpoint configured' : format === 'https' ? status.httpsUrl || status.url : status.url}</code>
-              </div>
-              <textarea
-                aria-label="MCP configuration"
-                readOnly
-                value={configuration}
-                rows={9}
-                spellCheck={false}
-                placeholder={configError ? '' : 'Loading configuration…'}
-              />
-              {configError && (
-                <p role="alert">
-                  {configError}{' '}
-                  <Button
-                    type="button"
-                    variant="surface"
-                    size="1"
-                    onClick={() => setRevision((value) => value + 1)}
+              <div className="ai-connection-config">
+                <div className="ai-config-toolbar">
+                  <label htmlFor="ai-mcp-format">Client configuration</label>
+                  <select
+                    id="ai-mcp-format"
+                    value={format}
+                    onChange={(event) =>
+                      setFormat(
+                        event.target.value as
+                          'http' | 'https' | 'stdio' | 'tunnel' | 'quick',
+                      )
+                    }
                   >
-                    Retry
+                    <option value="http">HTTP</option>
+                    {quickTunnel?.ready && quickTunnel.url && (
+                      <option value="quick">Quick tunnel HTTPS</option>
+                    )}
+                    {status?.httpsUrl && (
+                      <option value="https">Local HTTPS</option>
+                    )}
+                    <option value="tunnel">Custom HTTPS / tunnel</option>
+                    <option value="stdio">stdio · Node 22+</option>
+                  </select>
+                  <Button
+                    variant="soft"
+                    disabled={busy || !configuration}
+                    onClick={copy}
+                  >
+                    Copy
                   </Button>
-                </p>
-              )}
-              <div className="ai-config-footer">
-                <small>Contains a private access token.</small>
-                <Button
-                  disabled={busy}
-                  variant="ghost"
-                  onClick={() => update(true, true)}
-                >
-                  Reset token
-                </Button>
-              </div>
-              </div>
-              <div className="preference-card ai-clients">
-                <div className="ai-clients-header">
-                  <strong>Connected clients</strong>
-                  <Button size="1" variant="soft" disabled={busy}
-                    onClick={() => window.electron.ai.mcpExportAudit()
-                      .then((result) => {
-                        if (result.exported) setNotice(`Exported ${result.runs ?? 0} runs to ${result.path}.`);
-                        return result;
-                      }).catch((reason) => setError(message(reason)))}
-                  >Export audit log</Button>
                 </div>
-                <p className="ai-model-help">
-                  Each paired client has its own token and name on receipts. A
-                  ceiling caps what it may do even in a Full access group.
-                </p>
-                {status.clients?.length ? (
-                  <ul aria-label="Connected clients">
-                    {status.clients.map((client) => (
-                      <li key={client.id}>
-                        <span>
-                          {client.name}
-                          {client.shared ? ' (shared token)' : ''}
-                        </span>
-                        <label htmlFor={`ai-client-ceiling-${client.id}`}>
-                          Ceiling{' '}
-                          <select
-                            id={`ai-client-ceiling-${client.id}`}
-                            aria-label={`Permission ceiling for ${client.name}`}
-                            value={client.ceiling || ''}
-                            disabled={busy}
-                            onChange={(event) =>
-                              window.electron.ai
-                                .mcpClientCeiling(
-                                  client.id,
-                                  (event.target.value || undefined) as
-                                    | 'ask'
-                                    | 'standard'
-                                    | 'full'
-                                    | undefined
-                                )
-                                .catch((reason) => setError(message(reason)))
-                            }
-                          >
-                            <option value="">Group access</option>
-                            <option value="ask">Ask first</option>
-                            <option value="standard">Standard</option>
-                            <option value="full">Full access</option>
-                          </select>
-                        </label>
-                        <Button
-                          size="1"
-                          variant="ghost"
+                {format === 'tunnel' && (
+                  <div className="preference-card">
+                    <div className="preference-row">
+                      <label htmlFor="ai-mcp-tunnel">
+                        Custom HTTPS endpoint
+                      </label>
+                      <div className="ai-port-controls ai-tunnel-controls">
+                        <input
+                          id="ai-mcp-tunnel"
+                          type="url"
+                          placeholder="https://your-tunnel.example/mcp"
+                          value={tunnelDraft ?? status?.tunnelUrl ?? ''}
                           disabled={busy}
-                          onClick={() =>
-                            window.electron.ai
-                              .mcpRevokeClient(client.id)
-                              .catch((reason) => setError(message(reason)))
+                          onChange={(event) => {
+                            setTunnelDraft(event.target.value);
+                            setTunnelError('');
+                          }}
+                          aria-invalid={!!tunnelError}
+                          aria-describedby="ai-mcp-tunnel-help"
+                        />
+                        <Button
+                          disabled={
+                            busy ||
+                            !status ||
+                            (tunnelDraft ?? status.tunnelUrl ?? '') ===
+                              (status.tunnelUrl ?? '')
                           }
+                          onClick={saveTunnel}
                         >
-                          Revoke
+                          Save endpoint
                         </Button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="ai-clients-empty">No client has paired yet.</p>
+                      </div>
+                    </div>
+                    <p id="ai-mcp-tunnel-help" className="ai-model-help">
+                      Paste the MCP URL from your tunnel service. Kudium does
+                      not start the tunnel.
+                    </p>
+                    <details>
+                      <summary>Tunnel requirements</summary>
+                      <p className="ai-model-help">
+                        Forward to {status?.url}, preserve Authorization and
+                        streaming, and set the upstream Host to 127.0.0.1:
+                        {status?.port}. OAuth-only clients need an OAuth
+                        gateway. Your tunnel provider can see forwarded traffic.
+                      </p>
+                    </details>
+                    {tunnelError && <p role="alert">{tunnelError}</p>}
+                  </div>
                 )}
-
+                <div className="ai-config-address">
+                  <span>Endpoint</span>
+                  <code>
+                    {format === 'quick'
+                      ? `${quickTunnel?.url}/mcp`
+                      : format === 'tunnel'
+                        ? status.tunnelUrl || 'No tunnel endpoint configured'
+                        : format === 'https'
+                          ? status.httpsUrl || status.url
+                          : status.url}
+                  </code>
+                </div>
+                <textarea
+                  aria-label="MCP configuration"
+                  readOnly
+                  value={configuration}
+                  rows={9}
+                  spellCheck={false}
+                  placeholder={configError ? '' : 'Loading configuration…'}
+                />
+                {configError && (
+                  <p role="alert">
+                    {configError}{' '}
+                    <Button
+                      type="button"
+                      variant="surface"
+                      size="1"
+                      onClick={() => setRevision((value) => value + 1)}
+                    >
+                      Retry
+                    </Button>
+                  </p>
+                )}
+                <div className="ai-config-footer">
+                  <small>Contains a private access token.</small>
+                  <Button
+                    disabled={busy}
+                    variant="ghost"
+                    title="Disconnect clients and regenerate their access tokens"
+                    onClick={() => update(true, true)}
+                  >
+                    Reset access tokens
+                  </Button>
+                </div>
               </div>
             </>
           ) : (

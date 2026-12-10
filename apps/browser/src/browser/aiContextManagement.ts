@@ -1,9 +1,7 @@
-import { isAppleAIEndpoint } from './aiProviders';
-
 export const aiContextManagement = (
-  endpoint: string,
+  _endpoint: string,
   preference?: unknown
 ): boolean =>
-  typeof preference === 'boolean' ? preference : isAppleAIEndpoint(endpoint);
+  typeof preference === 'boolean' ? preference : true;
 export const aiContextModelKey = (endpoint: string, model: string) =>
   JSON.stringify([endpoint.replace(/\/$/, ''), model]);

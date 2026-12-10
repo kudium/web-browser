@@ -16,6 +16,8 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { AIReplyChoices } from './AIReplyChoices';
+import { AIRichFallback } from './AIRichFallback';
+import { normalizeAIRichSource } from '../../browser/aiRichNormalize';
 import {
   aiRichComponents,
   aiRichCatalog,
@@ -194,6 +196,7 @@ const Choices = defineComponent({
       <section className="ai-rich-choices" aria-label={props.question}>
         <p>{props.question}</p>
         <AIReplyChoices
+          key={JSON.stringify([props.question, props.options])}
           options={props.options || []}
           disabled={streaming || !answer}
           onChoose={(option, previous) => answer?.(option, previous)}
@@ -207,15 +210,6 @@ const library: Library = createLibrary({
   root: 'Stack',
 });
 
-export function AIRichFallback({ source }: { source: string }) {
-  return (
-    <details className="ai-rich-fallback">
-      <summary>View response as text</summary>
-      <pre>{source}</pre>
-    </details>
-  );
-}
-
 /** Only this lazy chunk imports OpenUI. No tools, mutations, remote content or HTML. */
 export default function AIRichResponse({
   source,
@@ -228,9 +222,11 @@ export default function AIRichResponse({
 }) {
   const parser = useRef<ReturnType<typeof createStreamingParser> | null>(null);
   const parsed = useMemo(() => {
-    if (!aiRichStaticSource(source))
+    const normalized = !streaming ? normalizeAIRichSource(source) : undefined;
+    const input = normalized?.source || source;
+    if (!aiRichStaticSource(input))
       return {
-        state: !source.trim() && streaming ? 'pending' : 'invalid',
+        state: streaming ? 'pending' : 'invalid',
         response: source,
         recovered: false,
       };
@@ -239,26 +235,35 @@ export default function AIRichResponse({
         aiRichCatalog.toJSONSchema(),
         'Stack',
       );
-      const result = parser.current.set(source, !streaming);
+      const result = parser.current.set(input, !streaming);
       if (!aiRichValidTree(result, streaming)) {
-        const recovered = !streaming ? aiRichRecoverSource(result) : undefined;
+        const recovered = aiRichRecoverSource(result, streaming);
         return {
-          state: recovered
-            ? 'valid'
-            : streaming && result.meta.incomplete
-              ? 'pending'
-              : 'invalid',
-          response: recovered || source,
-          recovered: !!recovered,
+          state: recovered ? 'valid' : streaming ? 'pending' : 'invalid',
+          response: recovered || input,
+          recovered: !streaming && !!recovered,
         };
       }
       return {
-        state: result.root ? 'valid' : streaming ? 'pending' : 'invalid',
+        state:
+          result.root &&
+          (!streaming ||
+            (result.root.props.children as unknown[] | undefined)?.some(
+              Boolean,
+            ))
+            ? 'valid'
+            : streaming
+              ? 'pending'
+              : 'invalid',
+        response: input,
+        recovered: !!normalized?.partial,
+      };
+    } catch {
+      return {
+        state: streaming ? 'pending' : 'invalid',
         response: source,
         recovered: false,
       };
-    } catch {
-      return { state: 'invalid', response: source, recovered: false };
     }
   }, [source, streaming]);
   if (parsed.state === 'invalid') return <AIRichFallback source={source} />;
@@ -277,7 +282,7 @@ export default function AIRichResponse({
           isStreaming={streaming}
         />
       </AnswerContext.Provider>
-      {parsed.recovered && <AIRichFallback source={source} />}
+      {parsed.recovered && <AIRichFallback source={source} partial />}
     </>
   );
 }

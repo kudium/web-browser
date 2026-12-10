@@ -1,11 +1,12 @@
-Interactive replies and a cleaner chat composer.
+Shared extension accounts, password generation and steadier AI.
 
-- Optional rich chat responses include sortable comparisons, expandable details, link cards and selectable replies. Rich responses is enabled by default in the model picker. Turning it off removes rich-response instructions and discovery from new requests, while older responses stay readable.
-- Required questions use one compact reply selector and an editable draft. Changing a choice replaces the previous selection, and sending remains explicit. Inactive controls hide during replies, with permissions available inside the scope picker.
-- Chat links, middle clicks and link-menu actions open a fresh tab in the selected group. All groups uses the current group.
-- Move to Group and Copy to Group share destination menus with secondary aliases. Copy preserves the original tab. Failed session transfers offer a reviewed fallback without sign-in data; cancellation leaves the source intact.
-- Update and Restart reminders can be dismissed for the current version without disabling updates in Settings.
-- AI-supplied credentials follow the selected action review mode. Protected saved autofill retains local authentication.
-- Fix local-model settings registration when reopening a browser window.
+- Extensions default to All groups, sharing account and settings storage across groups and retaining persistent data after restart. This group keeps separate extension data. Website sign-in data remains scoped to its group, and vault unlock follows the password manager's settings.
+- Bitwarden uses a retained, resizable panel. Improved extension context discovery helps verification dialogs find their panel, and passkey failure messages are shorter and clearer.
+- Form context menus offer Generate password, filling a password field or copying a generated password when no field is available. Web pages displayed in panels use the shared browser context menu with the same target and scope protections.
+- AI context management is automatic, with bounded request budgets that preserve protected instructions and completed actions. Model controls offer Auto or supported context window sizes, plus group context permissions per AI session.
+- Rich responses gain bounded formatting recovery and a readable fallback when supported interactive content cannot be rendered.
+- External AI settings show active connections and their group scope, with clearer local and tunnel connection controls.
+
+Bitwarden desktop biometric unlock has not been verified end to end in Kudium. Cross-group passkey completion with an unlocked personal vault remains unverified; this release does not claim complete support for every Bitwarden feature.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

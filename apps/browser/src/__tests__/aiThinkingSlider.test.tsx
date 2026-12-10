@@ -12,16 +12,16 @@ it('shows a context control even when the provider has no thinking levels', asyn
         value="auto"
         disabled={false}
         onChange={jest.fn()}
-        contextManagement
-        onContextManagementChange={change}
+        onContextWindowChange={change}
       />
     </Theme>,
   );
   expect(screen.queryByRole('slider')).not.toBeInTheDocument();
-  const control = screen.getByRole('switch', { name: 'Manage context' });
-  expect(control).toBeChecked();
-  fireEvent.click(control);
-  await waitFor(() => expect(change).toHaveBeenCalledWith(false));
+  const control = screen.getByRole('combobox', { name: 'Context window' });
+  expect(control).toHaveValue('0');
+  expect(screen.queryByText('Manage context')).not.toBeInTheDocument();
+  fireEvent.change(control, { target: { value: '8192' } });
+  await waitFor(() => expect(change).toHaveBeenCalledWith(8192));
 });
 it('disables context changes while the assistant is busy', () => {
   render(
@@ -31,20 +31,17 @@ it('disables context changes while the assistant is busy', () => {
         value="auto"
         disabled
         onChange={jest.fn()}
-        contextManagement={false}
-        onContextManagementChange={jest.fn()}
         contextWindow={8192}
         onContextWindowChange={jest.fn()}
       />
     </Theme>,
   );
-  expect(screen.getByRole('switch', { name: 'Manage context' })).toBeDisabled();
   expect(
     screen.getByRole('combobox', { name: 'Context window' }),
   ).toBeDisabled();
 });
 
-it('shows Ollama sizes and prevents duplicate changes while saving', async () => {
+it('shows request sizes for all providers and prevents duplicate changes while saving', async () => {
   let finish!: () => void;
   const change = jest.fn(
     () =>
@@ -59,8 +56,6 @@ it('shows Ollama sizes and prevents duplicate changes while saving', async () =>
         value="auto"
         disabled={false}
         onChange={jest.fn()}
-        contextManagement={false}
-        onContextManagementChange={jest.fn()}
         contextWindow={32768}
         onContextWindowChange={change}
       />
@@ -70,11 +65,10 @@ it('shows Ollama sizes and prevents duplicate changes while saving', async () =>
   expect(size).toHaveValue('32768');
   expect(
     screen.getAllByRole('option').map((option) => option.textContent),
-  ).toEqual(['Model default', '8K', '16K', '32K', '64K']);
+  ).toEqual(['Auto', '4K', '8K', '16K', '32K', '64K']);
   fireEvent.change(size, { target: { value: '8192' } });
   expect(change).toHaveBeenCalledWith(8192);
   expect(size).toBeDisabled();
-  expect(screen.getByRole('switch', { name: 'Manage context' })).toBeDisabled();
   finish();
   await waitFor(() => expect(size).not.toBeDisabled());
 });
@@ -87,8 +81,6 @@ it('hides size selection for providers without the size callback', () => {
         value="auto"
         disabled={false}
         onChange={jest.fn()}
-        contextManagement={false}
-        onContextManagementChange={jest.fn()}
       />
     </Theme>,
   );
@@ -110,8 +102,6 @@ it('uses a compact thinking selector with only the provider supported choices', 
         value="off"
         disabled={false}
         onChange={change}
-        contextManagement={false}
-        onContextManagementChange={jest.fn()}
       />
     </Theme>,
   );
@@ -122,12 +112,65 @@ it('uses a compact thinking selector with only the provider supported choices', 
   await waitFor(() => expect(change).toHaveBeenCalledWith('on'));
 });
 
-
 it('defaults rich responses on and saves an explicit opt-out', async () => {
- const change=jest.fn().mockResolvedValue(undefined);
- render(<Theme><AIThinkingSlider options={[]} value="auto" disabled={false} onChange={jest.fn()}
- contextManagement onContextManagementChange={jest.fn()} onRichResponsesChange={change}/></Theme>);
- const toggle=screen.getByRole('switch',{name:'Rich responses'});
- expect(toggle).toBeChecked();fireEvent.click(toggle);
- await waitFor(()=>expect(change).toHaveBeenCalledWith(false));
+  const change = jest.fn().mockResolvedValue(undefined);
+  render(
+    <Theme>
+      <AIThinkingSlider
+        options={[]}
+        value="auto"
+        disabled={false}
+        onChange={jest.fn()}
+        onRichResponsesChange={change}
+      />
+    </Theme>,
+  );
+  const toggle = screen.getByRole('switch', { name: 'Rich responses' });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(change).toHaveBeenCalledWith(false));
+});
+
+it('shares all four group context policies and disables changes while saving', async () => {
+  let finish!: () => void;
+  const change = jest.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <Theme>
+      <AIThinkingSlider
+        options={[]}
+        value="auto"
+        disabled={false}
+        onChange={jest.fn()}
+        onGroupContextPolicyChange={change}
+      />
+    </Theme>,
+  );
+  const control = screen.getByRole('combobox', { name: 'Group context' });
+  expect(control).toHaveValue('ask-per-session');
+  expect(
+    Array.from(control.querySelectorAll('option')).map(
+      (option) => option.textContent,
+    ),
+  ).toEqual([
+    'Ask per AI session',
+    'Always allow',
+    'Disallow',
+    'Ask every time',
+  ]);
+  fireEvent.change(control, { target: { value: 'ask-every-time' } });
+  expect(change).toHaveBeenCalledWith('ask-every-time');
+  expect(control).toBeDisabled();
+  finish();
+  await waitFor(() => expect(control).toBeEnabled());
+});
+
+it('limits Apple to its fixed native window', () => {
+  render(<Theme><AIThinkingSlider options={[]} value="auto" disabled={false} onChange={jest.fn()}
+    onContextWindowChange={jest.fn()} contextWindowLimit={4096} /></Theme>);
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Auto', '4K']);
 });

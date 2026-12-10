@@ -16,7 +16,9 @@ const fs = require('fs'),
   http = require('http'),
   net = require('net'),
   assert = require('assert');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-group-scope-'));
+const root = fs.mkdtempSync(
+  path.join(os.tmpdir(), 'kudiumbrowser-group-scope-'),
+);
 app.setPath('userData', root);
 require('esbuild').buildSync({
   entryPoints: ['src/main/ai.ts'],
@@ -27,16 +29,53 @@ require('esbuild').buildSync({
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{permissions:m=>ipcRenderer.invoke('ai-permissions',m),groups:g=>ipcRenderer.invoke('ai-groups',g),mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),settings:p=>ipcRenderer.invoke('ai-settings',p),run:p=>ipcRenderer.invoke('ai-run',p),status:()=>ipcRenderer.invoke('ai-task-status'),resume:()=>ipcRenderer.invoke('ai-resume'),tasks:()=>ipcRenderer.invoke('ai-tasks','list'),activityLog:()=>ipcRenderer.invoke('ai-activity-log'),clearActivityLog:()=>ipcRenderer.invoke('ai-activity-log','clear')});`
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{permissions:m=>ipcRenderer.invoke('ai-permissions',m),groups:g=>ipcRenderer.invoke('ai-groups',g),mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),settings:p=>ipcRenderer.invoke('ai-settings',p),run:p=>ipcRenderer.invoke('ai-run',p),status:()=>ipcRenderer.invoke('ai-task-status'),resume:()=>ipcRenderer.invoke('ai-resume'),tasks:()=>ipcRenderer.invoke('ai-tasks','list'),activityLog:()=>ipcRenderer.invoke('ai-activity-log'),clearActivityLog:()=>ipcRenderer.invoke('ai-activity-log','clear'),chats:p=>ipcRenderer.invoke('ai-conversations',p),externalSessions:p=>ipcRenderer.invoke('ai-external-sessions',p)});`,
 );
 let host, dispose, client, server;
 const views = new Map();
-let approval = 0, approved = false;
+let approval = 0,
+  approved = false,
+  builtInScopes = [];
 (async () => {
   await app.whenReady();
   server = http.createServer((req, res) => {
     if (req.url === '/v1/chat/completions') {
-      req.resume();req.on('end',()=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'Fixture answer without tools'},finish_reason:'stop'}]}));});return;
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        const message =
+          builtInScopes.length && JSON.parse(body).tools?.length
+            ? {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    id: 'scope-' + builtInScopes.length,
+                    type: 'function',
+                    function: {
+                      name: 'set_scope',
+                      arguments: JSON.stringify({
+                        groupId: builtInScopes.shift(),
+                      }),
+                    },
+                  },
+                ],
+              }
+            : { role: 'assistant', content: 'Fixture answer without tools' };
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message,
+                finish_reason: message.tool_calls ? 'tool_calls' : 'stop',
+              },
+            ],
+          }),
+        );
+      });
+      return;
     }
     res.end('<title>Fixture</title><button>Apply</button>');
   });
@@ -89,6 +128,17 @@ let approval = 0, approved = false;
   };
   await host.loadURL('data:text/html,fixture');
   const evaluate = (code) => host.webContents.executeJavaScript(code);
+  const savePolicy = async (policy) => {
+    const saved = await evaluate('test.settings()');
+    return evaluate(
+      `test.settings(${JSON.stringify({ endpoint: saved.endpoint, model: saved.model, remember: saved.remembered, groupContextPolicy: policy })})`,
+    );
+  };
+  assert.equal(
+    (await evaluate('test.settings()')).groupContextPolicy,
+    'ask-per-session',
+  );
+  await savePolicy('ask-every-time');
   const all = await evaluate('test.groups()');
   assert.equal(all.groupId, null);
   assert.equal(all.groups.length, 2);
@@ -105,21 +155,24 @@ let approval = 0, approved = false;
   await client.connect(
     new StreamableHTTPClientTransport(new URL(connection.url), {
       requestInit: { headers: connection.headers },
-    })
+    }),
   );
   const call = (name, args = {}) => client.callTool({ name, arguments: args });
   const data = (result) =>
     JSON.parse(result.content.find((c) => c.type === 'text').text);
   const tools = (await client.listTools()).tools.map((t) => t.name);
   ['list_groups', 'set_scope', 'resolve_reference'].forEach((t) =>
-    assert(tools.includes(t))
+    assert(tools.includes(t)),
   );
+  approved = true;
   assert.equal(data(await call('set_scope', { groupId: work })).groupId, work);
+  approval = 0;
+  approved = false;
   assert.equal(data(await call('list_tabs')).length, 1);
   assert.equal(
     data(await call('read_page')).elements[0].label,
     'Apply',
-    'Implicit targeting must stay within Work despite Home focus'
+    'Implicit targeting must stay within Work despite Home focus',
   );
   for (const name of [
     'read_page',
@@ -133,14 +186,14 @@ let approval = 0, approved = false;
   ])
     assert(
       (await call(name, { tabId: 'home-tab', url })).isError,
-      `${name} escaped scope`
+      `${name} escaped scope`,
     );
   assert(
-    (await call('resolve_reference', { reference: '@home/mail' })).isError
+    (await call('resolve_reference', { reference: '@home/mail' })).isError,
   );
   assert.equal(
     data(await call('resolve_reference', { reference: '@work/github' })).tabId,
-    'work-tab'
+    'work-tab',
   );
   assert((await call('set_scope', { groupId: null })).isError);
   assert.equal(approval, 1);
@@ -151,84 +204,447 @@ let approval = 0, approved = false;
   assert.equal(
     (await evaluate('test.groups()')).groupId,
     work,
-    'External scope must not change the built-in picker'
+    'External scope must not change the built-in picker',
   );
   await evaluate(`test.groups(${JSON.stringify(work)})`);
   await call('set_scope', { groupId: work });
   await evaluate("test.permissions('full')");
+  await savePolicy('always-allow');
   approved = false;
   const beforeFull = approval;
   assert.equal(data(await call('get_access')).effectiveMode, 'full');
   assert.equal(data(await call('set_scope', { groupId: null })).groupId, null);
   assert.equal(data(await call('list_tabs')).length, 2);
   const homeLink = 'kudium://group/home?space=default';
-  const home = all.groups.find(g => g.slug === 'home').id;
-  assert.equal(data(await call('set_scope', { groupId: homeLink })).groupId, home);
-  assert.equal(data(await call('resolve_reference', { reference: homeLink })).groupId, home);
-  assert.equal(data(await call('set_scope', { groupId: 'work' })).groupId, work);
+  const home = all.groups.find((g) => g.slug === 'home').id;
+  assert.equal(
+    data(await call('set_scope', { groupId: homeLink })).groupId,
+    home,
+  );
+  assert.equal(
+    data(await call('resolve_reference', { reference: homeLink })).groupId,
+    home,
+  );
+  assert.equal(
+    data(await call('set_scope', { groupId: 'work' })).groupId,
+    work,
+  );
   assert((await call('set_scope', { groupId: 'missing-group' })).isError);
   assert.equal(data(await call('list_tabs')).length, 1);
-  assert.equal(approval, beforeFull, 'Full scope changes must not open native approval');
+  assert.equal(
+    approval,
+    beforeFull,
+    'Full scope changes must not open native approval',
+  );
+  // The group policy applies independently of Full website access.
+  approved = true;
+  await savePolicy('ask-per-session');
+  assert.equal(
+    data(await call('get_access')).groupContextPolicy,
+    'ask-per-session',
+  );
+  const beforeSession = approval;
+  for (const groupId of [null, home, work]) {
+    const result = await call('set_scope', { groupId });
+    assert(!result.isError, JSON.stringify(result));
+  }
+  assert.equal(
+    approval,
+    beforeSession + 1,
+    'One browser-wide approval per connection',
+  );
+  const other = new Client({ name: 'second-scope-fixture', version: '1' });
+  await other.connect(
+    new StreamableHTTPClientTransport(new URL(connection.url), {
+      requestInit: { headers: connection.headers },
+    }),
+  );
+  try {
+    const result = await other.callTool({
+      name: 'set_scope',
+      arguments: { groupId: home },
+    });
+    assert(!result.isError, JSON.stringify(result));
+    assert.equal(
+      approval,
+      beforeSession + 2,
+      'A different connection needs its own approval',
+    );
+  } finally {
+    await other.transport.terminateSession();
+    await other.close();
+  }
+  // Reconnecting cannot inherit a closed connection's grant.
+  const reconnected = new Client({
+    name: 'second-scope-fixture',
+    version: '1',
+  });
+  await reconnected.connect(
+    new StreamableHTTPClientTransport(new URL(connection.url), {
+      requestInit: { headers: connection.headers },
+    }),
+  );
+  try {
+    assert(
+      !(
+        await reconnected.callTool({
+          name: 'set_scope',
+          arguments: { groupId: home },
+        })
+      ).isError,
+    );
+    assert.equal(
+      approval,
+      beforeSession + 3,
+      'Reconnection is a new AI session',
+    );
+  } finally {
+    await reconnected.transport.terminateSession();
+    await reconnected.close();
+  }
+  const sessions = await evaluate('test.externalSessions()');
+  assert.equal(
+    sessions.sessions.length,
+    1,
+    'Closed connections do not remain in the session picker',
+  );
+  const sessionId = sessions.sessions[0].id;
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: null })})`,
+  );
+  assert.equal(
+    data(await call('list_tabs')).length,
+    2,
+    'Human selection expands that external session',
+  );
+  assert.equal(
+    (await evaluate('test.groups()')).groupId,
+    work,
+    'External selection leaves the chat context unchanged',
+  );
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: work })})`,
+  );
+  assert.equal(data(await call('list_tabs')).length, 1);
+  assert(
+    await evaluate(
+      "test.externalSessions({action:'scope',id:'missing',groupId:null}).then(()=>false,()=>true)",
+    ),
+    'Unknown session IDs cannot create a controller',
+  );
+  await savePolicy('ask-every-time');
+  let finishReview;
+  const originalReview = dialog.showMessageBox;
+  dialog.showMessageBox = () =>
+    new Promise((resolve) => {
+      finishReview = resolve;
+    });
+  const inFlight = call('set_scope', { groupId: null });
+  for (let i = 0; i < 100 && !finishReview; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert(finishReview, 'External action reached its approval boundary');
+  const queued = await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: home })})`,
+  );
+  assert.equal(
+    queued.sessions[0].groupId,
+    work,
+    'The running action keeps its original context',
+  );
+  assert.equal(
+    queued.sessions[0].pendingGroupId,
+    home,
+    'Human context selection queues while work is active',
+  );
+  const canceled = await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: work })})`,
+  );
+  assert(
+    !('pendingGroupId' in canceled.sessions[0]),
+    'Selecting the current group cancels a queued switch',
+  );
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: home })})`,
+  );
+  finishReview({ response: 1 });
+  assert(!(await inFlight).isError);
+  dialog.showMessageBox = originalReview;
+  assert.equal(
+    (await evaluate('test.externalSessions()')).sessions[0].groupId,
+    home,
+    'Selection applies at the safe action boundary',
+  );
+  await evaluate(
+    `test.externalSessions(${JSON.stringify({ action: 'scope', id: sessionId, groupId: work })})`,
+  );
+  await savePolicy('disallow');
+  const beforeDisallow = approval,
+    beforeCreate = tabs.length;
+  assert((await call('set_scope', { groupId: null })).isError);
+  assert(
+    (await call('switch_group', { groupId: home })).isError,
+    'Run group switching obeys Disallow',
+  );
+  assert(
+    (await call('create_group', { name: 'Forbidden group', url })).isError,
+  );
+  assert.equal(
+    tabs.length,
+    beforeCreate,
+    'Disallow prevents automatic scope mutation before creation',
+  );
+  assert.equal(
+    approval,
+    beforeDisallow,
+    'Disallow never opens native approval',
+  );
+  assert.equal(
+    data(await call('set_scope', { groupId: work })).changed,
+    false,
+    'The current context remains usable',
+  );
+  await savePolicy('ask-every-time');
+  const beforeEvery = approval;
+  for (const groupId of [null, home, work])
+    assert(!(await call('set_scope', { groupId })).isError);
+  assert.equal(
+    approval,
+    beforeEvery + 3,
+    'Every actual change prompts even in Full access',
+  );
+  await savePolicy('ask-per-session');
+  approved = false;
+  const beforeDecline = approval;
+  assert((await call('set_scope', { groupId: null })).isError);
+  assert((await call('set_scope', { groupId: home })).isError);
+  assert.equal(
+    approval,
+    beforeDecline + 1,
+    'A declined session request is never repeated',
+  );
+  await savePolicy('always-allow');
+  assert(
+    await evaluate(
+      "test.settings({endpoint:'http://localhost:11434/v1',model:'fixture',remember:false,groupContextPolicy:'invalid'}).then(()=>false,()=>true)",
+    ),
+  );
+  assert.equal(
+    (await evaluate('test.settings()')).groupContextPolicy,
+    'always-allow',
+  );
+  approved = false;
+  const beforeFiles = approval;
   const localFile = path.join(root, 'Local letter.html');
-  fs.writeFileSync(localFile, '<title>Local letter</title><h1>Attestation fixture</h1>');
+  fs.writeFileSync(
+    localFile,
+    '<title>Local letter</title><h1>Attestation fixture</h1>',
+  );
   const fileURL = require('url').pathToFileURL(localFile).href;
   await evaluate("test.permissions('standard')");
-  assert((await call('new_tab', {tabId:'work-tab', url:fileURL})).isError, 'Standard cannot open unrelated local files');
+  assert(
+    (await call('new_tab', { tabId: 'work-tab', url: fileURL })).isError,
+    'Standard cannot open unrelated local files',
+  );
   await evaluate("test.permissions('full')");
-  const fileResult = await call('new_tab', {tabId:'work-tab', url:fileURL});
+  const fileResult = await call('new_tab', { tabId: 'work-tab', url: fileURL });
   assert(!fileResult.isError, JSON.stringify(fileResult));
-  const fileTab = data(await call('list_tabs')).find(tab=>tab.url===fileURL);
+  const fileTab = data(await call('list_tabs')).find(
+    (tab) => tab.url === fileURL,
+  );
   assert(fileTab, 'Local file must be an ordinary scoped tab');
-  const fileRead = data(await call('read_page', {tabId:fileTab.id}));
-  assert(fileRead.text.includes('Attestation fixture'), 'AI must read the opened local document');
+  const fileRead = data(await call('read_page', { tabId: fileTab.id }));
+  assert(
+    fileRead.text.includes('Attestation fixture'),
+    'AI must read the opened local document',
+  );
   const nextFile = path.join(root, 'Next document.html');
-  fs.writeFileSync(nextFile, '<title>Next document</title><h1>Next local document</h1>');
+  fs.writeFileSync(
+    nextFile,
+    '<title>Next document</title><h1>Next local document</h1>',
+  );
   const nextURL = require('url').pathToFileURL(nextFile).href + '#details';
-  const navigation = await call('navigate', {tabId:fileTab.id, url:nextURL});
+  const navigation = await call('navigate', {
+    tabId: fileTab.id,
+    url: nextURL,
+  });
   assert(!navigation.isError, JSON.stringify(navigation));
-  assert.equal(data(navigation).url, nextURL, 'Local navigation preserves fragments');
-  assert(data(await call('read_page', {tabId:fileTab.id})).text.includes('Next local document'));
-  assert.equal(approval, beforeFull, 'Full file opening must not prompt');
+  assert.equal(
+    data(navigation).url,
+    nextURL,
+    'Local navigation preserves fragments',
+  );
+  assert(
+    data(await call('read_page', { tabId: fileTab.id })).text.includes(
+      'Next local document',
+    ),
+  );
+  assert.equal(approval, beforeFiles, 'Full file opening must not prompt');
   await evaluate("test.permissions('standard')");
   approved = true;
-  const foreign = new BrowserWindow({ show: false, webPreferences: { preload: path.join(root, 'preload.cjs') } });
+  const foreign = new BrowserWindow({
+    show: false,
+    webPreferences: { preload: path.join(root, 'preload.cjs') },
+  });
   await foreign.loadURL('data:text/html,foreign');
-  assert(await foreign.webContents.executeJavaScript('test.groups().then(()=>false,()=>true)'), 'Foreign windows cannot change scope');
+  assert(
+    await foreign.webContents.executeJavaScript(
+      'test.groups().then(()=>false,()=>true)',
+    ),
+    'Foreign windows cannot change scope',
+  );
   foreign.destroy();
-  await evaluate(`test.settings({endpoint:${JSON.stringify(url+'/v1')},model:'fixture-model',key:'fixture-key',remember:false})`);
-  const beforeQuestions = (await evaluate('test.activityLog()')).at(-1)?.id || 0;
-  for (const question of ['What page is this?', 'Can you search one room?', 'There is a search input box']) {
+  await evaluate(
+    `test.settings({endpoint:${JSON.stringify(url + '/v1')},model:'fixture-model',key:'fixture-key',remember:false})`,
+  );
+  const beforeQuestions =
+    (await evaluate('test.activityLog()')).at(-1)?.id || 0;
+  for (const question of [
+    'What page is this?',
+    'Can you search one room?',
+    'There is a search input box',
+  ]) {
     await evaluate(`test.run(${JSON.stringify(question)})`);
-    for(let i=0;i<100;i++) { if(!(await evaluate('test.status()')).busy)break;await new Promise(resolve=>setTimeout(resolve,50)); }
-    assert(!(await evaluate('test.status()')).busy,'Each reply completes within the fixture deadline');
+    for (let i = 0; i < 100; i++) {
+      if (!(await evaluate('test.status()')).busy) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert(
+      !(await evaluate('test.status()')).busy,
+      'Each reply completes within the fixture deadline',
+    );
   }
-  const questionLog = (await evaluate('test.activityLog()')).filter(entry=>entry.id>beforeQuestions);
-  assert.equal(questionLog.filter(entry=>entry.summary==='Chat request received').length,3,'All three questions are recorded');
-  assert.equal(questionLog.filter(entry=>entry.kind==='inference' && entry.status==='completed' && entry.toolCalls===0).length,3,'Replies without tool calls are visible');
-  assert(!JSON.stringify(questionLog).includes('What page is this?'),'Raw user requests stay out of diagnostic metadata');
+  const questionLog = (await evaluate('test.activityLog()')).filter(
+    (entry) => entry.id > beforeQuestions,
+  );
+  assert.equal(
+    questionLog.filter((entry) => entry.summary === 'Chat request received')
+      .length,
+    3,
+    'All three questions are recorded',
+  );
+  assert.equal(
+    questionLog.filter(
+      (entry) =>
+        entry.kind === 'inference' &&
+        entry.status === 'completed' &&
+        entry.toolCalls === 0,
+    ).length,
+    3,
+    'Replies without tool calls are visible',
+  );
+  assert(
+    !JSON.stringify(questionLog).includes('What page is this?'),
+    'Raw user requests stay out of diagnostic metadata',
+  );
+  await savePolicy('ask-per-session');
+  await evaluate("test.permissions('full')");
+  approved = true;
+  const runScopes = async (scopes) => {
+    builtInScopes = scopes;
+    await evaluate("test.run('Switch group context for this fixture')");
+    for (let i = 0; i < 100; i++) {
+      if (!(await evaluate('test.status()')).busy) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const status = await evaluate('test.status()');
+    assert(
+      !status.busy && !status.resumable,
+      'Scope fixture finishes without pausing',
+    );
+    assert.equal(builtInScopes.length, 0, 'All planned scope calls ran');
+  };
+  const beforeChat = approval;
+  await runScopes([null, home]);
+  assert.equal((await evaluate('test.groups()')).groupId, home);
+  assert.equal(approval, beforeChat + 1, 'Built-in chat prompts once');
+  await runScopes([work]);
+  assert.equal((await evaluate('test.groups()')).groupId, work);
+  assert.equal(
+    approval,
+    beforeChat + 1,
+    'Approval survives another turn in the same chat',
+  );
+  await evaluate("test.chats({action:'create'})");
+  await runScopes([home]);
+  assert.equal((await evaluate('test.groups()')).groupId, home);
+  assert.equal(
+    approval,
+    beforeChat + 2,
+    'A new built-in chat gets its own approval',
+  );
   const log = await evaluate('test.activityLog()');
-  assert(log.some(entry=>entry.source==='external' && entry.tool==='set_scope' && entry.status==='completed'), 'External scope calls are recorded');
-  assert(log.some(entry=>entry.tool==='new_tab' && entry.status==='failed'), 'Tool failures are visible');
-  assert(log.some(entry=>entry.tool==='read_page' && entry.status==='completed' && typeof entry.durationMs==='number'), 'Reads include outcome and timing');
-  assert(log.some(entry=>entry.tool==='read_page' && entry.tabName==='GitHub' && entry.groupName==='Work'), 'Target names are captured from the actual tab');
-  assert(log.filter(entry=>entry.tool==='set_scope').every(entry=>!entry.tabName), 'Global scope changes are not attributed to an unrelated tab');
-  assert(!JSON.stringify(log).includes('Next local document'), 'Page contents never enter the diagnostic log');
-  assert(log.every(entry=>!('args' in entry) && !('result' in entry)), 'Arguments and results stay out of the log');
+  assert(
+    log.some(
+      (entry) =>
+        entry.source === 'external' &&
+        entry.tool === 'set_scope' &&
+        entry.status === 'completed',
+    ),
+    'External scope calls are recorded',
+  );
+  assert(
+    log.some((entry) => entry.tool === 'new_tab' && entry.status === 'failed'),
+    'Tool failures are visible',
+  );
+  assert(
+    log.some(
+      (entry) =>
+        entry.tool === 'read_page' &&
+        entry.status === 'completed' &&
+        typeof entry.durationMs === 'number',
+    ),
+    'Reads include outcome and timing',
+  );
+  assert(
+    log.some(
+      (entry) =>
+        entry.tool === 'read_page' &&
+        entry.tabName === 'GitHub' &&
+        entry.groupName === 'Work',
+    ),
+    'Target names are captured from the actual tab',
+  );
+  assert(
+    log
+      .filter((entry) => entry.tool === 'set_scope')
+      .every((entry) => !entry.tabName),
+    'Global scope changes are not attributed to an unrelated tab',
+  );
+  assert(
+    !JSON.stringify(log).includes('Next local document'),
+    'Page contents never enter the diagnostic log',
+  );
+  assert(
+    log.every((entry) => !('args' in entry) && !('result' in entry)),
+    'Arguments and results stay out of the log',
+  );
   const clearedThrough = await evaluate('test.clearActivityLog()');
   assert.equal(clearedThrough, log.at(-1).id);
-  assert.deepEqual(await evaluate('test.activityLog()'), [], 'Clear removes the main-process log');
+  assert.deepEqual(
+    await evaluate('test.activityLog()'),
+    [],
+    'Clear removes the main-process log',
+  );
   await call('list_tabs');
   const freshLog = await evaluate('test.activityLog()');
-  assert(freshLog.length > 0 && freshLog.every(entry=>entry.id>clearedThrough), 'New activity continues after clear');
+  assert(
+    freshLog.length > 0 && freshLog.every((entry) => entry.id > clearedThrough),
+    'New activity continues after clear',
+  );
   await client.close();
   dispose();
   host.destroy();
-  views.forEach(view => view.webContents.close());
+  views.forEach((view) => view.webContents.close());
   server.close();
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('PASS: real MCP prompt-free Full scope expansion and group links, Standard denial/approval, unavailable groups, controller isolation, Full local file opening/reading, Standard file denial and foreign IPC rejection.');
+  console.log(
+    'PASS: real MCP all four group policies, connection isolation/reconnection, declined-session memory, guarded group creation, Full scope expansion and group links, Standard denial/approval, unavailable groups, controller isolation, Full local file opening/reading, Standard file denial and foreign IPC rejection.',
+  );
   app.exit(0);
-})().catch(error => {
+})().catch((error) => {
   console.error(error);
-  dispose?.(); host?.destroy(); server?.close(); app.exit(1);
+  dispose?.();
+  host?.destroy();
+  server?.close();
+  app.exit(1);
 });

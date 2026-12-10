@@ -16,7 +16,7 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {Th
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';import {AISidebar} from '${project}/src/components/UI/AISidebar';
 let configuration={endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,richResponses:true};window.sent=[];window.replies=[];
 window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
- settings:async patch=>configuration={...configuration,...patch},onSettings:()=>()=>{},models:async()=>['qwen35-fast:latest'],
+ settings:async patch=>{configuration={...configuration,...patch};window.configuration=configuration;return configuration;},onSettings:()=>()=>{},models:async()=>['qwen35-fast:latest'],
  permissions:async()=>({effectiveMode:'standard',mode:'standard'}),onPermissions:()=>()=>{},
  taskStatus:async()=>({busy:false,resumable:false}),mcpStatus:async()=>({running:false}),onMCP:()=>()=>{},
  onEvent:f=>{window.emit=f;return()=>{};},groups:async()=>({groups:[],groupId:null}),onScope:()=>()=>{},
@@ -94,12 +94,37 @@ app.whenReady().then(async () => {
         const capture=async name=>{if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`${width}-${theme}-${name}.png`),(await win.webContents.capturePage()).toPNG());}};
         if(!await run(`!!document.querySelector('[aria-label="AI model"]')`)) console.log(await run('document.body.innerText'));
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Model picker missing');
-        assert(await run(`!document.querySelector('[aria-label="AI permissions"]')`),'Permissions should be in the scope picker');
+        assert(await run(`!!document.querySelector('.ai-composer-controls [aria-label="AI permissions"]')`),'Permissions have their own footer control');
+        assert(await run(`(()=>{const p=document.querySelector('[aria-label="AI permissions"]'),g=document.querySelector('[aria-label="AI scope"]'),m=document.querySelector('[aria-label="AI model"]');const bounds=[p,g,m].map(e=>e.getBoundingClientRect());return Math.max(...bounds.map(r=>r.top))-Math.min(...bounds.map(r=>r.top))<2&&bounds.every(r=>r.left>=0&&r.right<=innerWidth);})()`),'Permission, group and model controls fit the same footer row');
+        await run(`document.querySelector('[aria-label="AI permissions"]').click()`);await pause(80);
+        assert(await run(`!![...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Full access'))`),'Permission choices open directly');
+        assert(await run(`!document.querySelector('.group-picker-search input')`),'No group picker opened with permissions');
+        await run(`document.querySelector('[aria-label="AI permissions"]').click()`);await pause(80);
+        const modelAligned = `(()=>{const m=document.querySelector('[aria-label="AI model"]'),r=m.getBoundingClientRect(),c=m.querySelector('svg:last-child').getBoundingClientRect(),s=document.querySelector('.ai-send-button').getBoundingClientRect();return r.right-c.right<=8&&s.left-r.right<=8&&s.left>=r.right;})()`;
+        assert(await run(modelAligned),'Model chevron fits its control and sits beside Send');
         await capture('idle');
+        const modelName = await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent`);
+        await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent='provider/a-very-long-model-name-with-a-large-context-window:latest'`);
+        assert(await run(modelAligned),'Long model names truncate while retaining Send alignment');
+        await capture('long-model');
+        await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent=${JSON.stringify(modelName)}`);
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(100);
         assert(await run(`document.querySelector('[aria-label="Rich responses"]').getAttribute('aria-checked')==='true'`));
         await run(`document.querySelector('[aria-label="Rich responses"]').click()`);await pause(100);
         assert(await run(`document.querySelector('[aria-label="Rich responses"]').getAttribute('aria-checked')==='false'`));
+        assert(await run(`!document.body.innerText.includes('Manage context')`),'One context control, no duplicate toggle');
+        const windowSelector = await run(`(()=>{const label=[...document.querySelectorAll('label')].find(e=>e.textContent==='Context window');return '#'+CSS.escape(label.htmlFor);})()`);
+        assert.equal(await run(`document.querySelector(${JSON.stringify(windowSelector)}).value`),'0');
+        assert.equal(await run(`document.querySelector(${JSON.stringify(windowSelector)}).options[0].textContent`),'Auto');
+        await run(`(()=>{const e=document.querySelector(${JSON.stringify(windowSelector)});e.value='16384';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(80);
+        assert.equal(await run('window.configuration.contextWindow'),16384);
+        assert(await run(`(()=>{const r=document.querySelector(${JSON.stringify(windowSelector)}).getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Context selector fits');
+        const policySelector = await run(`(()=>{const label=[...document.querySelectorAll('label')].find(e=>e.textContent==='Group context');return '#'+CSS.escape(label.htmlFor);})()`);
+        assert.equal(await run(`document.querySelector(${JSON.stringify(policySelector)}).value`),'ask-per-session');
+        await run(`(()=>{const e=document.querySelector(${JSON.stringify(policySelector)});e.value='always-allow';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(100);
+        assert.equal(await run('window.configuration.groupContextPolicy'),'always-allow');
+        assert(await run(`(()=>{const e=document.querySelector(${JSON.stringify(policySelector)}),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Group policy fits narrow model picker');
+        await run(`document.querySelector(${JSON.stringify(policySelector)}).focus()`);await pause(40);
         await capture('settings');
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(100);
         const options=['Type the email associated with the account','Enter any known username variations',"Select Send link if it appeared",'Switch to the main Email field to test again','Skip'];

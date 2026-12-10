@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
+jest.mock('../main/sharedExtensionStorage', () => ({ attachSharedExtensionStorage: jest.fn(), configureSharedExtensionStorageSession: jest.fn() }));
 jest.mock('../main/extensionBrowserAPIs', () => ({ attachExtensionBrowserAPIs: jest.fn() }));
-jest.mock('../main/extensionSidePanels', () => ({ attachExtensionSidePanels: jest.fn() }));
+jest.mock('../main/extensionSidePanels', () => ({ attachExtensionSidePanels: jest.fn(), openExtensionSidePanel: jest.fn() }));
 import fs from 'fs';
 import { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import {
@@ -622,7 +623,8 @@ it('reuses the validated extension catalog when opening an unchanged menu', () =
 });
 
 
-it('opens Bitwarden through the shared profile tab path and rechecks scope after the choice', async () => {
+it('opens Bitwarden through the retained panel and rechecks scope after the choice', async () => {
+  const { openExtensionSidePanel } = require('../main/extensionSidePanels');
   const id = 'nngceckbapebfimnlniiiahkandclblb';
   const item = { id, path: '/fixture/bitwarden', name: 'Bitwarden', enabled: true, scope: 'all', profiles: [], excluded: [] };
   (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify([item]));
@@ -642,11 +644,13 @@ it('opens Bitwarden through the shared profile tab path and rechecks scope after
   expect(action.label).toBe('Open Bitwarden');
   expect(createTab).not.toHaveBeenCalled();
   await action.open();
-  expect(createTab).toHaveBeenCalledWith({ url: `chrome-extension://${id}/popup/index.html`, active: true, windowId: 900 });
-  createTab.mockClear();
-  (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify([{ ...item, excluded: ['passkey-profile'] }]));
-  await action.open();
+  expect(openExtensionSidePanel).toHaveBeenCalledWith(getExtensionProfile('passkey-profile')!.api, owner, id);
   expect(createTab).not.toHaveBeenCalled();
-  expect(owner.webContents.send).toHaveBeenCalledWith('browser-tab-request', expect.objectContaining({ action: 'store', profileId: 'passkey-profile' }));
+  openExtensionSidePanel.mockClear();
+  (fs.readFileSync as jest.Mock).mockReturnValue(JSON.stringify([{ ...item, excluded: ['passkey-profile'] }]));
+  await expect(action.open()).rejects.toThrow('Bitwarden is unavailable');
+  expect(createTab).not.toHaveBeenCalled();
+  expect(openExtensionSidePanel).not.toHaveBeenCalled();
+  expect(owner.webContents.send).not.toHaveBeenCalled();
   releaseExtensionOwner(owner);
 });

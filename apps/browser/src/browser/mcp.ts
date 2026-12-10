@@ -2,6 +2,8 @@ import { hookAuthoringGuide } from './aiToolCapabilities';
 
 export interface MCPStatus {
   enabled: boolean;
+  /** Non-secret invalidation counter for copied connection configuration. */
+  credentialRevision?: number;
   paused?: boolean;
   running: boolean;
   port: number;

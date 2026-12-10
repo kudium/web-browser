@@ -30,11 +30,13 @@ const statusText = (state?: PersonalAgentStatus['state']) => {
 };
 
 export function PersonalAgentSettings({
+  active: visible = true,
   revision,
   busy,
   onBusy,
   onUpdated,
 }: {
+  active?: boolean;
   revision: number;
   busy: boolean;
   onBusy: (value: boolean) => void;
@@ -47,6 +49,7 @@ export function PersonalAgentSettings({
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (!visible) return undefined;
     let alive = true;
     setLoading(true);
     window.electron.ai
@@ -68,15 +71,16 @@ export function PersonalAgentSettings({
     return () => {
       alive = false;
     };
-  }, [revision, retry]);
+  }, [revision, retry, visible]);
   useEffect(() => {
+    if (!visible) return undefined;
     const rescan = () => setRetry((value) => value + 1);
     window.addEventListener('focus', rescan);
     return () => window.removeEventListener('focus', rescan);
-  }, []);
+  }, [visible]);
   const perform = async (
     id: PersonalAgentId,
-    action: PersonalAgentRequest['action']
+    action: PersonalAgentRequest['action'],
   ) => {
     onBusy(true);
     setActive(id);
@@ -90,15 +94,15 @@ export function PersonalAgentSettings({
         setNotice(
           action === 'disconnect'
             ? `${agent.name} disconnected.`
-            : `${agent.name} configured. ${agent.discoveryNotice}`
+            : `${agent.name} configured. ${agent.discoveryNotice}`,
         );
       onUpdated();
     } catch (reason) {
       setError(
         (reason as Error).message.replace(
           /^Error invoking remote method '[^']+': (Error: )?/,
-          ''
-        )
+          '',
+        ),
       );
     } finally {
       setActive(undefined);

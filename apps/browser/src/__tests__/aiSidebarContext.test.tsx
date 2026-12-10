@@ -136,8 +136,11 @@ it('selects scope and model in the composer and expands scope explicitly for men
   expect(ai.attachContext).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox', { name: 'Task for AI' })).toHaveValue('');
 
-  fireEvent.click(screen.getByRole('button', { name: 'AI scope' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'AI permissions' }));
+  const permissionControl = screen.getByRole('button', { name: 'AI permissions' });
+  expect(permissionControl.closest('.ai-composer-controls')).not.toBeNull();
+  expect(permissionControl).toHaveTextContent('Standard');
+  expect(screen.queryByRole('option', { name: /Work/ })).not.toBeInTheDocument();
+  fireEvent.click(permissionControl);
   fireEvent.click(await screen.findByRole('option', { name: /Full access/ }));
   await waitFor(() => expect(ai.permissions).toHaveBeenCalledWith('full'));
   fireEvent.keyDown(document.activeElement || document.body, {key:'Escape'});

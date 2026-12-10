@@ -1,0 +1,47 @@
+{
+  "outcome": "native-storage-tests-passed-and-affected-group-unlock-prompt-observed",
+  "scope": {
+    "default": "all-groups",
+    "options": [
+      "all-groups",
+      "this-group"
+    ],
+    "globalExtensionData": true,
+    "websiteCookieSessionsRemainSeparate": true
+  },
+  "nativeTests": {
+    "processes": 2,
+    "checks": [
+      "existing Bitwarden account migration",
+      "shared unlock and lock",
+      "restart account retention and session reset",
+      "shared settings and change events",
+      "generic extension account sharing",
+      "cross-extension and selected-profile isolation",
+      "global logout prevents stale account resurrection",
+      "native content-script storage mirrors",
+      "callback and promise APIs",
+      "managed policy separation",
+      "native content-script writes propagate to shared storage",
+      "runtime context filtering and document lifecycle"
+    ],
+    "focusedTestsPassed": 31,
+    "typeCheckPassed": true
+  },
+  "liveSite": {
+    "site": "https://kuditrust.com/login",
+    "affectedGroup": "user-provided testing group",
+    "action": "Sign in with passkey",
+    "observedDialog": "Your vault is locked",
+    "nativePopupWidth": 480,
+    "accountSignInRequired": false,
+    "completedAuthentication": false,
+    "freshPromptCount": 1,
+    "testingWindowFrontmost": true
+  },
+  "limits": [
+    "The affected group needs a vault unlock to complete authentication.",
+    "The disposable real-vault flow reached device verification; its verification code was unavailable.",
+    "Production release and installation were not tested."
+  ]
+}

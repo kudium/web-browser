@@ -64,7 +64,13 @@ require.extensions['.ts'] = (module, file) =>
   );
 const {
   attachExtensionSidePanels,
+  openExtensionSidePanel,
 } = require('../../src/main/extensionSidePanels.ts');
+const {
+  registerSidebarPanelWindow,
+  sidebarPanelsFor,
+  setSidebarPanelSession,
+} = require('../../src/main/sidebarPanels.ts');
 const {
   attachExtensionBrowserAPIs,
 } = require('../../src/main/extensionBrowserAPIs.ts');
@@ -85,9 +91,22 @@ let phase = 'startup';
 const redact = (text) =>
   String(text)
     .split(credentials.BITWARDEN_TEST_MASTER_PASSWORD)
-    .join('[redacted]');
+    .join('[redacted]')
+    .split(credentials.BITWARDEN_TEST_EMAIL)
+    .join('[test-email]')
+    .split(verificationCode || '\0')
+    .join('[verification-code]');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const verified = [];
+let verificationCode;
+let startupVaultState;
+const sessionPhase = process.argv
+  .find((value) => value.startsWith('--session-phase='))
+  ?.split('=')[1];
+assert(
+  !sessionPhase || ['initial', 'restored'].includes(sessionPhase),
+  'Invalid session phase',
+);
 const record = (value) => {
   verified.push(value);
   console.log(`Verified: ${value}`);
@@ -101,6 +120,34 @@ const timeout = setTimeout(
   5 * 60 * 1000,
 );
 async function openPopup() {
+  if (process.argv.includes('--panel')) {
+    openExtensionSidePanel(api, owner, id);
+    const host = sidebarPanelsFor(owner);
+    host.layout(host.state().activeId, { x: 0, y: 0, width: 500, height: 700 });
+    await delay(500);
+    const view = owner.contentView.children.find((view) =>
+      view.webContents?.getURL().startsWith(`chrome-extension://${id}/`),
+    );
+    assert(view, 'The registered native panel must own the extension view');
+    if (!view.webContents.fixtureConsoleObserved) {
+      view.webContents.fixtureConsoleObserved = true;
+      view.webContents.on('console-message', (event) => {
+        if (event.level === 'error')
+          workerErrors.push({ phase, message: redact(event.message) });
+      });
+    }
+    popup = {
+      webContents: view.webContents,
+      isDestroyed: () => view.webContents.isDestroyed(),
+      destroy: () => host.close(host.state().activeId),
+    };
+    await delay(500);
+    assert(
+      popup.webContents.getURL().includes('uilocation=sidebar'),
+      'Use the reviewed vendor panel mode',
+    );
+    return popup;
+  }
   if (popup && !popup.isDestroyed()) popup.destroy();
   popup = new BrowserWindow({
     show: true,
@@ -113,6 +160,10 @@ async function openPopup() {
       nodeIntegration: false,
       backgroundThrottling: false,
     },
+  });
+  popup.webContents.on('console-message', (event) => {
+    if (event.level === 'error')
+      workerErrors.push({ phase, message: redact(event.message) });
   });
   // Match production extension views: retain their owner without listing them as tabs.
   api.ctx.store.tabToWindow.set(popup.webContents, owner);
@@ -139,15 +190,29 @@ async function fill(wc, index, value) {
   );
 }
 async function click(wc, text) {
-  const point = await wc.executeJavaScript(`(()=>{
+  const point = await wait(
+    () =>
+      wc.executeJavaScript(`(()=>{
     for (const e of document.querySelectorAll('button,a')) {
       if (e.innerText.trim()!==${JSON.stringify(text)} && e.getAttribute('aria-label')!==${JSON.stringify(text)}) continue;
       if (!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
       const r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
       if (r.width && r.height && x>=0 && y>=0 && x<innerWidth && y<innerHeight && e.contains(document.elementFromPoint(x,y))) return {x:Math.round(x),y:Math.round(y)};
     }
-    throw Error('Visible button not found: '+${JSON.stringify(text)});
-  })()`);
+    return null;
+  })()`),
+    `clickable button: ${text}`,
+    10000,
+  );
+  app.focus({ steal: true });
+  const inputOwner = BrowserWindow.fromWebContents(wc) || owner;
+  inputOwner.focus();
+  wc.focus();
+  await wait(
+    () => inputOwner.isFocused() && wc.isFocused(),
+    'native input focus',
+    3000,
+  );
   wc.sendInputEvent({ type: 'mouseMove', ...point });
   wc.sendInputEvent({
     type: 'mouseDown',
@@ -199,6 +264,15 @@ async function field(label, value) {
   const input = state.inputs.find((input) => input.label?.startsWith(label));
   assert(input, `Input required: ${label}`);
   await fill(popup.webContents, input.index, value);
+}
+async function waitForVault() {
+  return wait(
+    async () =>
+      popup.webContents.executeJavaScript(
+        `Array.from(document.querySelectorAll('button,a')).some(e => (e.innerText.trim() === 'Add item' || e.getAttribute('aria-label') === 'Add item') && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))`,
+      ),
+    'visible unlocked vault',
+  );
 }
 async function passkeyPrompt(excluded = new Set()) {
   return wait(async () => {
@@ -255,6 +329,24 @@ async function acceptance() {
   let text = await popup.webContents.executeJavaScript(
     'document.body.innerText',
   );
+  startupVaultState = /Your vault is locked/.test(text)
+    ? 'locked'
+    : /Vault loaded/.test(text)
+      ? 'unlocked'
+      : 'signed-out';
+  if (sessionPhase === 'restored') {
+    assert(
+      !/Security, prioritized|Email address/.test(text),
+      'Restart lost the signed-in account',
+    );
+    record(
+      'restart retains the signed-in account without entering the email again',
+    );
+    if (startupVaultState === 'locked')
+      record(
+        'restart requires vault unlock while retaining the account session',
+      );
+  }
   if (/Security, prioritized/.test(text)) {
     await click(popup.webContents, 'Log in');
     await textMatches(/Email address/);
@@ -270,8 +362,79 @@ async function acceptance() {
     await field('Master password', credentials.BITWARDEN_TEST_MASTER_PASSWORD);
     await click(popup.webContents, 'Unlock');
   }
-  await textMatches(/Vault loaded/);
+  await wait(async () => {
+    const text = await popup.webContents.executeJavaScript(
+      'document.body.innerText',
+    );
+    return (
+      /Vault loaded|Verify your identity/.test(text) &&
+      !text.includes('Your vault is locked')
+    );
+  }, 'sign-in completion or device verification');
+  if (
+    (
+      await popup.webContents.executeJavaScript('document.body.innerText')
+    ).includes('Verify your identity')
+  ) {
+    const codeFile = path.join(root, 'verification-code');
+    fs.writeFileSync(path.join(root, 'verification-needed'), 'pending', {
+      mode: 0o600,
+    });
+    console.log('Waiting for the authorized test-vault verification email');
+    verificationCode = await wait(
+      () => {
+        if (!fs.existsSync(codeFile)) return false;
+        assert.equal(
+          fs.statSync(codeFile).mode & 0o077,
+          0,
+          'Verification code must be owner-only',
+        );
+        const code = fs.readFileSync(codeFile, 'utf8').trim();
+        return /^\d{6}$/.test(code) && code;
+      },
+      'test-vault email verification',
+      120000,
+    );
+    fs.unlinkSync(codeFile);
+    await field('Verification code', verificationCode);
+    await click(popup.webContents, 'Continue logging in');
+    await waitForVault();
+    fs.unlinkSync(path.join(root, 'verification-needed'));
+    record('email device verification completed');
+  }
+  await waitForVault();
   record('real sandbox vault sign-in');
+  if (process.argv.includes('--panel')) {
+    const contents = popup.webContents;
+    const host = sidebarPanelsFor(owner);
+    for (const width of [320, 500]) {
+      host.layout(host.state().activeId, { x: 0, y: 0, width, height: 700 });
+      await delay(100);
+      const metrics = await contents.executeJavaScript(
+        '({width:innerWidth,scrollWidth:document.documentElement.scrollWidth})',
+      );
+      assert.equal(metrics.width, width);
+      assert(
+        metrics.scrollWidth <= width + 1,
+        'The signed-in vault must fit its native viewport',
+      );
+    }
+    host.close(host.state().activeId);
+    await openPopup();
+    assert.strictEqual(
+      popup.webContents,
+      contents,
+      'Panel close/reopen must retain its signed-in document',
+    );
+    await waitForVault();
+    record(
+      'signed-in panel fits 320/500px and retains its document after close/reopen',
+    );
+  }
+  if (sessionPhase && !process.argv.includes('--full-flow')) {
+    record('restart verification preserves vendor vault unlock requirements');
+    return;
+  }
   phase = 'lock-unlock';
   const state = await inspect(popup.webContents);
   const account = state.buttons.find((button) =>
@@ -284,7 +447,7 @@ async function acceptance() {
   await textMatches(/Your vault is locked/);
   await field('Master password', credentials.BITWARDEN_TEST_MASTER_PASSWORD);
   await click(popup.webContents, 'Unlock');
-  await textMatches(/Vault loaded/);
+  await waitForVault();
   record('vault lock and master-password unlock');
   if (
     !(
@@ -299,10 +462,23 @@ async function acceptance() {
     await field('Website', origin);
     await click(popup.webContents, 'Save');
     await textMatches(/View login/);
+  } else {
+    await click(
+      popup.webContents,
+      'Kudium integration test login\nkudium-dummy-user',
+    );
+    await textMatches(/View login/);
+    await click(popup.webContents, 'Edit');
+    await textMatches(/Edit login/);
+    await field('Website', origin);
+    await click(popup.webContents, 'Save');
+    await textMatches(/View login/);
   }
   phase = 'autofill';
+  await click(popup.webContents, 'Back');
   // Load the test site after initial extension setup, matching normal navigation.
   await owner.loadURL(origin);
+  api.selectTab(owner.webContents);
   assert.equal(
     await owner.webContents.executeJavaScript('typeof chrome.runtime'),
     'undefined',
@@ -311,6 +487,25 @@ async function acceptance() {
   await delay(1000);
   await openPopup();
   await textMatches(/Autofill suggestions/);
+  if (process.argv.includes('--panel'))
+    await click(popup.webContents, 'Refresh');
+  const suggestions = (await inspect(popup.webContents)).buttons.find(
+    (button) => button.text.startsWith('Autofill suggestions'),
+  );
+  if (
+    suggestions &&
+    (await popup.webContents.executeJavaScript(
+      `Array.from(document.querySelectorAll('button')).some(e=>e.innerText.startsWith('Autofill suggestions') && e.getAttribute('aria-expanded') === 'false')`,
+    ))
+  )
+    await click(popup.webContents, suggestions.text.trim());
+  await wait(
+    async () =>
+      popup.webContents.executeJavaScript(
+        `Array.from(document.querySelectorAll('button')).some(e => e.getAttribute('aria-label') === 'Autofill - Kudium integration test login - kudium-dummy-user' && e.checkVisibility())`,
+      ),
+    'matching autofill suggestion',
+  );
   await click(
     popup.webContents,
     'Autofill - Kudium integration test login - kudium-dummy-user',
@@ -445,6 +640,11 @@ async function acceptance() {
     },
     extension: { id, version: extension.manifest.version },
     outcome: 'passed-vault-flows',
+    sessionPhase: sessionPhase || 'standalone',
+    presentation: process.argv.includes('--panel')
+      ? 'retained-native-panel'
+      : 'popup',
+    startupVaultState,
     verified,
     vendorWarnings: workerErrors,
     scope:
@@ -454,10 +654,32 @@ async function acceptance() {
       .update(fs.readFileSync(__filename))
       .digest('hex'),
   };
+  if (sessionPhase === 'restored' && process.argv.includes('--full-flow')) {
+    const initial = JSON.parse(
+      fs.readFileSync(path.join(root, 'result-initial.json'), 'utf8'),
+    );
+    assert.equal(initial.outcome, 'passed-vault-flows');
+    assert.equal(
+      initial.probeSha256,
+      report.probeSha256,
+      'Both restart phases must use the same final fixture',
+    );
+    report.restart = {
+      outcome: 'passed-two-process-vault-flows',
+      initial,
+      restored: { verified, startupVaultState },
+    };
+  }
   fs.writeFileSync(
     'docs/benchmarks/bitwarden-vault.json',
     JSON.stringify(report, null, 2) + '\n',
   );
+  if (sessionPhase)
+    fs.writeFileSync(
+      path.join(root, `result-${sessionPhase}.json`),
+      JSON.stringify(report, null, 2) + '\n',
+      { mode: 0o600 },
+    );
   console.log(
     'PASS: real Bitwarden sign-in, unlock, autofill, passkey registration, signed assertion and cancellation',
   );
@@ -468,16 +690,24 @@ function cleanup() {
   server.closeAllConnections();
   server.close();
   clearTimeout(timeout);
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  if (!sessionPhase)
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }
 app
   .whenReady()
   .then(async () => {
     target = session.fromPartition('persist:bitwarden-vault');
+    target.extensions.on('extension-loaded', (_event, extension) => {
+      if (extension.id === id) console.log('Extension lifecycle: loaded');
+    });
+    target.extensions.on('extension-unloaded', (_event, extension) => {
+      if (extension.id === id) console.log('Extension lifecycle: unloaded');
+    });
     target.serviceWorkers.on('console-message', (_event, details) => {
       if (details.level >= 3)
         workerErrors.push({ phase, message: redact(details.message) });
     });
+    require('../../src/main/sharedExtensionStorage.ts').configureSharedExtensionStorageSession(target);
     api = new ElectronChromeExtensions({
       session: target,
       createTab: async (details) => {
@@ -496,6 +726,7 @@ app
     });
     attachExtensionSidePanels(api, 'bitwarden-vault-fixture');
     attachExtensionBrowserAPIs(api);
+    require('../../src/main/sharedExtensionStorage.ts').attachSharedExtensionStorage(api, () => 'shared');
     const packageRoot = path.join(root, 'packages', id);
     const retained =
       fs.existsSync(packageRoot) &&
@@ -511,10 +742,20 @@ app
       : await downloadExtension(id, path.join(root, 'packages'));
     extension = await target.extensions.loadExtension(dir);
     assert.equal(extension.id, id);
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const portFile = path.join(root, 'fixture-port');
+    const savedPort = fs.existsSync(portFile)
+      ? Number(fs.readFileSync(portFile, 'utf8'))
+      : 0;
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(savedPort, '127.0.0.1', resolve);
+    });
+    fs.writeFileSync(portFile, String(server.address().port), { mode: 0o600 });
     origin = `http://localhost:${server.address().port}`;
     owner = new BrowserWindow({
       show: true,
+      width: 760,
+      height: 800,
       webPreferences: {
         session: target,
         sandbox: true,
@@ -523,19 +764,82 @@ app
         backgroundThrottling: false,
       },
     });
+    if (process.argv.includes('--panel')) {
+      registerSidebarPanelWindow(owner);
+      setSidebarPanelSession(owner, target);
+    }
     api.addTab(owner.webContents, owner);
     await owner.loadURL('about:blank');
     await openPopup();
+    if (process.argv.includes('--panel-only')) {
+      await textMatches(/Security, prioritized|Email address/);
+      if (
+        (
+          await popup.webContents.executeJavaScript('document.body.innerText')
+        ).includes('Security, prioritized')
+      )
+        await click(popup.webContents, 'Log in');
+      await textMatches(/Email address/);
+      const evidence = process.env.KUDIUM_BITWARDEN_PANEL_EVIDENCE;
+      if (evidence) fs.mkdirSync(evidence, { recursive: true });
+      const host = sidebarPanelsFor(owner);
+      const contents = popup.webContents;
+      await field('Email address', 'fixture@example.invalid');
+      for (const width of [320, 500]) {
+        host.layout(host.state().activeId, { x: 0, y: 0, width, height: 700 });
+        await delay(100);
+        const metrics = await contents.executeJavaScript(
+          '({width:innerWidth,scrollWidth:document.documentElement.scrollWidth})',
+        );
+        assert.equal(metrics.width, width);
+        assert(
+          metrics.scrollWidth <= width + 1,
+          'The vendor panel must fit its native viewport',
+        );
+        if (evidence)
+          fs.writeFileSync(
+            path.join(evidence, `panel-${width}.png`),
+            (await contents.capturePage()).toPNG(),
+          );
+      }
+      host.close(host.state().activeId);
+      await openPopup();
+      assert.strictEqual(
+        popup.webContents,
+        contents,
+        'Closing must retain the same panel document',
+      );
+      assert.equal(
+        await contents.executeJavaScript(
+          'document.querySelector("input[type=email]").value',
+        ),
+        'fixture@example.invalid',
+      );
+      console.log(
+        'PASS: actual Bitwarden panel, native Log in click, 320/500px layout and retained input after close/reopen',
+      );
+      cleanup();
+      app.quit();
+      return;
+    }
     assert.equal(
       await owner.webContents.executeJavaScript('typeof chrome.runtime'),
       'undefined',
     );
     await acceptance();
     cleanup();
-    app.exit(0);
+    app.quit();
   })
   .catch(async (error) => {
     console.error(redact(error.message));
+    console.error(
+      JSON.stringify(
+        workerErrors.map((error) => ({
+          phase: error.phase,
+          message: redact(error.message),
+        })),
+      ),
+    );
     if (popup && !popup.isDestroyed()) {
       try {
         console.error(
@@ -545,6 +849,24 @@ app
                 'document.body.innerText',
               )
             ).slice(0, 1000),
+          ),
+        );
+      } catch {}
+    }
+    if (popup && !popup.isDestroyed()) {
+      try {
+        fs.writeFileSync(
+          path.join(root, 'failure.png'),
+          (await popup.webContents.capturePage()).toPNG(),
+          { mode: 0o600 },
+        );
+        console.error(
+          redact(
+            JSON.stringify(
+              await popup.webContents.executeJavaScript(
+                `(async()=>({route:location.hash,buttons:Array.from(document.querySelectorAll('button')).filter(e=>e.checkVisibility()).map(e=>({text:e.innerText,label:e.getAttribute('aria-label'),disabled:e.disabled})),passwordEntered:!!document.querySelector('input[type=password]')?.value,tabs:await chrome.tabs.query({active:true,currentWindow:true})}))()`,
+              ),
+            ),
           ),
         );
       } catch {}

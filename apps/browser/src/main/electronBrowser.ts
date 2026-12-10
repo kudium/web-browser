@@ -1327,7 +1327,12 @@ export function registerElectronBrowser(
                 void showAppToast(window, {id:'selection-saved',title:'Couldn’t save selection', message:error instanceof Error ? error.message : 'Please try again.',type:'error'}).catch(() => {});
               }
             },
-            appendTarget?.kind
+            appendTarget?.kind,
+            { passwordGenerationAvailable: () => {
+              const current = configurations.get(item.id);
+              return revision === contextMenuRevision && !!current && !isGroupLocked(current) &&
+                visible.has(item.id) && !suspended && !contents.isDestroyed() && contents.getURL() === menuURL;
+            } }
           );
         });
         const permissionProfile = profileId;

@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import {
   Menu,
   MenuItem,
@@ -6,7 +7,10 @@ import {
   WebContents,
   BrowserWindow,
 } from 'electron';
-import { showBrowserContextMenu, fillFormMenu } from '../main/browserContextMenu';
+import {
+  showBrowserContextMenu,
+  fillFormMenu,
+} from '../main/browserContextMenu';
 
 jest.mock('electron', () => ({
   clipboard: { writeText: jest.fn() },
@@ -24,6 +28,10 @@ jest.mock('../main/preferences', () => ({
 const openTab = jest.fn();
 const owner = { isDestroyed: () => false, webContents: { send: jest.fn() } };
 const contents = {
+  on: jest.fn(),
+  once: jest.fn(),
+  removeListener: jest.fn(),
+  isDestroyed: () => false,
   getURL: () => 'https://example.com/page',
   focus: jest.fn(),
   copy: jest.fn(),
@@ -32,7 +40,12 @@ const contents = {
   navigationHistory: { canGoBack: () => false, canGoForward: () => true },
 } as unknown as WebContents;
 const pictureInPicture = jest.fn();
-function menu(patch: Partial<ContextMenuParams> = {}, hookActions: any[] = [], addSelection?: (kind: 'note' | 'today' | 'append', text: string) => void, appendKind?: 'note'|'todo') {
+function menu(
+  patch: Partial<ContextMenuParams> = {},
+  hookActions: any[] = [],
+  addSelection?: (kind: 'note' | 'today' | 'append', text: string) => void,
+  appendKind?: 'note' | 'todo',
+) {
   showBrowserContextMenu(
     owner as unknown as BrowserWindow,
     contents,
@@ -49,7 +62,7 @@ function menu(patch: Partial<ContextMenuParams> = {}, hookActions: any[] = [], a
     hookActions,
     undefined,
     addSelection,
-    appendKind
+    appendKind,
   );
   return (Menu.buildFromTemplate as jest.Mock).mock.calls.at(-1)[0];
 }
@@ -60,7 +73,9 @@ test('clean-link action copies the clicked link without changing its destination
   const url = 'https://example.com/path?item=42&utm_source=mail';
   const items = menu({ linkURL: url });
   items.find((entry: any) => entry.label === 'Copy Clean Link').click();
-  expect(clipboard.writeText).toHaveBeenLastCalledWith('https://example.com/path?item=42');
+  expect(clipboard.writeText).toHaveBeenLastCalledWith(
+    'https://example.com/path?item=42',
+  );
   items.find((entry: any) => entry.label === 'Open Link in New Tab').click();
   expect(openTab).toHaveBeenLastCalledWith(url);
 });
@@ -74,14 +89,18 @@ test('page menu includes navigation, saving, printing, extensions and inspection
       expect.objectContaining({ label: 'Save Page As…' }),
       expect.objectContaining({ label: 'Print…' }),
       expect.objectContaining({ label: 'Extension Action' }),
-    ])
+    ]),
   );
   items.find((entry: any) => entry.label === 'Inspect').click();
   expect(contents.inspectElement).toHaveBeenCalledWith(12, 34);
 });
 
 test('link menu opens a tab and copies the target address', () => {
-  const items = menu({ linkURL: 'https://example.com/path', selectionText: 'Linked text' }, [{ label: 'Form', submenu: [] }], jest.fn());
+  const items = menu(
+    { linkURL: 'https://example.com/path', selectionText: 'Linked text' },
+    [{ label: 'Form', submenu: [] }],
+    jest.fn(),
+  );
   expect(items.slice(0, 2).map((item: any) => item.label)).toEqual([
     'Open Link in New Tab',
     'Open Link in New Group',
@@ -98,7 +117,7 @@ test('link menu opens a tab and copies the target address', () => {
         label: 'Open Link in New Tab',
         enabled: false,
       }),
-    ])
+    ]),
   );
 });
 
@@ -120,7 +139,7 @@ test('editing targets the clicked contents and honors native edit flags', () => 
     } as ContextMenuParams['editFlags'],
   });
   expect(items.find((entry: any) => entry.label === 'Copy').enabled).toBe(
-    false
+    false,
   );
   items.find((entry: any) => entry.label === 'Paste').click();
   expect(contents.paste).toHaveBeenCalled();
@@ -131,7 +150,11 @@ test.each(['image', 'video', 'audio'] as const)(
   '%s URL offers both shared and isolated opening',
   (mediaType) => {
     const srcURL = `https://example.com/file.${mediaType}`;
-    const items = menu({ mediaType, srcURL, selectionText: 'Selected media' }, [{ label: 'Form', submenu: [] }], jest.fn());
+    const items = menu(
+      { mediaType, srcURL, selectionText: 'Selected media' },
+      [{ label: 'Form', submenu: [] }],
+      jest.fn(),
+    );
     expect(items.slice(0, 2).map((item: any) => item.label)).toEqual([
       `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Tab`,
       `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Group`,
@@ -139,12 +162,12 @@ test.each(['image', 'video', 'audio'] as const)(
     const shared = items.find(
       (entry: any) =>
         entry.label ===
-        `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Tab`
+        `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Tab`,
     );
     const isolated = items.find(
       (entry: any) =>
         entry.label ===
-        `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Group`
+        `Open ${mediaType[0].toUpperCase()}${mediaType.slice(1)} in New Group`,
     );
     expect(shared.enabled).toBe(true);
     expect(isolated.enabled).toBe(true);
@@ -152,7 +175,7 @@ test.each(['image', 'video', 'audio'] as const)(
     expect(openTab).toHaveBeenLastCalledWith(srcURL);
     isolated.click();
     expect(openTab).toHaveBeenLastCalledWith(srcURL, true);
-  }
+  },
 );
 
 test('linked images retain separate opening pairs for link and image targets', () => {
@@ -162,13 +185,15 @@ test('linked images retain separate opening pairs for link and image targets', (
     linkURL: 'https://example.com/article',
   });
   expect(items.slice(0, 4).map((item: any) => item.label)).toEqual([
-    'Open Link in New Tab', 'Open Link in New Group',
-    'Open Image in New Tab', 'Open Image in New Group',
+    'Open Link in New Tab',
+    'Open Link in New Group',
+    'Open Image in New Tab',
+    'Open Image in New Group',
   ]);
   items.find((entry: any) => entry.label === 'Open Image in New Group').click();
   expect(openTab).toHaveBeenLastCalledWith(
     'https://example.com/image.png',
-    true
+    true,
   );
   items.find((entry: any) => entry.label === 'Open Link in New Group').click();
   expect(openTab).toHaveBeenLastCalledWith('https://example.com/article', true);
@@ -177,11 +202,11 @@ test('linked images retain separate opening pairs for link and image targets', (
 test('both opening actions reject unsupported media URLs', () => {
   const items = menu({ mediaType: 'image', srcURL: 'file:///tmp/image.png' });
   expect(
-    items.find((entry: any) => entry.label === 'Open Image in New Tab').enabled
+    items.find((entry: any) => entry.label === 'Open Image in New Tab').enabled,
   ).toBe(false);
   expect(
     items.find((entry: any) => entry.label === 'Open Image in New Group')
-      .enabled
+      .enabled,
   ).toBe(false);
 });
 
@@ -211,12 +236,12 @@ it('offers native PiP for supported video, including streams without source URLs
       mediaFlags: {
         canShowPictureInPicture: false,
       } as ContextMenuParams['mediaFlags'],
-    }).some((item: any) => item.label === 'Picture in Picture')
+    }).some((item: any) => item.label === 'Picture in Picture'),
   ).toBe(false);
   expect(
     menu({ mediaType: 'audio' }).some(
-      (item: any) => item.label === 'Picture in Picture'
-    )
+      (item: any) => item.label === 'Picture in Picture',
+    ),
   ).toBe(false);
   expect(
     menu({
@@ -224,43 +249,51 @@ it('offers native PiP for supported video, including streams without source URLs
       mediaFlags: {
         isShowingPictureInPicture: true,
       } as ContextMenuParams['mediaFlags'],
-    }).some((item: any) => item.label === 'Exit Picture in Picture')
+    }).some((item: any) => item.label === 'Exit Picture in Picture'),
   ).toBe(true);
 });
 
 test('puts built-in AI first and prefills the owning window without opening a search tab', () => {
   const items = menu({ selectionText: '  selected text  ' });
   const submenu = items.find(
-    (entry: any) => entry.label === 'Search With'
+    (entry: any) => entry.label === 'Search With',
   ).submenu;
   expect(submenu[0]).toEqual(
-    expect.objectContaining({ label: 'Kudium AI', enabled: true })
+    expect.objectContaining({ label: 'Kudium AI', enabled: true }),
   );
   submenu[0].click();
   expect(owner.webContents.send).toHaveBeenCalledWith(
     'browser-ai-selection',
-    'selected text'
+    'selected text',
   );
   expect(openTab).not.toHaveBeenCalled();
 });
 
-
 test('page menu separates navigation and save actions from inspection tools', () => {
   const items = menu();
-  const separators = items.flatMap((entry: any, index: number) => entry.type === 'separator' ? [index] : []);
-  expect(separators).toHaveLength(2);
-  expect(items[separators[0] - 1].label).toBe('Reload');
-  expect(items[separators[1] + 1].label).toBe('Inspect');
+  const separators = items.flatMap((entry: any, index: number) =>
+    entry.type === 'separator' ? [index] : [],
+  );
+  expect(separators).toHaveLength(3);
+  expect(items[separators[0] - 1].label).toBe('Form');
+  expect(items[separators[1] - 1].label).toBe('Reload');
+  expect(items[separators[2] + 1].label).toBe('Inspect');
 });
 
 test('Fill form puts an editable AI request first and preserves multiple login accounts', () => {
   const draft = jest.fn();
-  const accounts = [{ label: 'Personal', click: jest.fn() }, { label: 'Business', click: jest.fn() }];
+  const accounts = [
+    { label: 'Personal', click: jest.fn() },
+    { label: 'Business', click: jest.fn() },
+  ];
   const login = { label: 'Auto login', submenu: accounts };
   const item = fillFormMenu([login], draft);
   expect(item.label).toBe('Form');
   const options = item.submenu as any[];
-  expect(options.map(option => option.label)).toEqual(['Fill with AI', 'Auto login']);
+  expect(options.map((option) => option.label)).toEqual([
+    'Fill with AI',
+    'Auto login',
+  ]);
   expect(options[1]).toBe(login);
   options[0].click();
   expect(draft).toHaveBeenCalledTimes(1);
@@ -271,17 +304,32 @@ test('Form keeps personal-data fallback actions together before saved login acco
   const pick = { label: 'Choose saved value…', click: jest.fn() };
   const save = { label: 'Save this value…', click: jest.fn() };
   const fill = { label: 'Autofill form', click: jest.fn() };
-  const menu = fillFormMenu([{ label: 'Auto login' }], jest.fn(), [pick, save, fill]);
+  const menu = fillFormMenu([{ label: 'Auto login' }], jest.fn(), [
+    pick,
+    save,
+    fill,
+  ]);
   const entries = menu.submenu as any[];
-  expect(entries.map(entry => entry.label)).toEqual(['Fill with AI', 'Choose saved value…', 'Save this value…', 'Autofill form', 'Auto login']);
-  entries[1].click(); entries[2].click(); entries[3].click();
+  expect(entries.map((entry) => entry.label)).toEqual([
+    'Fill with AI',
+    'Choose saved value…',
+    'Save this value…',
+    'Autofill form',
+    'Auto login',
+  ]);
+  entries[1].click();
+  entries[2].click();
+  entries[3].click();
   expect(pick.click).toHaveBeenCalledTimes(1);
   expect(save.click).toHaveBeenCalledTimes(1);
   expect(fill.click).toHaveBeenCalledTimes(1);
 });
 
- test('selection places lookup and search with Form, then Copy in the save group', () => {
-  const items = menu({selectionText:'selected text'}, [{label:'Form',submenu:[]},{label:'Translate to English'}]);
+test('selection places lookup and search with Form, then Copy in the save group', () => {
+  const items = menu({ selectionText: 'selected text' }, [
+    { label: 'Form', submenu: [] },
+    { label: 'Translate to English' },
+  ]);
   const labels = items.map((item: any) => item.label || item.type);
   const search = labels.indexOf('Search With');
   expect(labels[0]).toBe('Form');
@@ -294,31 +342,66 @@ test('Form keeps personal-data fallback actions together before saved login acco
 });
 
 test('Add to appears directly under Form only for highlighted page text', () => {
-  const add=jest.fn();
-  const items=menu({selectionText:'  Remember this  '},[{label:'Form',submenu:[]}],add);
+  const add = jest.fn();
+  const items = menu(
+    { selectionText: '  Remember this  ' },
+    [{ label: 'Form', submenu: [] }],
+    add,
+  );
   expect(items[1].label).toBe('Add to');
-  items[1].submenu[0].click();items[1].submenu[1].click();
-  expect(add).toHaveBeenNthCalledWith(1,'note','Remember this');
-  expect(add).toHaveBeenNthCalledWith(2,'today','Remember this');
-  expect(menu({},[],add).some((item: any)=>item.label==='Add to')).toBe(false);
+  items[1].submenu[0].click();
+  items[1].submenu[1].click();
+  expect(add).toHaveBeenNthCalledWith(1, 'note', 'Remember this');
+  expect(add).toHaveBeenNthCalledWith(2, 'today', 'Remember this');
+  expect(menu({}, [], add).some((item: any) => item.label === 'Add to')).toBe(
+    false,
+  );
 });
 
- test('Add to saves link destinations with selected text and supports links alone', () => {
+test('Add to saves link destinations with selected text and supports links alone', () => {
   const add = jest.fn();
   const url = 'https://example.com/review?id=42';
-  menu({selectionText:'Review this',linkURL:url},[],add).find((item:any)=>item.label==='Add to').submenu[1].click();
-  expect(add).toHaveBeenLastCalledWith('today',`Review this\n${url}`);
-  menu({linkURL:url},[],add).find((item:any)=>item.label==='Add to').submenu[1].click();
-  expect(add).toHaveBeenLastCalledWith('today',url);
-  expect(menu({linkURL:'javascript:alert(1)'},[],add).some((item:any)=>item.label==='Add to')).toBe(false);
-  expect(menu({selectionText:'x',isEditable:true,editFlags:{} as ContextMenuParams['editFlags']},[],add).some((item:any)=>item.label==='Add to')).toBe(false);
- });
+  menu({ selectionText: 'Review this', linkURL: url }, [], add)
+    .find((item: any) => item.label === 'Add to')
+    .submenu[1].click();
+  expect(add).toHaveBeenLastCalledWith('today', `Review this\n${url}`);
+  menu({ linkURL: url }, [], add)
+    .find((item: any) => item.label === 'Add to')
+    .submenu[1].click();
+  expect(add).toHaveBeenLastCalledWith('today', url);
+  expect(
+    menu({ linkURL: 'javascript:alert(1)' }, [], add).some(
+      (item: any) => item.label === 'Add to',
+    ),
+  ).toBe(false);
+  expect(
+    menu(
+      {
+        selectionText: 'x',
+        isEditable: true,
+        editFlags: {} as ContextMenuParams['editFlags'],
+      },
+      [],
+      add,
+    ).some((item: any) => item.label === 'Add to'),
+  ).toBe(false);
+});
 
 test('long selections remain available for Today and current editors offer contextual append', () => {
-  const add=jest.fn();
-  const entries=menu({selectionText:'word '.repeat(180)},[],add,'note').find((item:any)=>item.label==='Add to').submenu;
+  const add = jest.fn();
+  const entries = menu(
+    { selectionText: 'word '.repeat(180) },
+    [],
+    add,
+    'note',
+  ).find((item: any) => item.label === 'Add to').submenu;
   expect(entries[1].enabled).toBe(true);
   expect(entries[2].label).toBe('Append to current note');
-  entries[2].click();expect(add).toHaveBeenLastCalledWith('append',expect.any(String));
-  expect(menu({selectionText:'Text'},[],add,'todo').find((item:any)=>item.label==='Add to').submenu[2].label).toBe('Append to current to-do list');
+  entries[2].click();
+  expect(add).toHaveBeenLastCalledWith('append', expect.any(String));
+  expect(
+    menu({ selectionText: 'Text' }, [], add, 'todo').find(
+      (item: any) => item.label === 'Add to',
+    ).submenu[2].label,
+  ).toBe('Append to current to-do list');
 });
