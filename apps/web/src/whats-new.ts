@@ -1,5 +1,13 @@
 export const whatsNew = [
   {
+    version: '1.0.43', date: '2026-12-10', title: 'Quieter AI permissions and clearer connections',
+    highlights: [
+      ['Full access without repeated prompts', 'Browser actions use one shared permission policy. Full access handles supported clicks, navigation, uploads and runs without repeated approval dialogs, including in private contexts. Protected saved data and explicit group and connection limits still apply.'],
+      ['Approval lasts for the session', 'Allowing AI to switch groups stays effective when its group or website action permissions change. A new session, stop, restart or group access policy change resets the approval.'],
+      ['Clearer connected AI', 'Connections from the same external AI appear together. Expand them to see recent activity, group scope and effective permissions, or hover a connection to disconnect it. Ended connections are removed automatically.'],
+    ],
+  },
+  {
     version: '1.0.42', date: '2026-12-09', title: 'Shared extension accounts and steadier AI',
     highlights: [
       ['One extension account across groups', 'Extensions installed for All groups share account and settings storage, with persistent data retained after restart. Choose This group for separate extension data. Website sign-in data remains scoped to its group. Vault unlock follows your password manager settings.'],
