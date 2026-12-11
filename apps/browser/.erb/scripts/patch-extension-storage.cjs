@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 function patchSource(source) {
+  source = source.replace("session: area('session'), sync: local", "session: area('session'), sync: area('sync')");
   if (!source.includes('// Kudium: native managed storage v1')) {
     const before = '              managed: local,';
     if (!source.includes(before))
@@ -53,7 +54,7 @@ function patchSource(source) {
                 return api;
               };
               const local = area('local');
-              return { ...base, local, session: area('session'), sync: local, managed: base.managed,
+              return { ...base, local, session: area('session'), sync: area('sync'), managed: base.managed,
                 onChanged: event('kudium.extensionStorage.onChanged', base.onChanged, (_changes, name) => name === 'managed') };
             }
 ${storage}`,

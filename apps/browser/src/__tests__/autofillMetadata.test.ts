@@ -62,4 +62,10 @@ it('indexes website fields before global fields and applies group overrides with
       .availability('https://example.com', 'group:alternate')[0]
       .fields.map((field) => field.name),
   ).toEqual(['Password', 'Email']);
+  let locked = false;
+  const available = (scope: string) => scope !== 'group:business' || !locked;
+  expect(cache.availability('https://example.com', 'group:current', available)).toHaveLength(3);
+  locked = true;
+  expect(cache.availability('https://example.com', 'group:current', available)).toHaveLength(2);
+  expect(cache.availability('https://example.com', 'group:hidden', () => true)).toHaveLength(2);
 });

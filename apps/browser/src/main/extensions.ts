@@ -25,6 +25,9 @@ import { prepareExtensionPackage } from './extensionPackage';
 import { configureExtensionStoreCompatibility } from './extensionStoreCompatibility';
 import { attachExtensionSidePanels, openExtensionSidePanel } from './extensionSidePanels';
 import { attachExtensionBrowserAPIs } from './extensionBrowserAPIs';
+import { attachExtensionDownloads } from './extensionDownloads';
+import { attachExtensionTopSites } from './extensionTopSites';
+import { attachExtensionPrivacy, configureExtensionPrivacyPersistence, extensionPrivacy, validPrivacyOverrides, type PrivacyOverrides } from './extensionPrivacy';
 import { attachSharedExtensionStorage, configureSharedExtensionStorageSession } from './sharedExtensionStorage';
 
 function packageName(
@@ -49,6 +52,7 @@ interface InstalledExtension {
   scope: 'all' | 'selected';
   profiles: string[];
   excluded: string[];
+  privacy?: PrivacyOverrides;
 }
 interface Profile {
   revision: number;
@@ -124,12 +128,15 @@ function read(): InstalledExtension[] {
           scope: item.scope ?? 'all',
           profiles: item.profiles ?? [],
           excluded: item.excluded ?? [],
+          privacy: validPrivacyOverrides(item.privacy),
         },
       ];
     });
     menuCatalog = { file: catalogFile(), revision: catalogRevision, stamp: catalogStamp(), items: items.map(item => ({ ...item, profiles: [...item.profiles], excluded: [...item.excluded] })) };
+    extensionPrivacy.updateCatalog(items);
     return items;
   } catch {
+    extensionPrivacy.updateCatalog([]);
     return [];
   }
 }
@@ -139,7 +146,21 @@ function save(items: InstalledExtension[]) {
   fs.writeFileSync(`${target}.tmp`, JSON.stringify(items));
   fs.renameSync(`${target}.tmp`, target);
   catalogRevision += 1;
+  extensionPrivacy.updateCatalog(items);
 }
+configureExtensionPrivacyPersistence((id, profile, key, value) => {
+  const items = read();
+  const item = items.find(candidate => candidate.id === id);
+  if (!item) throw new Error('Extension is no longer installed.');
+  const privacy = validPrivacyOverrides(item.privacy) || {};
+  const settings = { ...privacy[profile] };
+  if (value === undefined) delete settings[key];
+  else settings[key] = value;
+  if (Object.keys(settings).length) Object.defineProperty(privacy, profile, { value: settings, enumerable: true, configurable: true, writable: true });
+  else delete privacy[profile];
+  item.privacy = privacy;
+  save(items);
+});
 export function extensionAllowed(
   item: Pick<InstalledExtension, 'enabled' | 'scope' | 'profiles' | 'excluded'>,
   profileId: string
@@ -482,6 +503,9 @@ export async function applyExtensions(
     Menu.buildFromTemplate(extensionMenu(owner, contents, extensionId, profileId)).popup({ window: owner });
   });
   attachExtensionBrowserAPIs(api);
+  attachExtensionTopSites(api, profileId);
+  attachExtensionDownloads(api, profileId);
+  attachExtensionPrivacy(api, profileId);
   attachSharedExtensionStorage(api, (extensionId) => {
     const item = read().find(item => item.id === extensionId);
     if (!item || !extensionAllowed(item, profileId)) return undefined;

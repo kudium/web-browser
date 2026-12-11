@@ -1,14 +1,29 @@
 import { createAutofillPopupPlacement, type AutofillPopupPlacement } from './autofillPopupPlacement';
 import type { VaultField } from './passwordManager';
+import { compareAutofillPriority } from './autofillPriority';
+
+interface AutofillServices { addresses: boolean; cards: boolean; savePasswords: boolean }
 
 /** Runs only in the isolated page preload; no bridge is exposed to the website. */
 export function installPersonalDataAutofill(
-  bridge: { invoke: (channel: string, input?: any) => Promise<any>; on: (channel: string, callback: (_event: unknown, enabled: boolean | { action: 'pick' | 'save' | 'fill' | 'save-form' | 'save-page'; x: number; y: number }, focus?: boolean) => void) => void },
+  bridge: { invoke: (channel: string, input?: any) => Promise<any>; on: (channel: string, callback: (_event: unknown, enabled: boolean | { action: 'pick' | 'save' | 'fill' | 'save-form' | 'save-page'; x: number; y: number }, focus?: boolean, services?: AutofillServices) => void) => void },
   match: (name: string, aliases: string[], target: any) => number,
   popupGeometry = createAutofillPopupPlacement(),
+  comparePriority = compareAutofillPriority,
 ) {
   let enabled = false;
   let autoOpenOnFocus = true;
+  let services: AutofillServices = { addresses: true, cards: true, savePasswords: true };
+  const updateServices = (next: unknown) => {
+    if (!next || typeof next !== 'object' || Array.isArray(next)) return;
+    for (const key of ['addresses', 'cards', 'savePasswords'] as const) {
+      if (typeof (next as AutofillServices)[key] === 'boolean') services[key] = (next as AutofillServices)[key];
+    }
+  };
+  const automaticFor = (input: HTMLInputElement | HTMLTextAreaElement) => {
+    const card = /(?:^|\s)cc-|credit.?card|card.?number|cardholder|expiry|expiration|\bcvc\b|\bcvv\b/i.test([input.autocomplete, input.name, input.id, input.placeholder, input.getAttribute('aria-label')].join(' '));
+    return autoOpenOnFocus && (card ? services.cards : services.addresses);
+  };
   let paused = false;
   let disposed = false;
   let target: HTMLInputElement | HTMLTextAreaElement | null = null;
@@ -38,7 +53,7 @@ export function installPersonalDataAutofill(
     label: input.getAttribute('aria-label') || (input.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ') || Array.from(input.labels || []).map((label) => label.textContent || '').join(' '),
   });
   const recognized = (input: HTMLInputElement | HTMLTextAreaElement) =>
-    input.type === 'password' || match('username', [], descriptor(input)) > 0 || ['name', 'given-name', 'family-name', 'email', 'tel', 'street-address', 'address-line1', 'address-line2', 'address-level1', 'address-level2', 'postal-code', 'country', 'organization'].some((name) => match(name, [], descriptor(input)) > 0);
+    input.type === 'password' || match('username', [], descriptor(input)) > 0 || ['name', 'given-name', 'family-name', 'email', 'tel', 'street-address', 'address-line1', 'address-line2', 'address-level1', 'address-level2', 'postal-code', 'country', 'organization', 'cc-number', 'cc-name', 'cc-exp', 'cc-csc'].some((name) => match(name, [], descriptor(input)) > 0);
   type FormCandidate = { related?: boolean; kind: string; canFillLogin?: boolean; fields: { name: string; aliases?: string[]; secret?: boolean; value?: string; fieldIndex?: number }[] };
   const formMatches = (record: FormCandidate, controls: (HTMLInputElement | HTMLTextAreaElement)[]) => {
     if (record.related) return false;
@@ -171,7 +186,7 @@ export function installPersonalDataAutofill(
     const update = button('Update existing data', () => finish(true));
     prompt.append(update, button('Cancel', () => finish(false))); panel.append(prompt); update.focus();
   });
-  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:1px solid light-dark(#ffffffb3,#ffffff2e);border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 12px 36px #0003,0 0 0 1px light-dark(#0000000d,#00000026),inset 0 1px 0 light-dark(#ffffffcc,#ffffff1a)}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.saved-confirmation{display:flex;align-items:flex-start;gap:8px;padding:10px 8px 8px;line-height:1.45;overflow-wrap:anywhere}.saved-confirmation svg{flex:0 0 16px;margin-top:1px;color:light-dark(#268344,#75cf94)}.saved-confirmation span{min-width:0}.confirmation-actions{display:flex;justify-content:flex-end;padding:0 4px 4px}.panel .confirmation-actions button{width:auto;padding:6px 10px}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}`;
+  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.saved-confirmation{display:flex;align-items:flex-start;gap:8px;padding:10px 8px 8px;line-height:1.45;overflow-wrap:anywhere}.saved-confirmation svg{flex:0 0 16px;margin-top:1px;color:light-dark(#268344,#75cf94)}.saved-confirmation span{min-width:0}.confirmation-actions{display:flex;justify-content:flex-end;padding:0 4px 4px}.panel .confirmation-actions button{width:auto;padding:6px 10px}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:12px;font-weight:500;color:light-dark(#202124,#f4f4f5)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 30px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
   const applyPanelStyles = (shadow: ShadowRoot) => {
     // Inline <style> elements remain subject to the website's CSP inside
     // a closed shadow root. Constructed sheets keep browser UI styled on
@@ -348,7 +363,7 @@ export function installPersonalDataAutofill(
         }));
       };
 
-      type FillRecord = { id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
+      type FillRecord = { sourceGroup?: {name: string; slug: string}; browserData?: boolean; currentGroup?: boolean; id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
       const noMatches = () => {
         content.querySelector('.no-form-matches')?.remove();
         const message = notice('No matching fields available to fill.');
@@ -454,7 +469,7 @@ export function installPersonalDataAutofill(
         });
         // Website data always outranks a previously selected browser-wide profile.
         const records: FillRecord[] = (await Promise.race([bridge.invoke('personal-data-autofill-records'), timeout]) as FillRecord[])
-          .slice().sort((a, b) => Number(!!b.website) - Number(!!a.website) || Number(!!b.related) - Number(!!a.related) || Number(!!b.selected) - Number(!!a.selected));
+          .slice().sort(comparePriority);
         if (!enabled || generation !== current) return;
         if (!input.isConnected) { close(); return; }
         content.textContent = '';
@@ -549,8 +564,9 @@ export function installPersonalDataAutofill(
           if (!matching.length) refreshQuickFill?.();
           const website = matching.filter((record) => record.website);
           const preferred = website.length ? website : matching;
+          const currentGroup = preferred.filter((record) => record.currentGroup);
           const selected = preferred.filter((record) => record.selected);
-          const choices = selected.length ? selected : preferred;
+          const choices = currentGroup.length ? currentGroup : selected.length ? selected : preferred;
           if (choices.length === 1) { await fillForm(choices[0], records); return; }
           title.textContent = 'Fill form';
           if (!choices.length) content.append(notice('No suggested matches for this field.'));
@@ -562,13 +578,19 @@ export function installPersonalDataAutofill(
         let relatedHeading = false;
         for (const record of records) {
           if (record.related && !relatedHeading) { const heading = document.createElement('div'); heading.className = 'heading'; heading.textContent = 'Related websites'; content.append(heading); relatedHeading = true; }
+          const card = document.createElement('section'); card.className = 'suggestion-card';
+          const appendSource = () => {
+            const label = record.sourceGroup ? `${record.sourceGroup.name} · @${record.sourceGroup.slug}` : record.browserData ? 'Browser data' : record.sourceLabel;
+            if (label) card.title = label;
+          };
+          const appendCard = () => { if (card.querySelector('button')) content.append(card); };
           if (input.type === 'password') {
             const secrets = record.fields.filter((field) => field.secret && field.fieldIndex !== undefined);
             if (secrets.length) {
-              const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); content.append(heading);
+              const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); card.append(heading); appendSource();
               for (const field of secrets) {
                 const fillMatchingForm = !!input.form && formMatches({ kind: 'knowledge', fields: [field] }, [input]);
-                content.append(button(fillMatchingForm ? `Fill form · ${field.name}` : `Fill ${field.name}`, async () => {
+                card.append(button(fillMatchingForm ? `Fill form · ${field.name}` : `Fill ${field.name}`, async () => {
                   if (fillMatchingForm) { await fillForm(record); return; }
                   try {
                     const value = await bridge.invoke('personal-data-autofill-secret', { id: record.id, fieldIndex: field.fieldIndex });
@@ -581,7 +603,7 @@ export function installPersonalDataAutofill(
           }
           if (record.kind === 'login') {
             if (input.type !== 'password' && record.username && (match('username', [], descriptor(input)) > 0 || match('email', [], descriptor(input)) > 0)) {
-              content.append(button(`${record.title} · ${record.username}`, async () => {
+              card.append(button(`${record.title} · ${record.username}`, async () => {
                 if (input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
                   await fillForm(record); return;
                 }
@@ -598,27 +620,30 @@ export function installPersonalDataAutofill(
                   else content.append(notice('No matching login fields.', 'error'));
                 } catch { if (generation === current) content.append(notice('Unlock Personal Data to fill this login.', 'error')); }
               });
-              if (record.sourceLabel) { const source = document.createElement('span'); source.className = 'value'; source.textContent = record.sourceLabel; entry.append(source); }
-              content.append(entry);
+              card.append(entry);
             }
+            appendSource();
+            appendCard();
             continue;
           }
-          if (input.type === 'password') continue;
+          if (input.type === 'password') { appendCard(); continue; }
           const matches = record.fields.filter((field) => !field.secret && !!field.value).map((field) => ({ field, score: match(field.name, field.aliases || [], descriptor(input)) })).filter((entry) => entry.score > 0);
           if (!matches.length) continue;
-          const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); content.append(heading);
+          const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); card.append(heading); appendSource();
           for (const { field } of matches) {
             const entry = button(field.value, () => {
               if (match('username', [], descriptor(input)) > 0 || match('email', [], descriptor(input)) > 0)
                 void bridge.invoke('personal-data-login-identity', { id: record.id }).catch(() => {});
               write(input, field.value); finishInput(input);
             });
-            entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); content.append(entry);
+            entry.className = 'saved-value';
+            entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); card.append(entry);
           }
           if (input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
             const fill = button('Fill this form', () => { void fillForm(record); });
-            fill.className = 'fill-form'; heading.append(fill);
+            fill.className = 'fill-form'; fill.setAttribute('aria-label', `Fill form: ${record.title}`); fill.title = 'Fill this form'; const label=document.createElement('span'); label.className='visually-hidden'; label.textContent=fill.textContent; fill.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h4M5 21h4M7 3v18M16 3h4M16 21h4M18 3v18M7 8H4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h3M18 8h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/></svg>'; fill.append(label); heading.append(fill);
           }
+          appendCard();
         }
         addActions();
         if (!content.childNodes.length && input.type !== 'password') content.replaceChildren(notice('No suggested matches for this field.', 'neutral'));
@@ -640,9 +665,9 @@ export function installPersonalDataAutofill(
     updateTriggers = () => {
       if (!root || !host || disposed) return;
       // A popup-only host must not leave an invisible hit target over the input.
-      host.style.width = autoOpenOnFocus ? '0px' : '56px';
-      host.style.height = autoOpenOnFocus ? '0px' : '26px';
-      if (autoOpenOnFocus) {
+      host.style.width = automaticFor(input) ? '0px' : '56px';
+      host.style.height = automaticFor(input) ? '0px' : '26px';
+      if (automaticFor(input)) {
         root.querySelector('.autofill-control')?.remove();
         refreshQuickFill = null;
         return;
@@ -693,9 +718,9 @@ export function installPersonalDataAutofill(
         refreshQuickFill = () => {
           const revision = ++request;
           quick.remove();
-          if (!input.form || autoOpenOnFocus || !enabled || paused || disposed) return;
+          if (!input.form || automaticFor(input) || !enabled || paused || disposed) return;
           void bridge.invoke('personal-data-autofill-availability').then((records) => {
-            if (revision !== request || root !== owner || !control.isConnected || !input.isConnected || !input.form || autoOpenOnFocus || !enabled || paused || disposed) return;
+            if (revision !== request || root !== owner || !control.isConnected || !input.isConnected || !input.form || automaticFor(input) || !enabled || paused || disposed) return;
             const controls = Array.from(input.form.elements).filter(usable);
             if (Array.isArray(records) && records.some((record) => formMatches(record, controls))) control.append(quick);
           }).catch(() => {});
@@ -705,7 +730,7 @@ export function installPersonalDataAutofill(
     };
     updateTriggers();
     (input.closest('dialog,[role=dialog],[aria-modal=true]') || document.documentElement).append(host); position();
-    if (automatic && autoOpenOnFocus) void openPicker(false, true);
+    if (automatic && automaticFor(input)) void openPicker(false, true);
   };
   let checkingLogin = false;
   let loginSuggested = false;
@@ -722,7 +747,7 @@ export function installPersonalDataAutofill(
     loginTimer = setTimeout(() => { void checkLogin(); }, delay);
   };
   const checkLogin = async () => {
-    if (!watchingLogin || !enabled || paused || disposed || checkingLogin || loginSuggested) return;
+    if (!watchingLogin || !enabled || !services.savePasswords || paused || disposed || checkingLogin || loginSuggested) return;
     const blocked = () => {
       const visible = (element: Element) => element.getClientRects().length > 0;
       return document.readyState === 'loading' ||
@@ -782,7 +807,7 @@ export function installPersonalDataAutofill(
     finally { checkingLogin = false; }
   };
   const captureLogin = (container: ParentNode) => {
-    if (!enabled || paused || disposed) return;
+    if (!enabled || !services.savePasswords || paused || disposed) return;
     const inputs = Array.from(container.querySelectorAll('input'));
     const passwords = inputs.filter((input) => usable(input) && input.type === 'password' && input.value);
     const users = inputs.filter((input) => input.value && !input.disabled && input.type !== 'password' &&
@@ -815,9 +840,9 @@ export function installPersonalDataAutofill(
   document.addEventListener('click', onLoginClick, true);
   document.addEventListener('keydown', onLoginEnter, true);
   const startLoginWatch = async () => {
-    if (!enabled || disposed || watchingLogin) return;
+    if (!enabled || !services.savePasswords || disposed || watchingLogin) return;
     const pending = await bridge.invoke('personal-data-login-pending').catch(() => false);
-    if (!enabled || disposed || !(pending === true || pending?.pending)) return;
+    if (!enabled || !services.savePasswords || disposed || !(pending === true || pending?.pending)) return;
     watchingLogin = true;
     loginObserver?.disconnect();
     loginObserver = new MutationObserver(changes => {
@@ -848,7 +873,7 @@ export function installPersonalDataAutofill(
     if (loginPrompt || event.target === host) return;
     const input = (event.composedPath?.()[0] || event.target) as Element;
     const scope = input?.getRootNode?.();
-    if (event.isTrusted && enabled && !paused && autoOpenOnFocus && usable(input) &&
+    if (event.isTrusted && enabled && !paused && usable(input) && automaticFor(input) &&
       recognized(input) && (document.activeElement === input || (scope instanceof ShadowRoot && scope.activeElement === input))) {
       if (target !== input || !host?.isConnected) show(input);
       else if (!root?.querySelector('.panel')) void openCurrent?.(false, true);
@@ -883,9 +908,14 @@ export function installPersonalDataAutofill(
     show(input, false);
     void openCurrent?.(command.action === 'fill', false, command.action === 'fill' ? undefined : command.action);
   });
-  bridge.on('personal-data-autofill-enabled', (_event, next, focus) => {
+  bridge.on('personal-data-autofill-enabled', (_event, next, focus, policy) => {
+    updateServices(policy);
+    if (!services.savePasswords) {
+      watchingLogin = false; loginAttempt++; loginObserver?.disconnect(); clearTimeout(loginTimer); clearTimeout(loginExpiry);
+      if (loginPrompt) close();
+    }
     if (focus !== undefined) autoOpenOnFocus = focus;
-    if (!autoOpenOnFocus) {
+    if (!autoOpenOnFocus || (target && !automaticFor(target))) {
       const automatic = root?.querySelector('.panel[data-autofocus]');
       if (automatic) { automatic.remove(); generation++; }
     }
@@ -920,7 +950,8 @@ export function installPersonalDataAutofill(
     placement = saved; position();
   }).catch(() => {});
   void Promise.all([bridge.invoke('personal-data-autofill-enabled'), bridge.invoke('personal-data-autofill-focus')]).then(([next, focus]) => {
-    autoOpenOnFocus = focus !== false;
+    autoOpenOnFocus = focus !== false && focus?.onFocus !== false;
+    updateServices(focus);
     if (disposed) return;
     enabled = next === true;
     if (enabled) void startLoginWatch();

@@ -40,6 +40,26 @@ transparent pointer focus, hover/keyboard controls and disabled Stop behavior at
 screenshots for inspection. The fixture uses disposable data and a mocked Stop
 callback; session cancellation is covered by the controller tests.
 
+Expanded folder groups end their tab list with a quiet Add tab row. Reuse
+`openGroupTab` so the destination is that group and the existing URL input gets
+focus. Match tab-row height, inset and gap; keep the action inside the collapsed
+container's inert boundary. Locked, compact and favorite groups do not show it.
+
+When the active tab is outside the group-list viewport, show one compact
+favicon-and-chevron pill at the hidden edge. Place the chevron beside the icon
+in a compact 44px-wide, 26px-high control; its direction indicates above or below.
+Keep its 16px icon container and
+image/SVG content the same size with object-fit:contain; never let AppIcon's
+shared 28px image crop inside it. Keep the pill borderless with a translucent neutral-black glass surface with light glyphs and blur,
+including hover/pointer focus. Remove the
+fallback letter icon's inner background/shadow so it has one clean surface.
+Preserve keyboard focus indication. Reuse TabIcon and the search-result
+reveal path to expand collections/groups/nested tabs, clear filtering and focus
+the row. Reveal smoothly with vertical centering, respecting reduced-motion
+preferences. Observe only the selected row and list, coalesce scroll/resize/expansion
+updates to animation frames, and disconnect on selection/list changes. Hide it
+for visible tabs, compact mode and inaccessible or other-space tabs.
+
 ## Native group destination menus
 
 Keep Move to Group and Copy to Group together in the shared tab context menu.
@@ -134,8 +154,9 @@ Both fixtures run through `run-ai-chat-ui-smoke.cjs` before signed releases.
 
 Reuse `AIGroupContextControl` in AI preferences and the model picker's existing
 settings rows. Keep one compact label and selector, with supporting session
-details in its tooltip. The four choices are Ask per AI session (default), Always
-allow, Disallow and Ask every time. Keep this policy independent of website action
+details in its tooltip. The four choices are Ask per AI session, Always allow (default), Disallow
+and Ask every time. Reuse `AI_GROUP_CONTEXT_DEFAULT` for every unset setting;
+preserve explicit saved policies. Keep this policy independent of website action
 permissions and context-window settings. Saving must preserve unsaved provider
 form edits, retain the previous value on failure and show an actionable error.
 
@@ -748,6 +769,52 @@ Validated hook selection, retained drafts, rename, removal, creation and save wi
 
 Hook inspector refinement reviewed in production-component Electron fixtures at 400/1000px, light/dark, including selected/default/new hooks, disabled controls and the page-filter popover. Five hook-editing tests, TypeScript and targeted lint pass. Live hook execution and native imports were not exercised.
 
+## Autofill sidebar
+
+The isolated input picker uses compact borderless account rows with a clear title and saved value. Keep
+source group names and AI @slugs in the row tooltip. Use one hover/focus background per row and
+a 26px form-fill icon on hover or keyboard focus; keep title width unchanged.
+Selecting a panel item fills after authentication and target validation, without
+a second confirmation dialog. Preserve scope locks and never submit the form.
+Run `.erb/scripts/autofill-password-choices-smoke.cjs` with
+`KUDIUM_AUTOFILL_SUGGESTIONS_EVIDENCE` for light/dark normal, hover and focus
+captures at normal/narrow window widths and explicit other-group form filling.
+
+Autofill is content inside the existing SidebarPanels host. It uses its shared
+panel picker, header, resize, dock, pop-out and close controls.
+Include it in the shared Active panel picker for both Panels and extension
+columns. In Panels it switches content inside that area. Extension pickers
+reveal Autofill in the existing React Panels host, preserving native extension
+content. Persist the built-in selection with the shared panel preference.
+Group entries by source beneath each Suggestions/Saved items section. Use the
+shared group icon, name and canonical AI @slug in each source heading, with
+a separate Browser data heading. Search includes group names and slugs.
+Search and current-page suggestions browse only Personal Data summaries. Item
+rows keep full-width titles and account labels, with a transparent primary fill
+button and the shared hover/focus action overlay. Keep other websites usable:
+explicit selection fills after authentication, without a second confirmation.
+Suggest matching URLs across unlocked groups, prioritizing the current group.
+The group picker changes priority instead of excluding other data. Preserve existing vault authentication,
+the main-frame field matcher and stale-target checks.
+
+The production component was checked in disposable Electron fixtures at 368px
+and 260px in light/dark, covering loading, normal, hover, keyboard focus, group
+picker, search, empty, disabled, error and pending states (37 captures). The
+fixture filled username/password fields in a real local Chromium form and
+reused an item from another group and website without submitting or changing
+its saved URL. Authentication and confirmation were simulated; personal accounts
+and actual OS authentication were not exercised. Run
+`.erb/scripts/autofill-panel-smoke.cjs` and set `KUDIUM_AUTOFILL_PANEL_EVIDENCE`
+to retain captures. Target validation and stale/hidden UI behavior have focused
+regression tests.
+
+The shared Active picker is also checked at 368px and 260px in light/dark,
+with both empty and extension panel catalogs, then with Autofill content inside
+the same host. Run
+`.erb/scripts/autofill-picker-smoke.cjs` with Electron and set
+`KUDIUM_AUTOFILL_PICKER_EVIDENCE` to retain captures. Selection must display built-in content without native
+activation, persist through the shared selection preference, and keep its picker.
+
 ## Restored Personal Data and Workspace layouts
 Personal Data uses its original full-width saved-item table, with Add item and Import beside search. Groups and Spaces use their original full-width lists and directly accessible creation controls. Do not apply the generic split SettingsLibrary navigation/detail layout to these Preferences pages. Keep the Notes entry point and storage recovery behavior.
 
@@ -798,6 +865,21 @@ unsaved port edits and ignore stale initial status requests. The non-secret MCP
 credentialRevision invalidates copied configuration after token resets; do not
 keep stale credentials visible or expose a token in status metadata.
 
+Cloud relay keeps its title, live status and switch in one compact header.
+Show the saved connector URL during reconnects and reuse the shared hover/focus
+Copy overlay without shortening it. Project tools uses one switch and a hint;
+hide empty connector lists. Device identity, public key, removal and the fallback
+tunnel live in Connection details. Show Retry beside an interrupted connection,
+and ignore command replies superseded by newer status events.
+
+Relay waits must be bounded: 15 seconds for upgrade and protocol hello, then a
+heartbeat deadline. Only hello marks the connection ready. Retry reuses saved
+pairing, cancels stale socket work and preserves connector permissions. Resume
+after sleep reconnects only when external control and the relay remain enabled.
+Run `.erb/scripts/mcp-relay-restart-smoke.cjs` and
+`.erb/scripts/mcp-relay-ui-smoke.cjs` with Electron for the real transport and
+production UI checks. The fixtures use disposable credentials and state.
+
 
 ## One AI browser permission policy
 
@@ -812,12 +894,20 @@ mode is a no-op; requests above a client ceiling return an actionable explanatio
 without a futile global-permission dialog. Task-only chat access remains local
 to that chat; external session rows show their actual capped mode and limit.
 
-Standard runs should not add generic consent when their declared actions already
-have concrete upload, saved-data, shell, group-change, tab-close or cross-origin
-navigation reviews. Their generic run consent cannot substitute for those reviews.
-Ordinary interaction runs retain their single up-front approval. Private-context
-navigation and page-action gates must call the shared policy, not downgrade Full
-access with independently maintained private-data flags.
+Read external action and run permissions through `aiExecutionAccessMode` and the
+current client registry. Never copy a client ceiling into `taskAccessMode` or
+restore it after a request. Changing a client limit cancels that client's pending
+requests and old reviews while retaining its connection and other clients.
+
+Runs never add a generic approval dialog. Ask first and Standard use concrete
+page-action reviews through the shared policy; Standard may remember an actual
+class/site approval within the run. Routine clicks and typing also reuse concrete
+approval for the same website and controller session. Keep this memory on the
+existing controller, using AIRunConsent, and invalidate it on authority, group,
+recipient or private-data changes. Never share grants between AI sessions. Declaring classes, websites or groups grants
+no permission. Upload, saved-data, shell, group-change, tab-close and cross-origin
+reviews retain their concrete checks. Full access uses the same policy without
+routine action prompts, including when private-data flags are present.
 
 
 `ai-permission-policy-smoke.cjs` verifies the real main process with local MCP

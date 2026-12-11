@@ -1,0 +1,15 @@
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const {patchSource}=require('./patch-extension-events.cjs');
+const file=path.resolve(__dirname,'../../node_modules/electron-chrome-extensions/dist/chrome-extension-api.preload.js');
+const original=fs.readFileSync(file,'utf8'),patched=patchSource(original);
+assert.equal(patchSource(patched),patched);
+const start=patched.indexOf('      class ExtensionEvent {'),end=patched.indexOf('      class ChromeSetting {',start);
+const added=[],removed=[];
+const Event=vm.runInNewContext(patched.slice(start,end)+';ExtensionEvent',{extensionId:'fixture',electron:{addExtensionListener:(...args)=>added.push(args),removeExtensionListener:(...args)=>removed.push(args)}});
+const event=new Event('tabs.onUpdated'),callback=()=>{},other=()=>{};
+assert.equal(event.hasListeners(),false);event.addListener(callback);event.addListener(callback);
+assert.equal(added.length,1);assert.equal(event.hasListener(callback),true);assert.equal(event.hasListeners(),true);
+event.removeListener(other);assert.equal(removed.length,0);event.removeListener(callback);
+assert.equal(removed.length,1);assert.equal(event.hasListeners(),false);assert.throws(()=>event.addListener(null));
+assert.equal(event.getRules,undefined);
+console.log('PASS Chrome ordinary Event listener queries, duplicate registration, removal and patch reproduction');

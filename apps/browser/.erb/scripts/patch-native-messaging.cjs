@@ -98,6 +98,8 @@ ${launch}`
 function patchInstalled() {
   require('./patch-extension-side-panel.cjs').patchInstalled();
   require('./patch-extension-browser-apis.cjs').patchInstalled();
+  require('./patch-extension-privacy.cjs').patchInstalled();
+  require('./patch-extension-events.cjs').patchInstalled();
   require('./patch-extension-storage.cjs').patchInstalled();
   require('./patch-deepmerge.cjs').patchInstalled();
   require('./prepare-project-terminal.cjs').prepareProjectTerminal();

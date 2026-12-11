@@ -73,7 +73,7 @@ const clients = [];
     'https',
     () =>
       new Response(
-        '<title>Permission fixture</title><button onclick="this.dataset.clicked=String(Number(this.dataset.clicked||0)+1)">Continue</button><input type="text" aria-label="Name"><input type="file" aria-label="DNS zone file">',
+        '<title>Permission fixture</title><button onclick="this.dataset.clicked=String(Number(this.dataset.clicked||0)+1)">Continue</button><input type="text" aria-label="Name server 1"><input type="file" aria-label="DNS zone file">',
         { headers: { 'Content-Type': 'text/html' } },
       ),
   );
@@ -104,8 +104,14 @@ const clients = [];
     contents: (id) => (id === tab.id ? view.webContents : undefined),
   });
   const reviews = [];
+  let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
+    if (holdActionReview && options.message.startsWith('Allow AI to type')) {
+      return new Promise((resolve,reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
+      });
+    }
     return { response: 1, checkboxChecked: false };
   };
   const evaluate = (code) => host.webContents.executeJavaScript(code);
@@ -249,8 +255,58 @@ const clients = [];
     'full',
     'The shared mode writer persists the setting',
   );
+  reviews.length = 0;
+  const standardStage = await call(limited, 'read_page', {tabId:'page'});
+  const standardButton = standardStage.elements.find(item => item.label === 'Continue');
+  await call(limited, 'act', {intent:'Select Bootstrapped funding stage',steps:[{tool:'click',args:{tabId:'page',elementId:standardButton.id,snapshotId:standardStage.snapshotId}}]});
+  assert.equal(reviews.length,0,'Standard interaction runs reuse the existing website/session action approval');
+  assert(!reviews.some(item => item.title === 'Allow AI run'),'No generic run dialog');
+  reviews.length = 0;
+  for (let i = 0; i < 3; i++) await click(limited);
+  assert.equal(reviews.length,0,'Standard separate tool calls reuse approved clicks even with private context');
+  const separateLimited = await connect({ Authorization: `Bearer ${limitedToken}` });
+  await click(separateLimited);
+  assert.equal(reviews.length,1,'A separate AI session cannot inherit another session approval');
+  reviews.length = 0;
+  await evaluate("test.mcp('client-ceiling',{id:'limited',ceiling:'ask'})");
+  await evaluate("test.mcp('client-ceiling',{id:'limited',ceiling:'standard'})");
+  await click(limited);
+  assert.equal(reviews.length,1,'Changing a client permission invalidates its session grant even before another action');
+  reviews.length = 0;
+  // A continuing connection must leave an old Standard review behind when
+  // the user raises its limit. No new connection or session grant is required.
+  const inputPage = await call(limited, 'read_page', {tabId:'page'});
+  const nameServer = inputPage.elements.find(item => item.label === 'Name server 1');
+  assert(nameServer);
+  const nameserverRun = { intent:'Set kuditrust.com nameservers to viddy and wanda Cloudflare', steps:[{tool:'type',args:{tabId:'page',elementId:nameServer.id,snapshotId:inputPage.snapshotId,text:'viddy.ns.cloudflare.com'}}] };
+  holdActionReview = true;
+  const pendingRun = limited.callTool({name:'act',arguments:nameserverRun});
+  const reviewDeadline = Date.now()+5000;
+  while (!reviews.some(item => item.message.startsWith('Allow AI to type'))) {
+    if(Date.now()>reviewDeadline)throw Error('Expected pending Standard run review');
+    await new Promise(resolve => setTimeout(resolve,10));
+  }
+  await evaluate("test.mcp('client-ceiling',{id:'limited',ceiling:'full'})");
+  const cancelledRun = await Promise.race([pendingRun, new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Stale run review did not cancel')),5000);timer.unref();})]);
+  assert(cancelledRun.isError,'Changing permissions cancels the stale review');
+  holdActionReview = false;
+  reviews.length = 0;
+  const freshPage = await call(limited,'read_page',{tabId:'page'});
+  const freshNameServer = freshPage.elements.find(item=>item.label==='Name server 1');
+  nameserverRun.steps[0].args.elementId=freshNameServer.id;
+  nameserverRun.steps[0].args.snapshotId=freshPage.snapshotId;
+  await call(limited,'act',nameserverRun);
+  await click(limited);
+  const stagePage = await call(limited,'read_page',{tabId:'page'});
+  const stageButton = stagePage.elements.find(item=>item.label==='Continue');
+  await call(limited,'act',{intent:'Select Bootstrapped funding stage',steps:[{tool:'click',args:{tabId:'page',elementId:stageButton.id,snapshotId:stagePage.snapshotId}}]});
+  const stageAccess = await call(limited,'get_access');
+  assert.equal(stageAccess.effectiveMode,'full');
+  assert.equal(stageAccess.groupContextPolicy,'always-allow');
+  assert.equal(reviews.length,0,'Full access on a continuing connection adds no typing, click or run prompts');
+  assert.equal(await view.webContents.executeJavaScript('document.querySelector(\'input[type="text"]\').value'),'viddy.ns.cloudflare.com');
   console.log(
-    'PASS shared permission policy: Full private-context clicks/navigation/uploads, no-op access requests, capped-client display and escalation denial, concrete-only Standard upload review, persisted mode.',
+    'PASS shared permission policy: Full private-context clicks/navigation/uploads, no-op access requests, capped-client display and escalation denial, concrete-only Standard upload review, Standard repeated-action reuse and session/permission isolation, stale review cancellation, continuing Full-access nameserver typing without prompts, persisted mode.',
   );
   await Promise.all(clients.map((client) => client.close()));
   dispose();

@@ -61,8 +61,15 @@ describe('Password Manager vault', () => {
     expect(disk).not.toContain('5551234');
     expect(vault.status().items[0]).not.toHaveProperty('password');
     expect(vault.status().items[0]).not.toHaveProperty('fields');
+    expect(vault.status().items[0].fieldNames).toEqual(['Username', 'tel', 'Password']);
     vault.lock();
     expect(vault.status().items).toHaveLength(1);
+    expect(vault.status().items[0].fieldNames).toEqual(['Username', 'tel', 'Password']);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete saved.summary.items[0].fieldNames;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const legacy = new PasswordVault(file, () => now);
+    expect(legacy.status().items[0].fieldNames).toEqual(['Username', 'tel', 'Password']);
     expect(vault.status().items[0]).not.toHaveProperty('password');
     vault.unlock(password);
     expect(vault.status().items).toHaveLength(1);

@@ -1,6 +1,7 @@
 /* eslint jsx-a11y/label-has-associated-control: ["error", { "assert": "htmlFor" }] */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Switch } from '@radix-ui/themes';
+import { Copy, LoaderCircle } from 'lucide-react';
 import type { MCPRelayStatus, RelayCeiling } from '../../../browser/mcpRelay';
 import { RELAY_CEILINGS, RELAY_DEFAULT_URL } from '../../../browser/mcpRelay';
 import { ExternalAIClientRow } from './ExternalAIClientRow';
@@ -45,13 +46,15 @@ export function MCPRelaySettings({
     setConnectorPending(
       'connectorId' in request ? request.connectorId : undefined,
     );
-    revision.current += 1;
+    const current = ++revision.current;
     setBusy(true);
     setError('');
     try {
       const next = await window.electron.ai.mcpRelay(request);
-      setStatus(next);
-      setRelayUrl(next.relayUrl);
+      if (current === revision.current) {
+        setStatus(next);
+        setRelayUrl(next.relayUrl);
+      }
       return next;
     } catch (reason) {
       setError(message(reason));
@@ -122,13 +125,16 @@ export function MCPRelaySettings({
         : status.connected
           ? 'Connected.'
           : status.reconnectInMs !== undefined
-            ? `Reconnecting in ${Math.ceil(status.reconnectInMs / 1000)} s`
+            ? 'Reconnecting…'
             : externalEnabled
               ? 'Connecting…'
               : 'Waiting for external control.';
+  const issue = error || status?.error;
+  const connecting =
+    !!status?.paired && status.enabled && externalEnabled && !status.connected;
   return (
     <div className="preference-card ai-relay-settings">
-      <div className="preference-row">
+      <div className="preference-row ai-relay-heading">
         <div>
           <div className="preference-label">
             <strong>Cloud relay</strong>
@@ -144,10 +150,23 @@ export function MCPRelaySettings({
               session at once.
             </PreferenceHint>
           </div>
-          <p className="ai-model-help">{connection}</p>
-          {(error || status?.error) && (
+          <div className="ai-relay-status" role="status">
+            {connecting && (
+              <LoaderCircle
+                size={13}
+                className="ai-relay-spinner"
+                aria-hidden="true"
+              />
+            )}
+            <span>
+              {status?.error && !status.connected
+                ? 'Connection interrupted'
+                : connection.replace(/\.$/, '')}
+            </span>
+          </div>
+          {issue && (
             <p className="ai-model-help" role="alert">
-              {error || status?.error}
+              {issue}
               {onOpenAccount &&
                 /session expired|sign in|unauthorized/i.test(
                   error || status?.error || '',
@@ -163,15 +182,29 @@ export function MCPRelaySettings({
             </p>
           )}
         </div>
-        {status?.paired && (
-          <Switch
-            checked={!!status?.enabled}
-            disabled={busy || (!status.enabled && !externalEnabled)}
-            onCheckedChange={(enabled) => apply({ action: 'enable', enabled })}
-            aria-label="Cloud relay"
-            title="Allow cloud assistants to connect to this paired browser"
-          />
-        )}
+        <div className="ai-relay-heading-actions">
+          {connecting && issue && (
+            <Button
+              size="1"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => apply({ action: 'retry' })}
+            >
+              Retry
+            </Button>
+          )}
+          {status?.paired && (
+            <Switch
+              checked={!!status?.enabled}
+              disabled={busy || (!status.enabled && !externalEnabled)}
+              onCheckedChange={(enabled) =>
+                apply({ action: 'enable', enabled })
+              }
+              aria-label="Cloud relay"
+              title="Allow cloud assistants to connect to this paired browser"
+            />
+          )}
+        </div>
       </div>
       {!status?.paired ? (
         <div className="ai-relay-onboarding">
@@ -271,32 +304,36 @@ export function MCPRelaySettings({
           )}
           {status.urls && (
             <div className="ai-relay-connector-url">
-              <p className="ai-model-help">
-                Add this connector URL in your cloud assistant, then approve its
-                request in Kudium.
-              </p>
-              <code>{status.urls.path || status.urls.host}</code>
-              <Button
-                variant="soft"
-                onClick={() =>
-                  navigator.clipboard
-                    .writeText(status.urls!.path || status.urls!.host || '')
-                    .catch((reason) => setError(message(reason)))
-                }
-              >
-                Copy connector URL
-              </Button>
+              <span className="ai-relay-url-label">Connector URL</span>
+              <div className="ai-setup-command-row ai-relay-url-row">
+                <code>
+                  <span>{status.urls.path || status.urls.host}</span>
+                </code>
+                <button
+                  type="button"
+                  className="chrome-icon-button workspace-row-action ai-setup-copy"
+                  aria-label="Copy connector URL"
+                  title="Copy connector URL"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(status.urls!.path || status.urls!.host || '')
+                      .catch((reason) => setError(message(reason)))
+                  }
+                >
+                  <Copy size={14} />
+                </button>
+              </div>
             </div>
           )}
           <div className="preference-row">
             <div>
               <div className="preference-label">
-                <strong>Allow project tools remotely</strong>
+                <strong>Project tools</strong>
+                <PreferenceHint label="Remote project tools">
+                  Allow cloud assistants to use files, scripts and terminals
+                  with the same permissions as local agents.
+                </PreferenceHint>
               </div>
-              <p className="ai-model-help">
-                Off keeps files, scripts and terminals local-only. On applies
-                the same reviews a local agent gets.
-              </p>
             </div>
             <Switch
               checked={!!status.allowProjectTools}
@@ -346,11 +383,12 @@ export function MCPRelaySettings({
                 </ExternalAIClientRow>
               ))}
             </ul>
-          ) : (
-            <p className="ai-model-help">
-              No remote connectors yet. Approve one when a cloud assistant asks.
-            </p>
-          )}
+          ) : null}
+        </>
+      )}
+      <details className="ai-relay-diagnostics">
+        <summary>Connection details</summary>
+        {status?.paired && (
           <div className="ai-config-footer">
             <small>
               Device {status.deviceId || '(pending)'} · e2e key{' '}
@@ -364,53 +402,53 @@ export function MCPRelaySettings({
               Remove device
             </Button>
           </div>
-        </>
-      )}
-      <div className="preference-row">
-        <div>
-          <div className="preference-label">
-            <strong>Quick tunnel</strong>
-            <PreferenceHint label="Quick tunnel">
-              Fallback without the relay: runs the cloudflared you installed
-              (never downloaded by Kudium) to expose the local MCP endpoint at a
-              temporary trycloudflare.com address. The connection token still
-              applies. Stops when turned off or when Kudium quits.
-            </PreferenceHint>
+        )}
+        <div className="preference-row">
+          <div>
+            <div className="preference-label">
+              <strong>Quick tunnel</strong>
+              <PreferenceHint label="Quick tunnel">
+                Fallback without the relay: runs the cloudflared you installed
+                (never downloaded by Kudium) to expose the local MCP endpoint at
+                a temporary trycloudflare.com address. The connection token
+                still applies. Stops when turned off or when Kudium quits.
+              </PreferenceHint>
+            </div>
+            <p className="ai-model-help">
+              {status?.quickTunnel.running
+                ? status.quickTunnel.ready && status.quickTunnel.url
+                  ? `${status.quickTunnel.url}/mcp`
+                  : status.quickTunnel.url
+                    ? 'Connecting to Cloudflare…'
+                    : 'Starting…'
+                : status?.quickTunnel.available
+                  ? 'Off.'
+                  : 'Install cloudflared first: brew install cloudflared.'}
+            </p>
           </div>
-          <p className="ai-model-help">
-            {status?.quickTunnel.running
-              ? status.quickTunnel.ready && status.quickTunnel.url
-                ? `${status.quickTunnel.url}/mcp`
-                : status.quickTunnel.url
-                  ? 'Connecting to Cloudflare…'
-                  : 'Starting…'
-              : status?.quickTunnel.available
-                ? 'Off.'
-                : 'Install cloudflared first: brew install cloudflared.'}
-          </p>
+          <Button
+            variant="soft"
+            disabled={
+              busy ||
+              (!status?.quickTunnel.running &&
+                (!externalEnabled || !status?.quickTunnel.available))
+            }
+            onClick={() =>
+              apply({
+                action: 'quickTunnel',
+                running: !status?.quickTunnel.running,
+              })
+            }
+          >
+            {status?.quickTunnel.running ? 'Stop tunnel' : 'Use quick tunnel'}
+          </Button>
         </div>
-        <Button
-          variant="soft"
-          disabled={
-            busy ||
-            (!status?.quickTunnel.running &&
-              (!externalEnabled || !status?.quickTunnel.available))
-          }
-          onClick={() =>
-            apply({
-              action: 'quickTunnel',
-              running: !status?.quickTunnel.running,
-            })
-          }
-        >
-          {status?.quickTunnel.running ? 'Stop tunnel' : 'Use quick tunnel'}
-        </Button>
-      </div>
-      {status?.quickTunnel.error && (
-        <p className="ai-model-help" role="alert">
-          {status.quickTunnel.error}
-        </p>
-      )}
+        {status?.quickTunnel.error && (
+          <p className="ai-model-help" role="alert">
+            {status.quickTunnel.error}
+          </p>
+        )}
+      </details>
     </div>
   );
 }

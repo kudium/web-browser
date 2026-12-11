@@ -330,3 +330,16 @@ it('fills an empty field name from Fill as and preserves an entered name', async
   fireEvent.change(mapping, { target: { value: '' } });
   expect(field).toHaveValue('Full name');
 });
+
+
+it('opens the existing editor from an Add request and consumes it without reopening', async () => {
+  const handled = jest.fn();
+  const view = render(<Theme><PasswordManager addRequest={1} onAddHandled={handled} /></Theme>);
+  const dialog = await screen.findByRole('dialog', { name: 'Add saved item' });
+  expect(within(dialog).getByLabelText('Key 1')).toHaveFocus();
+  expect(handled).toHaveBeenCalledTimes(1);
+  view.rerender(<Theme><PasswordManager addRequest={0} onAddHandled={handled} /></Theme>);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(request.mock.calls.some(([input]) => input.action === 'save')).toBe(false);
+});

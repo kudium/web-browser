@@ -2,7 +2,7 @@
 import { aiFlowName, aiFlowSlug, renderAIFlowScript, renderAIFlowSkill } from '../browser/aiFlowRecorder';
 import { profilePartition, DISPOSABLE_PROFILE_PREFIX, isDisposableProfile } from '../utils/groups';
 import { aiRunGroups } from '../browser/aiRun';
-import { AIRunConsent, aiRunNeedsConsent } from '../browser/aiRunConsent';
+import { AIRunConsent } from '../browser/aiRunConsent';
 import { taskInputFromTool } from '../browser/aiTasks';
 import { validateAITask } from '../main/aiTasks';
 
@@ -63,7 +63,6 @@ it('declares groups in the run consent and allows switches inside the set only',
   expect(consent.allowsGroup('g2')).toBe(false);
   expect(consent.describe()).toContain('Groups: g1');
   expect(consent.scope.groups).toEqual(['g1']);
-  expect(aiRunNeedsConsent('standard', { classes: ['read'], origins: [], groups: ['g1'] })).toBe(false);
 });
 
 it('carries a scheduled script through task validation', () => {

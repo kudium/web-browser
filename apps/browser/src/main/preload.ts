@@ -268,6 +268,7 @@ const electronHandler = {
   passwordManager(
     request: VaultRequest
   ): Promise<
+    | import('../browser/passwordManager').AutofillPanelState
     | VaultItem
     | import('../browser/passwordManager').VaultSummary[]
     | import('../browser/todos').TodoEntry[]
@@ -1015,6 +1016,8 @@ const electronHandler = {
     preferences(
       action: 'get' | 'open' | 'update',
       patch?: Partial<BrowserPreferences> & {
+        personalDataScope?: string;
+        personalDataAction?: 'add';
         section?:
           | 'archive'
           | 'sync'

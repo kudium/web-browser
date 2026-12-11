@@ -2,6 +2,13 @@ import type { BrowserWindow } from 'electron';
 import type { IApp } from '../types';
 import { parseTabReference, resolveTabReference } from '../browser/tabReferences';
 const hosts = new Map<BrowserWindow, { tabs: () => IApp[]; owner: (id: string) => BrowserWindow }>();
+/** Cached workspace identities, shared by navigation and browser-owned UI. */
+export function getReferenceTabs(): IApp[] {
+  const tabs = new Map<string, IApp>();
+  for (const [host, access] of hosts) if (!host.isDestroyed())
+    access.tabs().forEach(tab => { if (!tabs.has(tab.id)) tabs.set(tab.id, tab); });
+  return [...tabs.values()];
+}
 export function registerTabReferences(host: BrowserWindow, tabs: () => IApp[], owner: (id: string) => BrowserWindow) {
   hosts.set(host, { tabs, owner });
   host.once('closed', () => hosts.delete(host));

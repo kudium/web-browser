@@ -1,6 +1,5 @@
 /** @jest-environment node */
 import {
-  aiRunNeedsConsent,
   AIRunConsent,
   aiActionClass,
   aiHardFloor,
@@ -62,13 +61,15 @@ it('infers a run scope from act steps and from script source', () => {
   });
 });
 
-it('covers consented classes and websites once, remembers mid-run answers, and never in Full or Ask', () => {
+it('requires concrete approval before remembering classes and websites in Standard', () => {
   const consent = new AIRunConsent(
     'save settings',
     { classes: ['read', 'interact'], origins: ['https://app.test'] },
     'standard'
   );
-  expect(consent.covers('read', 'https://app.test')).toBe(true);
+  expect(consent.covers('read', 'https://app.test')).toBe(false);
+  expect(consent.covers('interact', 'https://APP.test')).toBe(false);
+  consent.remember('interact', 'https://app.test');
   expect(consent.covers('interact', 'https://APP.test')).toBe(true);
   expect(consent.covers('type', 'https://app.test')).toBe(false);
   expect(consent.covers('interact', 'https://other.test')).toBe(false);
@@ -137,15 +138,6 @@ it('taints a controller on foreign reads only and gates shell, script and file w
   ).toBe(false);
 });
 
-it('adds no run consent for runs Standard mode already performs silently', () => {
-  const reads = { classes: ['read', 'navigate', 'project-read'] as const, origins: ['http://127.0.0.1:5173'] };
-  expect(aiRunNeedsConsent('standard', { classes: [...reads.classes], origins: [...reads.origins] })).toBe(false);
-  expect(aiRunNeedsConsent('standard', { classes: ['read', 'type'], origins: [] })).toBe(true);
-  expect(aiRunNeedsConsent('standard', { classes: ['navigate-cross-origin'], origins: [] })).toBe(false);
-  expect(aiRunNeedsConsent('full', { classes: ['type', 'shell'], origins: [] })).toBe(false);
-  expect(aiRunNeedsConsent('ask', { classes: ['type'], origins: [] })).toBe(false);
-});
-
 it('allows explicit scope changes in Full access, but never escalates the access mode itself', () => {
   expect(aiScopeNeedsReview('work', null, 'full')).toBe(false);
   expect(aiScopeNeedsReview('work', 'home', 'full')).toBe(false);
@@ -157,17 +149,28 @@ it('allows explicit scope changes in Full access, but never escalates the access
   expect(aiHardFloor('request_access')).toBe(true);
 });
 
-it('does not add a generic run review to steps with their own concrete approval', () => {
-  for (const classes of [['read','navigate','upload'],['saved-data'],['shell'],['scope'],['close-tab']]) {
-    expect(aiRunNeedsConsent('standard',{classes:classes as any,origins:[]})).toBe(false);
+it('declaring a run never substitutes for concrete file, command or data approval', () => {
+  const consent = new AIRunConsent('workflow',{classes:['interact','shell','upload','saved-data'],origins:['https://app.test']},'standard');
+  expect(consent.covers('interact','https://app.test')).toBe(false);
+  consent.remember('interact','https://app.test');
+  expect(consent.covers('interact','https://app.test')).toBe(true);
+  for (const action of ['shell','upload','saved-data'] as const) {
+    consent.remember(action,'https://app.test');
+    expect(consent.covers(action,'https://app.test')).toBe(false);
   }
-  expect(aiRunNeedsConsent('standard',{classes:['upload','interact'],origins:[]})).toBe(true);
-  expect(aiRunNeedsConsent('full',{classes:['upload','interact'],origins:[]})).toBe(false);
+  expect(new AIRunConsent('command',{classes:['shell'],origins:[]},'standard').covers('shell',undefined)).toBe(false);
 });
 
-it('a generic run never substitutes for concrete file, command or data approval', () => {
-  const consent = new AIRunConsent('workflow',{classes:['interact','shell','upload','saved-data'],origins:['https://app.test']},'standard');
-  expect(consent.covers('interact','https://app.test')).toBe(true);
-  for (const action of ['shell','upload','saved-data'] as const) expect(consent.covers(action,'https://app.test')).toBe(false);
-  expect(new AIRunConsent('command',{classes:['shell'],origins:[]},'standard').covers('shell',undefined)).toBe(false);
+
+it('isolates session approvals by website, class and current permission/private context', () => {
+  const session = new AIRunConsent('session', {classes:[],origins:[]}, 'standard');
+  session.remember('interact', 'https://app.test', 'authority1:private1');
+  expect(session.covers('interact','https://app.test','authority1:private1')).toBe(true);
+  expect(session.covers('type','https://app.test','authority1:private1')).toBe(false);
+  expect(session.covers('interact','https://other.test','authority1:private1')).toBe(false);
+  expect(new AIRunConsent('other session',{classes:[],origins:[]},'standard').covers('interact','https://app.test','authority1:private1')).toBe(false);
+  expect(session.covers('interact','https://app.test','authority2:private1')).toBe(false);
+  expect(session.covers('interact','https://app.test','authority1:private1')).toBe(false);
+  session.remember('type','https://app.test','authority2:private1');
+  expect(session.covers('type','https://app.test','authority2:private2')).toBe(false);
 });

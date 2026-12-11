@@ -157,6 +157,7 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
         for (const contents of tabs)
           changed(contents.id, workspace.tabGroup(contents));
         workspaceEvents(before, workspace.query());
+        return undefined;
       });
     }
     throw new Error('This extension has no workspace group host');
@@ -212,21 +213,25 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
   );
   handle(
     'tabGroups.move',
-    () => {
-      throw new Error('Moving tab groups is not supported');
+    async (_event: Event, id: number, options: any) => {
+      integer(id); object(options);
+      const workspace = extensionWorkspaceGroups(ctx.session);
+      if (!workspace) throw new Error('Workspace group reordering is unavailable.');
+      const result = await workspace.move(id, options.index, options.windowId);
+      groupEvent('tabGroups.onMoved', result);
+      return result;
     },
     { permission: 'tabGroups' },
   );
   const attachments = new Map<
     number,
-    { extensionId: string; contents: WebContents }
+    { extensionId: string; contents: WebContents; sessions: Set<string> }
   >();
   const target = (source: any) => {
     object(source);
     if (
       source.targetId !== undefined ||
-      source.extensionId !== undefined ||
-      source.sessionId !== undefined
+      source.extensionId !== undefined
     )
       throw new Error('Only tab debugger targets are supported');
     const contents = tab(source.tabId);
@@ -242,12 +247,14 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
       !contents.debugger.isAttached()
     )
       throw new Error('Debugger is not attached by this extension');
+    if (source.sessionId !== undefined && (typeof source.sessionId !== 'string' || !attachments.get(contents.id)!.sessions.has(source.sessionId))) throw new Error('Debugger child session is unavailable.');
     return contents;
   };
   handle(
     'debugger.attach',
     (event: Event, source: any, version: string) => {
       const contents = target(source);
+      if (source.sessionId !== undefined) throw new Error('Attach to the parent tab first.');
       if (!event.extension) throw new Error('Extension identity required');
       const debuggerAPI = contents.debugger;
       if (typeof version !== 'string' || !/^1\.\d+$/.test(version))
@@ -255,7 +262,7 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
       if (attachments.has(contents.id) || contents.debugger.isAttached())
         throw new Error('Another debugger is already attached');
       contents.debugger.attach(version);
-      const attachment = { extensionId: event.extension.id, contents };
+      const attachment = { extensionId: event.extension.id, contents, sessions: new Set<string>() };
       attachments.set(contents.id, attachment);
       const message = (
         _event: any,
@@ -264,6 +271,14 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
         sessionId: string,
       ) => {
         if (attachments.get(contents.id) !== attachment) return;
+        if (method === 'Target.attachedToTarget') {
+          if (!['iframe','worker'].includes(params?.targetInfo?.type) || !/^https?:/.test(params?.targetInfo?.url || '') || typeof params.sessionId !== 'string') {
+            if (typeof params?.sessionId === 'string') void debuggerAPI.sendCommand('Target.detachFromTarget',{sessionId:params.sessionId}).catch(()=>{});
+            return;
+          }
+          attachment.sessions.add(params.sessionId);
+        } else if (method === 'Target.detachedFromTarget') attachment.sessions.delete(params?.sessionId);
+        if (sessionId && !attachment.sessions.has(sessionId)) return;
         ctx.router.sendEvent(
           attachment.extensionId,
           'debugger.onEvent',
@@ -310,7 +325,11 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
   );
   handle(
     'debugger.detach',
-    (event: Event, source: any) => owned(event, source).debugger.detach(),
+    (event: Event, source: any) => {
+      const contents = owned(event, source);
+      if (source.sessionId) return contents.debugger.sendCommand('Target.detachFromTarget',{sessionId:source.sessionId});
+      return contents.debugger.detach();
+    },
     { permission: 'debugger' },
   );
   handle(
@@ -321,7 +340,7 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
       if (
         typeof method !== 'string' ||
         !/^[A-Za-z]+\.[A-Za-z]+$/.test(method) ||
-        !domains.has(method.split('.')[0])
+        !(domains.has(method.split('.')[0]) || ['Target.setAutoAttach','Target.detachFromTarget','Browser.getVersion'].includes(method))
       )
         throw new Error('Debugger command is not supported for a tab target');
       // Evaluate and navigate must not move debugging into browser/extension documents.
@@ -330,7 +349,12 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
         (typeof params.url !== 'string' || !/^https?:/.test(params.url))
       )
         throw new Error('Debugger navigation requires HTTP(S)');
-      return contents.debugger.sendCommand(method, params);
+      if (method === 'Target.setAutoAttach') {
+        if (typeof params.autoAttach !== 'boolean' || params.flatten !== true || params.waitForDebuggerOnStart !== false) throw new Error('Child debugging requires flattened sessions without pausing pages.');
+        params = {...params,filter:[{type:'iframe',exclude:false},{type:'worker',exclude:false},{exclude:true}]};
+      }
+      if (method === 'Target.detachFromTarget' && !attachments.get(contents.id)!.sessions.has(params.sessionId)) throw new Error('Debugger child session is unavailable.');
+      return source.sessionId === undefined ? contents.debugger.sendCommand(method, params) : contents.debugger.sendCommand(method, params, source.sessionId);
     },
     { permission: 'debugger' },
   );

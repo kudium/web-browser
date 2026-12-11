@@ -1,0 +1,97 @@
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { SidebarPanels } from '../components/UI/SidebarPanels';
+import { browser } from '../browser/client';
+
+jest.mock('../browser/client', () => ({
+  browser: { sidebarPanels: jest.fn().mockResolvedValue({}) },
+}));
+jest.mock('../utils/hooks/useAppList', () => ({
+  useAppList: () => ({ appList: [], lastIndex: -1 }),
+}));
+jest.mock('../components/UI/AssistantPageHeader', () => ({
+  AssistantPageHeader: ({ children }: any) => <header>{children}</header>,
+}));
+jest.mock('../components/UI/GroupPicker', () => ({
+  GroupPicker: ({ label, header, options, onChange, disabled }: any) =>
+    label === 'Sidebar panel' ? (
+      <div>
+        {header}
+        {options.map((option: any) => (
+          <button
+            key={option.id}
+            disabled={disabled}
+            onClick={() => onChange(option.id)}
+          >
+            {option.name}
+          </button>
+        ))}
+      </div>
+    ) : null,
+}));
+
+beforeEach(() => {
+  global.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  } as any;
+  localStorage.clear();
+  Object.assign(window, {
+    electron: {
+      ipcRenderer: { on: jest.fn(() => () => {}), sendMessage: jest.fn() },
+    },
+  });
+  (browser.sidebarPanels as jest.Mock).mockClear();
+});
+
+
+const content = (header: (children: any) => any, active: boolean) => <div aria-label="Built-in Autofill">{header(<span>Autofill group</span>)}<input aria-label="Retained search" /><span>{active ? 'Autofill active' : 'Autofill paused'}</span></div>;
+
+test('Autofill opens inside the existing Panels area with the shared header', () => {
+  const { container } = render(<SidebarPanels state={{ panels: [], openRequest: 0 }} active onClose={() => {}} renderAutofill={content} />);
+  expect(screen.getByText('Active (1)')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
+  expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
+  expect(container.querySelectorAll('header')).toHaveLength(1);
+  expect(container.querySelectorAll('.sidebar-feature-pane')).toHaveLength(1);
+  expect(screen.getByText('Autofill active')).toBeVisible();
+  expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('autofill');
+  expect(browser.sidebarPanels).not.toHaveBeenCalled();
+});
+
+test('switching between extension and Autofill retains the form and uses native selection', () => {
+  const { container } = render(<SidebarPanels state={{ panels: [{ id: 'bitwarden', title: 'Bitwarden', kind: 'extension' }], activeId: 'bitwarden', openRequest: 0 }} active onClose={() => {}} renderAutofill={content} />);
+  expect(screen.getByText('Active (2)')).toBeInTheDocument();
+  (browser.sidebarPanels as jest.Mock).mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
+  expect(container.querySelector('.sidebar-feature-content')).not.toBeVisible();
+  expect((browser.sidebarPanels as jest.Mock).mock.calls.every(([request]) => request.action === 'layout')).toBe(true);
+  fireEvent.change(screen.getByLabelText('Retained search'), { target: { value: 'Atlas' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Bitwarden' }));
+  expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'activate', id: 'bitwarden' });
+  expect(screen.getByLabelText('Built-in Autofill')).not.toBeVisible();
+  expect(screen.getByText('Autofill paused')).not.toBeVisible();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Autofill' })[0]);
+  expect(screen.getByLabelText('Retained search')).toHaveValue('Atlas');
+});
+
+test('saved Autofill selection restores inside the same host', () => {
+  localStorage.setItem('kudium-sidebar-panel-selection', 'autofill');
+  render(<SidebarPanels state={{ panels: [], openRequest: 0 }} active onClose={() => {}} renderAutofill={content} />);
+  expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
+});
+
+test('extension pickers reveal the existing React host without replacing native content', () => {
+  const open = jest.fn();
+  render(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} onOpenAutofill={open} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(browser.sidebarPanels).not.toHaveBeenCalled();
+});
+
+test('a reveal request selects Autofill in an already mounted Panels host', () => {
+  const view = render(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} />);
+  expect(screen.queryByLabelText('Built-in Autofill')).toBeNull();
+  view.rerender(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} autofillRequest={1} />);
+  expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
+});

@@ -9,7 +9,7 @@ const assert = require('assert');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-password-smoke-'));
 app.setPath('userData', root);
 require('esbuild').buildSync({
-  stdin: { contents: "export * from './src/main/passwordManager/index'; export { initializeLocalStorage } from './src/main/localStorage'; export {updateBrowserPreferences} from './src/main/preferences'; export { installPersonalDataAutofill } from './src/browser/personalDataAutofill'; export { createPersonalDataMatching } from './src/browser/personalDataMatching'; export { createAutofillPopupPlacement } from './src/browser/autofillPopupPlacement';", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export * from './src/main/passwordManager/index'; export { initializeLocalStorage } from './src/main/localStorage'; export {updateBrowserPreferences} from './src/main/preferences'; export { installPersonalDataAutofill } from './src/browser/personalDataAutofill'; export { createPersonalDataMatching } from './src/browser/personalDataMatching'; export { createAutofillPopupPlacement } from './src/browser/autofillPopupPlacement'; export { compareAutofillPriority } from './src/browser/autofillPriority';", resolveDir: process.cwd(), loader: 'ts' },
   bundle: true,
   minify: true,
   platform: 'node',
@@ -40,7 +40,7 @@ contextBridge.exposeInMainWorld('autofillFixture', {
   login:id=>ipcRenderer.invoke('personal-data-autofill-login',id),
 });
 contextBridge.exposeInMainWorld('vault',request=>ipcRenderer.invoke('password-manager',request));
-(${manager.installPersonalDataAutofill.toString()})(ipcRenderer,(${manager.createPersonalDataMatching.toString()})().score, (${manager.createAutofillPopupPlacement.toString()})());
+(${manager.installPersonalDataAutofill.toString()})(ipcRenderer,(${manager.createPersonalDataMatching.toString()})().score, (${manager.createAutofillPopupPlacement.toString()})(), (${manager.compareAutofillPriority.toString()}));
 `);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {

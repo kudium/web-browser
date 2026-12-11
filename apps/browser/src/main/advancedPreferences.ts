@@ -17,6 +17,7 @@ import {
   dnsProviders,
   siteRule,
 } from '../browser/advancedPreferences';
+import { extensionPrivacy } from './extensionPrivacy';
 import { browserUserAgent } from './browserIdentity';
 import { browserProtection, applyProtectionStyles } from './browserProtection';
 import { getSiteSettings } from './siteSettings';
@@ -26,6 +27,12 @@ import { clearSessionSiteData } from './siteData';
 import { flushHistory, hasPendingHistory, setHistoryQuitting } from './history';
 
 const profiles = new Map<Session, string>();
+extensionPrivacy.subscribe(() => {
+  for (const contents of webContents.getAllWebContents()) {
+    const preferences = configurations.get(contents.session);
+    if (!contents.isDestroyed() && preferences) contents.setWebRTCIPHandlingPolicy?.(extensionPrivacy.override(contents.session, 'webRTCIPHandlingPolicy') as import('../browser/advancedPreferences').AdvancedPreferences['webrtc'] || preferences.webrtc);
+  }
+});
 const configurations = new WeakMap<Session, AdvancedPreferences>();
 const pending = new WeakMap<Session, Promise<void>>();
 const proxyKeys = new WeakMap<Session, string>();
@@ -171,7 +178,7 @@ export function applyAdvancedContents(
     preferences.acceptLanguages || originalLanguages.get(target)
   );
   contents.setUserAgent?.(ua);
-  contents.setWebRTCIPHandlingPolicy?.(preferences.webrtc);
+  contents.setWebRTCIPHandlingPolicy?.(extensionPrivacy.override(target, 'webRTCIPHandlingPolicy') as import('../browser/advancedPreferences').AdvancedPreferences['webrtc'] || preferences.webrtc);
   contents.setBackgroundThrottling?.(preferences.energySaver);
   const initialRule = siteRule(preferences, contents.getURL());
   if (initialRule) contents.setZoomFactor(initialRule.zoom);

@@ -63,11 +63,15 @@ const empty = (): VaultItem => ({
   allowAI: false,
 });
 function PersonalDataRecords({
+  addRequest = 0,
+  onAddHandled,
   group,
   tabs = [],
 }: {
   group?: IApp;
   tabs?: IApp[];
+  addRequest?: number;
+  onAddHandled?: () => void;
 }) {
   const scope = group ? personalDataScope(group) : undefined;
   const requestData = useCallback(
@@ -142,6 +146,15 @@ function PersonalDataRecords({
     setVisibleFields([]);
     setEditing(true);
   };
+  useEffect(() => {
+    if (!addRequest) return;
+    setItem(empty());
+    setEditorScope(scope || 'browser');
+    setError('');
+    setVisibleFields([]);
+    setEditing(true);
+    onAddHandled?.();
+  }, [addRequest, scope, onAddHandled]);
   const run = async (request: VaultRequest) => {
     setBusy(true);
     setError('');
@@ -1144,7 +1157,7 @@ function PersonalDataRecords({
 }
 
 /** Compatibility export; all entry points share the same manager. */
-export function PersonalData({ group, tabs, initialScope = 'browser' }: { group?: IApp; tabs?: IApp[]; initialScope?: string }) {
+export function PersonalData({ group, tabs, initialScope = 'browser', addRequest = 0, onAddHandled }: { group?: IApp; tabs?: IApp[]; initialScope?: string; addRequest?: number; onAddHandled?: () => void }) {
   const [selectedScope, setSelectedScope] = useState(initialScope);
   useEffect(() => { setSelectedScope(initialScope); setPage('data'); }, [initialScope]);
   const groups = Array.from(new Map((tabs || []).filter((tab) => !tab.archived).map((tab) => [personalDataScope(tab), tab])).entries());
@@ -1181,7 +1194,7 @@ export function PersonalData({ group, tabs, initialScope = 'browser' }: { group?
         )}
       </div>
       <div hidden={page !== 'data'}>
-        <PersonalDataRecords key={selectedGroup ? personalDataScope(selectedGroup) : 'browser'} group={selectedGroup} tabs={tabs} />
+        <PersonalDataRecords key={selectedGroup ? personalDataScope(selectedGroup) : 'browser'} group={selectedGroup} tabs={tabs} addRequest={selectedScope === initialScope ? addRequest : 0} onAddHandled={onAddHandled} />
       </div>
       {notesMounted && (
         <div className="personal-page-body" hidden={page !== 'notes'}>

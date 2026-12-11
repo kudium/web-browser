@@ -18,8 +18,8 @@ carry ciphertext the relay never decodes. Users are told this in the
 
 1. If signed out, select **Sign in to Kudium** in Cloud relay to open
    **Preferences → Sync**. Encrypted sync can stay off.
-2. In **External AI → Other agents & manual setup**, enable external control,
-   using **Enable external control** in the relay card, then select
+2. In **External AI**, enable external control with its main switch,
+   open **Connection options**, then select
    **Connect cloud relay**. The main process creates a device at
    `https://browser.kudium.com`, enables it, and saves its credential in the
    owner-only relay store. Neither the account bearer nor device token is
@@ -34,6 +34,19 @@ and private windows display a specific limitation. Private windows cannot use
 the regular window's saved account to create relay devices. An isolated profile
 needs its own account sign-in; copying project workspace files does not transfer
 account credentials. Connection errors appear next to the relay heading.
+
+Restart reuses the saved device credential as soon as the local MCP endpoint is
+ready, without another account pairing request. Upgrade and protocol hello share
+a 15-second deadline. A socket is Connected only after hello; missing heartbeats
+trigger recovery after two advertised ping intervals plus five seconds (bounded
+between 10 and 120 seconds). Automatic reconnect delays run from one to ten
+seconds and reset after hello. Retry starts immediately with the same credential.
+Waking from sleep reconnects when both external control and the relay are enabled.
+Old callbacks and session cleanup cannot overwrite a replacement connection.
+
+The connector URL stays available while reconnecting. Device diagnostics,
+removal and Quick tunnel are under **Connection details**. There is no empty
+connector list until a cloud client has been approved.
 
 Normally choose **Connect cloud relay**; Kudium creates the private device
 credential automatically. For **Manual pairing**, open the account dashboard →

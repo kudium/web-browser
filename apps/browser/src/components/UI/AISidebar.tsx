@@ -46,6 +46,7 @@ import { NotesPage } from './NotesPage';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { ActivityPage } from './ActivityPage';
 import { EmailPage } from './EmailPage';
+import { AutofillPanel } from './AutofillPanel';
 import { normalizeHostname } from '../../browser/email';
 import { AssistantPanelHost, focusAssistantPanel, isAssistantPanelFloating } from './AssistantPanelHost';
 import { SidebarPanels } from './SidebarPanels';
@@ -110,6 +111,7 @@ export function AISidebar({
   menuPaneRequest,
   promptRequest,
   focusedTabId,
+  focusedTabURL,
   onFocusTab,
   onTabContextMenu,
   onGroupContextMenu,
@@ -174,6 +176,7 @@ export function AISidebar({
   onStopWorkingTab?: (tab: AIWorkingTab) => Promise<void>;
   activeTabId?: string;
   focusedTabId?: string;
+  focusedTabURL?: string;
   developerRequest?: number;
   terminalOpenRequest?: number;
   menuPaneRequest?: SidebarMenuRequest;
@@ -224,6 +227,7 @@ export function AISidebar({
   const [savedPane, setSavedPane] = useAIPagePreference('pane', 'assistant');
   const pane = sidebarPane ?? savedPane;
   const setPane = onSidebarPaneChange ?? setSavedPane;
+  const [autofillRequest, setAutofillRequest] = useState(0);
   const pageOpen = (page: SidebarPage) => openedPages ? openedPages.includes(page) : pane === page;
 
   const [showStats] = useAIPagePreference('showStats', true);
@@ -1569,7 +1573,7 @@ export function AISidebar({
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}>
-      <SidebarPanels recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPanels autofillRequest={autofillRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
@@ -1582,6 +1586,7 @@ export function AISidebar({
           return (
             <SidebarPanels
               key={page}
+              onOpenAutofill={() => { setAutofillRequest(request => request + 1); setPane('panels'); }}
               panel={page}
               layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])}
               state={{

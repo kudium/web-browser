@@ -1,7 +1,7 @@
 import type { AITool } from './ai';
 import { aiOrigin } from './aiTaint';
 
-/** Action classes a run declares; the consent dialog lists exactly these. */
+/** Action classes a run declares for its execution scope. */
 export const AI_ACTION_CLASSES = [
   'read',
   'interact',
@@ -122,7 +122,7 @@ export function aiHardFloor(
 export interface AIRunScope {
   classes: AIActionClass[];
   origins: string[];
-  /** Groups the run may switch to (spec 4.13); the single consent lists them. */
+  /** Groups the run may request; group-context policy still applies. */
   groups?: string[];
 }
 
@@ -181,43 +181,12 @@ export function inferScriptScope(
   return { classes: [...classSet], origins: [...origins] };
 }
 
-/** One consent per run: what the human approved, plus answers remembered mid-run. */
-/** Action classes Standard mode already performs without a prompt. */
+/** Actions whose concrete approval cannot be remembered as a run-wide grant. */
 export const AI_RUN_STEP_REVIEW_CLASSES: readonly AIActionClass[] = [
-  'upload',
-  'saved-data',
-  'close-tab',
-  'shell',
-  'scope',
-  'navigate-cross-origin',
+  'upload', 'saved-data', 'close-tab', 'shell', 'scope', 'navigate-cross-origin',
 ];
 
-export const AI_RUN_SILENT_CLASSES: readonly AIActionClass[] = [
-  'read',
-  'navigate',
-  'project-read',
-];
-
-/**
- * Does a run need the single up-front consent? Only in Standard mode, and
- * only when it declares something Standard would review on its own: a run
- * that reads, navigates within the site and reads project files adds no
- * dialog, because none of its steps would have asked individually. Dedicated
- * upload, saved-data, shell, scope and cross-origin reviews stay at the step
- * that knows the actual target. Their generic run prompt would duplicate it.
- */
-export function aiRunNeedsConsent(
-  mode: 'ask' | 'standard' | 'full',
-  scope: AIRunScope,
-): boolean {
-  if (mode !== 'standard') return false;
-  return scope.classes.some(
-    (actionClass) =>
-      !AI_RUN_SILENT_CLASSES.includes(actionClass) &&
-      !AI_RUN_STEP_REVIEW_CLASSES.includes(actionClass),
-  );
-}
-
+/** Remembers actual action approvals; declaring a run never grants permission. */
 export class AIRunConsent {
   private readonly classes = new Set<AIActionClass>();
 
@@ -228,18 +197,30 @@ export class AIRunConsent {
   /** Remembered (class, origin) answers for prompts that happened during the run. */
   private readonly remembered = new Set<string>();
 
+  private approvalContext = '';
+
+  clear() {
+    this.remembered.clear();
+  }
+
+  private validateContext(context: string) {
+    if (this.approvalContext !== context) {
+      this.remembered.clear();
+      this.approvalContext = context;
+    }
+  }
+
   constructor(
     readonly intent: string,
     scope: AIRunScope,
     readonly mode: 'ask' | 'standard' | 'full',
-    private readonly reviewed = aiRunNeedsConsent(mode, scope),
   ) {
     scope.classes.forEach((actionClass) => this.classes.add(actionClass));
     scope.origins.forEach((origin) => this.origins.add(origin.toLowerCase()));
     (scope.groups || []).forEach((group) => this.groups.add(group));
   }
 
-  /** A scope switch inside the declared groups needs no second dialog. */
+  /** Checks the declared execution scope, without granting group permission. */
   allowsGroup(groupId: string): boolean {
     return this.groups.has(groupId);
   }
@@ -256,21 +237,22 @@ export class AIRunConsent {
     };
   }
 
-  /** Did the single run consent (or a remembered answer) already cover this? */
+  /** Has the concrete action already been approved during this run? */
   covers(
     actionClass: AIActionClass | undefined,
     origin: string | undefined,
+    context = '',
   ): boolean {
+    this.validateContext(context);
     if (this.mode !== 'standard') return false;
     if (!actionClass || AI_RUN_STEP_REVIEW_CLASSES.includes(actionClass))
       return false;
     const key = `${actionClass}@${(origin || '').toLowerCase()}`;
-    if (this.remembered.has(key)) return true;
-    if (!this.reviewed || !this.classes.has(actionClass)) return false;
-    return !origin || this.origins.has(origin.toLowerCase());
+    return this.remembered.has(key);
   }
 
-  remember(actionClass: AIActionClass | undefined, origin: string | undefined) {
+  remember(actionClass: AIActionClass | undefined, origin: string | undefined, context = '') {
+    this.validateContext(context);
     if (!actionClass) return;
     this.remembered.add(`${actionClass}@${(origin || '').toLowerCase()}`);
   }

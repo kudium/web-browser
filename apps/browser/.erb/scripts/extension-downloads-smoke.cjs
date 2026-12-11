@@ -1,0 +1,37 @@
+// Actual MV3 APIs, a disposable HTTP download and the shared download model.
+const {app,session,BrowserWindow}=require('electron');
+const {ElectronChromeExtensions}=require('electron-chrome-extensions');
+const {build}=require('esbuild');
+const fs=require('fs'),os=require('os'),path=require('path'),http=require('http'),assert=require('assert/strict');
+const project=path.resolve(__dirname,'../..'),root=fs.mkdtempSync(path.join(os.tmpdir(),'kudium-extension-downloads-'));
+app.setPath('userData',path.join(root,'profile'));app.on('window-all-closed',()=>{});
+const deadline=setTimeout(()=>{console.error('Download fixture timed out');app.exit(1)},45000);
+fs.mkdirSync(path.join(root,'downloads'));
+const bundled = build({stdin:{contents:"export * from './src/main/extensionDownloads';export * from './src/main/downloads';",loader:'ts',resolveDir:project},bundle:true,platform:'node',external:['electron'],outfile:path.join(root,'adapter.cjs'),plugins:[{name:'fixture-download-preferences',setup(build){build.onResolve({filter:/^\.\/preferences$/},args=>args.importer.endsWith('/downloads.ts')?{path:'fixture-preferences',namespace:'fixture'}:undefined);build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const getBrowserPreferences=()=>({askDownloadLocation:false,downloadDirectory:${JSON.stringify(path.join(root,'downloads'))}});`,loader:'js'}));}}]});
+const server=http.createServer((req,res)=>{res.setHeader('Content-Disposition','attachment; filename="fixture.txt"');res.setHeader('Content-Type','text/plain');res.end('disposable download fixture');});
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+app.whenReady().then(async()=>{
+ await bundled;
+ const {attachExtensionDownloads,getDownloadHistory}=require(path.join(root,'adapter.cjs'));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const url='http://127.0.0.1:'+server.address().port+'/file',dir=path.join(root,'extension');fs.mkdirSync(dir);
+ fs.writeFileSync(path.join(dir,'manifest.json'),JSON.stringify({manifest_version:3,name:'Download API fixture',version:'1.0',permissions:['downloads'],background:{service_worker:'worker.js'}}));
+ fs.writeFileSync(path.join(dir,'worker.js'),'chrome.runtime.onMessage.addListener((message,sender,reply)=>{if(message==="search"){chrome.downloads.search({}).then(reply);return true;}});');
+ fs.writeFileSync(path.join(dir,'control.html'),'<title>Download API fixture</title>');
+ const primary=session.fromPartition('persist:primary'),other=session.fromPartition('persist:other');
+ const api=new ElectronChromeExtensions({session:primary}),otherApi=new ElectronChromeExtensions({session:other});
+ attachExtensionDownloads(api,'primary');attachExtensionDownloads(otherApi,'other');
+ const ext=await primary.extensions.loadExtension(dir);await other.extensions.loadExtension(dir);
+ const control=async(target,adapter)=>{const win=new BrowserWindow({show:false,webPreferences:{session:target,sandbox:true,contextIsolation:true}});adapter.addTab(win.webContents,win);await win.loadURL('chrome-extension://'+ext.id+'/control.html');return win;};
+ const a=await control(primary,api),b=await control(other,otherApi),run=code=>a.webContents.executeJavaScript(code);
+ await run('window.events=[];const fn=item=>events.push(item);chrome.downloads.onCreated.addListener(fn);chrome.downloads.onCreated.addListener(fn);window.listenerCheck=chrome.downloads.onCreated.hasListener(fn)&&chrome.downloads.onCreated.hasListeners();');
+ assert.equal(await run('window.listenerCheck'),true);
+ const id=await run('chrome.downloads.download('+JSON.stringify({url,filename:'nested/fixture.txt'})+')');assert.equal(typeof id,'number');
+ let record;const end=Date.now()+5000;do{record=(await run('chrome.downloads.search({id:'+id+'})'))[0];if(record?.state==='complete')break;await pause(25);}while(Date.now()<end);
+ assert.equal(record.state,'complete');assert.equal(fs.realpathSync(record.filename),fs.realpathSync(path.join(root,'downloads/nested/fixture.txt')));assert.equal(fs.readFileSync(record.filename,'utf8'),'disposable download fixture');
+ assert.equal(getDownloadHistory().length,1);assert.equal(await run('window.events.length'),1);
+ assert.deepEqual(await b.webContents.executeJavaScript('chrome.downloads.search({})'),[]);
+ assert.equal((await run('chrome.runtime.sendMessage("search")'))[0].id,id);
+ await run('chrome.downloads.erase({id:'+id+'})');assert.equal(getDownloadHistory().length,0);assert.equal(fs.existsSync(record.filename),true);
+ a.destroy();b.destroy();server.close();clearTimeout(deadline);fs.rmSync(root,{recursive:true,force:true});console.log('PASS real extension downloads, nested filename, shared library, scoped search, worker, listener queries, completion and erase without file deletion');app.exit(0);
+}).catch(error=>{console.error(error);server.close();clearTimeout(deadline);app.exit(1)});

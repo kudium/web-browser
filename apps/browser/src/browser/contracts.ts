@@ -46,6 +46,7 @@ export interface BrowserTabRequest {
     | 'open-sidebar'
     | 'extension-group-update';
   groupAdditions?: IApp[];
+  groupOrder?: string[];
   groupChanges?: { id: string; changes: Partial<IApp> }[];
   mutationId?: string;
   url?: string;
@@ -285,6 +286,8 @@ export interface BrowserClient {
   preferences(
     action: 'get' | 'open' | 'update',
     patch?: Partial<BrowserPreferences> & {
+      personalDataScope?: string;
+      personalDataAction?: 'add';
       section?:
         | 'archive'
         | 'sync'

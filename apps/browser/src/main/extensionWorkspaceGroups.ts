@@ -12,6 +12,7 @@ export interface WorkspaceChromeGroup {
 }
 export interface ExtensionWorkspaceSource {
   apps(): IApp[];
+  reorder?(window: BrowserWindow, order: string[]): Promise<void>;
   contents(id: string): WebContents | undefined;
   window(id: string): BrowserWindow;
   profile(session: Session): string | undefined;
@@ -111,6 +112,21 @@ export function extensionWorkspaceGroups(session: Session) {
         })
         .map(info),
     get: (id: number) => info(entries(id)),
+    move: async (id: number, index: number, windowId?: number) => {
+      const moving = entries(id), window = source.window(moving[0].id);
+      if (!source.reorder) throw new Error('Workspace reordering is unavailable.');
+      if (windowId !== undefined && windowId !== window.id) throw new Error('Moving a group to another window is unavailable.');
+      if (!Number.isInteger(index) || index < -1) throw new Error('Invalid tab index.');
+      const current = source.apps().filter(app => source.window(app.id) === window);
+      const selected = new Set(moving.map(app => app.id));
+      const rest = current.filter(app => !selected.has(app.id));
+      let at = index === -1 ? rest.length : Math.min(index,rest.length);
+      // Insert at the start of a destination group so it stays contiguous.
+      if (at < rest.length) { const key = groupKey(rest[at]); while (at > 0 && groupKey(rest[at-1]) === key) at--; }
+      const ordered = [...rest.slice(0,at),...moving,...rest.slice(at)];
+      await source.reorder(window, ordered.map(app=>app.id));
+      return info(entries(id));
+    },
     tabGroup: (contents: WebContents) => {
       const app = tab(contents);
       return app.sessionChromeUngrouped

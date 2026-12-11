@@ -80,6 +80,11 @@ app
       );
     const b = await client('group-b');
     attachSharedExtensionStorage(b.api, b.policy);
+    if (!restored) await a.run("await chrome.storage.sync.set({syncOnly:'sync-value'});");
+    assert.deepEqual(await b.run("return await chrome.storage.sync.get('syncOnly');"),{syncOnly:'sync-value'});
+    assert.deepEqual(await a.run("return await chrome.storage.local.get('syncOnly');"),{});
+    assert.equal(await a.run("return chrome.storage.local === chrome.storage.sync;"),false);
+
     assert.deepEqual(
       await b.run("return await chrome.storage.local.get('accountFixture')"),
       { accountFixture: 'dummy-vault' },

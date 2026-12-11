@@ -14,10 +14,12 @@ const options = (patch = {}) => ({
   ...patch,
 });
 
-it('defaults new and old configurations to one approval per AI session', () => {
-  expect(aiGroupContextPolicy(undefined)).toBe('ask-per-session');
-  expect(aiGroupContextPolicy('invalid')).toBe('ask-per-session');
+it('defaults unset group context to Always allow while preserving explicit choices', () => {
+  expect(aiGroupContextPolicy(undefined)).toBe('always-allow');
+  expect(aiGroupContextPolicy('invalid')).toBe('always-allow');
   expect(validAIGroupContextPolicy('invalid')).toBe(false);
+  expect(aiGroupContextPolicy('ask-per-session')).toBe('ask-per-session');
+  expect(aiGroupContextPolicy('disallow')).toBe('disallow');
 });
 it('asks once for browser-wide group switching, then allows other groups and All groups', async () => {
   const permission = new AIGroupContextPermission();

@@ -1,6 +1,6 @@
 import { AI_SUGGESTIONS_INSTRUCTION } from '../browser/aiSuggestions';
 import { AI_RICH_DISCOVERY_HINT } from '../browser/aiRichResponses';
-import type { AIGroupContextPolicy } from '../browser/aiGroupContextPolicy';
+import { AI_GROUP_CONTEXT_DEFAULT, type AIGroupContextPolicy } from '../browser/aiGroupContextPolicy';
 
 /** Stable core rules stay available; full workflow guides load with their tools. */
 const AI_CORE_PROMPT =
@@ -15,7 +15,7 @@ const AI_CORE_PROMPT =
   "Completion: successful calls show applied effects, not automatically verified completion. Verify changes with relevant observations. Project commands require an inspected completed receipt with exitCode 0; running shells, interrupted commands and missing exit status are not success. Preserve pending command IDs and inspect them rather than restarting. Resume original work after a runtime pause without inventing a blocker or asking to restart the task. Use update_task_memory during substantial multi-step work to preserve decisions, unfinished work and source references; keep relevant existing entries when replacing notes. These notes are distinct from Personal Data, never current state or permission grants. Verify remembered claims against their sources. Tool errors are recoverable; never loop on a declined action. " +
   AI_SUGGESTIONS_INSTRUCTION;
 
-export function aiSystemPrompt(richResponses = true, groupContextPolicy: AIGroupContextPolicy = 'ask-per-session') {
+export function aiSystemPrompt(richResponses = true, groupContextPolicy: AIGroupContextPolicy = AI_GROUP_CONTEXT_DEFAULT) {
   return AI_CORE_PROMPT + ` Group context policy: ${groupContextPolicy}. set_scope handles any required local approval; ask-per-session requests group-switching permission once for this AI session. ` + (richResponses ? AI_RICH_DISCOVERY_HINT : '');
 }
 export const AI_SYSTEM_PROMPT = aiSystemPrompt();

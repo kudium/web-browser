@@ -1,5 +1,5 @@
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { useLayoutEffect, useRef, useEffect, useState, useContext } from 'react';
+import { useLayoutEffect, useRef, useEffect, useState, useContext, type ReactNode } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   CircleAlert,
   ArrowUpRight,
   History,
+  KeyRound,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
 import { RECENT_TABS_PANEL_ID, SIDEBAR_PANEL_SELECTION_KEY } from '../../browser/sidebarPanels';
@@ -40,6 +41,9 @@ export function SidebarPanels({
   layoutVersion,
   panel,
   recentTabs,
+  renderAutofill,
+  onOpenAutofill,
+  autofillRequest = 0,
 }: {
   state: SidebarPanelState;
   active: boolean;
@@ -47,6 +51,10 @@ export function SidebarPanels({
   layoutVersion?: string;
   panel?: SidebarPage;
   recentTabs?: RecentTabsSource;
+  renderAutofill?: (renderHeader: (children: ReactNode) => ReactNode, active: boolean) => ReactNode;
+  /** Native columns reveal built-in content in the existing React panel host. */
+  onOpenAutofill?: () => void;
+  autofillRequest?: number;
 }) {
   const hostPlacement = useContext(AssistantPanelWindowContext);
   const hostVisible = useAssistantPanelVisible();
@@ -57,18 +65,33 @@ export function SidebarPanels({
       return saved === RECENT_TABS_PANEL_ID || (!saved && !state.activeId);
     } catch { return !state.activeId; }
   });
+  const [autofillSelected, setAutofillSelected] = useState(() => {
+    try { return !!renderAutofill && localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY) === 'autofill'; }
+    catch { return false; }
+  });
+  const [autofillVisited, setAutofillVisited] = useState(autofillSelected);
+  const lastAutofillRequest = useRef(0);
+  useEffect(() => {
+    if (autofillRequest <= lastAutofillRequest.current) return;
+    lastAutofillRequest.current = autofillRequest;
+    setAutofillSelected(true);
+    setAutofillVisited(true);
+  }, [autofillRequest]);
+  const hasAutofill = !!renderAutofill || !!onOpenAutofill;
+  const showAutofill = !!renderAutofill && autofillSelected;
   const hasRecentTabs = !!recentTabs;
   useEffect(() => {
     if (!hasRecentTabs || !recentSelected) return;
     try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID); }
     catch { /* Optional preference. */ }
   }, [hasRecentTabs, recentSelected]);
-  const showRecent = !!recentTabs && (recentSelected || !state.activeId);
+  const showRecent = !showAutofill && !!recentTabs && (recentSelected || !state.activeId);
   const nativeRequest = useRef(state.openRequest);
   useEffect(() => {
     if (state.openRequest > nativeRequest.current && state.activeId) {
       if (hostPlacement?.floating) hostPlacement.toggle();
       setRecentSelected(false);
+      setAutofillSelected(false);
       const choice = state.panels.find(panel => panel.id === state.activeId);
       if (recentTabs && choice) {
         try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, choice.key || choice.id); }
@@ -174,7 +197,7 @@ export function SidebarPanels({
     const update = () => {
       const rect = element?.getBoundingClientRect();
       let bounds =
-        active && !showRecent && !state.floating && rect && rect.width > 0 && rect.height > 0
+        active && !showRecent && !showAutofill && !state.floating && rect && rect.width > 0 && rect.height > 0
           ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
           : null;
       // Clip native content to the scrolling panel area, not just the window.
@@ -254,51 +277,17 @@ export function SidebarPanels({
         .sidebarPanels({ action: 'layout', id, bounds: null })
         .catch(() => {});
     };
-  }, [active, showRecent, state.activeId, state.openRequest, state.floating]);
+  }, [active, showRecent, showAutofill, state.activeId, state.openRequest, state.floating]);
   useLayoutEffect(() => { layoutUpdate.current?.(); }, [layoutVersion]);
   // Metadata refreshes can require layout, but must not hide or detach the view.
   useLayoutEffect(() => {
     layoutUpdate.current?.();
   }, [state.panels]);
-  return (
-    <section
-      className="ai-sidebar-pane sidebar-feature-pane"
-      hidden={!active && !hostPlacement?.floating}
-      aria-label="Sidebar panels"
-    >
-      <AssistantPageHeader
-        edgeToEdge
-        closeAction={showRecent && hostPlacement ? undefined : { label: 'Close sidebar panel', onClick: onClose }}
-        windowAction={showRecent && hostPlacement ? undefined : {
-          floating: Boolean(state.floating),
-          disabled: showRecent || !state.activeId || Boolean(state.error),
-          onToggle: () => {
-            void browser
-              .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
-              .catch(() => {});
-          },
-        }}
-      >
-        {!showRecent && (state.canGoBack || state.canGoForward) && (
-          <>
-        <ChromeIconButton
-          icon={ChevronLeft}
-          label="Previous panel"
-          disabled={!state.canGoBack}
-          onClick={() => { void browser.sidebarPanels({ action: 'back' }).catch(() => {}); }}
-        />
-        <ChromeIconButton
-          icon={ChevronRight}
-          label="Next panel"
-          disabled={!state.canGoForward}
-          onClick={() => { void browser.sidebarPanels({ action: 'forward' }).catch(() => {}); }}
-        />
-          </>
-        )}
-        <GroupPicker
+  const panelPicker = (
+    <GroupPicker
           label="Sidebar panel"
           unselectedLabel={
-            showRecent ? 'Recent tabs' : state.panels.find((panel) => panel.id === state.activeId)?.title || 'Choose a panel'
+            showAutofill ? 'Autofill' : showRecent ? 'Recent tabs' : state.panels.find((panel) => panel.id === state.activeId)?.title || 'Choose a panel'
           }
           placeholder="Search panels…"
           header={
@@ -308,7 +297,7 @@ export function SidebarPanels({
                 aria-pressed={pickerTab === 'active'}
                 onClick={() => setPickerTab('active')}
               >
-                Active ({state.panels.length + Number(!!recentTabs)})
+                Active ({state.panels.length + Number(!!recentTabs) + Number(hasAutofill)})
               </button>
               <button
                 type="button"
@@ -322,7 +311,7 @@ export function SidebarPanels({
           onOpenChange={setPickerOpen}
           options={
             pickerTab === 'active'
-              ? [...(recentTabs ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', detail: 'Recently visited tabs', leadingIcon: <History size={14} /> }] : []), ...state.panels.map((panel) => ({
+              ? [...(hasAutofill ? [{ id: 'autofill', name: 'Autofill', detail: 'Search saved items and fill forms', leadingIcon: <KeyRound size={14} /> }] : []), ...(recentTabs ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', detail: 'Recently visited tabs', leadingIcon: <History size={14} /> }] : []), ...state.panels.map((panel) => ({
                   id: panel.id,
                   name: panel.title,
                   detail: panel.detail,
@@ -368,10 +357,19 @@ export function SidebarPanels({
                 .sidebarPanels({ action: 'manage', id: panel.id })
                 .catch(() => {});
           }}
-          value={showRecent ? RECENT_TABS_PANEL_ID : state.activeId || ''}
-          disabled={!recentTabs && !state.panels.length && !currentPage}
+          value={showAutofill ? 'autofill' : showRecent ? RECENT_TABS_PANEL_ID : state.activeId || ''}
+          disabled={!hasAutofill && !recentTabs && !state.panels.length && !currentPage}
           triggerClassName="sidebar-feature-panel-picker"
           onChange={(id) => {
+            if (id === 'autofill' && hasAutofill) {
+              if (renderAutofill) {
+                setAutofillSelected(true);
+                setAutofillVisited(true);
+              } else onOpenAutofill?.();
+              try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
+              return;
+            }
+            if (!id.startsWith('global-choice:')) setAutofillSelected(false);
             if (id === RECENT_TABS_PANEL_ID && recentTabs) {
               setRecentSelected(true);
               try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
@@ -411,6 +409,43 @@ export function SidebarPanels({
               .catch(() => {});
           }}
         />
+  );
+  return (
+    <section
+      className="ai-sidebar-pane sidebar-feature-pane"
+      hidden={!active && !hostPlacement?.floating}
+      aria-label="Sidebar panels"
+    >
+      {!showAutofill && <AssistantPageHeader
+        edgeToEdge
+        closeAction={showRecent && hostPlacement ? undefined : { label: 'Close sidebar panel', onClick: onClose }}
+        windowAction={showRecent && hostPlacement ? undefined : {
+          floating: Boolean(state.floating),
+          disabled: showRecent || !state.activeId || Boolean(state.error),
+          onToggle: () => {
+            void browser
+              .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
+              .catch(() => {});
+          },
+        }}
+      >
+        {!showRecent && (state.canGoBack || state.canGoForward) && (
+          <>
+        <ChromeIconButton
+          icon={ChevronLeft}
+          label="Previous panel"
+          disabled={!state.canGoBack}
+          onClick={() => { void browser.sidebarPanels({ action: 'back' }).catch(() => {}); }}
+        />
+        <ChromeIconButton
+          icon={ChevronRight}
+          label="Next panel"
+          disabled={!state.canGoForward}
+          onClick={() => { void browser.sidebarPanels({ action: 'forward' }).catch(() => {}); }}
+        />
+          </>
+        )}
+        {panelPicker}
         <GroupPicker
           label="Panel tab group"
           value={state.targetGroup || ''}
@@ -441,8 +476,11 @@ export function SidebarPanels({
               .catch(() => {});
           }}
         />
-      </AssistantPageHeader>
-      {showRecent ? <RecentTabsPanel source={recentTabs!} active={(active || !!hostPlacement?.floating) && hostVisible} groupId={state.targetGroup} /> : state.error ? (
+      </AssistantPageHeader>}
+      {autofillVisited && renderAutofill && <div hidden={!showAutofill} className="sidebar-feature-react-content">
+        {renderAutofill(children => <AssistantPageHeader edgeToEdge closeAction={hostPlacement ? undefined : {label: 'Close sidebar panel', onClick: onClose}}>{panelPicker}{children}</AssistantPageHeader>, showAutofill && (active || !!hostPlacement?.floating) && hostVisible)}
+      </div>}
+      {showAutofill ? null : showRecent ? <RecentTabsPanel source={recentTabs!} active={(active || !!hostPlacement?.floating) && hostVisible} groupId={state.targetGroup} /> : state.error ? (
         <div role="alert">
           <EmptyState
             icon={<CircleAlert size={24} />}
@@ -512,7 +550,7 @@ export function SidebarPanels({
       )}
       <div
         className="sidebar-feature-content"
-        hidden={showRecent}
+        hidden={showRecent || showAutofill}
         ref={slot}
         style={{ position: 'relative' }}
       >

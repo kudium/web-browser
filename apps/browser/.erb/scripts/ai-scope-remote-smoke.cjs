@@ -136,7 +136,7 @@ let approval = 0,
   };
   assert.equal(
     (await evaluate('test.settings()')).groupContextPolicy,
-    'ask-per-session',
+    'always-allow',
   );
   await savePolicy('ask-every-time');
   const all = await evaluate('test.groups()');

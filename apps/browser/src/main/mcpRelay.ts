@@ -15,6 +15,7 @@ import {
   MCPRelayConnector,
   MCPRelayStatus,
   RELAY_CONSENT_DEADLINE_MS,
+  RELAY_CONNECT_TIMEOUT_MS,
   RELAY_DEFAULT_CEILING,
   RELAY_DEFAULT_URL,
   RELAY_RECONNECT_MAX_MS,
@@ -103,6 +104,7 @@ export interface MCPRelayOptions {
   createDevice?: () => Promise<{ relayUrl: string; deviceId: string; deviceToken: string }>;
   /** Test hook for backoff timing. */
   reconnectDelay?: (attempt: number) => number;
+  connectTimeoutMs?: number;
 }
 
 interface RelayStore {
@@ -172,12 +174,14 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   let attempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectAt: number | undefined;
+  let socketTimer: ReturnType<typeof setTimeout> | undefined;
   let error: string | undefined;
   let disposed = false;
   const inflight = new Map<string, AbortController>();
   /** MCP sessions opened through the relay, per connector, ended when the socket drops. */
   const sessions = new Map<string, Set<string>>();
-  let tunnel: { process: ChildProcess; url?: string; ready: boolean; registered: boolean; logs: string; timer?: ReturnType<typeof setTimeout> } | undefined;
+  let tunnel:
+    | { process: ChildProcess; url?: string; ready: boolean; registered: boolean; logs: string; timer?: ReturnType<typeof setTimeout> } | undefined;
   let tunnelError: string | undefined;
   let creatingDevice = false;
 
@@ -187,7 +191,13 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
     paired: !!store.deviceToken,
     relayUrl: store.relayUrl,
     ...(store.deviceId ? { deviceId: store.deviceId } : {}),
-    ...(urls ? { urls } : {}),
+    ...(urls ? { urls } : store.deviceToken && store.deviceId
+        ? {
+            urls: {
+              path: `${store.relayUrl}/relay/d/${encodeURIComponent(store.deviceId)}/mcp`,
+            },
+          }
+        : {}),
     connected,
     ...(reconnectAt && !connected ? { reconnectInMs: Math.max(0, reconnectAt - Date.now()) } : {}),
     allowProjectTools: store.allowProjectTools,
@@ -229,10 +239,12 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   const endSessions = async (connectorId?: string) => {
     const endpoint = options.endpoint();
     const targets = connectorId ? [[connectorId, sessions.get(connectorId)] as const] : [...sessions.entries()];
+    // Detach before waiting so old cleanup cannot erase replacement sessions.
+    if (connectorId) sessions.delete(connectorId);
+    else sessions.clear();
     await Promise.allSettled(
       targets.flatMap(([id, set]) =>
         [...(set || [])].map(async (session) => {
-          sessions.get(id)?.delete(session);
           if (!endpoint) return;
           await fetchImpl(endpoint.url, {
             method: 'DELETE',
@@ -240,10 +252,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
             signal: AbortSignal.timeout(1500),
           }).then((response) => response.text(), () => undefined);
         })
-      )
-    );
-    if (connectorId) sessions.delete(connectorId);
-    else sessions.clear();
+      ),);
   };
 
   /** Replay one relay request against the local MCP server. */
@@ -288,6 +297,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
         signal: controller.signal,
       });
       const body = await response.text();
+      controller.signal.throwIfAborted();
       const session = response.headers.get('mcp-session-id') || undefined;
       if (session) {
         const set = sessions.get(connector.id) || new Set<string>();
@@ -307,11 +317,13 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       return reply(controller.signal.aborted ? 504 : 502, { error: (reason as Error).message || 'Kudium Browser could not answer.' });
     } finally {
       clearTimeout(deadline);
+      if (inflight.get(request.id) === controller)
       inflight.delete(request.id);
     }
   };
 
   const consent = async (frame: Extract<RelayToDeviceFrame, { type: 'consent' }>) => {
+    const source = socket;
     let answer: { approved: boolean; name?: string; ceiling?: RelayCeiling } = { approved: false };
     try {
       answer = await Promise.race([
@@ -324,6 +336,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       answer = { approved: false };
     }
     const ceiling = answer.approved ? lowerCeiling(answer.ceiling || RELAY_DEFAULT_CEILING, 'full') : undefined;
+    if (socket !== source) return;
     send({
       type: 'consent',
       id: frame.id,
@@ -333,6 +346,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const handleFrame = async (frame: RelayToDeviceFrame, sealed?: string) => {
+    const source = socket;
     switch (frame.type) {
       case 'hello':
         attempt = 0;
@@ -355,6 +369,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
         return;
       case 'request': {
         const response = await serve(frame);
+        if (socket !== source) return;
         if (sealed) send({ type: 'e2e', payload: sealRelayPayload(sealed, JSON.stringify(response)).payload });
         else send(response);
         changed();
@@ -381,6 +396,8 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const disconnect = (reason: string) => {
+    clearTimeout(socketTimer);
+    socketTimer = undefined;
     clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
     reconnectAt = undefined;
@@ -392,6 +409,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
     inflight.clear();
     if (current) {
       current.onclose = null;
+      current.onopen = null;
       current.onmessage = null;
       current.onerror = null;
       try {
@@ -403,7 +421,8 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const scheduleReconnect = () => {
-    if (disposed || !store.enabled || !store.deviceToken || reconnectTimer) return;
+    if (disposed || !store.enabled || !store.deviceToken ||
+      !options.endpoint() || reconnectTimer) return;
     const delay = reconnectDelay(attempt);
     attempt += 1;
     reconnectAt = Date.now() + delay;
@@ -427,9 +446,25 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       return;
     }
     socket = current;
+    const failed = (detail: string) => {
+      if (socket !== current) return;
+      error = detail;
+      disconnect('Relay connection lost.');
+      endSessions().catch(() => {});
+      scheduleReconnect();
+    };
+    const deadline = (ms: number, detail: string) => {
+      clearTimeout(socketTimer);
+      socketTimer = setTimeout(() => failed(detail), ms);
+      socketTimer.unref?.();
+    };
+    deadline(
+      options.connectTimeoutMs ?? RELAY_CONNECT_TIMEOUT_MS,
+      'The relay did not respond. Retrying automatically.',
+    );
+    let heartbeatMs = 45000;
     current.onopen = () => {
       if (socket !== current) return;
-      connected = true;
       error = undefined;
       changed();
     };
@@ -437,16 +472,26 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       if (socket !== current) return;
       const frame = parseRelayFrame(typeof event.data === 'string' ? event.data : String(event.data));
       if (!frame) return;
+      if (frame.type === 'hello') {
+        connected = true;
+        heartbeatMs = Math.min(
+          120000,
+          Math.max(10000, frame.pingIntervalMs * 2 + 5000),
+        );
+      } else if (!connected) return;
+      deadline(
+        heartbeatMs,
+        'The relay stopped responding. Reconnecting automatically.',
+      );
       handleFrame(frame).catch(() => {});
     };
     current.onerror = () => {
-      if (socket === current) { error = 'The relay connection failed. Check your network and try again.'; changed(); }
+      failed ('The relay connection failed. Retrying automatically.');
     };
     current.onclose = (event) => {
       if (socket !== current) return;
-      socket = undefined;
-      connected = false;
-      urls = undefined;
+      disconnect('Relay connection closed.');
+      endSessions().catch(() => {});
       if (event?.code === 4401 || event?.code === 4403) {
         error = 'The relay rejected the device token. Pair again.';
         store.enabled = false;
@@ -454,7 +499,6 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
         changed();
         return;
       }
-      endSessions().catch(() => {});
       changed();
       scheduleReconnect();
     };
@@ -551,6 +595,16 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       switch (request.action) {
         case 'status':
           break;
+        case 'retry':
+          if (!store.enabled || !store.deviceToken || !options.endpoint())
+            throw new Error(
+              'Enable external control and the paired relay before retrying.',
+            );
+          disconnect('Retrying relay connection.');
+          endSessions().catch(() => {});
+          attempt = 0;
+          connect();
+          break;
         case 'pair': {
           disconnect('Pairing again.');
           await endSessions();
@@ -633,6 +687,9 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
             if (store.deviceId)
               await api(`/relay/devices/${encodeURIComponent(store.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: true }) }, store.deviceToken).catch(() => {});
             attempt = 0;
+            clearTimeout(reconnectTimer);
+            reconnectTimer = undefined;
+            reconnectAt = undefined;
             connect();
           }
           break;

@@ -33,6 +33,7 @@ export type VaultSummary = Omit<
   'password' | 'fields' | 'notes' | 'document' | 'todo'
 > & {
   fieldCount: number;
+  fieldNames?: string[];
   noteType?: 'todo';
   todoInbox?: boolean;
   preview?: string;
@@ -49,6 +50,10 @@ export interface VaultStatus {
   ai: boolean;
   items: VaultSummary[];
   hidden?: VaultSummary[];
+}
+export interface AutofillPanelState {
+  status: VaultStatus;
+  target?: { pageId: number; tabId: string; url: string; scope?: string };
 }
 type VaultOperation =
   | { action: 'notes' }
@@ -96,7 +101,8 @@ type VaultOperation =
   | { action: 'save'; item: VaultItem; destination?: string | null }
   | { action: 'delete' | 'noteDelete' | 'edit' | 'reveal'; id: string }
   | { action: 'changePassword'; password: string }
-  | { action: 'fill'; id: string; pageId: number }
+  | { action: 'fill'; id: string; pageId: number; expectedURL?: string; tabId?: string; reuse?: boolean; sourceScope?: string }
+  | { action: 'autofillPanel'; tabId?: string }
   | { action: 'pages' }
   | { action: 'import'; allowAI: boolean }
   | { action: 'importPasswords' }

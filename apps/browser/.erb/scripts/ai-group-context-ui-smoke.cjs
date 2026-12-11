@@ -54,7 +54,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         await run(
           'document.querySelector(".ai-group-context-control select").value',
         ),
-        'ask-per-session',
+        'always-allow',
       );
       assert.equal(
         await run(

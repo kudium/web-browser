@@ -98,7 +98,8 @@ let openPage:
         | 'spaces'
         | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
-      personalDataScope?: string
+      personalDataScope?: string,
+      personalDataAction?: 'add'
     ) => void)
   | undefined;
 let aiSettingsWindow: (contents: WebContents) => boolean = () => false;
@@ -381,9 +382,10 @@ export function showBrowserPreferences(
   _owner: BrowserWindow,
   section?: 'archive' | 'sync' | 'import' | 'passwords' | 'spaces' | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
-  personalDataScope?: string
+  personalDataScope?: string,
+  personalDataAction?: 'add'
 ) {
-  openPage?.(section, personalDataScope);
+  openPage?.(section, personalDataScope, personalDataAction);
 }
 export function registerPreferences(
   opener?: (
@@ -396,7 +398,8 @@ export function registerPreferences(
       | 'spaces'
       | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
       | 'updates',
-    personalDataScope?: string
+    personalDataScope?: string,
+    personalDataAction?: 'add'
   ) => void,
   isTrusted: (contents: WebContents) => boolean = () => false,
   isSettings: (contents: WebContents) => boolean = () => false
@@ -434,6 +437,8 @@ export function registerPreferences(
       event,
       action: string,
       patch?: Partial<BrowserPreferences> & {
+        personalDataScope?: string;
+        personalDataAction?: 'add';
         section?:
           | 'archive'
           | 'sync'
@@ -455,7 +460,9 @@ export function registerPreferences(
             patch?.section === 'spaces' ||
             patch?.section === 'hooks' || patch?.section === 'updates' || ['appearance', 'shortcuts', 'performance', 'routing', 'ai', 'extensions', 'storage'].includes(patch?.section || '')
             ? patch?.section
-            : undefined
+            : undefined,
+          typeof patch?.personalDataScope === 'string' && patch.personalDataScope.length <= 256 ? patch.personalDataScope : undefined,
+          patch?.personalDataAction === 'add' ? 'add' : undefined
         );
       if (action === 'update') {
         const result = updateBrowserPreferences(patch!);

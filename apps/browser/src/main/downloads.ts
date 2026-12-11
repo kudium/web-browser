@@ -69,6 +69,34 @@ export function releaseAIDownloads(owner: string, cancelPending = false) {
 const sourceContents = new Map<string, number>();
 const sourceKeys = new WeakMap<WebContents, string>();
 const sessionProfiles = new WeakMap<Session, string>();
+const recordSessions = new Map<string, Session>();
+const downloadListeners = new Set<(target?: Session) => void>();
+const extensionRequests = new WeakMap<Session, Map<string, { filename?: string; saveAs?: boolean; resolve: (id: string) => void; reject: (reason: Error) => void; timer: ReturnType<typeof setTimeout> }>>();
+export function registerExtensionDownloadProfile(target: Session, profile: string) { sessionProfiles.set(target, profile); trackDownloads(target); }
+export function onDownloadsChanged(listener: (target?: Session) => void) { downloadListeners.add(listener); return () => downloadListeners.delete(listener); }
+/** Extension access stays inside its loaded profile and the existing download library. */
+export function getExtensionDownloads(target: Session) {
+  const profile = sessionProfiles.get(target);
+  const raw = new Map(recordsFor(isPrivateSession(target) ? target : undefined).map(record => [record.id, record]));
+  return getDownloadHistory(target).filter(record => recordSessions.get(record.id) === target || (!!profile && raw.get(record.id)?.retrySource?.profile === profile)).map(record => ({ ...record, url: raw.get(record.id)?.retrySource?.url || '' }));
+}
+export function startExtensionDownload(target: Session, options: {url: string; filename?: string; saveAs?: boolean; headers?: {name: string; value: string}[]}) {
+  const url = new URL(options.url);
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error('Downloads require an HTTP(S) URL without embedded credentials.');
+  if (options.filename !== undefined && (typeof options.filename !== 'string' || options.filename.length > 512 || !options.filename || options.filename.split(/[\\/]/).some(part => !part || part === '.' || part === '..') || /[\x00-\x1f:]/.test(options.filename))) throw new Error('Invalid relative download filename.');
+  if (options.saveAs !== undefined && typeof options.saveAs !== 'boolean') throw new Error('Invalid save dialog option.');
+  if (options.headers && (!Array.isArray(options.headers) || options.headers.length > 30 || options.headers.some(header => !header || !/^[A-Za-z0-9-]+$/.test(header.name) || typeof header.value !== 'string' || /[\r\n\0]/.test(header.value)))) throw new Error('Invalid download headers.');
+  let pending = extensionRequests.get(target);
+  if (!pending) { pending = new Map(); extensionRequests.set(target, pending); }
+  if (pending.has(url.href) || pending.size >= 8) throw new Error('Wait for pending downloads.');
+  trackDownloads(target);
+  return new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => { pending!.delete(url.href); reject(new Error('Download did not start.')); }, 30000); timer.unref();
+    pending!.set(url.href, { filename: options.filename?.replace(/\\/g, '/'), saveAs: options.saveAs, resolve, reject, timer });
+    try { target.downloadURL(url.href, options.headers ? {headers: Object.fromEntries(options.headers.map(header => [header.name, header.value]))} : {}); }
+    catch (error) { clearTimeout(timer); pending!.delete(url.href); reject(error); }
+  });
+}
 interface InterruptedTransfer {
   record: DownloadRecord;
   session: Session;
@@ -207,6 +235,7 @@ export const getDownloadsForContents = (contents: WebContents) =>
   );
 
 function publish(target?: Session) {
+  downloadListeners.forEach(listener => { try { listener(target); } catch { /* Extension listeners must not interrupt native downloads. */ } });
   BrowserWindow.getAllWindows().forEach((window) => {
     if (
       !window.isDestroyed() &&
@@ -249,6 +278,7 @@ function commitRecords(next: DownloadRecord[], target?: Session) {
   previous.forEach((record) => {
     if (!retained.has(record.id)) {
       interruptedTransfers.delete(record.id);
+      recordSessions.delete(record.id);
       sourceContents.delete(record.id);
       thumbnails.delete(record.id);
     }
@@ -310,6 +340,9 @@ export function trackDownloads(browserSession: Session) {
   if (sessions.has(browserSession)) return;
   sessions.add(browserSession);
   browserSession.on('will-download', (_, item, contents) => {
+    const requestURL = item.getURLChain?.()[0];
+    const extensionRequest = requestURL ? extensionRequests.get(browserSession)?.get(requestURL) : undefined;
+    if (extensionRequest) { clearTimeout(extensionRequest.timer); extensionRequests.get(browserSession)!.delete(requestURL!); }
     const continuation = pendingResumes.get(browserSession);
     const resuming =
       continuation && item.getSavePath() === continuation.record.path
@@ -348,20 +381,18 @@ export function trackDownloads(browserSession: Session) {
           character.charCodeAt(0) > 31 && character.charCodeAt(0) !== 127,
       )
       .join('');
-    const name =
-      !suggested || suggested === '.' || suggested === '..'
-        ? 'download'
-        : suggested;
+    const name = extensionRequest?.filename ||
+      (!suggested || suggested === '.' || suggested === '..' ? 'download' : suggested);
     const pending = contents && pendingAIDownloads.get(contents);
     const pendingURL = item.getURLChain?.()[0];
     const expected = pendingURL && pending?.get(pendingURL);
     if (expected) { clearTimeout(expected.timer); pending?.delete(pendingURL); }
-    if (expected && (expected.cancelled || expected.signal.aborted || !expected.current())) { item.cancel(); return; }
+    if (expected && (expected.cancelled || expected.signal.aborted || !expected.current())) { item.cancel(); extensionRequest?.reject(new Error('Download cancelled.')); return; }
     const aiLease = expected || (contents && aiDownloadOwners.get(contents));
     const aiManaged = !!aiLease && !aiLease.signal.aborted && aiLease.current();
     let destination: string;
     try { destination = resuming?.record.path || (aiManaged ? aiDownloadPath(name, privateMode) : path.join(directory, name)); }
-    catch { item.cancel(); requestStorageCheck(app.getPath(privateMode ? 'temp' : 'userData')); return; }
+    catch { item.cancel(); extensionRequest?.reject(new Error('Download folder is unavailable.')); requestStorageCheck(app.getPath(privateMode ? 'temp' : 'userData')); return; }
     let suffix = 1;
     const activePaths = new Set(
       [...items.values()].map((active) => active.getSavePath()),
@@ -372,12 +403,27 @@ export function trackDownloads(browserSession: Session) {
     ) {
       const parsed = path.parse(name);
       destination = path.join(
-        directory,
+        path.dirname(destination),
         `${parsed.name} (${suffix})${parsed.ext}`,
       );
       suffix += 1;
     }
-    if (!resuming && !aiManaged && (privateMode || preferences.askDownloadLocation)) {
+    if (extensionRequest?.filename) {
+      try {
+        const root = fs.realpathSync(directory);
+        let parent = root;
+        for (const segment of path.dirname(name).split('/').filter(part => part !== '.')) {
+          parent = path.join(parent, segment);
+          if (!fs.existsSync(parent)) fs.mkdirSync(parent);
+          const stat = fs.lstatSync(parent);
+          if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Invalid download folder.');
+        }
+        destination = path.join(parent, path.basename(destination));
+      } catch {
+        item.cancel(); extensionRequest.reject(new Error('Download folder is unavailable.')); return;
+      }
+    }
+    if (!resuming && !aiManaged && (privateMode || preferences.askDownloadLocation || extensionRequest?.saveAs)) {
       savePickers.add(item);
       item.setSaveDialogOptions({
         defaultPath: destination,
@@ -407,6 +453,8 @@ export function trackDownloads(browserSession: Session) {
     if (!resuming) recordsFor(target).push(record);
     items.set(id, item);
     owners.set(item, browserSession);
+    recordSessions.set(id, browserSession);
+    extensionRequest?.resolve(id);
     const update = () => {
       // A suggested path alone does not mean the Save dialog was accepted.
       if (item.getReceivedBytes() > 0 || item.getState() === 'completed')
@@ -689,6 +737,7 @@ export function registerDownloadLibrary(
           if (target) event.sender.send('browser-tab-request', {action:'open-external',url:result.url});
           else if (openDocument) openDocument(result.url as string);
           else throw new Error('Browser window unavailable.');
+          return result;
         });
       }
       return performDownloadAction(action, id, target);

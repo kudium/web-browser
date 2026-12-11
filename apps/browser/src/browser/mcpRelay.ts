@@ -18,7 +18,9 @@ export const RELAY_REQUEST_DEADLINE_MS = 30000;
 /** Unanswered consents are denied by the relay after 120 s; answer sooner. */
 export const RELAY_CONSENT_DEADLINE_MS = 110000;
 export const RELAY_RECONNECT_MIN_MS = 1000;
-export const RELAY_RECONNECT_MAX_MS = 60000;
+export const RELAY_RECONNECT_MAX_MS = 10000;
+/** Bound DNS, TLS, upgrade and the first protocol hello together. */
+export const RELAY_CONNECT_TIMEOUT_MS = 15000;
 export const RELAY_DEFAULT_URL = 'https://browser.kudium.com';
 
 export interface RelayConnectorInfo {
@@ -224,6 +226,7 @@ export interface MCPRelayStatus {
 export type MCPRelayCommand =
   | { action: 'status' }
   | { action: 'connect' }
+  | { action: 'retry' }
   | { action: 'pair'; relayUrl: string; deviceToken: string }
   | { action: 'create'; relayUrl: string; bearer: string; name?: string }
   | { action: 'unpair' }
@@ -239,6 +242,7 @@ export function validRelayCommand(value: unknown): MCPRelayCommand {
   switch (command.action) {
     case 'status':
     case 'connect':
+    case 'retry':
     case 'unpair':
       return { action: command.action };
     case 'pair':

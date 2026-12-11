@@ -241,3 +241,18 @@ test('debugger destruction releases cached listeners without accessing destroyed
   expect(a.listenerCount('did-start-navigation')).toBe(0);
   expect(sendEvent).toHaveBeenCalledWith('owner', 'debugger.onDetach', { tabId: a.id }, 'target_closed');
 });
+
+test('routes known flattened worker sessions and rejects foreign child sessions',async()=>{
+ const {call,a,sendEvent}=fixture();call('debugger.attach',{tabId:a.id},'1.3');
+ await call('debugger.sendCommand',{tabId:a.id},'Target.setAutoAttach',{autoAttach:true,flatten:true,waitForDebuggerOnStart:false});
+ expect(a.debugger.sendCommand).toHaveBeenCalledWith('Target.setAutoAttach',expect.objectContaining({filter:[{type:'iframe',exclude:false},{type:'worker',exclude:false},{exclude:true}]}));
+ expect(()=>call('debugger.sendCommand',{tabId:a.id,sessionId:'foreign'},'Runtime.enable')).toThrow('unavailable');
+ a.debugger.emit('message',{},'Target.attachedToTarget',{sessionId:'worker-one',targetInfo:{type:'worker',url:'https://example.com/worker.js'}},'');
+ await call('debugger.sendCommand',{tabId:a.id,sessionId:'worker-one'},'Runtime.enable');
+ expect(a.debugger.sendCommand).toHaveBeenCalledWith('Runtime.enable',{},'worker-one');
+ a.debugger.emit('message',{},'Target.detachedFromTarget',{sessionId:'worker-one'},'');
+ expect(()=>call('debugger.sendCommand',{tabId:a.id,sessionId:'worker-one'},'Runtime.enable')).toThrow('unavailable');
+ a.debugger.emit('message',{},'Target.attachedToTarget',{sessionId:'privileged',targetInfo:{type:'worker',url:'chrome-extension://other/worker.js'}},'');
+ expect(a.debugger.sendCommand).toHaveBeenCalledWith('Target.detachFromTarget',{sessionId:'privileged'});
+ expect(sendEvent.mock.calls.some((args:any[])=>args[3]?.sessionId==='privileged')).toBe(false);
+});

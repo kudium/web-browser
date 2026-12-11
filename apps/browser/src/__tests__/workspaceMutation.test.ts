@@ -44,3 +44,10 @@ it('uses the ordinary workspace access guard and propagates its refusal', () => 
     applyWorkspaceMutation([{ id: 'one', changes: { sessionName: 'Team' } }])
   ).toThrow('Locked group');
 });
+
+it('reorders the existing saved workspace and refuses incomplete or duplicate orders',()=>{
+ applyWorkspaceMutation([],[],['other','one']);
+ expect(AppManager.set).toHaveBeenCalledWith([{...tab('other'),sessionId:'other-group'},tab('one')]);
+ expect(()=>applyWorkspaceMutation([],[],['one'])).toThrow('order changed');
+ expect(()=>applyWorkspaceMutation([],[],['one','one'])).toThrow('order changed');
+});

@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.44', date: '2026-12-10', title: 'Autofill in your panel',
+    highlights: [
+      ['Fill from the panel', 'Search saved information, use matching website data across unlocked groups, and add new items from the compact plus button. Website matches appear first, with your current group prioritized.'],
+      ['Clearer saved information', 'Quiet group sections, aligned icons and labels such as Email and Password make it easier to choose what to fill. The input picker uses the same ranking, and choosing an item fills directly after any required authentication.'],
+      ['Choose your Autofill provider', 'Extensions can use the Chromium privacy API to control automatic address and card suggestions and password saving. Manual Kudium Autofill stays available.'],
+      ['More extension compatibility', 'Extensions use the shared download library, real frequent-site history, standard event listener queries, saved group reordering and scoped worker debugging. Sync storage is separate from local storage and retained after restart.'],
+      ['Steadier connected AI', 'Relay connections have bounded connection waits, quicker recovery and a retry action. Existing explicit group-access policies remain respected.'],
+    ],
+  },
+  {
     version: '1.0.43', date: '2026-12-10', title: 'Quieter AI permissions and clearer connections',
     highlights: [
       ['Full access without repeated prompts', 'Browser actions use one shared permission policy. Full access handles supported clicks, navigation, uploads and runs without repeated approval dialogs, including in private contexts. Protected saved data and explicit group and connection limits still apply.'],

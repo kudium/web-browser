@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 
-type Area = 'local' | 'session';
+type Area = 'local' | 'session' | 'sync';
 type Values = Record<string, unknown>;
 interface StorageDocument {
   webContents: WebContents;
@@ -294,7 +294,7 @@ function createStorage(extensionId: string) {
         if (
           event.sender !== contents ||
           event.senderFrame !== contents.mainFrame ||
-          (area !== 'local' && area !== 'session') ||
+          (area !== 'local' && area !== 'session' && area !== 'sync') ||
           !changes ||
           typeof changes !== 'object' ||
           Array.isArray(changes)
@@ -399,7 +399,7 @@ function createStorage(extensionId: string) {
     await contents.executeJavaScript(`(() => {
     const storage = globalThis[Symbol.for(${JSON.stringify(symbol)})];
     storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' || area === 'session') kudiumNativeStorageEvents.changed(area, changes);
+      if (area === 'local' || area === 'session' || area === 'sync') kudiumNativeStorageEvents.changed(area, changes);
     });
   })()`);
   }
@@ -503,7 +503,7 @@ function createStorage(extensionId: string) {
         'Shared Extension storage is unavailable in this profile',
       );
     if (
-      (area !== 'local' && area !== 'session') ||
+      (area !== 'local' && area !== 'session' && area !== 'sync') ||
       typeof method !== 'string' ||
       !methods.has(method) ||
       !Array.isArray(args) ||

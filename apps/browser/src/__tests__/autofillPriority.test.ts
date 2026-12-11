@@ -28,6 +28,8 @@ it.each([
   'quick',
   'multiple websites',
   'selected website',
+  'current group',
+  'group picker',
   'global fallback',
   'focus disabled',
   'password order',
@@ -62,6 +64,7 @@ it.each([
       id: 'business',
       title: 'Business account',
       selected: mode === 'selected website',
+      currentGroup: ['current group', 'group picker'].includes(mode),
       fields: [
         { name: 'email', value: 'business@example.test', secret: false },
         { name: 'Password', value: '', secret: true, fieldIndex: 1 },
@@ -76,8 +79,8 @@ it.each([
         ] }, website]
         : mode === 'global fallback'
         ? [global]
-        : ['multiple websites', 'selected website'].includes(mode)
-          ? [global, website, second]
+        : ['multiple websites', 'selected website', 'current group', 'group picker'].includes(mode)
+          ? [global, {...website,selected:mode === 'current group'}, second]
           : [global, website];
     const callbacks: Record<string, Function> = {};
     const bridge = {
@@ -162,16 +165,26 @@ it.each([
       callbacks['personal-data-autofill-enabled'](null, true, false);
       await flush();
       const trigger = shadow.querySelector(
-        mode === 'picker' ? '.trigger' : '.quick-fill',
+        ['picker', 'group picker'].includes(mode) ? '.trigger' : '.quick-fill',
       )!;
       expect(trigger).not.toBeNull();
       clicks.get(trigger)!({ isTrusted: true } as Event);
       await flush();
-      if (mode === 'picker') {
+      if (['picker', 'group picker'].includes(mode)) {
         const headings = [...shadow.querySelectorAll('.heading > span')].map(
           (element) => element.textContent,
         );
-        expect(headings).toEqual(['Website account', 'Personal Profile']);
+        expect(headings).toEqual(mode === 'group picker' ? ['Business account', 'Website account', 'Personal Profile'] : ['Website account', 'Personal Profile']);
+        if (mode === 'group picker') {
+          const otherAccount = [...shadow.querySelectorAll('.heading')].find(element => element.textContent?.includes('Website account'))!;
+          const fillOther = otherAccount.querySelector('button')!;
+          clicks.get(fillOther)!({ isTrusted: true } as Event);
+          await flush();
+          expect(fields[0].value).toBe('website@example.test');
+          expect(fields[1].value).toBe('fixture-site-secret');
+          expect(submit).not.toHaveBeenCalled();
+          return;
+        }
         const fill = [...shadow.querySelectorAll('button')].find(
           (button) => button.textContent === 'Fill this form',
         )!;
@@ -191,7 +204,7 @@ it.each([
         clicks.get(business)!({ isTrusted: true } as Event);
         await flush();
       }
-      const id = ['selected website', 'multiple websites'].includes(mode)
+      const id = ['selected website', 'multiple websites', 'current group'].includes(mode)
         ? 'business'
         : 'site';
       if (mode === 'global fallback') {

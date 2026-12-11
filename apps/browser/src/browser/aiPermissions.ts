@@ -6,7 +6,7 @@ export const AI_ACCESS_MODES = [
     id: 'standard',
     name: 'Standard',
     detail:
-      'Browse and read automatically; review page interactions, data entry and new website destinations.',
+      'Browse and read automatically; approve page interactions and typing once per website and AI session, and review sensitive actions.',
   },
   {
     id: 'full',
@@ -118,6 +118,19 @@ export function aiEffectiveAccessMode(
       ceiling && rank[ceiling] < rank[effective] ? ceiling : effective,
     mode,
   );
+}
+
+/** External actions inherit the browser mode, never a cached chat/task override. */
+export function aiExecutionAccessMode(request: {
+  mode: AIAccessMode;
+  taskMode?: AIAccessMode;
+  external: boolean;
+  clientCeiling?: AIAccessMode;
+  relayCeiling?: AIAccessMode;
+}): AIAccessMode {
+  return request.external
+    ? aiEffectiveAccessMode(request.mode, request.clientCeiling, request.relayCeiling)
+    : request.taskMode ?? request.mode;
 }
 
 /** Private context does not downgrade explicit Full browser access. */

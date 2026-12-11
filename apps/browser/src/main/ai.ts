@@ -28,6 +28,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  powerMonitor,
   webContents,
   WebContents,
   IpcMainInvokeEvent,
@@ -125,7 +126,7 @@ import { aiDeveloperProjectInfo, aiLinkDeveloperProject } from './siteDeveloperL
 import { aiWorkspaceTool } from './aiWorkspace';
 import { AIRunCapCounter, AIRunCaps, aiRunCaps } from '../browser/aiRunCaps';
 import { AI_AUDIT_FILE, AIAuditApproval, AIAuditLog, aiAuditSince } from './aiAudit';
-import { MCPClientContext, mcpCappedMode } from './mcpClients';
+import { MCPClientContext } from './mcpClients';
 import { getBrowserPreferences } from './preferences';
 import { linkedProjectFolder } from './developerProject';
 import { projectFileNavigation } from './projectFileNavigation';
@@ -155,6 +156,7 @@ import type { AITaskInput, AITaskOutcome } from '../browser/aiTasks';
 import { aiExtraction, extractAIPage } from '../browser/aiExtraction';
 import {
   requiresAIActionReview,
+  aiExecutionAccessMode,
   requiresAIPrivateActionReview,
   aiEffectiveAccessMode,
   AIAccessMode,
@@ -212,7 +214,6 @@ import {
   AIRunScope,
   aiActionClass,
   aiHardFloor,
-  aiRunNeedsConsent,
   aiSensitiveAction,
   inferActScope,
   inferScriptScope,
@@ -1491,10 +1492,19 @@ return function registerScopedAI(
   let { accessMode } = composerPreferences.value;
   let taskAccessMode: AIAccessMode | undefined;
   const externalAccessReview = new MCPAccessReview();
+  const effectiveAccessMode = () => {
+    const state = executionState();
+    const client = state.externalClient;
+    const savedClient = client && mcp?.clients().find(item => item.id === client.id);
+    return aiExecutionAccessMode({ mode: accessMode, taskMode: state.taskAccessMode,
+      external: !!state.externalRun,
+      clientCeiling: savedClient ? savedClient.ceiling : client?.ceiling,
+      relayCeiling: state.relayConnector?.ceiling });
+  };
   const permissionStatus = (): AIAccessStatus => ({
     mode: accessMode,
-    effectiveMode: executionState().taskAccessMode ?? accessMode,
-    taskOnly: executionState().taskAccessMode !== undefined,
+    effectiveMode: effectiveAccessMode(),
+    taskOnly: !executionState().externalRun && executionState().taskAccessMode !== undefined,
   });
   let authorityRevision = 0;
   const permissionsChanged = (shared = false) => {
@@ -1532,7 +1542,7 @@ return function registerScopedAI(
     permissionsChanged(true);
   };
   const actionSource = (approved = false) =>
-    aiPageActionSource(executionState().taskAccessMode ?? accessMode, approved);
+    aiPageActionSource(effectiveAccessMode(), approved);
   /**
    * Actions whose target may be re-resolved by fingerprint when the DOM was
    * re-rendered. Uploads, drags and coordinate actions fail closed instead.
@@ -1624,7 +1634,7 @@ return function registerScopedAI(
     const contents = sourceId ? access.contents(sourceId) : undefined;
     const scope = executionState().groupId;
     const revision = executionState().authorityRevision;
-    const mode = executionState().taskAccessMode ?? accessMode;
+    const mode = effectiveAccessMode();
     return withAIActionBinding(
       [hostContents, ...(contents ? [contents] : [])],
       controllers.bind(() => {
@@ -1635,7 +1645,7 @@ return function registerScopedAI(
           !host.isDestroyed() &&
           executionState().groupId === scope &&
           executionState().authorityRevision === revision &&
-          (executionState().taskAccessMode ?? accessMode) === mode &&
+          (effectiveAccessMode()) === mode &&
           (!sourceId ||
             (!!current &&
               actionFingerprint(current) === identity &&
@@ -1694,7 +1704,7 @@ return function registerScopedAI(
       }
       return {response:1, checkboxChecked:false};
     };
-    const mode = executionState().taskAccessMode ?? accessMode;
+    const mode = effectiveAccessMode();
     const privateReview =
       forcePrivateReview ||
       ((executionState().externalRun ? mcp.privateDataDisclosed() : executionState().disclosureTaskPrivate) &&
@@ -1722,16 +1732,21 @@ return function registerScopedAI(
       return allowed();
     if (!requiresAIActionReview({mode, tool:name, safeInteraction, privateContext:privateReview,
       hardFloor, scopeReview:forceScopeReview, forceReview})) return allowed();
-    // Standard mode inside a run: the single run consent already covered this
-    // class and website, unless the action is sensitive or was forced.
-    if (
-      !hardFloor &&
-      !privateReview &&
-      !forceScopeReview &&
-      !forceReview &&
-      !aiSensitiveAction(name) &&
-      executionState().activeRun?.consent.covers(actionClass, origin)
-    )
+    // Reuse a concrete interaction approval only within this controller's
+    // current authority and private context. Sensitive/forced actions stay separate.
+    const actionConsent = executionState().actionConsent;
+    const consentContext = JSON.stringify([executionState().authorityRevision,
+      executionState().groupId, mode, executionState().externalClient?.ceiling,
+      executionState().relayConnector?.ceiling, aiRecipient(), privateBrowserContext(), personalDataRevision()]);
+    actionConsent.covers(undefined, undefined, consentContext);
+    const reusableInteraction = mode === 'standard' &&
+      (actionClass === 'interact' || actionClass === 'type') &&
+      !hardFloor && !forcePrivateReview && !forceScopeReview && !forceReview && !aiSensitiveAction(name);
+    if (reusableInteraction && actionConsent.covers(actionClass, origin, consentContext))
+      return allowed();
+    if (actionClass !== 'interact' && actionClass !== 'type' &&
+        !privateReview && !hardFloor && !forceScopeReview && !forceReview &&
+        !aiSensitiveAction(name) && executionState().activeRun?.consent.covers(actionClass, origin))
       return allowed();
     const privacyEpoch = privateReview ? personalDataRevision() : undefined;
     const controller = executionState().externalRun || executionState().run;
@@ -1746,13 +1761,17 @@ return function registerScopedAI(
             })
           : () => {};
         try {
+          const approvalDetail = reusableInteraction
+            ? `${options.detail || ''}\n\nAllow ${actionClass === 'type' ? 'typing' : 'page interactions'} on ${origin || 'this website'} for this AI session. Permission, group or private-data changes require a new approval.`
+            : options.detail || '';
           const answer = await dialog.showMessageBox(host, {
             ...options,
+            detail: approvalDetail,
             ...(privateReview
               ? {
                   title: 'Allow AI action',
                   detail: `This chat includes private information. Allow this action only if it matches your request.\n\n${
-                    options.detail || ''
+                    approvalDetail
                   }`,
                 }
               : {}),
@@ -1781,10 +1800,13 @@ return function registerScopedAI(
               ? 'review'
               : mode,
           });
-          // A run never asks twice for the same class and website.
+          if (answer.response === 1 && reusableInteraction)
+            actionConsent.remember(actionClass, origin, consentContext);
+          // Other non-sensitive approvals may also be remembered within the run.
           if (
             answer.response === 1 &&
             executionState().activeRun &&
+            actionClass !== 'interact' && actionClass !== 'type' &&
             !hardFloor &&
             !privateReview &&
             !aiSensitiveAction(name)
@@ -1804,11 +1826,11 @@ return function registerScopedAI(
     target: IApp,
     expectedContents: () => WebContents | undefined
   ): AINavigationReview | undefined => {
-    if (!requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext())) return undefined;
+    if (!requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext())) return undefined;
     const epoch = personalDataRevision();
     const scope = executionState().groupId;
     const revision = executionState().authorityRevision;
-    const mode = executionState().taskAccessMode ?? accessMode;
+    const mode = effectiveAccessMode();
     const controller = executionState().externalRun || executionState().run;
     const identity = actionFingerprint(target);
     const hostURL = hostContents.getURL();
@@ -1870,7 +1892,7 @@ return function registerScopedAI(
         hostContents.getURL() !== hostURL ||
         executionState().groupId !== scope ||
         executionState().authorityRevision !== revision ||
-        (executionState().taskAccessMode ?? accessMode) !== mode ||
+        (effectiveAccessMode()) !== mode ||
         (executionState().externalRun || executionState().run) !== controller ||
         controller?.signal.aborted ||
         personalDataRevision() !== epoch ||
@@ -2305,6 +2327,7 @@ return function registerScopedAI(
     get disclosureContext() { return disclosureContext; },
     set disclosureContext(value: typeof disclosureContext) { disclosureContext = value; },
     get contextConsent() { return contextConsent; },
+    actionConsent: new AIRunConsent('session', {classes:[], origins:[]}, 'standard'),
     get pauseRequested() { return pauseRequested; },
     set pauseRequested(value: typeof pauseRequested) { pauseRequested = value; },
     get workingTabId() { return workingTabId; },
@@ -2385,6 +2408,7 @@ return function registerScopedAI(
     disclosureContext: '',
     privateInputs: new Map(),
     contextConsent: new AIContextConsent(),
+    actionConsent: new AIRunConsent('session', {classes:[], origins:[]}, 'standard'),
     externalAccessReview: new MCPAccessReview(),
     taint: new AITaintTracker(),
     lastSnapshots: new Map(),
@@ -2447,7 +2471,7 @@ return function registerScopedAI(
     return { groups: externalGroupOptions, sessions: controllers.values()
       .filter(state => !state.conversationId && !!state.agentId)
       .map(state => {
-        const requestedMode = (state.externalRun ? state.externalSessionInfo?.requestedMode : undefined) ?? state.taskAccessMode ?? accessMode;
+        const requestedMode = accessMode;
         const client = state.externalSessionInfo?.client;
         const clientCeiling = clientLimits.find(item => item.id === client?.id)?.ceiling;
         const mode = aiEffectiveAccessMode(requestedMode, clientCeiling, state.externalSessionInfo?.relayCeiling);
@@ -2567,32 +2591,17 @@ return function registerScopedAI(
     executionState().taint.setOwnOrigins(workspaceOwnOrigins(scopeManifest()));
     executionState().taint.read(url);
   };
-  /** Ask once for the whole run in Standard mode; Full and Ask keep their rules. */
-  const consentToRun = async (
+  /** Start a run; concrete actions use the shared permission policy. */
+  const beginRun = async (
     intent: string,
     scope: AIRunScope,
     signal: AbortSignal,
     caps: AIRunCaps = aiRunCaps(undefined)
   ) => {
     if (executionState().activeRun) throw new Error('Another run is already active.');
-    const mode = executionState().taskAccessMode ?? accessMode;
+    const mode = effectiveAccessMode();
     const consent = new AIRunConsent(intent, scope, mode);
-    if (aiRunNeedsConsent(mode, scope)) {
-      const answer = await showBrowserDialog(host, {
-        type: 'question',
-        signal,
-        title: 'Allow AI run',
-        message: intent ? `Allow AI to: ${intent}?` : 'Allow this AI run?',
-        detail: consent.describe(),
-        buttons: ['Cancel', 'Allow run'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      signal.throwIfAborted();
-      if (answer.response !== 1)
-        throw new Error('User declined this run. Do not retry it unchanged.');
-    }
+    signal.throwIfAborted();
     const current: ActiveRun = {
       consent,
       ownedTabs: new Set(),
@@ -2965,7 +2974,7 @@ return function registerScopedAI(
     if (name === 'act') {
       const steps = aiActSteps(args.steps);
       const intent = aiRunIntent(args.intent);
-      const release = await consentToRun(
+      const release = await beginRun(
         intent,
         { ...inferActScope(steps, scopeOrigin()), groups: aiRunGroups(args.groups) },
         signal,
@@ -2991,7 +3000,7 @@ return function registerScopedAI(
     if (name === 'run_script') {
       const source = aiScriptSource(args.source);
       const intent = aiRunIntent(args.intent);
-      const release = await consentToRun(
+      const release = await beginRun(
         intent,
         { ...inferScriptScope(source, scopeOrigin()), groups: aiRunGroups(args.groups) },
         signal,
@@ -3199,11 +3208,11 @@ return function registerScopedAI(
         tabs: () => access.tabs(),
         focused: () => access.focused(),
         groupId: executionState().groupId,
-        mode: executionState().taskAccessMode ?? accessMode,
+        mode: effectiveAccessMode(),
         check: () => signal.throwIfAborted(),
         sessionsFor,
         activeRun: executionState().activeRun,
-        setScope: (next) => changeAIToolScope(next, signal).then(() => {}),
+        setScope: (next) => changeAIToolScope(next, signal).then(() => undefined),
         lastRunTrace: executionState().lastRunTrace,
         skills,
         folder: scopeFolder(),
@@ -3526,13 +3535,13 @@ return function registerScopedAI(
     const navigationDestination = async (value: unknown) => {
       if (typeof value !== 'string' || !isLocalFileURL(value)) return aiURL(value);
       const revision = executionState().authorityRevision;
-      const mode = executionState().taskAccessMode ?? accessMode;
+      const mode = effectiveAccessMode();
       const url = new URL(value).href;
       const allowed = () => mode === 'full' || tabs.some(item => sameLocalDocument(item.url, url) || sameLocalDocument(access.contents(item.id)?.getURL() || '', url)) || Boolean(tab && projectFileNavigation(url, tab));
       if (!allowed()) throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
       await localDocumentURL(fileURLToPath(url));
       signal.throwIfAborted();
-      if (revision !== executionState().authorityRevision || mode !== (executionState().taskAccessMode ?? accessMode))
+      if (revision !== executionState().authorityRevision || mode !== (effectiveAccessMode()))
         throw new Error('AI file access changed. Retry with the current scope.');
       if (!allowed())
         throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
@@ -3587,7 +3596,7 @@ return function registerScopedAI(
           tabs: () => access.tabs(),
           tab,
           groupId: executionState().groupId,
-          mode: executionState().taskAccessMode ?? accessMode,
+          mode: effectiveAccessMode(),
           check,
           openTab: async (url, sourceTabId) =>
             (await tool('new_tab', { tabId: sourceTabId, url }, signal, privateBinding)) as {
@@ -3600,7 +3609,7 @@ return function registerScopedAI(
               signal,
               privateBinding
             )) as { groupId: string; tabId: string },
-          selectGroup: (next) => changeAIToolScope(next, signal).then(() => {}),
+          selectGroup: (next) => changeAIToolScope(next, signal).then(() => undefined),
           updateGroup: access.updateGroup,
           linkFolder: async (sourceTabId, folder) => {
             await aiLinkDeveloperProject(host, sourceTabId, folder);
@@ -3624,7 +3633,7 @@ return function registerScopedAI(
           signal,
           check,
           review: async (message, detail, execution, read, technicalDetail) => {
-            const mode = executionState().taskAccessMode ?? accessMode;
+            const mode = effectiveAccessMode();
             // Text read from a foreign page could be steering this command:
             // tainted shell, script and file writes review in every mode.
             const taintedAction =
@@ -3734,18 +3743,18 @@ return function registerScopedAI(
       name === 'new_tab' || creatingGroup ? await navigationDestination(args.url) : undefined;
     const needsEarlyReview = newDestination
       ? (creatingGroup && executionState().groupId !== null) ||
-        requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext()) ||
+        requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()) ||
         requiresAINavigationApproval(
-          executionState().taskAccessMode ?? accessMode,
+          effectiveAccessMode(),
           (tab && access.contents(tab.id)?.getURL()) || tab?.url || '',
           newDestination
         )
       : (name === 'select_tab' &&
-          ((executionState().taskAccessMode ?? accessMode) === 'ask' ||
-            requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext()))) ||
+          ((effectiveAccessMode()) === 'ask' ||
+            requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()))) ||
         (name === 'scroll' &&
-          (executionState().taskAccessMode ?? accessMode) === 'ask' &&
-          !requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext()));
+          (effectiveAccessMode()) === 'ask' &&
+          !requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()));
     const reviewEarly = async () => {
       if (!needsEarlyReview) return;
       const answer = await bindAction(tab, signal, async (check) => {
@@ -3899,7 +3908,7 @@ return function registerScopedAI(
           );
         }
       }
-      if (requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext()))
+      if (requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()))
         throw new Error(
           'Private navigation requires native tab creation with destination review.'
         );
@@ -4789,7 +4798,7 @@ return function registerScopedAI(
             // card is a hard-floor action: reviewed in every mode unless the
             // group is trusted.
             if (
-              (executionState().taskAccessMode ?? accessMode) === 'ask' ||
+              (effectiveAccessMode()) === 'ask' ||
               (preview.payment && !trustedGroup())
             ) {
               const answer = await approve(
@@ -5522,7 +5531,7 @@ return function registerScopedAI(
     // cost a protocol attach per frame and timed out on busy dev servers.
     // Chromium reports a handler only when it blocks leaving; that rare case
     // asks the human once, and Full access leaves automatically.
-    const departureMode = () => executionState().taskAccessMode ?? accessMode;
+    const departureMode = () => effectiveAccessMode();
     const departurePrompt = async (
       sourceURL: string,
       prompt: Parameters<typeof approve>[1],
@@ -5555,7 +5564,7 @@ return function registerScopedAI(
     const approveDeparture = async (destination: string, check: () => void) => {
       const sourceURL = contents.getURL();
       const review =
-        requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext()) ||
+        requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()) ||
         requiresAINavigationApproval(departureMode(), sourceURL, destination);
       if (review)
         await departurePrompt(
@@ -5682,7 +5691,7 @@ return function registerScopedAI(
         Math.min(2000, Number(args.amount) || 600)
       );
       await bindAction(tab, signal, async (check) => {
-        if (requiresAIPrivateActionReview(executionState().taskAccessMode ?? accessMode, privateBrowserContext())) {
+        if (requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext())) {
           const answer = await approve(name, {
             type: 'question',
             signal,
@@ -7123,7 +7132,7 @@ return function registerScopedAI(
     } finally {
       if (executionState().activeCheckpoint) {
         executionState().activeCheckpoint!.groupId = executionState().groupId;
-        executionState().activeCheckpoint!.accessMode = executionState().taskAccessMode ?? accessMode;
+        executionState().activeCheckpoint!.accessMode = effectiveAccessMode();
       }
       if (executionState().activeCheckpoint && taskId) executionState().activeCheckpoint!.taskId = taskId;
       saveCheckpoint();
@@ -8424,6 +8433,12 @@ return function registerScopedAI(
     stop: () => {
       stopOwnedWork(false).catch(() => {});
     },
+    clientPermissionsChanged: (clientId) => {
+      for (const state of controllers.values()) {
+        if (state.externalSessionInfo?.client?.id === clientId)
+          state.actionConsent.clear();
+      }
+    },
     changed: (status) => {
       executionState().externalAccessReview.cancel();
       notifyMCP(status);
@@ -8456,37 +8471,17 @@ return function registerScopedAI(
       state.agentName = context?.client?.name || context?.connector?.name || context?.sessionName || 'External AI';
       const now = Date.now();
       state.externalSessionInfo = { clientId: context?.clientIdentity || identity,
-        startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: state.taskAccessMode ?? accessMode };
+        startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
       const target = typeof args.tabId === 'string' ? args.tabId : undefined;
       const tab = target ? scopedAITabs(access.tabs(), state.groupId).find(item => item.id === target) : undefined;
       if (tab) state.externalSessionInfo.tabName = (tab.customName || tab.name).replace(/[\u0000-\u001f]/g, '').slice(0, 180);
       executionState().externalRun = controller;
       notifyExternalSessions();
       // A relay connector is capped at its ceiling even in a Full-access group.
-      const previousTask = executionState().taskAccessMode;
-      let capped = false;
+      executionState().relayConnector = connector;
       const client = context?.client;
-      try {
-      if (connector) {
-        executionState().relayConnector = connector;
-        const current = executionState().taskAccessMode ?? accessMode;
-        const allowed = aiEffectiveAccessMode(current, connector.ceiling);
-        if (allowed !== current) {
-          executionState().taskAccessMode = allowed;
-          capped = true;
-        }
-      }
-      // A named client is capped at its own ceiling the same way; the cap
-      // never raises the mode. The client name reaches receipts and the audit log.
       executionState().externalClient = client;
-      if (client?.ceiling) {
-        const current = executionState().taskAccessMode ?? accessMode;
-        const allowed = mcpCappedMode(current, client.ceiling);
-        if (allowed !== current) {
-          executionState().taskAccessMode = allowed;
-          capped = true;
-        }
-      }
+      try {
       emit({
         type: 'status',
         source: 'external',
@@ -8505,11 +8500,7 @@ return function registerScopedAI(
       } finally {
         releaseAIDownloads(identity);
         if (executionState().externalRun === controller) executionState().externalRun = undefined;
-        if (connector) {
-          executionState().relayConnector = undefined;
-          if (capped && executionState().taskAccessMode === connector.ceiling) executionState().taskAccessMode = previousTask;
-        }
-        if (client?.ceiling && capped && executionState().taskAccessMode !== previousTask) executionState().taskAccessMode = previousTask;
+        executionState().relayConnector = undefined;
         executionState().externalClient = undefined;
         if (executionState().dialogs.busy())
           emit({
@@ -8555,6 +8546,11 @@ return function registerScopedAI(
     },
   });
   relay.mcpChanged(mcp.status().enabled && mcp.status().running).catch(() => {});
+  const resumeRelay = () => {
+    if (relay?.status().enabled && mcp.status().enabled && mcp.status().running)
+      relay.command({ action: 'retry' }).catch(() => {});
+  };
+  powerMonitor?.on('resume', resumeRelay);
   ipcMain.handle('ai-takeover', async (event) => {
     trusted(event);
     executionState().composerQueue?.pause();
@@ -8849,6 +8845,7 @@ return function registerScopedAI(
     executionState().externalRun?.abort();
     executionState().dialogs.stop().catch(() => {});
     relay?.dispose().catch(() => {});
+    powerMonitor?.removeListener('resume', resumeRelay);
     relay = undefined;
     externalShutdown = mcp.dispose();
     if (privateMode) {

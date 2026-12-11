@@ -1,6 +1,7 @@
 import {
   aiAccessMode,
   aiEffectiveAccessMode,
+  aiExecutionAccessMode,
   requiresAIActionReview,
   requiresAIPrivateActionReview,
   requiresAIApproval,
@@ -143,4 +144,13 @@ it('uses one effective-mode calculation for chat and every external client limit
   expect(aiEffectiveAccessMode('full', 'standard', 'full')).toBe('standard');
   expect(aiEffectiveAccessMode('standard', 'full')).toBe('standard');
   expect(aiEffectiveAccessMode('full', 'standard', 'ask')).toBe('ask');
+});
+
+
+it('uses live browser permissions for external actions rather than stale task overrides', () => {
+  expect(aiExecutionAccessMode({mode:'full',taskMode:'standard',external:true,clientCeiling:'full'})).toBe('full');
+  expect(aiExecutionAccessMode({mode:'full',taskMode:'ask',external:true})).toBe('full');
+  expect(aiExecutionAccessMode({mode:'full',taskMode:'standard',external:false})).toBe('standard');
+  expect(aiExecutionAccessMode({mode:'full',external:true,clientCeiling:'standard'})).toBe('standard');
+  expect(aiExecutionAccessMode({mode:'full',external:true,relayCeiling:'ask'})).toBe('ask');
 });

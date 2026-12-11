@@ -1,7 +1,7 @@
 import { Switch } from '@radix-ui/themes';
 import { useId, useState } from 'react';
 import { AIGroupContextControl } from './AIGroupContextControl';
-import type { AIGroupContextPolicy } from '../../browser/aiGroupContextPolicy';
+import { AI_GROUP_CONTEXT_DEFAULT, type AIGroupContextPolicy } from '../../browser/aiGroupContextPolicy';
 import {
   AI_CONTEXT_WINDOWS,
   type AIContextWindow,
@@ -19,7 +19,7 @@ export function AIThinkingSlider({
   contextWindow = 0,
   onContextWindowChange,
   contextWindowLimit,
-  groupContextPolicy = 'ask-per-session',
+  groupContextPolicy = AI_GROUP_CONTEXT_DEFAULT,
   onGroupContextPolicyChange,
 }: {
   options: ThinkingOption[];

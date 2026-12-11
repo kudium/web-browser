@@ -1,3 +1,4 @@
+import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
 import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
 import { parseTabReference, resolveTabReference, tabDeepLink } from '../../../browser/tabReferences';
@@ -2365,7 +2366,7 @@ export function Main() {
         if (request.action === 'extension-group-update') {
           let error: string | undefined;
           try {
-            applyWorkspaceMutation(request.groupChanges || [], request.groupAdditions);
+            applyWorkspaceMutation(request.groupChanges || [], request.groupAdditions, request.groupOrder);
           } catch (failure) { error = String(failure); }
           browser.command({ id: '', action: 'extension-group-result', mutationId: request.mutationId, error });
           return;
@@ -3285,6 +3286,8 @@ export function Main() {
     const members = groupTabs(current, tab);
     const group = members[0];
     const favorite = members.some(item => item.favorite);
+    if (scopeActive && !resolvedScope.included.has(groupKey(tab))) changeScope(EMPTY_SPACE_SCOPE);
+    if (group.pinned === false && !showUnpinnedGroups) setShowUnpinnedGroups(true);
     closePreview();
     if (!favorite) {
       const branch = folderTabBranches(members, nestedLinkTabs).find(root =>
@@ -3316,7 +3319,8 @@ export function Main() {
       : `.sidebar-group-tab-select[data-sidebar-tab-id="${CSS.escape(revealRequest.tabId)}"]`;
     const element = document.querySelector<HTMLElement>(selector);
     if (!element || !element.offsetHeight || element.closest('[inert]')) return;
-    element.scrollIntoView({ block: 'nearest' });
+    element.scrollIntoView({ block: 'center', inline: 'nearest',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     browser.command({ id: '', action: 'focus-chrome' });
     element.focus({ preventScroll: true });
     setRevealRequest(undefined);
@@ -3715,6 +3719,20 @@ export function Main() {
                       onDrop={event => dropTab(event, branch.tab, 'horizontal', branch.tab.id)}
                     />
                   ))}
+                  <button
+                    type="button"
+                    className="new-tab-button sidebar-group-add-tab"
+                    aria-label={`Add tab in ${item.sessionName || item.name}`}
+                    title="Add tab in this group"
+                    tabIndex={expanded ? 0 : -1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openGroupTab(item);
+                    }}
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                    <span>Add tab</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -4999,6 +5017,7 @@ export function Main() {
                   </IconButton>
                 </Tooltip>
               </SpaceHeading>
+              <div className="sidebar-tab-list-region">
               <nav
                 id="space-group-list"
                 ref={scopeList}
@@ -5530,6 +5549,12 @@ export function Main() {
                   )}
                 </div>
               </nav>
+              {!compact && selected && !selected.archived && !lockedGroup(selected) &&
+                (selected.spaceId || 'default') === active.id && (
+                <ActiveTabLocator tab={selected} groupId={groupKey(selected)} list={scopeList}
+                  onReveal={() => revealSearchTab(selected)} />
+              )}
+              </div>
             </>
           )}
         </SidebarPager>
@@ -6065,6 +6090,7 @@ export function Main() {
                 menuPaneRequest={menuPaneRequest}
                 promptRequest={aiPromptRequest}
                 focusedTabId={selected?.id}
+                focusedTabURL={state?.url || selected?.url}
                 onOpenLink={(url, groupId) => {
                   if (groupId === null) return openDiscoveryLink(url);
                   const item = terminalLinkTab(AppManager.getAll(), groupId, url, active.id);

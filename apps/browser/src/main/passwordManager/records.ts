@@ -6,6 +6,14 @@ import type {
   PersonalMatch,
 } from '../../browser/passwordManager';
 
+export function summaryFieldNames(item: { kind: string; username?: string; hasPassword?: boolean; fields: { name: string }[] }) {
+  return Array.from(new Set([
+    ...(item.kind === 'login' && item.username ? ['Username'] : []),
+    ...item.fields.filter(field => field.name.trim()).map(field => field.name.trim().slice(0, 120)),
+    ...(item.kind === 'login' && item.hasPassword ? ['Password'] : []),
+  ])).slice(0, 50);
+}
+
 export function summaryOf(item: VaultItem): VaultSummary {
   const { password, fields, notes, document, source, todo, ...metadata } = item;
   return {
@@ -14,6 +22,7 @@ export function summaryOf(item: VaultItem): VaultSummary {
       ? { label: source.label, capturedAt: source.capturedAt }
       : undefined,
     fieldCount: fields.length,
+    fieldNames: summaryFieldNames({ ...item, hasPassword: !!password, fields: fields.filter(field => field.value) }),
     ...(todo
       ? {
           noteType: 'todo' as const,

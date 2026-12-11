@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 function patchSource(source) {
+  source = source.replace(/invokeExtension2\("downloads\.([a-zA-Z]+)", \{ noop: true \}\)/g, 'invokeExtension2("downloads.$1")');
+  source = source.replace('get: invokeExtension2("topSites.get", { noop: true, defaultResponse: [] })', 'get: invokeExtension2("topSites.get")');
   if (!source.includes('// Kudium: runtime contexts v1')) {
     const anchor = '              openOptionsPage: invokeExtension2("runtime.openOptionsPage"),';
     if (!source.includes(anchor)) throw new Error('Runtime contexts need dependency review');

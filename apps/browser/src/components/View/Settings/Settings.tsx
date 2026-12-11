@@ -234,6 +234,8 @@ export function Settings() {
   });
   const [personalDataScope, setPersonalDataScope] = useState(() =>
     new URLSearchParams(window.location.hash.split('?')[1] || '').get('scope') || 'browser');
+  const [personalDataAddRequest, setPersonalDataAddRequest] = useState(() =>
+    new URLSearchParams(window.location.hash.split('?')[1] || '').get('action') === 'add' ? 1 : 0);
   const [query, setQuery] = useState('');
   const [startPreviewOpen, setStartPreviewOpen] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState(() => {
@@ -246,7 +248,11 @@ export function Settings() {
     () =>
       window.electron?.browser?.onPreferenceSection?.((request) => {
         const [next, params] = request.split('?');
-        if (next === 'passwords') setPersonalDataScope(new URLSearchParams(params || '').get('scope') || 'browser');
+        if (next === 'passwords') {
+          const request = new URLSearchParams(params || '');
+          setPersonalDataScope(request.get('scope') || 'browser');
+          if (request.get('action') === 'add') setPersonalDataAddRequest((value) => value + 1);
+        }
         if (['apps', 'spaces', 'archive'].includes(next)) {
           setWorkspaceTab(next);
           setSection('apps');
@@ -508,7 +514,7 @@ export function Settings() {
               </AISettingsPage>
             )}
             {item.id === 'passwords' && (
-              <PasswordManager tabs={AppManager.getAll()} initialScope={personalDataScope} />
+              <PasswordManager tabs={AppManager.getAll()} initialScope={personalDataScope} addRequest={personalDataAddRequest} onAddHandled={() => setPersonalDataAddRequest(0)} />
             )}
             {item.id === 'passwords' && preferenceControls.some(control =>
               control.section === 'passwords' && (!filter || matches(`${item.title} ${control.title} ${control.description}`))

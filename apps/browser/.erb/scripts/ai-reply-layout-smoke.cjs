@@ -120,7 +120,7 @@ app.whenReady().then(async () => {
         assert.equal(await run('window.configuration.contextWindow'),16384);
         assert(await run(`(()=>{const r=document.querySelector(${JSON.stringify(windowSelector)}).getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Context selector fits');
         const policySelector = await run(`(()=>{const label=[...document.querySelectorAll('label')].find(e=>e.textContent==='Group context');return '#'+CSS.escape(label.htmlFor);})()`);
-        assert.equal(await run(`document.querySelector(${JSON.stringify(policySelector)}).value`),'ask-per-session');
+        assert.equal(await run(`document.querySelector(${JSON.stringify(policySelector)}).value`),'always-allow');
         await run(`(()=>{const e=document.querySelector(${JSON.stringify(policySelector)});e.value='always-allow';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(100);
         assert.equal(await run('window.configuration.groupContextPolicy'),'always-allow');
         assert(await run(`(()=>{const e=document.querySelector(${JSON.stringify(policySelector)}),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Group policy fits narrow model picker');

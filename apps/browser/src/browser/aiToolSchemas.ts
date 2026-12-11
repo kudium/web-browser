@@ -657,7 +657,7 @@ const properties: Record<string, Record<string, unknown>> = {
     type: 'array',
     maxItems: 16,
     items: { type: 'string' },
-    description: 'Group IDs this run may switch to with switch_group; listed in the single run consent. A switch outside them fails.',
+    description: 'Group IDs this run may request with switch_group. Group context policy still applies; a switch outside them fails.',
   },
   script: {
     type: 'string',
@@ -886,7 +886,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
   find_tabs:
     'Search open tabs by fuzzy query over title, URL, group name and signed-in account reference, filtered by origin, groupId or signedIn. Returns group, tab and session fields (account names only, never values). Use encoding:"lines" for a compact list.',
   switch_group:
-    'Switch to a declared group inside a consented run. Full access also supports any available group or null for All groups; other modes reject undeclared groups. Every actual context change follows the Group context setting, including within a run. Accepts the same group IDs, links and aliases as set_scope.',
+    'Switch to a declared group inside a run. Full access also supports any available group or null for All groups; other modes reject undeclared groups. Every actual context change follows the Group context setting, including within a run. Accepts the same group IDs, links and aliases as set_scope.',
   save_flow:
     'Turn the last run’s receipts (or given receipts) into a replayable run_script body that targets controls by selector, and save it after native review as a group skill or as .kudium/flows/<name>/SKILL.md in the linked project. Replay it with run_script.',
   read_clipboard:

@@ -1,3 +1,6 @@
+jest.mock('../main/extensionPrivacy', () => ({ ...jest.requireActual('../main/extensionPrivacy'), attachExtensionPrivacy: jest.fn() }));
+jest.mock('../main/extensionDownloads', () => ({ attachExtensionDownloads: jest.fn() }));
+jest.mock('../main/extensionTopSites', () => ({ attachExtensionTopSites: jest.fn() }));
 import { EventEmitter } from 'events';
 jest.mock('../main/extensionSidePanels', () => ({ attachExtensionSidePanels: jest.fn() }));
 jest.mock('../main/extensionBrowserAPIs', () => ({ attachExtensionBrowserAPIs: jest.fn() }));

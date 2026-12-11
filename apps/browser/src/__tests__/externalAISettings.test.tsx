@@ -917,3 +917,30 @@ it('refreshes copied configuration after a token reset without rescanning agents
   act(() => listener({ ...running, credentialRevision: 1 }));
   await waitFor(() => expect(config.value).toContain('new-test-token'));
 });
+
+it('keeps the relay card compact and retries without creating another device', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  const relay = { enabled: true, paired: true, connected: false, relayUrl: 'https://browser.kudium.com', deviceId: 'fixture', urls: { path: 'https://browser.kudium.com/relay/d/fixture/mcp' }, reconnectInMs: 1000, error: 'The relay did not respond. Retrying automatically.', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true } };
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn().mockResolvedValue(relay) });
+  render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'retry' });
+  expect(screen.getByText('Connection details').parentElement).not.toHaveAttribute('open');
+  expect(screen.queryByText(/No remote connectors yet/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Copy connector URL' })).toHaveClass('workspace-row-action', 'ai-setup-copy');
+});
+
+it('does not overwrite a fresh relay connection event with an older command reply', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { enabled: true, paired: true, connected: false, relayUrl: 'https://browser.kudium.com', error: 'Old connection error', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true } };
+  let emit!: (status: Status) => void;
+  let complete!: (status: Status) => void;
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }), mcpRelay: jest.fn(request => request.action === 'status' ? Promise.resolve(relay) : new Promise<Status>(resolve => { complete = resolve; })) });
+  render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  fireEvent.click(await screen.findByRole('switch', { name: 'Allow project tools remotely' }));
+  act(() => emit({ ...relay, connected: true, error: undefined }));
+  await act(async () => complete(relay));
+  expect(screen.getByText('Connected')).toBeInTheDocument();
+  expect(screen.queryByText('Old connection error')).not.toBeInTheDocument();
+});

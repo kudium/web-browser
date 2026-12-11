@@ -513,6 +513,7 @@ export function createMCPController(options: {
   stop: () => void;
   sessionClosed?: (id: string) => void;
   changed: (status: MCPStatus) => void;
+  clientPermissionsChanged?: (id: string) => void;
   /** Tests pass a platform whose trust store command is absent. */
   certificatePlatform?: NodeJS.Platform;
 }) {
@@ -1180,6 +1181,15 @@ export function createMCPController(options: {
       } catch (reason) {
         clients = previous;
         throw reason;
+      }
+      if (previous.list(!!connectorToken).find(item => item.id === id)?.ceiling !==
+          clients.list(!!connectorToken).find(item => item.id === id)?.ceiling) {
+        options.clientPermissionsChanged?.(id);
+        const credential = id === MCP_DEFAULT_CLIENT_ID ? connectorToken : clients.byId(id)?.token;
+        // Dismiss reviews captured under the old limit. Keep the session and
+        // other clients alive so the next call uses the new permission.
+        if (credential) agentRequests.get(credential)?.forEach(request =>
+          request.controller.abort(new Error('Client permissions changed. Retry using the current permission.')));
       }
       options.changed(status());
     },

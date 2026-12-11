@@ -193,15 +193,15 @@ export function registerElectronBrowser(
   };
   let developerWindows: ReturnType<typeof registerSiteDeveloperWindows>;
   let synchronizingExtensions = false;
-  const groupMutations = new Map<string, { window: BrowserWindow; changes: { id: string; changes: Partial<IApp> }[]; additions: IApp[]; finish(error?: string): void }>();
+  const groupMutations = new Map<string, { window: BrowserWindow; changes: { id: string; changes: Partial<IApp> }[]; additions: IApp[]; order?: string[]; finish(error?: string): void }>();
   // The renderer owns the workspace: group edits round-trip through it and
   // resolve once it confirms the save (extension tab groups and AI share this).
-  const updateGroupTabs = (owner: BrowserWindow, changes: { id: string; changes: Partial<IApp> }[], additions: IApp[] = []) =>
+  const updateGroupTabs = (owner: BrowserWindow, changes: { id: string; changes: Partial<IApp> }[], additions: IApp[] = [], order?: string[]) =>
     new Promise<void>((resolve, reject) => {
       const mutationId = randomUUID();
       const timer = setTimeout(() => { groupMutations.delete(mutationId); reject(new Error('The workspace did not save the group change')); }, 10000);
-      groupMutations.set(mutationId, { window: owner, changes, additions, finish(error) { clearTimeout(timer); error ? reject(new Error(error)) : resolve(); } });
-      owner.webContents.send('browser-tab-request', { action: 'extension-group-update', mutationId, groupChanges: changes, groupAdditions: additions });
+      groupMutations.set(mutationId, { window: owner, changes, additions, order, finish(error) { clearTimeout(timer); error ? reject(new Error(error)) : resolve(); } });
+      owner.webContents.send('browser-tab-request', { action: 'extension-group-update', mutationId, groupChanges: changes, groupAdditions: additions, groupOrder: order });
     });
   const releaseExtensionWorkspace = privateMode ? () => {} : registerExtensionWorkspace({
     apps: () => [...configurations.values()],
@@ -212,6 +212,7 @@ export function registerElectronBrowser(
       if (isGroupLocked(app) || removals.blocks(app)) throw new Error('Unlock this group before changing it');
     },
     update: (owner, changes) => updateGroupTabs(owner, changes),
+    reorder: (owner, order) => updateGroupTabs(owner, [], [], order),
   });
   const retiringTabs = new Set<number>();
   const closingHosts = new WeakSet<BrowserWindow>();
@@ -292,11 +293,13 @@ export function registerElectronBrowser(
   const storagePressure = registerStoragePressure(window);
   const keyboard = (
     contents: WebContents,
-    dataScope: () => string | undefined = () => undefined
+    dataScope: () => string | undefined = () => undefined,
+    tabId: () => string | undefined = () => undefined,
+    active: () => boolean = () => true,
   ) => {
     storagePressure.watch(contents);
     if (!privateMode && contents !== window.webContents) {
-      registerPasswordPage(contents, dataScope);
+      registerPasswordPage(contents, dataScope, tabId, active);
       registerTranslationPage(contents, () => !getGroupLocks().locked((dataScope() || '').replace(/^group:/, '')), () => { for (const [id, view] of views) if (view.webContents === contents) publish(id, view); }, (title, message, type) => { void showAppToast(window, {id:`page-translation-${contents.id}`, title, message, type}).catch(() => {}); });
     }
     const stopCapture = captureTabShortcuts(contents);
@@ -937,9 +940,11 @@ export function registerElectronBrowser(
                 });
             }
           );
-        keyboard(contents, () =>
-          personalDataScope(configurations.get(item.id) || item)
-        );
+        keyboard(contents, () => personalDataScope(configurations.get(item.id) || item), () => item.id,
+          () => {
+            try { return visible.has(item.id) && !suspended && focusedId === item.id; }
+            catch { return false; }
+          });
         contents.on('before-input-event', (_, input) => {
           if (
             input.type === 'keyDown' &&
@@ -1861,6 +1866,14 @@ export function registerElectronBrowser(
         if (current) configurations.set(patch.id, { ...current, ...patch.changes });
       }
       if (!request.error) for (const app of pending.additions) configurations.set(app.id, app);
+      if (!request.error && pending.order) {
+        const positions = new Map(pending.order.map((id,index)=>[id,index]));
+        const existing = [...configurations.entries()];
+        const reordered = existing.filter(([id])=>positions.has(id)).sort(([a],[b])=>positions.get(a)!-positions.get(b)!);
+        let next = 0;
+        configurations.clear();
+        for (const entry of existing) { const [id,config] = positions.has(entry[0]) ? reordered[next++] : entry; configurations.set(id,config); }
+      }
       if (!request.error) workspaceSync?.refresh();
       pending.finish(request.error);
       return;

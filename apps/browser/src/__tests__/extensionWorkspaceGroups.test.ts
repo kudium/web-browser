@@ -50,6 +50,7 @@ function fixture() {
     assertAccess: () => {
       if (locked) throw new Error('Locked');
     },
+    reorder: async (_window, order) => { const byId = new Map(apps.map(app=>[app.id,app])); apps = order.map(id=>byId.get(id)!); },
     update: async (_window, changes) => {
       apps = apps.map((app) => ({
         ...app,
@@ -132,4 +133,16 @@ test('workspace groups reject foreign profiles and locked groups', async () => {
   } finally {
     f.release();
   }
+});
+
+test('moves a group through the workspace reorder path and retains the foreign group',async()=>{
+ const f=fixture();try {
+  const workspace=extensionWorkspaceGroups(f.session)!;
+  const created=await workspace.group([f.tabs.get('b') as any]);
+  await workspace.move(created,0);
+  expect(f.apps().map(app=>app.id)).toEqual(['b','a','foreign']);
+  expect(f.apps().find(app=>app.id==='foreign')?.sessionProfileId).toBe('other');
+  await expect(workspace.move(created,0,999)).rejects.toThrow('another window');
+  f.lock();await expect(workspace.move(created,0)).rejects.toThrow('Locked');
+ }finally{f.release();}
 });

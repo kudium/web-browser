@@ -102,6 +102,7 @@ class FakeSocket extends EventEmitter implements RelaySocketLike {
   }
   open() {
     this.onopen?.({});
+    this.receive({ type: 'hello', version: 1, deviceId: 'dev-1', urls: { path: 'https://relay.test/relay/d/dev-1/mcp' }, pingIntervalMs: 20000, idleTimeoutMs: 1800000 });
   }
   receive(frame: unknown) {
     this.onmessage?.({ data: JSON.stringify(frame) });
@@ -285,7 +286,8 @@ it('turns everything off within the call when external control or the relay is d
     await h.client.command({ action: 'enable', enabled: false });
     expect(h.client.status()).toMatchObject({ enabled: false, connected: false, paired: true });
     expect(JSON.parse(fs.readFileSync(h.filename, 'utf8')).enabled).toBe(false);
-    expect(h.requests.length).toBe(count);
+    expect(h.requests.length).toBe(count + 1);
+    expect(h.requests.at(-1)?.url).toBe('https://relay.test/relay/devices/dev-1/enabled');
     // Enabling again while external control is off waits instead of connecting.
     await h.client.command({ action: 'enable', enabled: true });
     expect(h.sockets).toHaveLength(1);
@@ -538,5 +540,71 @@ it('disables the remote device if external control turns off during activation',
     expect(fetchImpl).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ body: '{"enabled":false}' }));
     expect(h.client.status().enabled).toBe(false);
     expect(h.sockets).toHaveLength(0);
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+
+it('restores saved pairing and URL on restart without creating another device', async () => {
+  const createDevice = jest.fn();
+  const h = harness({ enabled: true, relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij', deviceId: 'dev-1', connectors: { c1: { name: 'Claude', ceiling: 'full', requests: 2 } } }, createDevice);
+  try {
+    expect(h.client.status().urls?.path).toBe('https://relay.test/relay/d/dev-1/mcp');
+    await h.client.mcpChanged(true);
+    expect(h.sockets).toHaveLength(1);
+    h.sockets[0].onopen?.({});
+    expect(h.client.status().connected).toBe(false);
+    h.sockets[0].open();
+    expect(h.client.status().connected).toBe(true);
+    h.sockets[0].drop();
+    expect(h.client.status().urls?.path).toBe('https://relay.test/relay/d/dev-1/mcp');
+    expect(h.client.status().connectors[0].ceiling).toBe('full');
+    expect(createDevice).not.toHaveBeenCalled();
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it('bounds stalled upgrades and missing hello, recovers a dead heartbeat, and cancels timers when disabled', async () => {
+  jest.useFakeTimers();
+  const h = harness({ enabled: true, relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij' });
+  try {
+    await h.client.mcpChanged(true);
+    const staleOpen = h.sockets[0].onopen;
+    jest.advanceTimersByTime(15000);
+    expect(h.sockets[0].closed).toBeDefined();
+    expect(h.client.status()).toMatchObject({ connected: false, reconnectInMs: 10 });
+    jest.advanceTimersByTime(10);
+    expect(h.sockets).toHaveLength(2);
+    staleOpen?.({});
+    expect(h.client.status().connected).toBe(false);
+    h.sockets[1].onopen?.({});
+    jest.advanceTimersByTime(15000);
+    expect(h.sockets[1].closed).toBeDefined();
+    jest.advanceTimersByTime(10);
+    h.sockets[2].open();
+    jest.advanceTimersByTime(40000);
+    h.sockets[2].receive({ type: 'ping' });
+    jest.advanceTimersByTime(10000);
+    expect(h.client.status().connected).toBe(true);
+    jest.advanceTimersByTime(35000);
+    expect(h.client.status().connected).toBe(false);
+    await h.client.command({ action: 'enable', enabled: false });
+    jest.advanceTimersByTime(60000);
+    expect(h.sockets).toHaveLength(3);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally { await h.client.dispose(); h.cleanup(); jest.useRealTimers(); }
+});
+
+it('retries errors immediately without resetting pairing or accepting old socket callbacks', async () => {
+  const h = harness({ enabled: true, relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij', deviceId: 'dev-1' });
+  try {
+    await h.client.mcpChanged(true);
+    const staleMessage = h.sockets[0].onmessage;
+    h.sockets[0].onerror?.({});
+    expect(h.client.status().error).toContain('Retrying');
+    await h.client.command({ action: 'retry' });
+    expect(h.sockets).toHaveLength(2);
+    staleMessage?.({ data: JSON.stringify({ type: 'hello', version: 1, deviceId: 'old', urls: { path: 'https://old.test' }, pingIntervalMs: 20000, idleTimeoutMs: 1800000 }) });
+    expect(h.client.status().deviceId).toBe('dev-1');
+    h.sockets[1].open();
+    expect(h.client.status()).toMatchObject({ connected: true, paired: true });
   } finally { await h.client.dispose(); h.cleanup(); }
 });

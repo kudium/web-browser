@@ -55,13 +55,13 @@ beforeEach(() => {
     },
   });
 });
-it('defaults group context to per-session approval and saves it without applying unsaved provider edits', async () => {
+it('defaults group context to Always allow and saves it without applying unsaved provider edits', async () => {
   const settings = window.electron.ai.settings as jest.Mock;
   settings.mockImplementation(async (patch) => ({
     ...AI_DEFAULTS,
     hasKey: false,
     remembered: false,
-    groupContextPolicy: patch?.groupContextPolicy || 'ask-per-session',
+    groupContextPolicy: patch?.groupContextPolicy || 'always-allow',
   }));
   render(
     <Theme>
@@ -72,7 +72,7 @@ it('defaults group context to per-session approval and saves it without applying
     name: 'Group context',
   });
   await waitFor(() => expect(control).toBeEnabled());
-  expect(control).toHaveValue('ask-per-session');
+  expect(control).toHaveValue('always-allow');
   fireEvent.change(screen.getByLabelText('API endpoint'), {
     target: { value: 'https://unsaved.example/v1' },
   });
@@ -104,11 +104,11 @@ it('keeps the saved group policy and shows errors if the change is rejected', as
   settings.mockRejectedValueOnce(
     new Error('Stop the current run before changing settings.'),
   );
-  fireEvent.change(control, { target: { value: 'always-allow' } });
+  fireEvent.change(control, { target: { value: 'ask-per-session' } });
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Stop the current run',
   );
-  expect(control).toHaveValue('ask-per-session');
+  expect(control).toHaveValue('always-allow');
 });
 it('expands Ollama setup inside Provider and checks local models only on request', async () => {
   const localModels = jest.fn().mockResolvedValue({

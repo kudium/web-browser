@@ -1,3 +1,4 @@
+import { compareScopedAutofill } from '../../browser/autofillPriority';
 import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
 import { todosChanged } from '../todoEvents';
 import { validateTodo } from '../../browser/todos';
@@ -27,6 +28,7 @@ import {
 } from '../../browser/passwordManager';
 import {
   summaryOf,
+  summaryFieldNames,
   effectiveRecords,
   difference,
   safeRecord,
@@ -94,13 +96,13 @@ export class PasswordVault {
   }
 
   private fillIndex?: AutofillMetadataCache;
-  autofillAvailability(origin: string, scope?: string) {
+  autofillAvailability(origin: string, scope?: string, available?: (scope: string) => boolean) {
     if (
       this.cachedSummary &&
       (!this.cachedSummary.enabled || !this.cachedSummary.autofill)
     )
       return [];
-    return this.fillIndex?.availability(secureOrigin(origin), scope);
+    return this.fillIndex?.availability(secureOrigin(origin), scope, available);
   }
 
   private cachedSummary?: Summary;
@@ -275,6 +277,7 @@ export class PasswordVault {
       this.summaryLoaded = true;
     }
     const summary = this.cachedSummary;
+    const fieldMetadata = new Map((summary?.fillMetadata?.records || []).map(record => [record.id, record]));
     const items = this.data
       ? (allScopes
           ? this.data.items
@@ -298,6 +301,12 @@ export class PasswordVault {
               : 'profile') as VaultItem['kind'],
             allowAI: item.allowAI === true,
             fieldCount: item.fieldCount || 0,
+            fieldNames: (Array.isArray(item.fieldNames) ? item.fieldNames : summaryFieldNames({
+              kind: item.kind,
+              username: item.username,
+              fields: fieldMetadata.get(item.id)?.scope === item.scope ? fieldMetadata.get(item.id)!.fields : [],
+              hasPassword: fieldMetadata.get(item.id)?.scope === item.scope && fieldMetadata.get(item.id)?.canFillLogin,
+            })).filter((name): name is string => typeof name === 'string' && !!name.trim()).slice(0, 50).map(name => name.trim().slice(0, 120)),
             scope: item.scope,
             inherited: !!scope && !item.scope,
           }));
@@ -780,6 +789,25 @@ export class PasswordVault {
         scope,
       ),
     ];
+  }
+
+  /** Explicit Autofill may reuse other unlocked groups, preserving current overrides. */
+  autofillRecords(scope: string | undefined, available: (scope: string) => boolean) {
+    const current = this.records(scope).filter(item => !item.scope || available(item.scope));
+    const other = this.requireData().items.filter(item => item.scope && item.scope !== scope && available(item.scope));
+    return [...current, ...other].sort((a, b) =>
+      compareScopedAutofill(a, b, { scope }));
+  }
+
+  autofillStatus(scope: string | undefined, available: (scope: string) => boolean) {
+    const state = this.status(scope);
+    const hidden = new Set(this.cachedSummary?.fillMetadata?.overrides.filter(entry => entry.scope === scope && !entry.record).map(entry => entry.id));
+    const items = this.data ? this.autofillRecords(scope, available).map(summaryOf) : [
+      ...state.items.filter(item => !hidden.has(item.id) && (!item.scope || available(item.scope))),
+      ...this.status(undefined, true).items.filter(item => item.scope && item.scope !== scope && available(item.scope)),
+    ];
+    return {...state, items: items.sort((a, b) =>
+      compareScopedAutofill(a, b, { scope }))};
   }
 
   importSyncedLogins(value: unknown) {

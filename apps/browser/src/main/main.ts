@@ -585,9 +585,12 @@ registerDownloadLibrary(
   openExternalLink
 );
 registerPreferences(
-  (section, personalDataScope) => {
-    const preferencesSection = section === 'passwords' && personalDataScope
-      ? `${section}?scope=${encodeURIComponent(personalDataScope)}` : section;
+  (section, personalDataScope, personalDataAction) => {
+    const params = new URLSearchParams();
+    if (personalDataScope) params.set('scope', personalDataScope);
+    if (personalDataAction) params.set('action', personalDataAction);
+    const preferencesSection = section === 'passwords' && params.size
+      ? `${section}?${params}` : section;
     createNewWindow({
       view: 'settings',
       preferencesSection,

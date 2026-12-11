@@ -21,6 +21,77 @@ context menu on demand, with the same current-tab and group-lock validation.
 
 ## React feature content
 
+Autofill is built-in React content in `SidebarPanels`, alongside Recent tabs and
+registered extensions in the Active picker. Selecting Autofill replaces content
+inside the same panel area. It does not create another sidebar page or toolbar.
+The existing `SidebarPanelHost` owns width, docking, floating windows and close.
+`SidebarPanels` supplies the shared header and panel picker to the content;
+Autofill adds the shared group picker and Personal Data action in that
+same header row. The quiet Add new action opens the existing Personal Data editor
+with the selected storage scope; it reuses authentication, validation and saving.
+Its search stays mounted while another panel is selected,
+metadata subscriptions pause, and native content stays retained and hidden.
+Visible content refreshes on vault changes, lock events and window focus;
+only failed loads offer an explicit retry, without a routine refresh button.
+Selection uses `SIDEBAR_PANEL_SELECTION_KEY`, including restoration.
+Extension pickers reveal the same React Panels host instead of adding an
+Autofill sidebar column or making native extension window controls host React.
+
+The panel browses existing Personal Data summaries, with current-page suggestions
+before other saved items. Use quiet borderless group surfaces and inset separators
+between rows. Other saved items start collapsed when page suggestions exist, stay
+available through one disclosure, and expand during search. It does not read or cache passwords or saved field
+values. All unlocked groups remain available, with current-group URL matches
+first. The picker changes priority rather than eligibility; effective current-group
+overrides and hidden records remain respected. Input suggestions, password
+browsing and saved-value browsing share the same unlocked-source collection.
+Ranking lives in `browser/autofillPriority.ts`: exact URL matches, related websites,
+current group, previous selection, then browser data. The panel, input dropdown,
+metadata availability and explicit browsing reuse this policy. Serialize its
+self-contained comparator into the isolated preload with explicit dependencies.
+Ranking never expands source eligibility or bypasses authentication.
+Extensions with the `privacy` permission can control
+`chrome.privacy.services.autofillAddressEnabled`, `autofillCreditCardEnabled`
+and `passwordSavingEnabled` through `get`, `set`, `clear` and `onChange`.
+The adapter persists overrides in the existing extension catalog. Global
+installations apply across eligible loaded groups; selected installations affect
+their selected profiles. The latest installed eligible controller takes precedence.
+Disabled, unloaded or removed extensions stop controlling the setting, and clearing
+an override restores the previous controller or default. User preferences and
+manual Autofill remain intact. Address and card settings control automatic field
+suggestions separately; password saving controls capture and automatic save prompts.
+Incognito control is unsupported and rejected. Run
+`.erb/scripts/extension-privacy-smoke.cjs` with Electron to verify real extension
+callback/promise APIs, workers, change events, scope, persisted overrides,
+automatic suggestions, manual filling and unload recovery with disposable data.
+Other-site panel items can be explicitly reused, with the destination visible
+in the panel and the saved origin unchanged. Selecting an item is the fill
+confirmation; do not show a second confirmation dialog. Vault authentication
+and target checks still run. Locked groups cannot load or fill
+their data, including if they lock after selection. Filling goes through the existing native
+authentication and main-frame form matcher, without submitting.
+Selections bind to a browser-owned tab, window, document, URL and group before
+authentication and are revalidated afterward before filling. Switching
+tabs, navigating, replacing the document or locking its group invalidates the
+target. Floating panels retain the same owning browser window checks.
+
+Suggestion lists in the isolated page picker use readable compact borderless account rows, with
+source group names and canonical AI slugs in tooltips, supplied by the existing
+cached tab reference registry. Rows keep full-width labels, one background and the shared
+26px form-fill action on hover and keyboard focus. Text and values remain
+assigned with `textContent`; the website never receives the preload bridge.
+
+Run `.erb/scripts/autofill-panel-smoke.cjs` with Electron from `apps/browser`
+for production panel layouts at 368/260px in light/dark, search, picker,
+hover/focus, loading/empty/error/disabled/pending and explicit filling of a disposable
+Chromium login form, including explicit cross-site reuse from another group. Set `KUDIUM_AUTOFILL_PANEL_EVIDENCE` to save captures.
+The fixture simulates native authentication and confirmation; it does not verify
+personal credentials or OS authentication. Target-change checks have focused
+regression tests in `autofillPanelTarget.test.ts`.
+Run `.erb/scripts/autofill-picker-smoke.cjs` with Electron to verify picker and
+content together in the shared host at 368/260px in light/dark. Set
+`KUDIUM_AUTOFILL_PICKER_EVIDENCE` to retain captures.
+
 `components/UI/SidebarPanelHost.tsx` supplies a stable portal container,
 document/overlay contexts, and dock/undock lifecycle. Pass a stable `id`, `title`,
 `active`, and React content. `onDock` and `onWindowClose` let a feature restore
@@ -150,10 +221,13 @@ Chrome IDs. `tabs.group` creates or joins a real Kudium group through the normal
 workspace save path; title, color and collapse updates persist and appear in the
 group sidebar. Moving tabs retains the login profile and checks both source and
 destination group access. `tabs.ungroup` creates standalone Kudium groups while
-reporting Chrome's ungrouped ID (`-1`). Group moves and nested
-debugger sessions are currently rejected explicitly. Debugger commands support
-tab-level domains used by Muse (including Runtime, Page, Input and Emulation),
-not browser-wide Target or Browser commands. Privileged pages, foreign-profile
+reporting Chrome's ungrouped ID (`-1`). `tabGroups.move` reorders complete groups
+inside their current window through the same saved workspace mutation. Cross-window
+moves remain unavailable. Flattened worker and iframe debugger sessions are
+tracked beneath an extension-owned tab. Unknown sessions and privileged child
+targets are rejected; auto-attach filters exclude other target types.
+Tab-level Runtime, Page, Input and Emulation commands and `Browser.getVersion`
+are supported; browser-wide discovery and control remain unavailable. Privileged pages, foreign-profile
 tabs, and attachments owned by another extension are rejected. Navigating an
 attached tab into a privileged page detaches its debugger; removing a tab or
 unloading its extension also cleans up attachments.
@@ -816,3 +890,41 @@ context IDs stable within a document, rotates them on navigation, and removes
 closed documents. Offscreen storage helpers are not user extension contexts and
 are omitted. This prevents providers from relying on Chromium's incomplete
 classification of embedded Kudium views.
+
+
+## Additional Chromium adapters
+
+Downloads use the existing download model, history, actions and publication events.
+`download`, `search`, pause/resume/cancel, open/show, erase, removeFile and getFileIcon
+route into that model with profile isolation. Open requires `downloads.open`.
+Only relative filenames inside the configured download folder are accepted, with
+symlink checks and uniquified names. Erase removes history, never the file.
+The Chrome shelf and dangerous-download approval APIs reject explicitly because
+Kudium does not provide those underlying services. Filename determination events
+are not implemented; callers can supply a filename in download options.
+Run `.erb/scripts/extension-downloads-smoke.cjs` with Electron for native MV3,
+worker, event, nested-path, completion and cross-profile checks.
+
+Ordinary extension events implement hasListener/hasListeners and idempotent
+registration/removal. Declarative rule engines are separate APIs and are not
+represented by inert methods on every event. Top sites come from actual browsing
+history in the extension's profile and are ranked by visits and recency.
+
+`storage.sync` is distinct from `local`, including in shared extension hosts,
+and survives restarts. Its native Chromium storage area is mirrored across
+eligible groups. This does not provide cross-device sync: Kudium does not have a
+Chrome account sync service, and extension storage is not uploaded with browser
+preferences or vault data. Syncing extension data across computers remains a
+separate encrypted account integration.
+
+The privacy adapter applies webRTCIPHandlingPolicy to existing and newly configured
+pages, persists extension ownership and restores the user's setting when control
+is cleared. Network prediction and hyperlink auditing reject unsupported operations
+instead of silently reporting successful changes. The current runtime does not
+expose equivalent per-session controls.
+
+`browser/chromiumAutofillBridge.ts` provides an MV3 runtime transport for the same
+isolated Autofill UI, matching and ranking code. A future extension must supply
+its privileged vault backend and validate runtime sender/frame/site access before
+returning data. Chrome does not expose its built-in password database to extensions.
+This transport is not a published Chromium extension or a replacement vault.

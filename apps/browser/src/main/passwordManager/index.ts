@@ -1,4 +1,9 @@
+import { compareScopedAutofill } from '../../browser/autofillPriority';
+import { extensionPrivacy } from '../extensionPrivacy';
 import { isPersonalDataWebsite } from '../../browser/personalDataWebsite';
+import { aiGroups } from '../../browser/aiGroups';
+import { personalDataScope } from '../../utils/groups';
+import { getReferenceTabs } from '../tabReferences';
 import { validAutofillPopupPlacement } from '../../browser/autofillPopupPlacement';
 import { setActiveNote } from '../activeNote';
 import { showAppToast } from '../appToast';
@@ -40,14 +45,18 @@ import { PasswordVault } from './vault';
 import { hasSavedWebsiteLogin } from './websiteLogin';
 import { saveWebsiteFields } from './websiteFields';
 import { browseSavedData } from './browse';
-import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, browsePasswords, selectedPassword } from './autofillChoices';
+import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, selectedAutofillRecord, browsePasswords, selectedPassword } from './autofillChoices';
 import { fillDocumentScript } from './fill';
 import * as nativeAuthentication from './authentication';
 import { safeStorage } from '../localStorage';
 import { assertRemovalScopeWritable } from '../groupRemovalJournal';
+import { isAssistantPanelOf } from '../windowNavigation';
+import { captureAutofillPanelTarget } from './panelTarget';
 
 const pages = new Map<number, WebContents>();
 const pageScopes = new Map<number, () => string | undefined>();
+const pageTabIds = new Map<number, () => string | undefined>();
+const pageActive = new Map<number, () => boolean>();
 let store: PasswordVault;
 const authorized = new Set<WebContents>();
 const watched = new Set<WebContents>();
@@ -167,15 +176,23 @@ export async function authenticatePersonalData(page?: WebContents) {
 export function registerPasswordPage(
   contents: WebContents,
   scope: () => string | undefined = () => undefined,
+  tabId: () => string | undefined = () => undefined,
+  active: () => boolean = () => true,
 ) {
   pageScopes.set(contents.id, scope);
+  pageTabIds.set(contents.id, tabId);
+  pageActive.set(contents.id, active);
   if (pages.has(contents.id)) return;
   pages.set(contents.id, contents);
   contents.once('destroyed', () => {
     pages.delete(contents.id);
     pageScopes.delete(contents.id);
+    pageTabIds.delete(contents.id);
+    pageActive.delete(contents.id);
   });
 }
+const autofillScopeAvailable = (scope: string) => !getGroupLocks().locked(scope.replace(/^group:/, ''));
+
 export function personalDataFormAvailable(contents: WebContents) {
   if (contents.isDestroyed() || pages.get(contents.id) !== contents) return false;
   const preferences = getBrowserPreferences();
@@ -198,7 +215,7 @@ export function personalDataFormActions(contents: WebContents, editable: boolean
       contents.send('personal-data-autofill-command', { action, x, y });
   };
   const allowed = available();
-  const saved = allowed && !!passwordVault().autofillAvailability(expected, scope)?.some(record => record.canFillLogin || record.fields.length);
+  const saved = allowed && !!passwordVault().autofillAvailability(expected, scope, autofillScopeAvailable)?.some(record => record.canFillLogin || record.fields.length);
   return [
     { label: 'Choose saved value…', enabled: allowed && editable, click: run('pick') },
     ...(allowed && editable && fieldState.hasValue ? [{ label: 'Save this value…', click: run('save') }] : []),
@@ -320,6 +337,11 @@ export function registerPasswordManager(
       return false;
     }
   };
+  const autofillServices = (page: WebContents) => ({
+    addresses: extensionPrivacy.effective(page.session, 'autofillAddressEnabled'),
+    cards: extensionPrivacy.effective(page.session, 'autofillCreditCardEnabled'),
+    savePasswords: extensionPrivacy.effective(page.session, 'passwordSavingEnabled'),
+  });
   const refreshAutofill = () => {
     pages.forEach((page) => {
       if (!page.isDestroyed())
@@ -330,10 +352,12 @@ export function registerPasswordManager(
               (pageScopes.get(page.id)?.() || '').replace(/^group:/, ''),
             ),
           getBrowserPreferences().personalDataAutofillOnFocus !== false,
+          autofillServices(page),
         );
     });
   };
   onBrowserPreferencesChanged(refreshAutofill);
+  extensionPrivacy.subscribe(refreshAutofill);
   getGroupLocks().subscribe(refreshAutofill);
   void passwordVault().prepareAutoLoginMetadata();
   passwordVault().onChange(() => {
@@ -390,7 +414,7 @@ export function registerPasswordManager(
     let recordId: string | undefined;
     if (typeof input?.id === 'string') {
       username = withPersonalData((vault) => {
-        const record = vault.forFill(input.id, page.getURL(), false, scope);
+        const record = selectedAutofillRecord(vault, input.id, page.getURL(), scope, false, autofillScopeAvailable);
         recordId = record.id;
         return record.kind === 'login'
           ? record.username
@@ -440,6 +464,11 @@ export function registerPasswordManager(
     }
   >();
   revocations.on('revoke', () => pendingLogins.clear());
+  extensionPrivacy.subscribe(() => {
+    pages.forEach(page => {
+      if (!page.isDestroyed() && !extensionPrivacy.effective(page.session, 'passwordSavingEnabled')) pendingLogins.delete(page.id);
+    });
+  });
   const pendingLogin = (page: WebContents) => {
     const item = pendingLogins.get(page.id);
     if (
@@ -447,7 +476,8 @@ export function registerPasswordManager(
       item.expires < Date.now() ||
       item.origin !== new URL(page.getURL()).origin ||
       item.scope !== pageScopes.get(page.id)?.() ||
-      !autofillEnabled(page)
+      !autofillEnabled(page) ||
+      !extensionPrivacy.effective(page.session, 'passwordSavingEnabled')
     ) {
       pendingLogins.delete(page.id);
       return undefined;
@@ -459,6 +489,7 @@ export function registerPasswordManager(
     const username = input?.username || loginIdentity(page)?.username;
     if (
       !autofillEnabled(page) ||
+      !extensionPrivacy.effective(page.session, 'passwordSavingEnabled') ||
       typeof username !== 'string' ||
       !username ||
       username.length > 1024 ||
@@ -561,8 +592,8 @@ export function registerPasswordManager(
     return result;
   });
   ipcMain.handle('personal-data-autofill-focus', (event) => {
-    autofillPage(event);
-    return getBrowserPreferences().personalDataAutofillOnFocus !== false;
+    const page = autofillPage(event);
+    return { onFocus: getBrowserPreferences().personalDataAutofillOnFocus !== false, ...autofillServices(page) };
   });
   ipcMain.handle('personal-data-autofill-enabled', (event) => {
     try {
@@ -618,17 +649,17 @@ export function registerPasswordManager(
       if (!autofillEnabled(page)) return [];
       const expected = page.getURL();
       const scope = pageScopes.get(page.id)?.();
-      const cached = passwordVault().autofillAvailability(expected, scope);
+      const cached = passwordVault().autofillAvailability(expected, scope, autofillScopeAvailable);
       if (cached) return cached;
+      const priorityContext = { scope, origin: new URL(expected).origin };
       // Legacy files acquire the nonsecret field index on their first normal unlock.
       // No authentication or values cross IPC for this passive UI check.
       return withPersonalData((vault) =>
-        vault
-          .matchingItems(expected, false, scope)
+        autofillItems(vault, expected, scope, autofillScopeAvailable)
           .filter((record) =>
             ['profile', 'knowledge', 'login'].includes(record.kind),
           )
-          .sort((a, b) => Number(!!b.origin) - Number(!!a.origin))
+          .sort((a, b) => compareScopedAutofill(a, b, priorityContext))
           .slice(0, 50)
           .map((record) => {
             const item = record;
@@ -666,8 +697,20 @@ export function registerPasswordManager(
       !autofillEnabled(page)
     )
       throw new Error('The target page changed.');
+    const tabs = getReferenceTabs();
+    const byTab = new Map(tabs.map(tab => [tab.id, tab]));
+    const sources = new Map(aiGroups(tabs).flatMap(group => {
+      const tab = byTab.get(group.tabs[0]?.id);
+      return tab ? [[personalDataScope(tab), {name: group.name, slug: group.slug}] as const] : [];
+    }));
+    const priorityContext = {
+      scope,
+      origin: new URL(expected).origin,
+      selectedId: loginIdentity(page)?.recordId,
+      related: (origin: string) => relatedAutofillOrigin(origin, expected),
+    };
     return withPersonalData((vault) =>
-      autofillItems(vault, expected, scope)
+      autofillItems(vault, expected, scope, autofillScopeAvailable)
         .filter(
           (record) =>
             record.kind === 'profile' ||
@@ -675,10 +718,7 @@ export function registerPasswordManager(
             record.kind === 'login',
         )
         .sort(
-          (a, b) =>
-            Number(!!b.origin) - Number(!!a.origin) ||
-            Number(b.id === loginIdentity(page)?.recordId) -
-              Number(a.id === loginIdentity(page)?.recordId),
+          (a, b) => compareScopedAutofill(a, b, priorityContext),
         )
         .slice(0, 50)
         .map((record) => {
@@ -691,6 +731,9 @@ export function registerPasswordManager(
             related: !!record.origin && relatedAutofillOrigin(record.origin, expected),
             sourceLabel: record.origin && relatedAutofillOrigin(record.origin, expected) ? new URL(record.origin).hostname : undefined,
             selected: record.id === loginIdentity(page)?.recordId,
+            currentGroup: !!scope && record.scope === scope,
+            sourceGroup: record.scope ? sources.get(record.scope) : undefined,
+            browserData: !record.scope,
             username: saved.kind === 'login' ? saved.username : undefined,
             title:
               record.origin &&
@@ -732,7 +775,7 @@ export function registerPasswordManager(
       !autofillEnabled(page)
     )
       throw new Error('The target page changed.');
-    return withPersonalData((vault) => browseSavedData(vault, scope));
+    return withPersonalData((vault) => browseSavedData(vault, scope, autofillScopeAvailable));
   });
   ipcMain.handle('personal-data-autofill-disable-site', (event) => {
     const page = autofillPage(event);
@@ -763,7 +806,7 @@ export function registerPasswordManager(
     if (typeof id !== 'string' || (typeof request !== 'string' && request?.related !== true))
       throw new Error('Choose a saved login.');
     return authenticatedAutofill(event, (vault, page, url, scope) => {
-      const item = selectedAutofillLogin(vault, id, url, scope, request?.related === true);
+      const item = selectedAutofillLogin(vault, id, url, scope, request?.related === true, autofillScopeAvailable);
       if (item.kind !== 'login') throw new Error('Choose a saved login.');
       // The destination is pinned after explicit selection, without widening saved grants.
       return page.mainFrame.executeJavaScript(fillDocumentScript(item, false), true);
@@ -772,14 +815,14 @@ export function registerPasswordManager(
   ipcMain.handle('personal-data-autofill-browse-passwords', event => {
     const page = autofillPage(event);
     if (!autofillEnabled(page)) throw new Error('Autofill is disabled.');
-    return withPersonalData(vault => browsePasswords(vault, pageScopes.get(page.id)?.()));
+    return withPersonalData(vault => browsePasswords(vault, pageScopes.get(page.id)?.(), autofillScopeAvailable));
   });
   ipcMain.handle('personal-data-autofill-password', (event, request) => {
     if (typeof request?.id !== 'string' || (request.fieldIndex !== undefined &&
       (!Number.isInteger(request.fieldIndex) || request.fieldIndex < 0)))
       throw new Error('Choose an available password.');
     return authenticatedAutofill(event, (vault, _page, _url, scope) =>
-      selectedPassword(vault, request.id, request.fieldIndex, scope));
+      selectedPassword(vault, request.id, request.fieldIndex, scope, autofillScopeAvailable));
   });
   ipcMain.handle('personal-data-autofill-manage', (event) => {
     const page = autofillPage(event);
@@ -846,7 +889,7 @@ export function registerPasswordManager(
     if (typeof input?.id !== 'string' || !Number.isInteger(input.fieldIndex) || input.fieldIndex < 0)
       throw new Error('Choose a saved secret field.');
     return authenticatedAutofill(event, (vault, _page, url, scope) => {
-      const field = vault.forFill(input.id, url, false, scope).fields[input.fieldIndex];
+      const field = selectedAutofillRecord(vault, input.id, url, scope, false, autofillScopeAvailable).fields[input.fieldIndex];
       if (!field || !isProtectedField(field)) throw new Error('Choose a saved secret field.');
       return field.value;
     });
@@ -949,6 +992,21 @@ export function registerPasswordManager(
     )
       throw new Error('Invalid group scope.');
     const vault = passwordVault();
+    // Panel selections bind to a browser-owned tab before authentication starts.
+    const panelFill = request.action === 'fill' && request.expectedURL !== undefined;
+    const selectedPage = panelFill ? pages.get(request.pageId) : undefined;
+    const ownsPage = (page: WebContents) => {
+      const owner = BrowserWindow.fromWebContents(page);
+      return !!owner && (owner.webContents === event.sender || isAssistantPanelOf(event.sender, owner.webContents));
+    };
+    const assertPanelTarget = panelFill && request.action === 'fill'
+      ? captureAutofillPanelTarget(selectedPage, request, {
+          owns: ownsPage, available: personalDataFormAvailable,
+          active: page => pageActive.get(page.id)?.() === true,
+          scope: page => pageScopes.get(page.id)?.(),
+          tabId: page => pageTabIds.get(page.id)?.(),
+        }) : () => {};
+    assertPanelTarget();
     watch(event.sender);
     const frame = event.senderFrame;
     const revision = revisions.get(event.sender) || 0;
@@ -1044,6 +1102,20 @@ export function registerPasswordManager(
     )
       await authenticate();
     switch (request.action) {
+      case 'autofillPanel': {
+        if (request.scope && getGroupLocks().locked(request.scope.replace(/^group:/, '')))
+          throw new Error('Unlock this group to use Autofill.');
+        const page = Array.from(pages.values()).find(candidate =>
+          !candidate.isDestroyed() && pageTabIds.get(candidate.id)?.() === request.tabId &&
+          ownsPage(candidate) && pageActive.get(candidate.id)?.() && personalDataFormAvailable(candidate));
+        const metadata = vault.autofillStatus(request.scope, autofillScopeAvailable);
+        if (request.scope && getGroupLocks().locked(request.scope.replace(/^group:/, '')))
+          throw new Error('Unlock this group to use Autofill.');
+        return { status: metadata, target: page && !page.isDestroyed() && ownsPage(page) &&
+          pageActive.get(page.id)?.() && personalDataFormAvailable(page) ? {
+          pageId: page.id, tabId: request.tabId!, url: page.getURL(), scope: pageScopes.get(page.id)?.(),
+        } : undefined };
+      }
       case 'status':
         break;
       case 'lock':
@@ -1407,12 +1479,20 @@ export function registerPasswordManager(
             url: page.getURL(),
           }));
       case 'fill': {
+        assertPanelTarget();
         const page = pages.get(request.pageId);
         if (!page || page.isDestroyed())
           throw new Error('This tab is no longer available.');
         const targetScope = pageScopes.get(page.id)?.();
         if (request.scope && targetScope !== request.scope)
           throw new Error('Choose a tab in this group.');
+        if (panelFill) {
+          // Selecting an item in the browser-owned panel is the fill confirmation.
+          assertPanelTarget();
+          const item = selectedAutofillRecord(vault, request.id, page.getURL(), targetScope, request.reuse === true, autofillScopeAvailable);
+          if (item.scope !== request.sourceScope) throw new Error('The saved item changed. Choose it again.');
+          return page.mainFrame.executeJavaScript(fillDocumentScript(item, false), true);
+        }
         const owner = BrowserWindow.fromWebContents(event.sender);
         const { dialog } = await import('electron');
         const expected = page.getURL();
@@ -1427,6 +1507,7 @@ export function registerPasswordManager(
             })
           : { response: 0 };
         if (answer.response !== 1) return { filled: 0 };
+        assertPanelTarget();
         if (
           !isTrusted(event.sender) ||
           page.isDestroyed() ||

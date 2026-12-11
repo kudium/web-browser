@@ -151,7 +151,7 @@ it('shares all four group context policies and disables changes while saving', a
     </Theme>,
   );
   const control = screen.getByRole('combobox', { name: 'Group context' });
-  expect(control).toHaveValue('ask-per-session');
+  expect(control).toHaveValue('always-allow');
   expect(
     Array.from(control.querySelectorAll('option')).map(
       (option) => option.textContent,

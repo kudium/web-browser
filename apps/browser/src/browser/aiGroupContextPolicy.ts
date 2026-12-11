@@ -6,9 +6,10 @@ export const AI_GROUP_CONTEXT_POLICIES = [
 ] as const;
 export type AIGroupContextPolicy =
   (typeof AI_GROUP_CONTEXT_POLICIES)[number]['id'];
+export const AI_GROUP_CONTEXT_DEFAULT: AIGroupContextPolicy = 'always-allow';
 export const validAIGroupContextPolicy = (
   value: unknown,
 ): value is AIGroupContextPolicy =>
   AI_GROUP_CONTEXT_POLICIES.some((option) => option.id === value);
 export const aiGroupContextPolicy = (value: unknown): AIGroupContextPolicy =>
-  validAIGroupContextPolicy(value) ? value : 'ask-per-session';
+  validAIGroupContextPolicy(value) ? value : AI_GROUP_CONTEXT_DEFAULT;
