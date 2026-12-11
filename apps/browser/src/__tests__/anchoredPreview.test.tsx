@@ -127,6 +127,15 @@ it('resizes the bounded window of 10,000 tabs and reaches the end and search res
     resizeList();
     jest.advanceTimersByTime(20);
   });
+  const list = document.querySelector<HTMLDivElement>('.tab-preview-list')!;
+  list.scrollTop = 16;
+  fireEvent.scroll(list);
+  for (let visit = 0; visit < 3; visit++) {
+    fireEvent.mouseEnter(screen.getByRole('button', { name: 'Page 7' }).closest('.tab-preview-row')!);
+    expect(list.scrollTop).toBe(16);
+    fireEvent.mouseEnter(screen.getByRole('button', { name: 'Page 0' }).closest('.tab-preview-row')!);
+    expect(list.scrollTop).toBe(16);
+  }
   const search = screen.getByLabelText('Search preview');
   fireEvent.keyDown(search, { key: 'End' });
   fireEvent.keyDown(search, { key: 'Enter' });

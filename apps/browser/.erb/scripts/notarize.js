@@ -11,6 +11,7 @@ exports.default = async function notarizeMacos(context) {
   }
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(context.appOutDir, `${appName}.app`);
+  require('./release-stage-timing.cjs').end('app-signing');
   const queue = require('./notarization-queue.cjs');
   const operation = context.finalizeNotarization ? queue.finalize
     : process.env.RELEASE_DEFER_NOTARIZATION === 'true' ? queue.submit : notarize;

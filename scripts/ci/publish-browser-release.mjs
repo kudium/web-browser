@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { releaseFileDigests } from './release-file-digests.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateManifests } from './browser-release-targets.mjs';
+import { uploadGitHubAssets } from './github-release-uploads.mjs';
 
 const [root, targets = 'all'] = process.argv.slice(2);
 const origin = 'https://browser.kudium.com';
@@ -57,43 +58,7 @@ if (!release) {
   if (!release) throw new Error('Created draft release is unavailable');
 }
 if (release.prerelease !== (channel === 'beta')) throw new Error('Existing GitHub release has the wrong channel');
-const missing = [];
-for (const asset of uploads) {
-  const existing = release.assets.find(a => a.name === asset.name);
-  if (existing) {
-    if (existing.size !== asset.size || existing.digest !== `sha256:${asset.sha256}` || existing.state !== 'uploaded')
-      throw new Error(`Immutable GitHub asset differs: ${asset.name}`);
-    console.log(`Verified existing GitHub asset: ${asset.name}`);
-  } else {
-    if (!release.draft) throw new Error('Never add or replace assets in an already published release');
-    missing.push(asset);
-  }
-}
-const githubToken = missing.length ? gh(['auth', 'token']).trim() : '';
-async function uploadAsset(asset) {
-  console.log(`Uploading to GitHub: ${asset.name}`);
-  // IPv4 avoids stalled uploads on networks with unreliable IPv6 routing.
-  // Credentials go through stdin, never argv, logs or a repository file.
-  await new Promise((resolve, reject) => {
-    const child = spawn('curl', ['--ipv4', '--http1.1', '--fail-with-body', '--silent', '--show-error', '--speed-limit', '1024', '--speed-time', '60', '--request', 'POST', '--upload-file', asset.file, '--config', '-', `https://uploads.github.com/repos/${repository}/releases/${release.id}/assets?name=${encodeURIComponent(asset.name)}`]);
-    let detail = '';
-    child.stdout.resume();
-    child.stderr.on('data', bytes => { detail = (detail + bytes.toString()).slice(-8192); });
-    child.on('error', reject);
-    child.on('close', code => code === 0 ? resolve() : reject(new Error(`GitHub asset upload failed (${asset.name}): ${detail.trim()}`)));
-    child.stdin.on('error', () => {});
-    child.stdin.end([`header = ${JSON.stringify(`Authorization: Bearer ${githubToken}`)}`, 'header = "Content-Type: application/octet-stream"', ''].join(String.fromCharCode(10)));
-  });
-  console.log(`Uploaded to GitHub: ${asset.name}`);
-}
-// Independent files share a bounded queue; every result settles before publication.
-let next = 0;
-const results = await Promise.allSettled(Array.from({ length: Math.min(3, missing.length) }, async () => {
-  while (next < missing.length) await uploadAsset(missing[next++]);
-}));
-const failed = results.filter(result => result.status === 'rejected');
-if (failed.length) throw new AggregateError(failed.map(result => result.reason), 'GitHub uploads incomplete; retry the retained draft');
-release = gh(['api', `repos/${repository}/releases/${release.id}`], true);
+release = await uploadGitHubAssets({ assets: uploads, release, tag, repository });
 for (const asset of uploads) {
   const actual = release.assets.find(a => a.name === asset.name);
   if (!actual || actual.size !== asset.size || actual.digest !== `sha256:${asset.sha256}` || actual.state !== 'uploaded')

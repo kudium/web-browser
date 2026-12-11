@@ -206,6 +206,7 @@ import { History } from '../Downloads/History';
 import { Downloads } from '../Downloads/Downloads';
 import { smartTabLabels } from '../../../utils/smartTabLabels';
 import { GroupIcon } from '../../UI/GroupIcon';
+import { SidebarFolderLabel } from '../../UI/SidebarFolderLabel';
 import { GroupPicker } from '../../UI/GroupPicker';
 import { SpaceDownloadsButton } from '../../UI/SpaceDownloadsButton';
 import { SidebarFileDropHint } from '../../UI/SidebarFileDropHint';
@@ -3612,18 +3613,16 @@ export function Main() {
                       save={(name) => saveName(item, 'vertical', name)}
                       cancel={() => setRenameTarget(undefined)}
                     />
+                  ) : folderView && !item.favorite && !compact ? (
+                    <SidebarFolderLabel
+                      title={displayName}
+                      expanded={expanded && !locked}
+                      showChevron={!locked}
+                    />
                   ) : (
                     <strong>{displayName}</strong>
                   )}
                 </span>
-                {folderView && !item.favorite && !locked && (
-                  <ChevronDown
-                    size={14}
-                    className="sidebar-group-chevron"
-                    data-expanded={expanded || undefined}
-                    aria-hidden="true"
-                  />
-                )}
               </Row>
               {!item.favorite && !renaming && !locked && (
                 <button
@@ -5379,7 +5378,11 @@ export function Main() {
                                       strokeWidth={1.5}
                                     />
                                   </span>
-                                  <strong>{folder.name}</strong>
+                                  <SidebarFolderLabel
+                                    title={folder.name}
+                                    expanded={filteringGroups || scopeActive || !collapsedFolders.includes(folder.id)}
+                                    showChevron={!compact}
+                                  />
                                 </button>
                                 <ChromeIconButton
                                   icon={Plus}

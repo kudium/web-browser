@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createRequire } = require('node:module');
-const { execFileSync } = require('node:child_process');
 const asar = require('@electron/asar');
+const { verifyBinaryArchitecture, verifyOptionalCanvas } = require('./verify-native-architecture.cjs');
 
 function verifyPackagedDependencies(resources, platform, arch) {
   const archive = path.join(resources, 'app.asar');
@@ -64,22 +64,12 @@ function verifyPackagedDependencies(resources, platform, arch) {
         }
       }
       if (platform === 'darwin') {
-        const target = arch === 'x64' ? 'x86_64' : arch;
         ['pty.node', 'spawn-helper'].forEach((file) => {
-          const architectures = execFileSync(
-            '/usr/bin/lipo',
-            ['-archs', path.join(nativeDirectory, file)],
-            { encoding: 'utf8' }
-          )
-            .trim()
-            .split(/\s+/);
-          if (!architectures.includes(target))
-            throw new Error(
-              `Packaged node-pty ${file} does not support ${arch}`
-            );
+          verifyBinaryArchitecture(path.join(nativeDirectory, file), arch);
         });
       }
     }
+    verifyOptionalCanvas(resources, platform, arch);
     console.log(`Verified packaged runtime dependencies (${platform}/${arch})`);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

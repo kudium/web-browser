@@ -7,6 +7,7 @@ import { releaseFileDigests } from './ci/release-file-digests.mjs';
 import { selectRelease } from './ci/select-browser-release.mjs';
 import { validateManifests } from './ci/browser-release-targets.mjs';
 import localPasskeyProfiles from '../apps/browser/.erb/scripts/local-passkey-signing.cjs';
+import { architectureConcurrency } from './ci/macos-architecture-jobs.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const identity = 'Developer ID Application: Kudium LTD (79VCL28M9P)';
@@ -39,7 +40,10 @@ export function buildSteps(checkout, artifacts, tag) {
     // Electron 45 no longer installs its runtime during npm ci.
     // The installer checks the downloaded/cached distribution's upstream checksum.
     ['node', ['node_modules/electron/install.js'], browser],
-    ['node', ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs'], checkout],
+    ['node', ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs',
+      'scripts/ci/github-release-uploads.test.mjs', 'scripts/ci/publish-browser-release.test.mjs',
+      'scripts/ci/macos-architecture-jobs.test.mjs', 'scripts/native-architecture.test.cjs',
+      'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs'], checkout],
     ['npx', ['tsc', '--noEmit'], browser],
     // Recyclable workers bound transform-cache memory across the full
     // suite. In-band execution retains it until exit and can exhaust Mac swap.
@@ -54,24 +58,7 @@ export function buildSteps(checkout, artifacts, tag) {
     ['node', ['.erb/scripts/run-ai-working-tabs-layout-smoke.cjs'], browser],
     ['node', ['.erb/scripts/run-ai-chat-ui-smoke.cjs'], browser],
   ];
-  for (const arch of ['arm64', 'x64']) {
-    const build = path.join(artifacts, 'builds', arch);
-    steps.push(
-      ['npx', ['electron-builder', 'build', '--config', '.erb/configs/electron-builder.web.cjs', '--publish', 'never', '--dir', '--mac', `--${arch}`, `-c.directories.output=${build}`], browser, { RELEASE_DEFER_NOTARIZATION: 'true' }],
-    );
-  }
-  // Submit both architectures before waiting for Apple's asynchronous review.
-  for (const arch of ['arm64', 'x64']) {
-    const build = path.join(artifacts, 'builds', arch);
-    const application = path.join(build, arch === 'arm64' ? 'mac-arm64' : 'mac', 'Kudium Browser.app');
-    steps.push(
-      ['node', ['.erb/scripts/notarize.js', application], browser],
-      ['npx', ['electron-builder', 'build', '--config', '.erb/configs/electron-builder.web.cjs', '--publish', 'never', '--prepackaged', application, '--mac', `--${arch}`, `-c.directories.output=${build}`], browser],
-      ['node', ['scripts/ci/verify-macos-release.mjs', build], checkout],
-      ['node', ['scripts/ci/collect-browser-release.mjs', 'darwin', arch, tag.includes('-beta.') ? 'beta' : 'stable'], checkout, { RELEASE_BUILD_DIR: build, RELEASE_ARTIFACTS_DIR: path.join(artifacts, 'installers') }],
-      ['node', ['scripts/ci/prune-release-application.mjs', build, path.join(artifacts, 'installers', `darwin-${arch}`)], checkout],
-    );
-  }
+  steps.push(['node', ['scripts/ci/build-macos-architectures.mjs', checkout, artifacts, tag], checkout]);
   return steps;
 }
 
@@ -158,7 +145,7 @@ export function cleanupPublishedArtifacts(directory, tag, channel) {
     const record = fs.existsSync(retained) ? retained : path.join(directory, 'builds', arch, arch === 'arm64' ? 'mac-arm64' : 'mac', 'notarization.json');
     if (fs.existsSync(record)) fs.copyFileSync(record, path.join(directory, `notarization-${arch}.json`));
   }
-  for (const relative of ['builds', 'source/apps/browser/node_modules', 'source/apps/browser/release/app/node_modules'])
+  for (const relative of ['builds', 'architecture-source', 'source/apps/browser/node_modules', 'source/apps/browser/release/app/node_modules'])
     fs.rmSync(path.join(directory, relative), { recursive: true, force: true });
 }
 
@@ -181,6 +168,10 @@ export function main(args = process.argv.slice(2)) {
   }
   const commit = git('rev-parse', 'HEAD');
   const env = opt.dryRun ? {} : credentials(Boolean(opt.retry));
+  if (!opt.dryRun && !opt.retry) {
+    const disk = fs.statfsSync(root);
+    architectureConcurrency({ freeBytes: disk.bavail * disk.bsize, requested: process.env.KUDIUM_RELEASE_ARCH_CONCURRENCY });
+  }
   if (!opt.dryRun) {
     run('git', ['fetch', 'origin', 'main', '--tags']);
     git('merge-base', '--is-ancestor', 'origin/main', commit);

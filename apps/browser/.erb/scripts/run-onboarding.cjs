@@ -68,7 +68,7 @@ fs.mkdirSync(output, { recursive: true });
           for(let attempt=0;attempt<100;attempt++){if(await win.webContents.executeJavaScript('!!document.querySelector(".onboarding-progress")'))break;await new Promise(done=>setTimeout(done,20));}
           for(let page=0;page<5;page++){
             await win.webContents.executeJavaScript('document.querySelectorAll(".onboarding-progress button")['+page+'].click()');
-            await new Promise(done=>setTimeout(done,200));
+            await new Promise(done=>setTimeout(done,750));
             const report=await win.webContents.executeJavaScript('('+function(){
               const body=document.querySelector('.onboarding-page'),footer=document.querySelector('.onboarding-tour-footer');
               const action=footer.querySelector('.browser-onboarding-primary').getBoundingClientRect(),dialog=document.querySelector('.onboarding-dialog').getBoundingClientRect();
@@ -76,12 +76,27 @@ fs.mkdirSync(output, { recursive: true });
             }.toString()+')()');
             reports.push({width,height,dark,page,...report});
             if(report.horizontal||!report.dialogInside||!report.footerInside)throw new Error('Layout failed: '+JSON.stringify(reports.at(-1)));
-            if(page===0||(page===3&&width===390))fs.writeFileSync(path.join(${JSON.stringify(output)},'tour-'+width+'-'+(dark?'dark':'light')+'-'+page+'.png'),(await win.webContents.capturePage()).toPNG());
+            fs.writeFileSync(path.join(${JSON.stringify(output)},'tour-'+width+'-'+(dark?'dark':'light')+'-'+page+'.png'),(await win.webContents.capturePage()).toPNG());
           }
+          await win.webContents.executeJavaScript('document.querySelectorAll(".onboarding-progress button")[0].click()');
+          await new Promise(done=>setTimeout(done,750));
+          await win.webContents.executeJavaScript('document.querySelectorAll(".onboarding-feature-card")[1].click()');
+          await new Promise(done=>setTimeout(done,750));
+          const expanded=await win.webContents.executeJavaScript('('+function(){
+            const row=document.querySelectorAll('.onboarding-feature-card')[1];row.focus();
+            return document.querySelectorAll('.onboarding-preview').length===1&&!!document.querySelector('.onboarding-art-collection')&&row.getAttribute('aria-expanded')==='true'&&!!document.querySelector('.onboarding-feature-detail button')&&!document.querySelector('.onboarding-feature-icon,.onboarding-eyebrow,.onboarding-page-count');
+          }.toString()+')()');
+          if(!expanded)throw new Error('Feature preview or detail failed');
+          fs.writeFileSync(path.join(${JSON.stringify(output)},'tour-'+width+'-'+(dark?'dark':'light')+'-expanded.png'),(await win.webContents.capturePage()).toPNG());
+          win.webContents.debugger.attach('1.3');
+          await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+          const reduced=await win.webContents.executeJavaScript('Array.from(document.querySelectorAll(".browser-feature-tour *")).every(el=>getComputedStyle(el).animationName==="none"&&getComputedStyle(el).transitionDuration==="0s")');
+          if(!reduced)throw new Error('Reduced motion failed');
+          win.webContents.debugger.detach();
           win.destroy();
         }
         fs.writeFileSync(path.join(${JSON.stringify(output)},'layout.json'),JSON.stringify(reports,null,2));
-        console.log('PASS: '+reports.length+' layouts, footer accessible, no horizontal overflow, light and dark themes');app.exit(0);
+        console.log('PASS: '+reports.length+' layouts, 6 expanded previews, reduced motion, footer accessible, no horizontal overflow, light and dark themes');app.exit(0);
       }).catch(error=>{console.error(error);app.exit(1);});
     `,
     );
@@ -90,7 +105,7 @@ fs.mkdirSync(output, { recursive: true });
     const result = spawnSync(
       require('electron'),
       [path.join(temporary, 'main.cjs')],
-      { cwd: appRoot, env, encoding: 'utf8', timeout: 60000 },
+      { cwd: appRoot, env, encoding: 'utf8', timeout: 90000 },
     );
     fs.writeFileSync(
       path.join(output, 'native.log'),

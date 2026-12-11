@@ -6,6 +6,7 @@ import path from 'path';
 import vm from 'vm';
 import ts from 'typescript';
 import { CollectionIcon } from '../components/UI/CollectionIcon';
+import { SidebarFolderLabel } from '../components/UI/SidebarFolderLabel';
 import { ChromeIconButton } from '../components/UI/ChromeIconButton';
 import { Plus } from 'lucide-react';
 
@@ -59,6 +60,7 @@ function fixture() {
     scopeActive: false,
     quickAccessOpen: false,
     CollectionIcon,
+    SidebarFolderLabel,
     ChromeIconButton,
     Plus,
     compact: true,

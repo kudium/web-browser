@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.46', date: '2026-12-11', title: 'A cleaner sidebar and welcome tour',
+    highlights: [
+      ['Clearer folders and groups', 'Aligned folder labels, quieter disclosure controls and shallow nesting make tabs and collections easier to scan. Hover actions keep titles and icons in place.'],
+      ['Steadier tab previews', 'Moving the pointer over clipped sidebar rows no longer scrolls or focuses them. Keyboard navigation still reveals the selected row.'],
+      ['A simpler welcome tour', 'A focused illustration and compact features make each setup step easier to read, while preserving optional setup and progress.'],
+      ['Correct native dependencies on both Macs', 'Apple Silicon and Intel builds install and verify their own native PDF rendering dependencies.'],
+      ['More reliable releases', 'Installer uploads retry safely and reuse completed files. Separate architecture builds, detailed phase timings and an optional parallel mode improve release diagnostics.'],
+    ],
+  },
+  {
     version: '1.0.45', date: '2026-12-11', title: 'Cleaner Autofill and more chat engines',
     highlights: [
       ['One suggestion for identical data', 'Autofill collapses identical saved form data across groups in the popup and panel, keeping the current group first. Different usernames, passwords and field values remain separate. Saved records stay intact.'],

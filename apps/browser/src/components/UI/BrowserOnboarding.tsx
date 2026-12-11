@@ -52,7 +52,6 @@ type Feature = keyof typeof onboardingFeatures;
 
 /** Illustrations use local HTML/SVG, with no remote assets or live user data. */
 function FeatureArt({ feature }: { feature: Feature }) {
-  const Icon = icons[feature];
   return (
     <div
       className={`onboarding-feature-art onboarding-art-${feature}`}
@@ -167,9 +166,6 @@ function FeatureArt({ feature }: { feature: Feature }) {
           </>
         )}
       </div>
-      <span className="onboarding-feature-icon">
-        <Icon size={22} strokeWidth={1.65} />
-      </span>
     </div>
   );
 }
@@ -301,13 +297,6 @@ function SetupOptions() {
           {error}
         </p>
       )}
-      <div className="onboarding-setup-note">
-        <ShieldCheck size={18} aria-hidden="true" />
-        <p>
-          Choose what you need. AI connections, email accounts and external
-          control are set up separately, when you’re ready.
-        </p>
-      </div>
     </div>
   );
 }
@@ -417,21 +406,24 @@ export function BrowserOnboarding({
       </header>
       <div className="onboarding-page" key={chapter.id}>
         <div className="onboarding-introduction">
-          <span className="onboarding-eyebrow">{chapter.label}</span>
           <h1 ref={heading} tabIndex={-1}>
             {chapter.title}
           </h1>
           <p>{chapter.description}</p>
-          <span className="onboarding-page-count">
-            {index + 1} of {onboardingSteps.length}
-          </span>
         </div>
         <div className="onboarding-showcase">
           {!!chapter.features.length && (
             <>
+              <div
+                className="onboarding-preview"
+                key={selected || chapter.features[0]}
+              >
+                <FeatureArt feature={selected || chapter.features[0]} />
+              </div>
               <div className="onboarding-feature-grid">
                 {chapter.features.map((feature) => {
                   const item = onboardingFeatures[feature];
+                  const Icon = icons[feature];
                   return (
                     <button
                       type="button"
@@ -445,7 +437,7 @@ export function BrowserOnboarding({
                         )
                       }
                     >
-                      <FeatureArt feature={feature} />
+                      <Icon size={20} strokeWidth={1.6} aria-hidden="true" />
                       <span className="onboarding-feature-copy">
                         <strong>{item.title}</strong>
                         <span>{item.caption}</span>
@@ -474,9 +466,7 @@ export function BrowserOnboarding({
                       </button>
                     )}
                   </>
-                ) : (
-                  <p>Choose a feature to take a closer look.</p>
-                )}
+                ) : null}
               </div>
             </>
           )}
@@ -497,10 +487,8 @@ export function BrowserOnboarding({
                   <small>Your browser</small>
                 </span>
               </div>
-              <h2>Your tools, connected.</h2>
               <p>
-                Enable External control in Preferences → AI Assistant → External
-                AI, then run this in your terminal:
+                Enable External control in AI preferences, then run:
               </p>
               <div className="onboarding-command">
                 <code>{EXTERNAL_AI_SETUP_COMMAND}</code>
@@ -513,9 +501,7 @@ export function BrowserOnboarding({
                 </button>
               </div>
               <p className="onboarding-external-note">
-                Approve the connector in Kudium, then restart your AI client.
-                You choose its access; disabling External control stops the
-                connection.
+                Approve the connection in Kudium, then restart your AI client.
               </p>
               {onAction && (
                 <button

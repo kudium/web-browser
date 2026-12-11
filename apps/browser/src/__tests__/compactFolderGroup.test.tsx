@@ -6,6 +6,7 @@ import path from 'path';
 import vm from 'vm';
 import ts from 'typescript';
 import { GroupIcon } from '../components/UI/GroupIcon';
+import { SidebarFolderLabel } from '../components/UI/SidebarFolderLabel';
 import { TabIcon } from '../components/UI/TabIcon';
 import FolderTabBranch from '../components/UI/FolderTabBranch';
 import { folderTabBranches } from '../browser/tabBranches';
@@ -66,6 +67,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     React,
     compact: true,
     GroupIcon,
+    SidebarFolderLabel,
     TabIcon,
     FolderTabBranch,
     folderTabBranches,

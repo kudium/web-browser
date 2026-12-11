@@ -116,6 +116,7 @@ export function AnchoredTabPreview({
       entries.findIndex((entry) => entry.id === selectedId),
     ),
   );
+  const revealHighlighted = useRef(true);
   const showSearch =
     entries.length > searchThreshold ||
     (entries.length > 0 && target.interaction !== 'hover');
@@ -174,7 +175,9 @@ export function AnchoredTabPreview({
   const end = Math.min(matches.length, start + visibleRows + overscan * 2);
   useEffect(() => {
     const list = viewportElement;
-    if (!list) return;
+    // Pointer hover must not scroll a partially visible row under the pointer.
+    // Reveal the initial selection and explicit keyboard navigation only.
+    if (!list || !revealHighlighted.current) return;
     const top = activeIndex * rowHeight;
     if (top < list.scrollTop) list.scrollTop = top;
     else if (top + rowHeight > list.scrollTop + list.clientHeight)
@@ -287,6 +290,7 @@ export function AnchoredTabPreview({
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
+                revealHighlighted.current = true;
                 setHighlighted(0);
                 setScrollTop(0);
                 if (viewportElement) viewportElement.scrollTop = 0;
@@ -296,6 +300,7 @@ export function AnchoredTabPreview({
                   ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)
                 ) {
                   event.preventDefault();
+                  revealHighlighted.current = true;
                   let nextIndex =
                     activeIndex + (event.key === 'ArrowDown' ? 1 : -1);
                   if (event.key === 'Home') nextIndex = 0;
@@ -336,7 +341,10 @@ export function AnchoredTabPreview({
                   target.interaction !== 'hover' &&
                   start + index === activeIndex
                 }
-                onMouseEnter={() => setHighlighted(start + index)}
+                onMouseEnter={() => {
+                  revealHighlighted.current = false;
+                  setHighlighted(start + index);
+                }}
                 onContextMenu={(event) => {
                   if (!onEntryContextMenu) return;
                   event.preventDefault();

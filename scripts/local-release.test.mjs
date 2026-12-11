@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { options, buildSteps, verifyArtifacts, releaseEnvironment, cleanupPublishedArtifacts, run } from './local-release.mjs';
+import { architectureSteps } from './ci/macos-architecture-jobs.mjs';
 import { releaseFileDigests } from './ci/release-file-digests.mjs';
 import { pruneReleaseApplication } from './ci/prune-release-application.mjs';
 import { verifyMacRelease } from './ci/verify-macos-release.mjs';
@@ -38,7 +39,7 @@ test('release dependencies prefer verified npm cache while keeping installation 
 test('window drag geometry is verified before signing installers', () => {
   const steps = buildSteps('/checkout', '/artifacts', 'v1.2.3');
   const drag = steps.findIndex(([, args]) => args.includes('.erb/scripts/run-window-drag-region-smoke.cjs'));
-  const signing = steps.findIndex(([, args]) => args.includes('--dir'));
+  const signing = steps.findIndex(([, args]) => args.includes('scripts/ci/build-macos-architectures.mjs'));
   assert(drag >= 0 && drag < signing);
 });
 
@@ -133,7 +134,10 @@ test('published cleanup retains source, logs and installer retry pairs and refus
     assert.ok(!fs.existsSync(path.join(build, 'mac-arm64')));
     assert.ok(fs.existsSync(path.join(build, 'notarization.json')));
     fs.writeFileSync(path.join(directory, 'publication.json'), JSON.stringify({ version: '1.2.3', channel: 'stable', verifiedAt: new Date().toISOString() }));
+    fs.mkdirSync(path.join(directory, 'architecture-source/arm64'), { recursive: true });
+    fs.writeFileSync(path.join(directory, 'architecture-source/arm64/fixture'), 'disposable copy');
     cleanupPublishedArtifacts(directory, 'v1.2.3', 'stable');
+    assert.ok(!fs.existsSync(path.join(directory, 'architecture-source')));
     assert.ok(!fs.existsSync(path.join(directory, 'builds')));
     assert.ok(!fs.existsSync(path.join(directory, 'source/apps/browser/node_modules')));
     assert.ok(fs.existsSync(path.join(directory, 'source/apps/browser/package.json')));
@@ -152,23 +156,29 @@ test('builds both architectures with separate output, verification and collectio
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-autofill-password-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-ai-working-tabs-layout-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-ai-chat-ui-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
-  assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs']);
+  assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs',
+    'scripts/ci/github-release-uploads.test.mjs', 'scripts/ci/publish-browser-release.test.mjs',
+    'scripts/ci/macos-architecture-jobs.test.mjs', 'scripts/native-architecture.test.cjs',
+    'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs']);
   assert.equal(steps[2][2], '/checkout with spaces');
+  const parallel = steps.at(-1);
+  assert.deepEqual(parallel[1], ['scripts/ci/build-macos-architectures.mjs', '/checkout with spaces', '/output with spaces', 'v1.2.3-beta.1']);
   for (const arch of ['arm64', 'x64']) {
-    const queued = steps.findIndex(([, args]) => args.includes(`--${arch}`) && args.includes('--dir'));
-    assert.equal(steps[queued][3].RELEASE_DEFER_NOTARIZATION, 'true');
-    const index = steps.findIndex(([, args]) => args.includes(`--${arch}`) && args.includes('--prepackaged'));
-    assert.ok(index > 0);
-    assert.ok(queued < index);
-    assert.equal(steps[index - 1][1][0], '.erb/scripts/notarize.js');
-    assert.ok(steps[index][1].includes(`-c.directories.output=/output with spaces/builds/${arch}`));
-    assert.equal(steps[index + 1][1][0], 'scripts/ci/verify-macos-release.mjs');
-    assert.deepEqual(steps[index + 2][1], ['scripts/ci/collect-browser-release.mjs', 'darwin', arch, 'beta']);
-    assert.equal(steps[index + 3][1][0], 'scripts/ci/prune-release-application.mjs');
+    const isolated = `/output with spaces/architecture-source/${arch}`;
+    const job = architectureSteps(isolated, '/output with spaces', 'v1.2.3-beta.1', arch);
+    assert(job[0][1].includes(`--cpu=${arch}`));
+    assert(job[1][2].endsWith('/release/app'));
+    const queued = job.findIndex(([, args]) => args.includes('--dir'));
+    assert.equal(job[queued][3].RELEASE_DEFER_NOTARIZATION, 'true');
+    const index = job.findIndex(([, args]) => args.includes('--prepackaged'));
+    assert(queued < index);
+    assert.equal(job[index - 1][1][0], '.erb/scripts/notarize.js');
+    assert(job[index][1].includes(`-c.directories.output=/output with spaces/builds/${arch}`));
+    assert.equal(job[index + 1][1][0], 'scripts/ci/verify-macos-release.mjs');
+    assert.deepEqual(job[index + 2][1], ['scripts/ci/collect-browser-release.mjs', 'darwin', arch, 'beta']);
+    assert.equal(job[index + 3][1][0], 'scripts/ci/prune-release-application.mjs');
+    assert(job.every(([, , cwd]) => cwd.startsWith(isolated)));
   }
-  const secondSubmission = steps.findIndex(([, args]) => args.includes('--dir') && args.includes('--x64'));
-  const firstWait = steps.findIndex(([, args]) => args[0] === '.erb/scripts/notarize.js');
-  assert.ok(secondSubmission < firstWait, 'Both signed builds enter the queue before waiting');
   assert.ok(!steps.some(([command]) => command === 'git'));
 });
 

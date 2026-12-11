@@ -60,6 +60,52 @@ preferences. Observe only the selected row and list, coalesce scroll/resize/expa
 updates to animation frames, and disconnect on selection/list changes. Hide it
 for visible tabs, compact mode and inaccessible or other-space tabs.
 
+## Sidebar folder hierarchy
+
+Expanded sidebar lists use a 6px outer inset and 4px row inset. Reuse
+`--sidebar-nesting-step` (8px) for collection contents and group tab lists, and
+`--sidebar-tab-nesting-step` (12px) for parent/child tabs. Position the child guide
+from the same tab nesting token so it follows changes to indentation. Group and
+collection icons share an 18px identity column. Keep 34px rows, stronger folder titles and regular-weight
+tab titles. Reuse `SidebarFolderLabel` for a quiet, always-visible disclosure
+beside the title; truncate long names while preserving the disclosure slot.
+Compact mode keeps its existing icon-only layout.
+
+An expanded group or collection has one subtle rounded surface. Groups inside an
+expanded collection remain transparent. Hover/focus belongs to the row; its
+primary button stays transparent. Overlay actions at the trailing edge and fade
+titles beneath them without changing label geometry. Apply title masks only to
+text spans, never to the adjacent `.app-icon` favicon or emoji. Group and collection
+fades use the shared action-size tokens and the controls actually present, and
+remain off for rows without actions. Preserve native menus,
+custom colors, locks, keyboard expansion and the shared Add tab path.
+
+Run `env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/sidebar-list-design-smoke.cjs`
+from `apps/browser` after building the production renderer. The disposable desktop
+fixture checks 300/240px sidebars in light/dark, collapsed/expanded folders,
+collections, long titles, hover, pointer/keyboard focus, keyboard expansion,
+selected items, scrolling and compact mode.
+
+Hover backgrounds animate on the visible row surface, including group rows and
+individual tabs, using the shared 200ms interaction curve. Tab close and nested
+tab actions share the same opacity transition. Do not animate row geometry or
+move focus while the pointer crosses tabs. A retained mouse focus does not paint
+a second group/collection hover background; keyboard focus remains visible.
+Preview lists reveal the initial selection and explicit keyboard navigation, but
+never scroll to a row merely because the pointer enters it. Check clipped first
+and last visible rows with
+`env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/sidebar-preview-pointer-smoke.cjs`.
+
+Nested tab headers own hover and keyboard focus across the title, Close, Add and
+Collapse controls, while retaining one background on the tab row. Size the title
+fade for every available control and keep favicons visible. Child hover must not
+reveal the parent's actions. Touch devices expose the controls without hover.
+Keep the shallow visual indentation and preserve the underlying opener hierarchy.
+Verify nested collections, groups and tabs with
+`env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/sidebar-nested-design-smoke.cjs`.
+The production fixture checks both widths and themes, parent controls, child
+isolation, collapse, scroll-edge pointer movement and retained parent metadata.
+
 ## Native group destination menus
 
 Keep Move to Group and Copy to Group together in the shared tab context menu.
@@ -1007,3 +1053,18 @@ settings popover. Preserve Direct API selections when switching engines.
 OpenCode uses its connected provider/model catalog and own authentication;
 retain Kudium's Rich responses and Group context controls, while omitting
 ineffective direct-provider inference controls. See `docs/ai-engines.md`.
+
+## First-launch tour
+
+Use one illustration per chapter, with compact feature choices below it. Remove
+category badges, floating icon badges, repeated counts and placeholder instructions.
+Keep one title, one short introduction and the existing progress navigation.
+Feature selection updates the preview and reveals details; opening a tool remains
+an explicit action. Keep system setup optional and preserve save/error recovery.
+
+Use local fictional illustrations, soft theme-aware surfaces and bounded opacity
+and transform transitions. Respect reduced motion, including staggered children.
+The header and footer remain visible while the chapter scrolls in small windows.
+Reuse the shared setup actions and never enable an AI connector implicitly.
+Verify all five chapters, expanded choices, focus and reduced motion with the
+production stylesheet using `.erb/scripts/run-onboarding.cjs`.

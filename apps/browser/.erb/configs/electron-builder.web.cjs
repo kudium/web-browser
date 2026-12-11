@@ -6,6 +6,7 @@ const releaseChannel = process.env.RELEASE_CHANNEL || 'stable';
 if (!['stable', 'beta'].includes(releaseChannel))
   throw new Error('Invalid RELEASE_CHANNEL');
 const signed = process.env.RELEASE_SIGNING_REQUIRED === 'true';
+const timing = require('../scripts/release-stage-timing.cjs');
 const publishFor = (platform) => ({
   provider: 'generic',
   url: `${origin}/updates/${releaseChannel}/${platform}/\${arch}`,
@@ -15,6 +16,8 @@ const publishFor = (platform) => ({
 module.exports = {
   ...build,
   publish: null,
+  beforeBuild: async () => { timing.begin('native-and-runtime-preparation'); return true; },
+  afterExtract: async () => { timing.end('native-and-runtime-preparation'); timing.begin('app-packaging'); },
   afterPack: '.erb/scripts/release-update-metadata.cjs',
   artifactName: 'Kudium-Browser-${version}-${arch}.${ext}',
   forceCodeSigning: signed,

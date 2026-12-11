@@ -30,7 +30,9 @@ function verifyUpdateMetadata(resources, platform, arch, channel) {
 exports.updateMetadata = updateMetadata;
 exports.verifyUpdateMetadata = verifyUpdateMetadata;
 exports.default = async (context) => {
-  await require('./check-packaged-dependencies.cjs').default(context);
+  const timing = require('./release-stage-timing.cjs');
+  timing.end('app-packaging');
+  await timing.timed('packaged-dependencies', () => require('./check-packaged-dependencies.cjs').default(context));
   // --dir skips Electron Builder's updater file generation. Write it before
   // signing; the notarized app is reused unchanged for ZIP/DMG packaging.
   if (process.env.RELEASE_SIGNING_REQUIRED !== 'true') return;
@@ -40,4 +42,5 @@ exports.default = async (context) => {
   const channel = process.env.RELEASE_CHANNEL || 'stable';
   fs.writeFileSync(path.join(resources, 'app-update.yml'), yaml.dump(updateMetadata(platform, arch, channel)));
   verifyUpdateMetadata(resources, platform, arch, channel);
+  timing.begin('app-signing');
 };

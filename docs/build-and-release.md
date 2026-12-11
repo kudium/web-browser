@@ -61,6 +61,30 @@ build the selected commit in an isolated local clone. Your working checkout and
 its version files are preserved. Versions are embedded in the build checkout,
 using the same preparation script as hosted releases.
 
+After common validation and the JavaScript/universal-helper build, Mac packaging
+runs in independent `architecture-source/arm64` and `architecture-source/x64`
+directories. Each installs fresh dependencies with `npm ci --cpu=<arch>
+--os=darwin --ignore-scripts`, then applies the existing native messaging patch.
+Install scripts are skipped in these copies because common generated assets are
+already built; Electron Builder still rebuilds native runtime modules for each
+target. Copies never share `node_modules` or mutable native build output.
+
+Jobs run sequentially by default until a signed production benchmark establishes
+a dependable gain. Set `KUDIUM_RELEASE_ARCH_CONCURRENCY=2` to opt into concurrent
+jobs, requiring at least 20 GiB free disk space and 16 GiB RAM, or `1` to explicitly
+choose sequential jobs. Below 8 GiB, preparation stops before making extra copies.
+Explicit parallel requests still require the resource thresholds.
+These are conservative limits, not a guarantee of peak usage on every release.
+Keep the Mac connected to power and monitor available disk space.
+
+Each job has a separate `build-arm64.log` or `build-x64.log`. A failed job stops
+its running sibling and subprocesses before the parent returns, and prevents
+source/tag push or publication. Completed installers and failure diagnostics
+remain available, but publication retry still requires both verified targets.
+Successful jobs remove their disposable dependency trees; successful publication
+removes duplicate architecture source copies while keeping the common source,
+logs, phase records and installers.
+
 The isolated build explicitly runs Electron's runtime installer after `npm ci`,
 before tests. Electron 45 no longer performs that step automatically; its installer
 verifies the upstream distribution checksum and can reuse the local download cache.
@@ -92,6 +116,24 @@ events, elapsed milliseconds and exit status for build, packaging, verification,
 push and publication commands, including failed attempts and publication retries.
 It does not record environment variables or credentials. These measurements
 cover individual commands, not a guarantee of Apple's review or network speed.
+`phases-arm64.jsonl` and `phases-x64.jsonl` separately record native/runtime preparation,
+app packaging, packaged dependency checks, signing, notarization archive creation,
+checksumming, Apple upload, review and stapling durations. Phase records contain
+no credentials or subprocess arguments. The packaged PDF canvas native dependency
+must support its target architecture before signing and inside the final ZIP/DMG.
+
+For a small unsigned packaging experiment, run
+`node scripts/ci/benchmark-macos-architectures.mjs`. It exercises sequential and
+parallel workers, real target-specific canvas and terminal dependencies, and
+Electron packaging with disposable fixture apps. Logs and `benchmark.json` go
+under `apps/browser/release/local-architecture-benchmark-<timestamp>/`; disposable
+apps/dependencies are removed after success. It creates no tag, signing request,
+notarization submission or publication. Its timings are not a signed production
+release benchmark. Both target caches are warmed before three repetitions per
+mode, with mixed execution order. An idle-sleep guard runs for the benchmark;
+keep the lid open because the guard cannot prevent lid sleep. The report checks
+power logs and marks timings invalid if sleep occurred or power-log verification
+was unavailable. OS cache effects and unrelated machine activity may remain.
 The [local release speed check](benchmarks/local-release-speed-2026-12-06.json)
 records the measured unit-stage and native-cache timings, commands and limits.
 Installer checksums use one MiB reads
@@ -305,11 +347,27 @@ checksums; macOS and Windows installers also use operating-system code signing.
 
 Signed installers and blockmaps are uploaded from the local Mac to public GitHub
 Releases in `kudium/web-browser`. No GitHub Actions runner is used. The publisher
-creates a draft for the source tag, verifies all local SHA-512 checksums, uploads
-up to three files concurrently over IPv4 using curl with credentials passed through
-stdin, covering both architectures, compares sizes and SHA-256 digests with GitHub's asset API,
-then publishes the release and verifies public download access. Existing assets
-must match exactly; published assets are never overwritten or added to.
+creates a draft for the source tag, verifies all local SHA-512 checksums, and uses
+`gh release upload` to send one file at a time across both architectures. GitHub
+CLI manages authentication; the publisher does not extract its token or pass
+secrets in command arguments. Each upload reports its file size, attempt, elapsed
+time every 20 seconds, and the number of verified files. Elapsed progress does
+not represent bytes transferred. An individual upload has a 30-minute deadline.
+
+Each file gets up to three attempts, with two- and four-second retry delays.
+The publisher refreshes GitHub's state before and after each attempt, so a lost
+success response reuses the completed asset instead of uploading it again.
+Completed assets must match sizes and SHA-256 digests exactly. Only an empty
+asset explicitly marked `starter`, without a digest, may be removed from a draft
+before retrying. Uploaded assets and unfamiliar partial assets are never deleted
+or overwritten. State queries also have bounded retries; an unavailable state
+blocks further uploads. Published releases never receive additions or deletions.
+
+If attempts are exhausted, the draft and completed files remain available for
+`npm run release:stable -- --retry <tag>` (or the beta equivalent). No rebuild is
+needed for a verified retained build. Once all files match GitHub's asset API,
+the publisher publishes the release and verifies public download access. Upload
+recovery tests and publication/feed regression tests run before release builds.
 
 Only the small release-manifest JSON goes to
 `https://browser.kudium.com/internal/releases/manifests`. The backend verifies

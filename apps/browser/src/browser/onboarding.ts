@@ -95,7 +95,7 @@ export const onboardingSteps = [
     label: 'Your workspace',
     title: 'A place for everything.',
     description:
-      'Less tab clutter. More room to think. Organize the web around the way you work.',
+      'Keep projects together, accounts separate and your attention on what matters.',
     features: ['group', 'collection', 'focus'],
   },
   {
@@ -111,7 +111,7 @@ export const onboardingSteps = [
     label: 'Built for your workflow',
     title: 'Your browser. Your tools.',
     description:
-      'Go from browsing to building, with useful tools already close at hand.',
+      'Build projects, add your own panels and manage email without leaving your workspace.',
     features: ['terminal', 'panels', 'email'],
   },
   {
@@ -119,7 +119,7 @@ export const onboardingSteps = [
     label: 'Work with your AI',
     title: 'Bring your own assistant.',
     description:
-      'Connect an external AI client to drive the browser through Kudium’s npm connector.',
+      'Let your preferred AI work with your tabs and tools. You stay in control.',
     features: [],
   },
   {
@@ -127,7 +127,7 @@ export const onboardingSteps = [
     label: 'Make yourself at home',
     title: 'Ready when you are.',
     description:
-      'A few optional settings, then the browser is yours. You can change these anytime.',
+      'Make Kudium part of your day. These settings are optional and can be changed anytime.',
     features: [],
   },
 ] as const;

@@ -44,11 +44,11 @@ it('introduces all feature families without running actions or probing system se
   expect(browser.preferenceAction).not.toHaveBeenCalled();
 });
 it('opens a feature only after completing setup, and only on an explicit action', async () => {
-  let resolve!: () => void;
+  let completePending!: () => void;
   const complete = jest.fn(
     () =>
-      new Promise<void>((done) => {
-        resolve = done;
+      new Promise<void>((resolve) => {
+        completePending = resolve;
       }),
   );
   const action = jest.fn();
@@ -63,7 +63,7 @@ it('opens a feature only after completing setup, and only on an explicit action'
   fireEvent.click(screen.getByRole('button', { name: 'Create a group' }));
   expect(complete).toHaveBeenCalledTimes(1);
   expect(action).not.toHaveBeenCalled();
-  await act(async () => resolve());
+  await act(async () => completePending());
   expect(action).toHaveBeenCalledWith('group');
 });
 it('keeps the tour recoverable if saving completion fails', async () => {
@@ -94,14 +94,14 @@ it('copies the connector command without enabling external control', async () =>
   expect(browser.preferenceAction).not.toHaveBeenCalled();
 });
 it('ignores clipboard work after leaving its page', async () => {
-  let resolve!: () => void;
+  let completePending!: () => void;
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: {
       writeText: jest.fn(
         () =>
-          new Promise<void>((done) => {
-            resolve = done;
+          new Promise<void>((resolve) => {
+            completePending = resolve;
           }),
       ),
     },
@@ -110,7 +110,7 @@ it('ignores clipboard work after leaving its page', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Work with your AI' }));
   fireEvent.click(screen.getByRole('button', { name: 'Copy setup command' }));
   fireEvent.click(screen.getByRole('button', { name: 'Everyday essentials' }));
-  await act(async () => resolve());
+  await act(async () => completePending());
   fireEvent.click(screen.getByRole('button', { name: 'Work with your AI' }));
   expect(
     screen.getByRole('button', { name: 'Copy setup command' }),
@@ -160,4 +160,21 @@ it('can finish when system setup is unavailable', async () => {
   expect(screen.getByRole('button', { name: 'Make default' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Start browsing' }));
   await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+});
+
+it('keeps one preview while exploring features and resets it when changing chapters', () => {
+  const complete = jest.fn();
+  const action = jest.fn();
+  const { container } = render(<BrowserOnboarding onComplete={complete} onAction={action} />);
+  expect(container.querySelectorAll('.onboarding-preview')).toHaveLength(1);
+  expect(container.querySelector('.onboarding-feature-icon, .onboarding-eyebrow, .onboarding-page-count')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Collections/ }));
+  expect(container.querySelector('.onboarding-art-collection')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Focus mode/ }));
+  expect(container.querySelector('.onboarding-art-focus')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(container.querySelector('.onboarding-art-note')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Choose groups to focus' })).not.toBeInTheDocument();
+  expect(complete).not.toHaveBeenCalled();
+  expect(action).not.toHaveBeenCalled();
 });
