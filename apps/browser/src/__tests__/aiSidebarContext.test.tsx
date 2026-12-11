@@ -151,6 +151,7 @@ it('selects scope and model in the composer and expands scope explicitly for men
   fireEvent.click(screen.getByRole('link', { name: 'Project docs' }));
   expect(openLink).toHaveBeenLastCalledWith('https://example.com/docs', 'work');
   fireEvent.click(screen.getByRole('button', { name: 'AI model' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose AI model' }));
   fireEvent.click(await screen.findByRole('option', { name: 'fast' }));
   await waitFor(() =>
     expect(ai.settings).toHaveBeenCalledWith({
@@ -291,9 +292,9 @@ it('offers thinking controls for Ollama and saves the selected setting', async (
       thinking: 'on',
     })
   );
-  expect(
+  await waitFor(() => expect(
     screen.getByRole('combobox', { name: 'Thinking' })
-  ).toHaveValue('on');
+  ).toHaveValue('on'));
   expect(screen.getByRole('button', { name: 'AI model' })).toHaveTextContent(
     'On'
   );
