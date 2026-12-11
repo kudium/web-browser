@@ -72,6 +72,8 @@ export function DeveloperFiles({
   onOpenTerminal?: () => void;
   openFileRequest?: { path: string; token: number };
 }) {
+  const [previewControlsHost, setPreviewControlsHost] =
+    useState<HTMLDivElement | null>(null);
   const positionKey = `${sourceId}:${projectPath || projectName}`;
   const [initialPosition] = useState(() => readFilePosition(positionKey));
   const position = useRef(initialPosition);
@@ -761,7 +763,10 @@ export function DeveloperFiles({
       >
         {toolbarHeading}
         {preview && previewOnly ? (
-          <span className="developer-inline-editor-spacer" aria-hidden="true" />
+          <div
+            ref={setPreviewControlsHost}
+            className="developer-inline-editor-controls"
+          />
         ) : preview ? (
           <button
             type="button"
@@ -984,6 +989,7 @@ export function DeveloperFiles({
                   key={preview.path}
                   file={preview}
                   text={text}
+                  controlsHost={previewOnly ? previewControlsHost : null}
                 >
                   {preview.text !== undefined && (
                     <DeveloperFileEditor

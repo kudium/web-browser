@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { DeveloperFormatPreview } from '../components/UI/DeveloperFormatPreview';
 
@@ -18,6 +18,28 @@ function preview(name: string, text: string) {
     </Theme>
   );
 }
+it('reuses the display controls in an editor toolbar host', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const result = render(
+    <Theme>
+      <DeveloperFormatPreview
+        file={{ name: 'data.json', path: 'data.json', size: 2, text: '{}' }}
+        text="{}"
+        controlsHost={host}
+      >
+        <textarea aria-label="Source editor" defaultValue="{}" />
+      </DeveloperFormatPreview>
+    </Theme>,
+  );
+  expect(within(host).getByRole('group', { name: 'File display' })).toBeInTheDocument();
+  expect(result.container.querySelector('.developer-preview-controls')).toBeNull();
+  fireEvent.click(within(host).getByRole('button', { name: 'Source' }));
+  expect(screen.getByRole('textbox', { name: 'Source editor' })).toHaveValue('{}');
+  result.unmount();
+  expect(host).toBeEmptyDOMElement();
+  host.remove();
+});
 it('renders sanitized Markdown and switches to source without losing input', () => {
   preview('README.md', '# Hello\n<script>alert(1)</script>');
   expect(screen.getByRole('heading', { name: 'Hello' })).toBeInTheDocument();

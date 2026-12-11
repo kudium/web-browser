@@ -608,10 +608,11 @@ export function ExternalAISettings({
                 </div>
                 {format === 'tunnel' && (
                   <div className="preference-card">
-                    <div className="preference-row">
-                      <label htmlFor="ai-mcp-tunnel">
-                        Custom HTTPS endpoint
-                      </label>
+                    <div className="preference-row ai-tunnel-endpoint-row">
+                      <div>
+                        <label htmlFor="ai-mcp-tunnel">Custom HTTPS endpoint</label>
+                        <p id="ai-mcp-tunnel-help">Use the MCP URL from your tunnel service. Start the tunnel separately.</p>
+                      </div>
                       <div className="ai-port-controls ai-tunnel-controls">
                         <input
                           id="ai-mcp-tunnel"
@@ -639,11 +640,7 @@ export function ExternalAISettings({
                         </Button>
                       </div>
                     </div>
-                    <p id="ai-mcp-tunnel-help" className="ai-model-help">
-                      Paste the MCP URL from your tunnel service. Kudium does
-                      not start the tunnel.
-                    </p>
-                    <details>
+                    <details className="preference-card-note">
                       <summary>Tunnel requirements</summary>
                       <p className="ai-model-help">
                         Forward to {status?.url}, preserve Authorization and

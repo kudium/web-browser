@@ -227,3 +227,20 @@ it('bounds script output and strips undefined results', () => {
   expect(wrapScriptSource('return undefined;')).toContain('JSON.stringify');
   expect(wrapScriptSource('x')).toContain('async (session, log)');
 });
+
+
+it('documents and dispatches single-argument focused keyboard calls in a selected frame', async () => {
+  const {runtime,dispatch,api} = harness();
+  dispatch.mockImplementation(async (tool,args)=> {
+    if(tool==='list_tabs') return [{id:'t1'}];
+    if(tool==='find_element') return {elementId:4,snapshotId:'focus'};
+    if(tool==='read_page') return {snapshotId:'child'};
+    return {ok:true};
+  });
+  const result = await runtime.run({source:`const s = await session(); await s.selectTab('t1'); const p = s.page().frame('child'); await p.snapshot(); await p.keyboard.type('Hello'); await p.keyboard.press('Enter'); return Object.keys(p.keyboard);`,budgetMs:5000,signal:new AbortController().signal,api:api()});
+  expect(result.ok).toBe(true);
+  expect(result.value).toEqual(['type','press']);
+  expect(dispatch).toHaveBeenCalledWith('type',expect.objectContaining({frameId:'child',text:'Hello',mode:'insert'}),expect.any(AbortSignal));
+  expect(dispatch).toHaveBeenCalledWith('press_key',expect.objectContaining({frameId:'child',key:'Enter'}),expect.any(AbortSignal));
+  runtime.dispose();
+});

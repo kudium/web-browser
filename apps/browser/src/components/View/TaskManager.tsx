@@ -10,7 +10,6 @@ import {
   Layers,
   LockKeyhole,
   Info,
-  ChevronDown,
   MoreHorizontal,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
@@ -248,7 +247,6 @@ export function TaskManager() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={12} aria-hidden="true" />
           </span>
         </label>
       </div>

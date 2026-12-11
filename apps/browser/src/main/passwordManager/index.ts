@@ -655,11 +655,11 @@ export function registerPasswordManager(
       // Legacy files acquire the nonsecret field index on their first normal unlock.
       // No authentication or values cross IPC for this passive UI check.
       return withPersonalData((vault) =>
-        autofillItems(vault, expected, scope, autofillScopeAvailable)
+        vault.deduplicateAutofill(autofillItems(vault, expected, scope, autofillScopeAvailable)
           .filter((record) =>
             ['profile', 'knowledge', 'login'].includes(record.kind),
           )
-          .sort((a, b) => compareScopedAutofill(a, b, priorityContext))
+          .sort((a, b) => compareScopedAutofill(a, b, priorityContext)))
           .slice(0, 50)
           .map((record) => {
             const item = record;
@@ -710,7 +710,7 @@ export function registerPasswordManager(
       related: (origin: string) => relatedAutofillOrigin(origin, expected),
     };
     return withPersonalData((vault) =>
-      autofillItems(vault, expected, scope, autofillScopeAvailable)
+      vault.deduplicateAutofill(autofillItems(vault, expected, scope, autofillScopeAvailable)
         .filter(
           (record) =>
             record.kind === 'profile' ||
@@ -719,7 +719,7 @@ export function registerPasswordManager(
         )
         .sort(
           (a, b) => compareScopedAutofill(a, b, priorityContext),
-        )
+        ))
         .slice(0, 50)
         .map((record) => {
           const saved = record;

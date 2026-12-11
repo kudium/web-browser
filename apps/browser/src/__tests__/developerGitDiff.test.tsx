@@ -29,3 +29,29 @@ it('renders both columns for modifications and supports switching to a combined 
   expect(view.container.querySelector('.diff-unified')).toBeInTheDocument();
   expect(view.container.querySelectorAll('col')).toHaveLength(3);
 });
+it('opens at the first change while retaining the complete file and keyboard scrolling', () => {
+  const bounds = jest
+    .spyOn(Element.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: Element) {
+      return {
+        top: this.classList.contains('diff-code-delete') ? 800 : 0,
+      } as DOMRect;
+    });
+  const text =
+    'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,5 +1,5 @@\n first line\n context before\n-old content\n+new content\n context after\n last line\n';
+  try {
+    const view = render(<DeveloperGitDiff text={text} mode="split" />);
+    const viewport = screen.getByRole('region', { name: 'File diff' });
+    expect(viewport).toHaveAttribute('tabindex', '0');
+    expect(viewport.scrollTop).toBe(800);
+    expect(viewport).toHaveTextContent('first line');
+    expect(viewport).toHaveTextContent('last line');
+    viewport.scrollTop = 0;
+    view.rerender(<DeveloperGitDiff text={text} mode="split" />);
+    expect(viewport.scrollTop).toBe(0);
+    view.rerender(<DeveloperGitDiff text={added} mode="split" />);
+    expect(viewport.scrollTop).toBe(0);
+  } finally {
+    bounds.mockRestore();
+  }
+});

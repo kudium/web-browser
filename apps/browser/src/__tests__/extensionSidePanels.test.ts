@@ -60,6 +60,7 @@ function fixture(
   extraHandlers: Array<[string, any]> = [],
   manage?: any,
   bitwarden = false,
+  bitwardenVersion = '2026.11.0',
 ) {
   const extension = {
     id: bitwarden ? 'nngceckbapebfimnlniiiahkandclblb' : 'a'.repeat(32),
@@ -71,7 +72,7 @@ function fixture(
         default_path: bitwarden ? 'sidepanel-disabled.html' : 'panel.html',
       },
       ...(bitwarden && {
-        version: '2026.11.0',
+        version: bitwardenVersion,
         action: { default_popup: 'popup/index.html' },
       }),
     },
@@ -500,32 +501,50 @@ test('unloading an extension or closing its owner releases its popup without clo
   expect(f.window.isDestroyed()).toBe(false);
 });
 
-test('Bitwarden opens a retained vault panel even when its vendor side panel is disabled', () => {
-  const f = fixture([], undefined, true);
-  expect(f.call('getOptions').path).toBe('sidepanel-disabled.html');
-  f.call('setOptions', { enabled: false });
-  const vault = [...f.providers.values()].find((provider) =>
-    provider.info.id.endsWith(':vault'),
-  );
-  expect(vault.contentKey).toContain('popup/index.html?uilocation=sidebar');
-  expect(vault.available()).toBe(true);
-  expect(f.call('getPanelBehavior')).toEqual({ openPanelOnActionClick: true });
-  f.click();
-  expect(f.host.activate).toHaveBeenCalledWith(vault.info.id);
-  expect(f.originalActivate).not.toHaveBeenCalled();
-  openExtensionSidePanel(f.api as any, f.window as any, f.extension.id);
-  f.host.activeSession = {};
-  expect(() =>
-    openExtensionSidePanel(f.api as any, f.window as any, f.extension.id),
-  ).toThrow('unavailable');
-});
+test.each(['2026.11.0', '2026.11.1', '2027.1.0'])(
+  'Bitwarden %s opens a retained vault panel even when its vendor side panel is disabled',
+  (version) => {
+    const f = fixture([], undefined, true, version);
+    expect(f.call('getOptions').path).toBe('sidepanel-disabled.html');
+    f.call('setOptions', { enabled: false });
+    const vault = [...f.providers.values()].find((provider) =>
+      provider.info.id.endsWith(':vault'),
+    );
+    expect(vault.contentKey).toContain('popup/index.html?uilocation=sidebar');
+    expect(vault.available()).toBe(true);
+    expect(f.call('getPanelBehavior')).toEqual({
+      openPanelOnActionClick: true,
+    });
+    f.click();
+    expect(f.host.activate).toHaveBeenCalledWith(vault.info.id);
+    expect(f.originalActivate).not.toHaveBeenCalled();
+    openExtensionSidePanel(f.api as any, f.window as any, f.extension.id);
+    f.host.activeSession = {};
+    expect(() =>
+      openExtensionSidePanel(f.api as any, f.window as any, f.extension.id),
+    ).toThrow('unavailable');
+  },
+);
 
-test('reviewed panel defaults preserve unknown versions and explicit popup behavior', () => {
+test('panel defaults preserve incompatible layouts, other extension identities and explicit popup behavior', () => {
   const f = fixture([], undefined, true);
   expect(
     extensionPanelDefaults({
       ...f.extension,
-      manifest: { ...f.extension.manifest, version: '2027.1.0' },
+      manifest: {
+        ...f.extension.manifest,
+        action: { default_popup: 'new-popup.html' },
+      },
+    } as any).openOnAction,
+  ).toBe(false);
+  expect(
+    extensionPanelDefaults({ ...f.extension, id: 'another-extension' } as any)
+      .openOnAction,
+  ).toBe(false);
+  expect(
+    extensionPanelDefaults({
+      ...f.extension,
+      manifest: { ...f.extension.manifest, permissions: [] },
     } as any).openOnAction,
   ).toBe(false);
   f.call('setPanelBehavior', { openPanelOnActionClick: false });

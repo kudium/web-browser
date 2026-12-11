@@ -63,7 +63,7 @@ it('tracks the latest snapshot per tab so @refs resolve to an element and snapsh
   expect(calls[1]).toEqual({ tool: 'click', args: { tabId: 't1', elementId: 3, snapshotId: 'snap-1' } });
   expect(calls[2]).toEqual({
     tool: 'type',
-    args: { tabId: 't1', elementId: 5, snapshotId: 'snap-1', text: 'hello' },
+    args: { tabId: 't1', elementId: 5, snapshotId: 'snap-1', text: 'hello', mode: 'replace' },
   });
 });
 
@@ -146,4 +146,30 @@ it('stops dispatching once its bound signal is aborted', async () => {
   await expect(instance.invoke('tabs', {})).rejects.toThrow('Run budget');
   expect(dispatch).not.toHaveBeenCalled();
   expect(instance.receipts[0]).toMatchObject({ ok: false, error: 'Run budget of 5 ms exceeded.' });
+});
+
+
+it('keeps iframe refs separate and propagates frame context through lookup and keyboard input', async () => {
+  const { instance, calls } = api();
+  await instance.invoke('snapshot', {frameId:'child'});
+  await instance.invoke('snapshot', {});
+  await instance.invoke('insert', {frameId:'child',target:'@3',value:'line one\nline two'});
+  expect(calls[2]).toEqual({tool:'type',args:{tabId:'t1',frameId:'child',elementId:3,snapshotId:'snap-1',text:'line one\nline two',mode:'insert'}});
+  await instance.invoke('press', {frameId:'child',key:'Enter'});
+  expect(calls[3]).toMatchObject({tool:'find_element',args:{selector:'css=:focus',frameId:'child'}});
+  expect(calls[4]).toMatchObject({tool:'press_key',args:{frameId:'child',key:'Enter',elementId:4}});
+});
+it('finish releases the initiating controller even when no disposable tabs were opened', async () => {
+  const finish = jest.fn();
+  const instance = new AIScriptAPI(async()=>({}),{scopeTab:()=> 't1',finish});
+  await instance.invoke('finish');
+  expect(finish).toHaveBeenCalledTimes(1);
+});
+
+it('routes batch form fills and viewport clicks through the shared frame-aware tools',async()=> {
+  const {instance,calls}=api();
+  await instance.invoke('fillForm',{frameId:'child',fields:[{selector:'css=#phone',text:'123'}]});
+  await instance.invoke('clickPage',{frameId:'child',snapshotId:'s',x:20,y:30});
+  expect(calls[0]).toMatchObject({tool:'fill_form',args:{tabId:'t1',frameId:'child',fields:[{selector:'css=#phone',text:'123'}]}});
+  expect(calls[1]).toMatchObject({tool:'click_at',args:{tabId:'t1',frameId:'child',coordinateSpace:'viewport',snapshotId:'s',x:20,y:30}});
 });

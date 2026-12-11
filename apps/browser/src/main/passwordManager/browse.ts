@@ -10,13 +10,13 @@ export function browseSavedData(
 ) {
   if (!vault.status().enabled || !vault.status().autofill)
     throw new Error('Personal Data is disabled.');
-  return (
+  return vault.deduplicateAutofill((
     available ? vault.autofillRecords(scope, available) : vault.records(scope)
   )
     .filter((item) => ['profile', 'knowledge', 'login'].includes(item.kind))
     .sort(
       (a, b) => compareScopedAutofill(a, b, { scope }),
-    )
+    ))
     .flatMap((item) => {
       const fields = item.fields.filter(
         (field) => field.value && !isProtectedField(field),

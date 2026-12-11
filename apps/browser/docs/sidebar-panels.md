@@ -50,6 +50,9 @@ current group, previous selection, then browser data. The panel, input dropdown,
 metadata availability and explicit browsing reuse this policy. Serialize its
 self-contained comparator into the isolated preload with explicit dependencies.
 Ranking never expands source eligibility or bypasses authentication.
+The input popup uses a compact, borderless **Fill form** text action on row
+hover or keyboard focus. Keep its label visible, preserve full-width account text
+and fade beneath the trailing action without moving the row content.
 Extensions with the `privacy` permission can control
 `chrome.privacy.services.autofillAddressEnabled`, `autofillCreditCardEnabled`
 and `passwordSavingEnabled` through `get`, `set`, `clear` and `onChange`.
@@ -199,6 +202,14 @@ Supported APIs are `getOptions`, `setOptions`, `getPanelBehavior`,
 Extensions must declare `sidePanel`. `side_panel.default_path` supplies the
 initial resource. Panel options and toolbar behavior persist per profile;
 tab-specific options are tied to live tab IDs and discarded on tab removal.
+
+Bitwarden's installed package uses `popup/index.html?uilocation=sidebar` when
+its manifest declares `sidePanel`, `sidepanel-disabled.html` and the matching
+`popup/index.html` action. Match this vendor layout and extension identity,
+not an exact release version: compatible package updates must keep the vault
+panel available. Explicit toolbar popup choices still apply. Check an actual
+package without signing in using
+`electron .erb/scripts/bitwarden-panel-package-smoke.cjs /path/to/package`.
 
 Only resources inside the loaded extension package may be panel documents.
 Views use that extension's session, never the workspace renderer's session or
@@ -928,3 +939,22 @@ isolated Autofill UI, matching and ranking code. A future extension must supply
 its privileged vault backend and validate runtime sender/frame/site access before
 returning data. Chrome does not expose its built-in password database to extensions.
 This transport is not a published Chromium extension or a replacement vault.
+
+Autofill display lists share `deduplicateAutofill`, applied after eligibility and
+ranking and before list limits. Complete fill data gets a keyed identity in the
+main process, including protected values and field mappings but excluding source
+scope, ID and title. Identical copies show once, retaining the highest ranked
+source (current group first among identical website matches). Different data is
+kept, and stored records and selection authorization remain unchanged. The panel
+uses opaque summary identities, including effective group overrides. Legacy
+metadata gains identities on normal authenticated unlock; missing identities
+are never guessed from public fields or masked passwords.
+
+Input pickers must remain at least 4px outside their target input. The shared
+placement helper chooses an available side and limits scrollable height before
+allowing overlap; if no usable region exists, no popup is shown. Remembered and
+dragged positions use the same constraint. While a field picker is visible, one
+animation-frame guard checks the target and actual panel bounds, repositions on
+layout/transform changes, and dismisses unsafe placement. It does no IPC or value
+loading. Close/disposal cancels the guard; viewport scrolling/resizing also closes
+the field picker, including visual-viewport changes from zoom or keyboards.

@@ -41,6 +41,40 @@ screenshot {imageFormat:"jpeg", scale:0.5}
 Targets: `@12` (element id from the latest snapshot), `text=Label`,
 `role=button[name=Sign in]`, `css=#id`, `xpath=//a[1]`, `href=/docs`.
 
+## Fast forms and dropdowns
+
+Custom dropdown rows are exposed as targets when they have an option/menu role
+or pointer-styled text. Native and custom controls carry their nearby form label;
+checkboxes retain their label and checked state. Use `find_element` with an exact
+label or a semantic selector to distinguish several controls displaying Select.
+
+Open a dropdown, then call `wait_until {selector:'text=NG +234',state:'visible'}`
+or `await page.waitFor({selector:'text=NG +234'})`. This existing wait tool checks
+the condition, so fixed sleeps and repeated reads are unnecessary. Click the
+returned option by its selector or observed ID.
+
+`fill_form {tabId,frameId?,fields:[{selector,text}|{selector,values}|{selector,checked}]}`
+fills up to 32 controls in the supplied order. `await page.fillForm(fields)` is
+the script equivalent. Set country/select fields before dependent phone/text
+fields. The tool reuses each ordinary action's permission checks and does not
+submit. It returns receipts, one final snapshot and per-field `verified` flags.
+A later selection that clears an earlier field returns `ok:false`, rather than
+silently claiming completion. Correct only the mismatched fields after checking
+what the page changed. Checking an already-matching checkbox does not toggle it.
+
+For visual targets, `click_at {tabId,snapshotId,coordinateSpace:'viewport',x,y}`
+uses CSS coordinates in the page viewport without an element ID. The browser
+hit-tests the actual visible element and uses the normal action permissions and
+fresh target checks. A snapshot must be recent and retain its viewport/scroll
+position. `await page.mouse.clickPage(x,y,snapshotId)` is the script equivalent.
+Default `coordinateSpace:'element'` retains offsets inside an observed target.
+Do not use screenshot pixel coordinates without accounting for scale.
+
+Reading or navigating an accessible sleeping tab wakes it through `select_tab`
+with the current permissions. Wake confirmation is bounded; on failure, use the
+returned `select_tab` recovery instruction. Locked or out-of-scope tabs stay
+unavailable.
+
 ## Whole flows in one request
 
 Prefer one `act` or `run_script` call over a chain of single calls.
@@ -69,23 +103,71 @@ log('rows', rows.length);
 return rows;                               // the run's value (≤ 1 MB JSON)
 ```
 
+`session()` is asynchronous: use `const s = await session()`. `s.tabs` is an
+array, `s.page(tabId?)` returns a Page, and `Object.keys(s)` and
+`Object.keys(page)` list the methods. `s.selectTab(id)`, `s.newPage(url)`,
+`s.useGroup(id)`, `s.handOff(reason)` and `s.finish({keep: [tabId]})` return
+Promises. `finish` releases the caller's page locks and closes its disposable
+tabs except those in `keep`. Completed/failed runs also release their own locks.
+Another controller's active lock returns `tab_in_use` with its owner and tab ID.
+
 Page API: `goto, waitFor, waitForEvent, snapshot, find, click, doubleClick, hover,
-fill, fillSaved, press, select, scroll, back, forward, reload, screenshot,
-extract, upload, dialog, close`, `page.mouse.click/drag/draw/wheel`,
-`page.keyboard.type/press`; session: `tabs(), newPage(url), selectTab, closeTab,
-handOff(reason), finish({ keep })`. Budget: `budgetMs` (default 120 s, max
-600 s). Caps per run: `caps` `{navigations:200, tabs:20, uploads:20,
-projectBytes:5242880}`; a step over a cap fails with the cap's name. Stop in
-the browser ends a run within two seconds; completed steps are never undone.
+fill, insert, press, select, scroll, back, forward, reload, screenshot, extract,
+upload, dialog, close`, `page.mouse.click/drag/draw/wheel`,
+`page.keyboard.type/press`. `fill(target,text)` explicitly replaces text.
+`insert(target,text)` and `keyboard.type(target,text)` preserve rich-text content
+and insert at the current selection. `keyboard.type(text)` and
+`keyboard.press(key)` use the focused control. Use `keyboard.press('Enter')` for
+paragraph breaks. Ordinary tool `type` accepts a selector, defaults to insertion
+in contenteditable and replacement in inputs, and accepts `mode:'insert'|'replace'`.
+Editable text changes retain refs; replaced or relabelled controls still fail safely.
+
+For editors in iframes, call `list_frames` or `page.frames()` then
+`const editor = page.frame(frameId)`. All its snapshots, lookups and keyboard
+calls use that frame, including srcdoc. Refs are scoped to their frame.
+Coordinate input must stay within the observed target; find the exact text leaf
+with `text=Label` for plain-text clickables rather than guessing coordinates.
+
+`await s.clipboard.write(text)` writes AI-supplied text under current permissions;
+`clipboard.read()` retains saved-data review. `await s.activity({since,limit})`
+or `read_activity_log` returns bounded diagnostic receipts for this session's
+accessible groups, without other sessions, arguments or page contents.
+
+Budget: `budgetMs` defaults to 120 s, max 600 s. Caps: `caps`
+`{navigations:200,tabs:20,uploads:20,projectBytes:5242880}`. Stop cancels remaining
+work; completed actions are not undone.
+
+### Pending consent
+
+If a tool returns `{status:'consent_pending',operationId,pending:true}`, it is
+waiting for the native approval. Poll `get_operation {operationId}` until
+`pending:false`; read `result` on completion or `error` on failure/cancellation.
+Do not repeat the triggering action. `get_operation {operationId,cancel:true}`
+requests cancellation. Polling only works in the same authenticated MCP session.
+Full-access actions that need no review keep returning their ordinary results.
+
+### Private remote uploads
+
+Remote assistants can send bytes without public links or Mac paths:
+1. `stage_upload {uploadAction:'start',name:'document.pdf'}` returns `uploadId`.
+2. Append canonical base64 chunks up to 256 KiB decoded, with the exact byte
+   `offset`: `{uploadAction:'append',uploadId,offset,data}`.
+3. Verify: `{uploadAction:'finish',uploadId,size,sha256}`.
+4. Attach with `upload_files {tabId,selector:'css=input[type=file]',uploadIds:[id]}`
+   or `await page.upload(target,{uploadIds:[id]})`.
+
+Files are private, scoped to the authenticated controller, limited to 64 MiB
+per file and 128 MiB total, and expire after 15 minutes. Stop/disconnect deletes
+them. Discard with `{uploadAction:'discard',uploadId}`. Uploading does not submit
+a form. Existing destination, file and permission checks still apply.
 
 ## Consent model (what will prompt)
 
-- **Ask first**: every action reviews. **Standard**: a run asks once for its
-  declared scope (action classes and websites inferred from the steps or
-  script); read-only or same-site runs ask nothing; saved logins, uploads,
-  closing the user's tabs and shell commands still ask each time. **Full**: no
-  prompts, except the hard floor (payment cards, uploads from outside the
-  project, widening scope or access) unless the group is marked trusted.
+- **Ask first** reviews actions. **Standard** reuses concrete interaction and
+  typing approvals within the same controller, website and permission context;
+  sensitive actions retain their own checks. **Full access** allows supported
+  page actions and explicitly selected uploads without redundant action/run
+  prompts. Client ceilings, blocked groups and protected saved-data rules apply.
 - **Taint rule**: once the run has read a page from any origin outside the
   group's own (manifest tabs plus localhost), shell commands, non-manifest
   scripts and file writes outside `docs/` review in every mode, trusted groups

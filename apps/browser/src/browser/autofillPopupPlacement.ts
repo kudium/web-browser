@@ -30,6 +30,10 @@ export function createAutofillPopupPlacement() {
     saved?: AutofillPopupPlacement | null,
     desired?: { left: number; top: number },
   ): AutofillPopupLayout | null {
+    if (![input.left, input.right, input.top, input.bottom, viewport.width, viewport.height, size.width, size.height,
+      ...(desired ? [desired.left, desired.top] : [])].every(Number.isFinite) ||
+      input.right < input.left || input.bottom < input.top ||
+      (saved && !validAutofillPopupPlacement(saved))) return null;
     const inset = 8, gap = 4;
     const width = Math.min(290, viewport.width - inset * 2);
     const height = Math.min(320, size.height || 320);

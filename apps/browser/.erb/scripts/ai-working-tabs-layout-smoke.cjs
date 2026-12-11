@@ -14,9 +14,10 @@ const bundle = require('esbuild').buildSync({
     import {Theme} from '@radix-ui/themes';
     import {AIWorkingTabsBadge} from './src/components/UI/AIWorkingTabsBadge';
     const c=window.fixtureConfig;
-    window.selected=0; window.stopped=0;
+    window.selected=0; window.stopped=0; window.logsOpened=0;
     createRoot(document.querySelector('#root')).render(<Theme appearance={c.appearance}>
       <AIWorkingTabsBadge activeTabId="one" onSelect={()=>window.selected++}
+        onViewActivityLog={()=>window.logsOpened++}
         onStop={()=>{window.stopped++; return new Promise(resolve=>window.finishStop=resolve);}}
         tabs={[{id:'one',name:'Bitwarden Password Manager - Chrome Web Store',
           agentName:'Workspace Agent with a long descriptive name',agentIds:['external-one'],active:true,
@@ -32,6 +33,7 @@ fs.writeFileSync(path.join(temporary, 'fixture.css'), css);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: true, webPreferences: { backgroundThrottling: false } });
+  window.webContents.on('console-message', (event) => { if (event.level === 'error') console.error(event.message); });
   window.webContents.debugger.attach('1.3');
   const evaluate = source => window.webContents.executeJavaScript(source);
   try {
@@ -40,6 +42,8 @@ app.whenReady().then(async () => {
       window.setContentSize(width, 420);
       fs.writeFileSync(path.join(temporary, 'index.html'), `<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.loading-spinner,.rt-PopoverContent{animation:none!important}</style><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({appearance})}</script><script src="fixture.js"></script>`);
       await window.loadFile(path.join(temporary, 'index.html'));
+      window.focus();
+      window.webContents.focus();
       await wait(100);
       await evaluate(`document.querySelector('.ai-working-tabs-banner').click()`);
       await wait(120);
@@ -78,8 +82,6 @@ app.whenReady().then(async () => {
       assert.equal((await metrics()).background, 'rgba(0, 0, 0, 0)', 'Global pointer focus cannot paint an inner card');
       await capture('pointer-focus');
       await evaluate(`document.documentElement.dataset.inputModality='keyboard'`);
-      window.focus();
-      window.webContents.focus();
       await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await wait(30);
@@ -101,6 +103,11 @@ app.whenReady().then(async () => {
       await evaluate('window.finishStop();undefined');
       await wait(30);
       assert.equal((await metrics()).disabled, false);
+      await evaluate(`document.querySelector('.ai-working-tabs-log').click()`);
+      await wait(30);
+      assert.equal(await evaluate('window.logsOpened'), 1, 'Activity log action uses the supplied shared callback');
+      assert.equal(await evaluate('window.selected'), 0, 'Opening logs never selects a working tab');
+      assert(await evaluate(`!document.querySelector('.ai-working-tabs-popover[data-state="open"]')`), 'Opening logs closes the popup');
     }
     console.log('PASS working-page rows at 760/360px, light/dark: full-width labels, transparent pointer focus, hover/keyboard actions and stopping state.');
   } finally {

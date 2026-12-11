@@ -1,4 +1,5 @@
-import { compareScopedAutofill } from '../../browser/autofillPriority';
+import { autofillIdentity } from './autofillIdentity';
+import { compareScopedAutofill, deduplicateAutofill } from '../../browser/autofillPriority';
 import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
 import { todosChanged } from '../todoEvents';
 import { validateTodo } from '../../browser/todos';
@@ -300,6 +301,13 @@ export class PasswordVault {
               ? item.kind
               : 'profile') as VaultItem['kind'],
             allowAI: item.allowAI === true,
+            dedupeKey: (() => {
+              const override = !allScopes && scope && !item.scope
+                ? summary?.fillMetadata?.overrides.find(entry => entry.scope === scope && entry.id === item.id)
+                : undefined;
+              const key = override ? override.record?.dedupeKey : item.dedupeKey;
+              return typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) ? key : undefined;
+            })(),
             fieldCount: item.fieldCount || 0,
             fieldNames: (Array.isArray(item.fieldNames) ? item.fieldNames : summaryFieldNames({
               kind: item.kind,
@@ -435,15 +443,25 @@ export class PasswordVault {
         }));
         this.persist();
       }
+      // Upgrade legacy metadata only after a normal authenticated unlock.
+      let hasIdentities = false;
+      try {
+        const metadata = saved.summary && this.summaryProtection
+          ? this.summaryProtection.open(saved.summary)
+          : saved.summary as Summary | undefined;
+        hasIdentities = metadata?.fillMetadata?.identityVersion === 1;
+      } catch { /* Rebuild missing or unreadable metadata from authenticated data. */ }
+      if (!hasIdentities) this.persist();
       this.menuGeneration++;
       this.cacheMenu({
-        items: this.data!.items.map(summaryOf),
+        items: this.data!.items.map(this.autofillSummary),
         enabled: this.data!.enabled,
         autofill: this.data!.autofill,
         ai: this.data!.ai,
         fillMetadata: autofillMetadata(
           this.data!.items,
           this.data!.overrides || [],
+          item => autofillIdentity(item, this.key!),
         ),
         autoLogin: autoLoginMetadata(
           this.data!.items,
@@ -484,9 +502,9 @@ export class PasswordVault {
       tag: cipher.getAuthTag().toString('base64'),
       ciphertext: ciphertext.toString('base64'),
       summary: {
-        items: data.items.map(summaryOf),
+        items: data.items.map(this.autofillSummary),
         autoLogin: autoLoginMetadata(data.items, data.overrides || []),
-        fillMetadata: autofillMetadata(data.items, data.overrides || []),
+        fillMetadata: autofillMetadata(data.items, data.overrides || [], item => autofillIdentity(item, this.key!)),
         enabled: data.enabled,
         autofill: data.autofill,
         ai: data.ai,
@@ -791,6 +809,16 @@ export class PasswordVault {
     ];
   }
 
+  private autofillSummary = (item: VaultItem) => ({
+    ...summaryOf(item),
+    dedupeKey: autofillIdentity(item, this.key!),
+  });
+
+  /** Call after ranking and eligibility checks, before redacting or limiting display. */
+  deduplicateAutofill(items: VaultItem[]) {
+    return deduplicateAutofill(items, item => autofillIdentity(item, this.key!));
+  }
+
   /** Explicit Autofill may reuse other unlocked groups, preserving current overrides. */
   autofillRecords(scope: string | undefined, available: (scope: string) => boolean) {
     const current = this.records(scope).filter(item => !item.scope || available(item.scope));
@@ -802,7 +830,7 @@ export class PasswordVault {
   autofillStatus(scope: string | undefined, available: (scope: string) => boolean) {
     const state = this.status(scope);
     const hidden = new Set(this.cachedSummary?.fillMetadata?.overrides.filter(entry => entry.scope === scope && !entry.record).map(entry => entry.id));
-    const items = this.data ? this.autofillRecords(scope, available).map(summaryOf) : [
+    const items = this.data ? this.autofillRecords(scope, available).map(this.autofillSummary) : [
       ...state.items.filter(item => !hidden.has(item.id) && (!item.scope || available(item.scope))),
       ...this.status(undefined, true).items.filter(item => item.scope && item.scope !== scope && available(item.scope)),
     ];

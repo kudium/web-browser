@@ -37,11 +37,18 @@ folder, or section; minus unstages it. Selecting a file opens its read-only
 diff. Choose **Combined** or **Side by side** in the diff header's layout menu.
 The changes/diff divider resizes these panes; Side by side also has an adjustable
 Before/After divider, with shared vertical scrolling. Layout choices and split
-ratios are remembered. New files show only After; deleted files show only Before,
+ratios are remembered. The preview includes the complete file context within the
+inline size limits, opens at the first change, and lets users scroll through the
+unchanged content before, between and after changes. Its scroll region supports
+keyboard navigation. New files show only After; deleted files show only Before,
 using the full preview width. A partially staged file appears in both sections: Staged compares
 the index with HEAD, and Unstaged compares the working file with the index.
 New files, deletions, and renames are supported. Unstaging never deletes a
 working file, including before the first commit.
+
+Editing the working file reuses the same preview frame without nested content
+borders. Preview/Source, Save, Refresh and file options share one compact 28px
+toolbar; the formatted preview and source editor fill the remaining height.
 
 The commit message stays in memory for each linked group/project while switching
 views or groups. **Commit** commits the index only. **Commit and Push** creates
@@ -152,6 +159,17 @@ draft and diff, shrinks the commit section to 88px, and expands it to 90% of the
 available height. The message header and footer use compact 22px and 24px controls.
 
 ## Verification
+
+`.erb/scripts/developer-git-editor-smoke.cjs` checks the embedded editor's single
+toolbar, borderless content, full-height scrolling, retained drafts and Save at
+360/900px in both themes. Run it from `apps/browser` with
+`env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/developer-git-editor-smoke.cjs`.
+
+`.erb/scripts/developer-git-diff-scroll-smoke.cjs` checks the production diff
+component and stylesheet in Electron at 360/900px in light/dark appearance.
+It verifies initial change focus, scrolling to both file ends, and keyboard
+scrolling in Combined and Side by side layouts. Run it from `apps/browser` with
+`env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/developer-git-diff-scroll-smoke.cjs`.
 
 `src/__tests__/projectGit.test.ts` exercises real disposable repositories,
 partial staging, initial indexes, literal filenames, renames, deletion, linked

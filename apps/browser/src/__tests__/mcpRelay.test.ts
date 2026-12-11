@@ -207,16 +207,16 @@ it('replays requests over loopback with the connector header, clamps the ceiling
     const [first] = h.requests;
     expect(first.url).toBe('http://127.0.0.1:43187/mcp');
     expect((first.init.headers as Record<string, string>).Authorization).toBe('Bearer local-token');
-    // The relay's "full" claim is clamped to the remote default (Standard) for a new connector.
+    // A newly authorized Full-access connector keeps its approved mode.
     expect(JSON.parse((first.init.headers as Record<string, string>)[RELAY_CONNECTOR_HEADER])).toEqual({
       id: 'c1',
       name: 'Claude',
-      ceiling: 'standard',
+      ceiling: 'full',
       projectTools: false,
     });
     expect(socket.frames()[0]).toMatchObject({ type: 'response', id: 'r1', status: 200, session: 'sess-1' });
     expect(h.client.sessions().get('c1')).toEqual(['sess-1']);
-    expect(h.client.status().connectors).toEqual([expect.objectContaining({ id: 'c1', name: 'Claude', ceiling: 'standard', requests: 1 })]);
+    expect(h.client.status().connectors).toEqual([expect.objectContaining({ id: 'c1', name: 'Claude', ceiling: 'full', requests: 1 })]);
     // Lowering the ceiling applies to the next request; raising above the relay claim does not exceed it.
     await h.client.command({ action: 'ceiling', connectorId: 'c1', ceiling: 'ask' });
     socket.receive({ type: 'request', id: 'r2', method: 'POST', session: 'sess-1', body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}', connector: { id: 'c1', name: 'Claude', ceiling: 'standard' } });
@@ -368,7 +368,7 @@ it('runs the quick tunnel only from an installed cloudflared and reports its URL
   }
 });
 
-it('routes a relayed request through the real MCP server with the connector reaching execute', async () => {
+it.each(['ask', 'standard', 'full'] as const)('routes %s relay permissions through the real MCP server to execute', async ceiling => {
   const { createMCPController } = await import('../main/mcp');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-relay-mcp-'));
   const probe = net.createServer();
@@ -405,9 +405,10 @@ it('routes a relayed request through the real MCP server with the connector reac
   try {
     await controller.update({ enabled: true, port });
     await relay.command({ action: 'pair', relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij' });
+    await relay.command({ action: 'projectTools', allowed: ceiling === 'full' });
     const socket = sockets[0];
     socket.open();
-    const connector = { id: 'c9', name: 'Claude', ceiling: 'standard' as const };
+    const connector = { id: 'c9', name: 'Claude', ceiling };
     socket.receive({
       type: 'request',
       id: 'i1',
@@ -426,7 +427,7 @@ it('routes a relayed request through the real MCP server with the connector reac
     expect(call).toMatchObject({ status: 200 });
     expect(JSON.parse(call.body).result.content[0].text).toBe('{"tabs":[]}');
     expect(contexts).toEqual([{
-      connector: { id: 'c9', name: 'Claude', ceiling: 'standard', projectTools: false, remote: true },
+      connector: { id: 'c9', name: 'Claude', ceiling, projectTools: ceiling === 'full', remote: true },
       sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       sessionName: 'claude',
       clientIdentity: expect.stringMatching(/^[0-9a-f-]{36}:c9$/),
@@ -607,4 +608,53 @@ it('retries errors immediately without resetting pairing or accepting old socket
     h.sockets[1].open();
     expect(h.client.status()).toMatchObject({ connected: true, paired: true });
   } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it.each([401,404])('stops retrying a missing/rejected device (%i), preserving the saved identity',async status=>{
+  const initial={enabled:true,relayUrl:'https://relay.test',deviceToken:'kd_0123456789abcdefghij',deviceId:'dev-1'};
+  const probe=jest.fn().mockResolvedValue(new Response('{}',{status}));
+  const h=harness(initial,undefined,probe);
+  try {
+    await h.client.mcpChanged(true);h.sockets[0].onerror?.({});
+    await new Promise(resolve=>setTimeout(resolve,30));
+    expect(probe).toHaveBeenCalledWith('https://relay.test/relay/devices/dev-1',expect.objectContaining({redirect:'error',signal:expect.any(AbortSignal)}));
+    expect(h.client.status()).toMatchObject({needsPairing:true,connected:false,paired:true,deviceId:'dev-1'});
+    expect(h.client.status().reconnectInMs).toBeUndefined();expect(h.sockets).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(h.filename,'utf8'))).toMatchObject(initial);
+    await h.client.mcpChanged(true);expect(h.sockets).toHaveLength(1);
+    await h.client.command({action:'retry'});expect(h.sockets).toHaveLength(2);
+  } finally {await h.client.dispose();h.cleanup();}
+});
+
+it('ignores a late failed-device diagnosis after manual retry has connected',async()=>{
+  let resolve!: (response:Response)=>void;
+  const probe=jest.fn().mockImplementation(()=>new Promise<Response>(done=>{resolve=done;}));
+  const h=harness({enabled:true,relayUrl:'https://relay.test',deviceToken:'kd_0123456789abcdefghij',deviceId:'dev-1'},undefined,probe);
+  try {
+    await h.client.mcpChanged(true);h.sockets[0].onerror?.({});
+    await h.client.command({action:'retry'});h.sockets[1].open();resolve(new Response('{}',{status:404}));
+    await new Promise(done=>setTimeout(done,20));
+    expect(h.client.status()).toMatchObject({connected:true,deviceId:'dev-1'});expect(h.client.status().needsPairing).toBeUndefined();
+  }finally{await h.client.dispose();h.cleanup();}
+});
+
+
+it('bounds a stalled device diagnosis and retries a transient failure', async () => {
+  jest.useFakeTimers();
+  const probe = jest.fn((_url, init: RequestInit = {}) => new Promise<Response>((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  const h = harness({ enabled: true, relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij', deviceId: 'dev-1' }, undefined, probe);
+  try {
+    await h.client.mcpChanged(true);
+    h.sockets[0].onerror?.({});
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(h.client.status().needsPairing).toBeUndefined();
+    expect(h.client.status().reconnectInMs).toBe(10);
+    expect(h.sockets).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(h.sockets).toHaveLength(2);
+  } finally {
+    await h.client.dispose(); h.cleanup(); jest.useRealTimers();
+  }
 });

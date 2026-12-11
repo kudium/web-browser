@@ -19,7 +19,7 @@ import {
   personalDataWebsiteOrigin,
 } from '../../browser/personalDataWebsite';
 import { aiGroups } from '../../browser/aiGroups';
-import { compareScopedAutofill } from '../../browser/autofillPriority';
+import { compareScopedAutofill, deduplicateAutofill } from '../../browser/autofillPriority';
 import { autofillLabels } from '../../browser/autofillLabels';
 import { personalDataScope } from '../../utils/groups';
 import { lockedGroup, useGroupAccess } from '../../utils/groupAccess';
@@ -236,21 +236,24 @@ export function AutofillPanel({
       if (current.current === context) setBusy(undefined);
     }
   };
-  const items = (value?.status.items || [])
-    .slice()
-    .sort(
-      (a, b) => compareScopedAutofill(a, b, {
-        scope,
-        origin: targetOrigin,
-      }),
-    )
-    .filter(
-      (item) =>
-        ['login', 'profile', 'payment', 'knowledge'].includes(item.kind) &&
-        `${item.title} ${item.username} ${item.origin} ${item.scope ? sourceGroups.get(item.scope)?.name || '' : 'Browser data'} ${item.scope ? (sourceGroups.get(item.scope)?.slug ? `@${sourceGroups.get(item.scope)!.slug}` : '') : ''}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
-    );
+  const items = deduplicateAutofill(
+    (value?.status.items || [])
+      .slice()
+      .sort((a, b) =>
+        compareScopedAutofill(a, b, {
+          scope,
+          origin: targetOrigin,
+        }),
+      )
+      .filter(
+        (item) =>
+          ['login', 'profile', 'payment', 'knowledge'].includes(item.kind) &&
+          `${item.title} ${item.username} ${item.origin} ${item.scope ? sourceGroups.get(item.scope)?.name || '' : 'Browser data'} ${item.scope ? (sourceGroups.get(item.scope)?.slug ? `@${sourceGroups.get(item.scope)!.slug}` : '') : ''}`
+            .toLowerCase()
+            .includes(query.trim().toLowerCase()),
+      ),
+    (item) => item.dedupeKey,
+  );
   const suggested = items.filter(matches);
   const other = items.filter((item) => !matches(item));
   const savedExpanded = !!query.trim() || (showSaved ?? !suggested.length);

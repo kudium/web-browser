@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createApp } from '../src/app';
+import { MemoryRelayStore } from '../src/relay/store';
 import { accountPage } from '../src/pages';
 
 test('dashboard relay management requires a session, same-origin mutations and device ownership', async () => {
@@ -8,7 +9,7 @@ test('dashboard relay management requires a session, same-origin mutations and d
     const cookie = headers.get('cookie');
     return cookie === 'session=alice' || cookie === 'session=bob' ? { user: { id: cookie } } : null;
   } } };
-  const app = createApp({ db: {} as any, auth, assetOrigins: [] });
+  const app = createApp({ db: {} as any, auth, assetOrigins: [], relay: {store:new MemoryRelayStore()} });
   const call = (path: string, method = 'GET', cookie?: string, origin = base) => app.request(base + path, {
     method, headers: { Origin: origin, ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
     ...(method === 'POST' ? { body: JSON.stringify({ name: '<img src=x onerror=bad()>' }) } : {}),

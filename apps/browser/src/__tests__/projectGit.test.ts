@@ -28,6 +28,53 @@ beforeEach(() => {
   git('config', 'user.email', 'fixture@example.invalid');
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+it('includes all unchanged content around separate staged and unstaged changes', async () => {
+  const original = Array.from({ length: 120 }, (_, i) => `line ${i + 1}`);
+  write('context.txt', `${original.join('\n')}\n`);
+  git('add', '.');
+  git('commit', '-m', 'Initial context');
+  const staged = [...original];
+  staged[39] = 'staged change';
+  write('context.txt', `${staged.join('\n')}\n`);
+  git('add', 'context.txt');
+  const working = [...staged];
+  working[79] = 'working change';
+  write('context.txt', `${working.join('\n')}\n`);
+  const snapshot = await state();
+  for (const side of ['staged', 'unstaged'] as const) {
+    const result = await projectGit(root, {
+      action: 'diff',
+      side,
+      path: 'context.txt',
+      version: snapshot.version,
+    });
+    expect(result.diff).toContain('\n line 1\n');
+    expect(result.diff).toContain('\n line 60\n');
+    expect(result.diff).toContain('\n line 120\n');
+    expect(result.diff).toContain(
+      side === 'staged' ? '+staged change' : '+working change',
+    );
+    expect(result.diff).not.toContain(
+      side === 'staged' ? 'working change' : '+staged change',
+    );
+  }
+});
+it('reports full-context previews exceeding the inline line limit without truncating them', async () => {
+  const lines = Array.from({ length: 4100 }, (_, i) => `line ${i}`);
+  write('large.txt', `${lines.join('\n')}\n`);
+  git('add', '.');
+  git('commit', '-m', 'Initial large file');
+  lines[2000] = 'changed';
+  write('large.txt', `${lines.join('\n')}\n`);
+  const result = await projectGit(root, {
+    action: 'diff',
+    side: 'unstaged',
+    path: 'large.txt',
+    version: (await state()).version,
+  });
+  expect(result.diff).toBeUndefined();
+  expect(result.notice).toContain('too large');
+});
 it('discards only unstaged selected changes, preserving staged contents and unrelated files', async () => {
   write('a.txt', 'initial\n');
   write('b.txt', 'initial\n');

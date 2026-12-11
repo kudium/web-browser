@@ -319,16 +319,19 @@ export function createRelay(options: RelayOptions) {
 
   const mcp = async (c: Ctx, deviceId: string, hostForm: boolean) => {
     const issuer = issuerFor(c, deviceId, hostForm);
-    const challenge = (error: string, status: 401 | 403) => {
+    const challenge = (error: string, status: 401 | 403, code = 'authorization_required', message = 'Authorize this connector in Kudium Browser.') => {
       c.header('WWW-Authenticate', `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource", error="${error}"`);
-      return c.json({ error }, status);
+      return c.json({ error, code, message, retryable: false, recovery: 'reauthorize', deviceId }, status);
     };
     const value = bearer(c);
     if (!value || !value.startsWith('kr_')) return challenge('invalid_token', 401);
     const record = await store.findTokenByHash(hash(value));
-    if (!record || record.deviceId !== deviceId || record.revokedAt || record.expiresAt < now()) return challenge('invalid_token', 401);
     const device = await store.getDevice(deviceId);
-    if (!device || !device.enabled) return challenge('insufficient_scope', 403);
+    if (!device) return challenge('invalid_token', 401, 'device_not_found', 'This browser device is not registered. Reconnect Cloud relay in Kudium Browser.');
+    if (!record || record.deviceId !== deviceId) return challenge('invalid_token', 401);
+    if (record.revokedAt) return challenge('invalid_token', 401, 'authorization_revoked', 'This connector authorization was revoked. Authorize it again in Kudium Browser.');
+    if (record.expiresAt <= now()) return challenge('invalid_token', 401, 'authorization_expired', 'This connector authorization expired. Authorize it again in Kudium Browser.');
+    if (!device.enabled) return challenge('insufficient_scope', 403, 'device_disabled', 'Cloud relay is disabled. Enable it in Kudium Browser.');
     const method = c.req.method === 'DELETE' ? 'DELETE' : 'POST';
     if (method === 'POST' && !(c.req.header('content-type') ?? '').startsWith('application/json'))
       throw new HTTPException(415, { message: 'json_required' });

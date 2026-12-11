@@ -1,11 +1,15 @@
 import type { Extension } from 'electron';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 
-/** Reviewed vendor-supported panel mode, without modifying the package or vault. */
+/** Vendor-supported panel layout, without modifying the package or vault.
+ * Match the installed package's layout rather than its release number so a
+ * compatible extension update does not silently remove its panel. Installation
+ * identity and group access remain enforced by the extension loader and host.
+ */
 export function extensionPanelDefaults(extension: Extension) {
   if (
     extension.id === BITWARDEN_EXTENSION.id &&
-    extension.manifest.version === '2026.11.0' &&
+    extension.manifest.permissions?.includes('sidePanel') &&
     extension.manifest.side_panel?.default_path === 'sidepanel-disabled.html' &&
     extension.manifest.action?.default_popup === 'popup/index.html'
   )

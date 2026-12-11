@@ -188,12 +188,14 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   const primary = options.scope
     ? options.confirmLabel || 'Install extension'
     : buttons.find((_, index) => index !== cancel) || buttons[0];
+  const explicitDefault = options.defaultId !== undefined &&
+    Number.isInteger(options.defaultId) && options.defaultId >= 0 &&
+    options.defaultId < buttons.length ? options.defaultId : undefined;
   const primaryResponse = options.scope
     ? options.defaultId ?? 1
-    : Math.max(
-        0,
-        buttons.findIndex((_, index) => index !== cancel)
-      );
+    : explicitDefault !== undefined && explicitDefault !== cancel
+      ? explicitDefault
+      : Math.max(0, buttons.findIndex((_, index) => index !== cancel));
   const permissionLines = options.permissions
     ? permissionSummary(options.permissions)
         .split('\n')
@@ -216,7 +218,9 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   } catch {
     // Preserve identities that are not URLs.
   }
-  let initialFocus = buttons.length > 1 ? 'cancel' : 'confirm';
+  let initialFocus = explicitDefault !== undefined
+    ? explicitDefault === cancel && explicitDefault !== primaryResponse ? 'cancel' : 'confirm'
+    : buttons.length > 1 ? 'cancel' : 'confirm';
   if (options.scope) initialFocus = 'scope';
   if (options.inputs) initialFocus = 'input-0';
   if (options.savedPicker) initialFocus = 'saved-search';

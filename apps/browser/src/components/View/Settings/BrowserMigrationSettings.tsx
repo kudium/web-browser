@@ -280,10 +280,9 @@ export function BrowserMigrationSettings() {
       <div className="preference-card">
         {!scanned && (
           <p className="preference-note">
-            Scan for browser data to find profiles from Chrome, Edge, Brave,
-            Chromium and Arc on this Mac. This accesses other browsers’ profile
-            folders, and macOS may ask you to allow access. Choose Scan for
-            browser data when you’re ready, then review what to import.
+            Find profiles from Chrome, Edge, Brave, Chromium and Arc.
+            macOS may ask you to allow access to their profile folders. Review the data
+            before importing.
           </p>
         )}
         {!scanned && (

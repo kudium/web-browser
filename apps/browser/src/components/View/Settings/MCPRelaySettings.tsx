@@ -16,8 +16,7 @@ const message = (reason: unknown) =>
 /**
  * Cloud relay: lets claude.ai-style connectors reach this browser without a
  * manual tunnel. Off by default; account pairing creates a device token kept in
- * the private store; every remote connector is capped at Standard until the
- * user raises it here.
+ * the private store; the human chooses each remote connector’s access limit.
  */
 export function MCPRelaySettings({
   active = true,
@@ -131,7 +130,7 @@ export function MCPRelaySettings({
               : 'Waiting for external control.';
   const issue = error || status?.error;
   const connecting =
-    !!status?.paired && status.enabled && externalEnabled && !status.connected;
+    !!status?.paired && status.enabled && externalEnabled && !status.connected && !status.needsPairing;
   return (
     <div className="preference-card ai-relay-settings">
       <div className="preference-row ai-relay-heading">
@@ -144,7 +143,7 @@ export function MCPRelaySettings({
               reach it without a tunnel. The relay forwards requests and keeps
               no browser state; third-party clients are decrypted at the relay,
               Kudium&apos;s own clients stay end-to-end encrypted. Every remote
-              connector is approved here, capped at Standard, and cannot touch
+              connector is approved here, with Full access selected by default, and cannot touch
               project folders, scripts or terminals unless you allow it below.
               Turning off external control or the relay drops every remote
               session at once.
@@ -159,7 +158,7 @@ export function MCPRelaySettings({
               />
             )}
             <span>
-              {status?.error && !status.connected
+              {status?.needsPairing ? 'Reconnect required' : status?.error && !status.connected
                 ? 'Connection interrupted'
                 : connection.replace(/\.$/, '')}
             </span>
@@ -183,6 +182,12 @@ export function MCPRelaySettings({
           )}
         </div>
         <div className="ai-relay-heading-actions">
+          {status?.needsPairing && !accountUnavailable && (
+            <Button size="1" variant="ghost" disabled={busy || !externalEnabled}
+              onClick={() => signedOut ? onOpenAccount?.() : apply({ action: 'connect' })}>
+              {signedOut ? 'Sign in' : 'Reconnect'}
+            </Button>
+          )}
           {connecting && issue && (
             <Button
               size="1"

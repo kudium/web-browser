@@ -3794,13 +3794,13 @@ export function Main() {
               .catch((error) => setMoveMessage(String(error)));
         }}
       />
-      {sidebarPanels.panels.length > 0 && <ChromeIconButton
+      <ChromeIconButton
         icon={SquareStack}
         className="ai-toolbar-toggle"
         label="Toggle sidebar panels"
         aria-expanded={visibleSidebarPages.includes('panels')}
         onClick={() => toggleSidebarPane('panels')}
-      />}
+      />
       <ChromeIconButton
         icon={Code2}
         className="ai-toolbar-toggle"
@@ -3849,6 +3849,11 @@ export function Main() {
         waitingForReply={aiNeedsReply}
         onSelect={focusAIWorkingTab}
         onStop={stopAIWorkingTab}
+        onViewActivityLog={() => {
+          setAIMounted(true);
+          setAIPane('assistant');
+          setMenuPaneRequest(previous => ({ pane: 'assistant', activityLog: true, token: (previous?.token || 0) + 1 }));
+        }}
       ><ChromeIconButton
         icon={MessageCircle}
         text={aiNeedsReply ? 'Reply needed' : 'Chat'}

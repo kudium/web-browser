@@ -83,8 +83,7 @@ export function LocalModelInstaller({
       {open && (
         <div id={guideId} className="local-model-steps">
           <p className="preference-note">
-            Install Ollama, choose a model, then download it to this Mac.
-            Local models run on device without an API key.
+            Install Ollama and download a model to run AI on this device.
           </p>
           {error && (
             <Callout.Root color="red" role="alert">

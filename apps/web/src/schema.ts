@@ -108,3 +108,32 @@ export const authPasskey = pgTable('auth_passkeys', {
   deviceType: text('device_type').notNull(), backedUp: boolean('backed_up').notNull(),
   transports: text('transports'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(), aaguid: text('aaguid'),
 }, t => [index('auth_passkeys_user').on(t.userId)]);
+
+// Relay identity and OAuth grants must survive process/container restarts.
+export const relayDevices = pgTable('relay_devices', {
+  id: text('id').primaryKey(), accountId: text('account_id').notNull(), name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull().unique(), enabled: boolean('enabled').notNull(),
+  createdAt: bigint('created_at', {mode:'number'}).notNull(),
+}, table => [index('relay_devices_account_idx').on(table.accountId)]);
+export const relayClients = pgTable('relay_clients', {
+  clientId: text('client_id').primaryKey(), name: text('name').notNull(),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(), createdAt: bigint('created_at', {mode:'number'}).notNull(),
+});
+export const relayCodes = pgTable('relay_codes', {
+  code: text('code_hash').primaryKey(), deviceId: text('device_id').notNull().references(()=>relayDevices.id,{onDelete:'cascade'}),
+  clientId: text('client_id').notNull(), redirectUri: text('redirect_uri').notNull(), challenge: text('challenge').notNull(),
+  scope: text('scope').notNull(), name: text('name').notNull(), ceiling: text('ceiling').$type<import('./relay-protocol').RelayCeiling>().notNull(),
+  expiresAt: bigint('expires_at',{mode:'number'}).notNull(),
+}, table => [index('relay_codes_expiry_idx').on(table.expiresAt)]);
+export const relayTokens = pgTable('relay_tokens', {
+  id:text('id').primaryKey(), hash:text('hash').notNull().unique(),
+  deviceId:text('device_id').notNull().references(()=>relayDevices.id,{onDelete:'cascade'}), clientId:text('client_id').notNull(),
+  name:text('name').notNull(), ceiling:text('ceiling').$type<import('./relay-protocol').RelayCeiling>().notNull(), scope:text('scope').notNull(),
+  createdAt:bigint('created_at',{mode:'number'}).notNull(), expiresAt:bigint('expires_at',{mode:'number'}).notNull(),
+  lastUsedAt:bigint('last_used_at',{mode:'number'}), revokedAt:bigint('revoked_at',{mode:'number'}),
+}, table => [index('relay_tokens_device_idx').on(table.deviceId)]);
+export const relayAudit = pgTable('relay_audit', {
+  id:bigint('id',{mode:'number'}).generatedAlwaysAsIdentity().primaryKey(),
+  deviceId:text('device_id').notNull().references(()=>relayDevices.id,{onDelete:'cascade'}), tokenId:text('token_id').notNull(),
+  at:bigint('at',{mode:'number'}).notNull(), method:text('method'), status:integer('status').notNull(), durationMs:integer('duration_ms').notNull(),
+}, table => [index('relay_audit_device_idx').on(table.deviceId,table.id)]);

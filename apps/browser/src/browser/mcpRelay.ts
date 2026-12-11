@@ -9,8 +9,8 @@
 export const RELAY_PROTOCOL_VERSION = 1 as const;
 export type RelayCeiling = 'ask' | 'standard' | 'full';
 export const RELAY_CEILINGS: readonly RelayCeiling[] = ['ask', 'standard', 'full'];
-/** Remote clients never start above Standard; the user raises it per connector. */
-export const RELAY_DEFAULT_CEILING: RelayCeiling = 'standard';
+/** Default choice at human connection approval; explicit lower limits are preserved. */
+export const RELAY_DEFAULT_CEILING: RelayCeiling = 'full';
 export const RELAY_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 export const RELAY_MAX_BODY_BYTES = 1024 * 1024;
 /** A `request` must be answered within the relay's 30 s forward deadline. */
@@ -215,6 +215,7 @@ export interface MCPRelayStatus {
   deviceId?: string;
   urls?: { host?: string; path: string };
   connected: boolean;
+  needsPairing?: boolean;
   reconnectInMs?: number;
   allowProjectTools: boolean;
   connectors: MCPRelayConnector[];

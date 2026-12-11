@@ -114,7 +114,7 @@ Device → relay:
 | type | fields | meaning |
 | --- | --- | --- |
 | `response` | `id, status, session?, contentType?, body` | answer to a `request`; `session` becomes the `Mcp-Session-Id` response header |
-| `consent` | `id, approved, name?, ceiling?` | the human's answer; `name` labels the connector, `ceiling` (`ask` \| `standard` \| `full`, default `standard`) caps the access mode the browser will grant it |
+| `consent` | `id, approved, name?, ceiling?` | the human's answer; `name` labels the connector, `ceiling` (`ask` \| `standard` \| `full`, default connection choice `full`) caps the access mode the browser will grant it |
 | `pong` | | keeps the socket alive |
 | `e2e` | `payload` | reserved |
 
@@ -137,7 +137,11 @@ the browser is offline fail with `503 device_offline`.
   When the socket closes, end those MCP sessions.
 - **Consent.** The `consent` frame reuses the existing connector-approval
   dialog (`approveConnector`), with the client name and redirect host shown.
-  Reply with the ceiling the human chose.
+  Offer Ask first, Standard and Full access, with Full access selected by default.
+  Reply with the ceiling the human chose; cancellation grants nothing. Existing
+  lower saved limits are preserved. Full access follows the shared browser action
+  policy, without routine action reviews when the browser is also in Full access.
+  Project tools remains the explicit switch for remote files, scripts and terminals.
 
 ## OAuth 2.1 for cloud clients
 
@@ -170,7 +174,26 @@ immediately; revoked or expired tokens get `401`.
 ## Deployment notes
 
 `RELAY_HOST` (for example `relay.kudium.com`) enables the host form; without
-it only the path form is advertised. State is in memory in this first version
-(`MemoryRelayStore`): a relay restart forgets devices, clients and tokens, and
-the service runs as a single instance. The `RelayStore` interface is async so
-a database-backed store can replace it without changing routes.
+it only the path form is advertised. Production uses `PostgresRelayStore` with the existing application database.
+Migration `0015_pink_sway.sql` stores device identities, registered OAuth clients,
+hashed authorization codes and access tokens, connector permissions, and the
+last 500 audit records per device. The deployment runs migrations before starting
+HTTP. MemoryRelayStore is only an explicitly injected test fixture.
+
+Browser and relay process restarts preserve the device URL and unexpired connector
+authorizations. An offline browser returns `503 device_offline`; a connector can
+retry and initialize a new MCP session after the browser reconnects. WebSockets,
+pending requests and MCP sessions remain transient. Run one active relay instance:
+persistent credentials do not provide cross-instance socket routing.
+
+The desktop bounds connection attempts and retries transient network failures.
+A saved device rejected with 401 or missing with 404 stops automatic retries and
+shows **Reconnect required**. It retains local credentials until the user chooses
+Reconnect, rather than silently rotating device IDs. The diagnostic request has
+a three-second deadline and stale replies cannot replace a newer connection.
+
+A device already forgotten by an older in-memory deployment cannot be recovered
+from its local token alone. After deploying the database migration, reconnect that
+device and its assistant once. Subsequent service restarts retain its identity.
+Explicitly removed devices and revoked or expired connector tokens still require
+fresh authorization.

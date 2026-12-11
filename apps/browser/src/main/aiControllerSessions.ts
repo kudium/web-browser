@@ -155,10 +155,11 @@ export class AIControllerSessions<T> {
         'This AI was stopped. Resume browser access before continuing.',
       );
     const previous = this.claims.get(tabId);
-    if (previous && previous !== owner)
-      throw new Error(
-        'This tab is being used by another AI. Choose another tab or wait for its work to finish.',
-      );
+    if (previous && previous !== owner) {
+      const state = this.sessions.get(previous)?.state as {agentName?: string} | undefined;
+      throw Object.assign(new Error(`This tab is being used by ${state?.agentName || (previous === 'builtin' ? 'Kudium AI' : 'another AI')}. Wait for its current operation or choose another tab.`),
+        {code:'tab_in_use',tabId,ownerId:previous,ownerName:state?.agentName || (previous === 'builtin' ? 'Kudium AI' : 'External AI'),retryable:true});
+    }
     this.claims.set(tabId, owner);
   }
   owner(tabId: string) {

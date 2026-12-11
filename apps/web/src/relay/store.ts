@@ -1,11 +1,6 @@
 import type { RelayCeiling } from '../relay-protocol';
 
-/**
- * Relay state. The in-memory implementation is the only one today: it keeps
- * the service testable without Postgres and is enough for a single relay
- * instance. The interface is async so a database-backed store can replace it
- * without touching the routes or the service.
- */
+/** Relay persistence contract. Production uses PostgresRelayStore; memory is for tests. */
 export interface RelayDevice {
   id: string;
   accountId: string;

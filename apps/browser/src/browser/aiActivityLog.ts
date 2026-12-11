@@ -5,6 +5,7 @@ export interface AIActivityLogEntry {
   time: number;
   source: 'internal' | 'external';
   agent: string;
+  controllerId?: string;
   conversationId?: string;
   tabId?: string;
   groupId?: string;

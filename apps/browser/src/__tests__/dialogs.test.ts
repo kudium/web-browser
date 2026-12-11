@@ -236,3 +236,20 @@ it('offers an unchecked remember choice and explains the external protocol witho
 it('does not offer a blanket remembered app grant without a known protocol', () => {
   expect(websitePermissionDialog('https://example.com', 'openExternal').checkboxLabel).toBeUndefined();
 });
+
+it('honors a later explicit default without changing the cancel response', () => {
+  const html = dialogDocument({
+    message: 'Allow Muse?', buttons: ['Cancel', 'Ask first', 'Standard', 'Full access'],
+    defaultId: 3, cancelId: 0,
+  });
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  expect(doc.getElementById('confirm')?.getAttribute('data-response')).toBe('3');
+  expect(doc.getElementById('confirm')?.textContent).toBe('Full access');
+  expect(doc.getElementById('cancel')?.getAttribute('data-response')).toBe('0');
+  expect(html).toContain("document.getElementById('confirm')?.focus()");
+});
+
+it.each([undefined, -1, 4, 1.5])('keeps cancellation focused when a default is absent or invalid (%s)', defaultId => {
+  const html = dialogDocument({ message: 'Confirm?', buttons: ['Cancel', 'Allow'], cancelId: 0, defaultId });
+  expect(html).toContain("document.getElementById('cancel')?.focus()");
+});

@@ -14,6 +14,8 @@ HTMLElement.prototype.attachShadow=function(init){shadow=attach.call(this,init);
 ipcRenderer.on('fixture-query',(_event,id,expression)=>{try{ipcRenderer.send('fixture-result',id,eval(expression));}catch(error){ipcRenderer.send('fixture-result',id,{error:error.message});}});
 installPersonalDataAutofill({invoke:(...args)=>ipcRenderer.invoke(...args),on:(...args)=>ipcRenderer.on(...args)},personalDataMatching.score);
 `,loader:'ts',resolveDir:path.resolve(__dirname,'../..')},bundle:true,platform:'node',external:['electron'],outfile:preload,logLevel:'error'});
+buildSync({stdin:{contents:"export {autofillIdentity} from './src/main/passwordManager/autofillIdentity';export {deduplicateAutofill,compareAutofillPriority} from './src/browser/autofillPriority';",loader:'ts',resolveDir:path.resolve(__dirname,'../..')},bundle:true,platform:'node',outfile:path.join(directory,'dedup.cjs'),logLevel:'error'});
+const {autofillIdentity,deduplicateAutofill,compareAutofillPriority}=require(path.join(directory,'dedup.cjs'));
 let window, passwordRequests=0;let suggestions=[];
 for(const suffix of ['enabled','focus','popup-position','position','records','browse-passwords','password','save-field']) ipcMain.handle(`personal-data-autofill-${suffix}`,async(_event,request)=>{
  if(['enabled','focus'].includes(suffix))return true;
@@ -29,6 +31,7 @@ const requests=new Map();let serial=0;
 ipcMain.on('fixture-result',(_event,id,result)=>{requests.get(id)?.(result);requests.delete(id);});
 const query=expression=>new Promise((resolve,reject)=>{const id=++serial,timer=setTimeout(()=>{requests.delete(id);reject(new Error('Fixture response timed out'));},3000);requests.set(id,result=>{clearTimeout(timer);result?.error?reject(new Error(result.error)):resolve(result);});window.webContents.send('fixture-query',id,expression);});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
 const until=async expression=>{const end=Date.now()+4000;do{if(await query(expression))return;await wait(20);}while(Date.now()<end);console.error("Autofill fixture state",await query(`({events,active:document.activeElement?.id,focused:document.hasFocus(),shadow:shadow?.innerHTML})`));throw new Error(`Autofill state timed out: ${expression}`);};
 const click=async expression=>{app.focus({steal:true});window.focus();window.webContents.focus();const point=await query(`(()=>{const r=(${expression}).getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);window.webContents.sendInputEvent({type:'mouseMove',...point});await wait(120);window.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});window.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await wait(40);};
 (async()=>{
@@ -48,12 +51,20 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
  const evidence=process.env.KUDIUM_AUTOFILL_SUGGESTIONS_EVIDENCE;if(evidence)fs.mkdirSync(evidence,{recursive:true});
  suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
  suggestions.push({id:'profile',title:'Personal Profile',kind:'profile',browserData:true,fields:[{name:'Email',value:'profile@example.test',secret:false}]});
+ // Include identical group copies before the shared main-process display policy.
+ const raw=suggestions.map(item=>({...item,origin:item.website?'https://kuditrust.com':'',username:'',password:'',fields:item.fields.map(field=>({...field,value:field.secret?'disposable-form-secret':field.value}))}));
+ raw.unshift({...raw[0],id:'duplicate',currentGroup:false,sourceGroup:{name:'Duplicate group',slug:'duplicate'}});
+ suggestions=deduplicateAutofill(raw.sort(compareAutofillPriority),item=>autofillIdentity(item,Buffer.alloc(32,7))).map(item=>({...item,fields:item.fields.map(field=>({...field,value:field.secret?'':field.value}))}));
+ assert.equal(suggestions.length,4);assert.equal(suggestions[0].id,'Delivery');
+
  for(const theme of ['light','dark'])for(const width of [700,360]){
   nativeTheme.themeSource=theme;window.setContentSize(width,560);
   await window.loadURL('data:text/html,'+encodeURIComponent('<style>body{margin:24px;background:'+ (theme==='dark'?'#202225':'#fafafa')+';color:'+ (theme==='dark'?'#eee':'#202124')+';font:15px system-ui}form{width:min(320px,100%)}input{box-sizing:border-box;width:100%;padding:10px;margin:12px 0}</style><form><label>Email<input id="email" type="email" autocomplete="email"></label><label>Password<input id="password" type="password" autocomplete="current-password"></label><button type="submit">Sign in</button></form><script>window.submits=0;document.querySelector("form").onsubmit=()=>{window.submits++;return false;};</script>'));
   app.focus({steal:true});window.focus();window.webContents.focus();await click('document.querySelector("#email")');await until('shadow?.querySelectorAll(".suggestion-card").length===4');
-  assert.ok((await query('Array.from(shadow.querySelectorAll(".suggestion-card")).map(card=>card.title).join(";")')).includes('Sales · @sales'));assert.ok(!(await query('shadow.textContent')).includes('disposable-form-secret'));
+  assert.ok((await query('Array.from(shadow.querySelectorAll(".suggestion-card")).map(card=>card.title).join(";")')).includes('Sales · @sales'));assert.ok(!(await query('shadow.textContent')).includes('disposable-form-secret'));assert.ok(!(await query('shadow.textContent')).includes('Duplicate group'));
   const capture=async name=>{await wait(150);if(evidence)fs.writeFileSync(path.join(evidence,`${theme}-${width}-${name}.png`),(await window.webContents.capturePage()).toPNG());};
+  assert.equal(await query('shadow.querySelector(".fill-form").textContent'),'Fill form');
+  assert.equal(await query('!!shadow.querySelector(".fill-form svg")'),false);
   await capture('normal');const geometry=await query('(()=>{const r=shadow.querySelector(".heading>span").getBoundingClientRect();return {x:r.x,width:r.width};})()');
   const point=await query('(()=>{const r=shadow.querySelector(".suggestion-card").getBoundingClientRect();return {x:Math.round(r.x+12),y:Math.round(r.y+12)};})()');window.webContents.sendInputEvent({type:'mouseMove',...point});await capture('hover');
   assert.deepEqual(await query('(()=>{const r=shadow.querySelector(".heading>span").getBoundingClientRect();return {x:r.x,width:r.width};})()'),geometry);

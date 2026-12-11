@@ -12,6 +12,8 @@ import { parseAISuggestions } from '../../browser/aiSuggestions';
 import { splitAIRichResponse } from '../../browser/aiRichResponses';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { AIRichFallback } from './AIRichFallback';
+import { Pencil, Reply } from 'lucide-react';
+import { ChromeIconButton } from './ChromeIconButton';
 
 const AIRichResponse = lazy(() => import('./AIRichResponse'));
 
@@ -143,6 +145,7 @@ export function AIMessage({
   followUps = false,
   onSuggestion,
   onReuse,
+  reuseLabel = 'Edit',
   onOpenLink,
   rich = false,
   streaming = false,
@@ -155,6 +158,7 @@ export function AIMessage({
   followUps?: boolean;
   onSuggestion?: (prompt: string, previous?: string) => void;
   onReuse?: (text: string) => void;
+  reuseLabel?: 'Edit' | 'Reply to';
   onOpenLink?: (url: string) => boolean;
   rich?: boolean;
   streaming?: boolean;
@@ -311,7 +315,7 @@ export function AIMessage({
               ...(onReuse
                 ? [
                     { type: 'separator' as const },
-                    { id: 'reuse', label: 'Add to input' },
+                    { id: 'reuse', label: reuseLabel },
                   ]
                 : []),
             ])
@@ -359,6 +363,13 @@ export function AIMessage({
               {suggestion}
             </button>
           ))}
+        </div>
+      )}
+      {onReuse && text.trim() && !streaming && (
+        <div className={`ai-message-actions${reuseLabel === 'Reply to' ? ' ai-message-actions-reply' : ''}`}>
+          <ChromeIconButton icon={reuseLabel === 'Reply to' ? Reply : Pencil}
+            className="workspace-row-action ai-message-action" label={reuseLabel}
+            onClick={() => onReuse(text)} />
         </div>
       )}
       {copyError && <p role="alert">{copyError}</p>}

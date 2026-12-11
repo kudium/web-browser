@@ -1,4 +1,11 @@
-import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Diff, Hunk, parseDiff } from 'react-diff-view';
 import 'react-diff-view/style/index.css';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
@@ -22,6 +29,7 @@ export default function DeveloperGitDiff({
   );
   const both = before && after;
   const root = useRef<HTMLDivElement>(null);
+  const code = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [ratio, setRatio] = useState(() => {
     const saved = Number(localStorage.getItem(ratioKey));
@@ -34,6 +42,23 @@ export default function DeveloperGitDiff({
     if (root.current) observer.observe(root.current);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    const viewport = code.current;
+    if (!viewport) return;
+    const change = viewport.querySelector(
+      '.diff-code-insert, .diff-code-delete',
+    );
+    viewport.scrollTop = change
+      ? Math.max(
+          0,
+          viewport.scrollTop +
+            change.getBoundingClientRect().top -
+            viewport.getBoundingClientRect().top -
+            viewport.clientHeight / 3,
+        )
+      : 0;
+    viewport.scrollLeft = 0;
+  }, [text, mode]);
   return (
     <div
       ref={root}
@@ -46,7 +71,15 @@ export default function DeveloperGitDiff({
           {after && <span>After</span>}
         </div>
       )}
-      <div className="developer-git-diff-code">
+      <div
+        ref={code}
+        className="developer-git-diff-code"
+        // Keyboard users need to focus this region to scroll through the file.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        role="region"
+        aria-label="File diff"
+      >
         {files.map((file, index) => (
           <Diff
             key={`${file.newPath}:${index}`}

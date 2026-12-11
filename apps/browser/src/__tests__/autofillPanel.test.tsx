@@ -315,3 +315,23 @@ it('groups identical accounts by source name and canonical AI slug, and searches
   });
   expect(api.mock.calls.some(([request]) => request.action === 'fill')).toBe(false);
 });
+
+it('shows identical cross-group data once and fills the current group copy', async () => {
+  const same = 'a'.repeat(64);
+  api.mockResolvedValue({ ...state, status: { ...state.status, items: [
+    { ...state.status.items[0], id: 'foreign', title: 'Foreign duplicate', scope: 'group:two', dedupeKey: same },
+    { ...state.status.items[0], id: 'browser', title: 'Browser duplicate', dedupeKey: same },
+    { ...state.status.items[0], id: 'local', title: 'Current account', scope: 'group:one', dedupeKey: same },
+    { ...state.status.items[0], id: 'different', title: 'Different password', scope: 'group:two', dedupeKey: 'b'.repeat(64) },
+  ] } });
+  const view = render(panel());
+  await screen.findByText('Current account');
+  expect(screen.queryByText('Foreign duplicate')).not.toBeInTheDocument();
+  expect(screen.queryByText('Browser duplicate')).not.toBeInTheDocument();
+  expect(screen.getByText('Different password')).toBeInTheDocument();
+  expect(view.container.querySelectorAll('.autofill-record-primary')).toHaveLength(2);
+  fireEvent.click(screen.getByText('Current account'));
+  await waitFor(() => expect(api).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'fill', id: 'local', sourceScope: 'group:one',
+  })));
+});

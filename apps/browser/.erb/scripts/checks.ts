@@ -114,6 +114,8 @@ if (check === 'storage-migration') {
   run(require('electron'), ['.erb/scripts/favicon-benchmark.cjs']);
   run(require('electron'), ['.erb/scripts/history-shutdown-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/ai-data-disclosure-smoke.cjs']);
+  run(require('electron'), ['.erb/scripts/ai-automation-contract-smoke.cjs']);
+  run(require('electron'), ['.erb/scripts/ai-form-smoke.cjs']);
   run(require('electron'), ['.erb/scripts/ai-private-fill-smoke.cjs', 'after']);
   run(require('electron'), [
     '.erb/scripts/ai-private-input-smoke.cjs',

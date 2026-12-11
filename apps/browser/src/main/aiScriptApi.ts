@@ -77,6 +77,7 @@ export class AIScriptAPI {
       scopeTab: () => string | undefined;
       /** Tabs this run opened; finish() closes them unless kept. */
       ownedTabs?: () => string[];
+      finish?: () => void;
       /** Named sessions from the workspace manifest (`s.page("qa")`): name → open tab id. */
       resolveTab?: (name: string) => Promise<string | undefined>;
       onReceipt?: (receipt: AIStepReceipt) => void;
@@ -132,20 +133,27 @@ export class AIScriptAPI {
     }
   }
 
-  private remember(tabId: string, output: unknown) {
+  private snapshotKey(tabId: string, frameId?: unknown) { return JSON.stringify([tabId, frameId ?? null]); }
+
+  private remember(tabId: string, output: unknown, frameId?: unknown) {
     const value = output as { snapshotId?: unknown } | undefined;
     if (typeof value?.snapshotId === 'string')
-      this.snapshots.set(tabId, value.snapshotId);
+      this.snapshots.set(this.snapshotKey(tabId, frameId), value.snapshotId);
     return output;
   }
 
   private async target(
     tabId: string,
-    selector: unknown
+    selector: unknown,
+    frameId?: unknown
   ): Promise<AIScriptTarget> {
+    if (selector === undefined) {
+      const found = await this.call('find_element', { tabId, selector: 'css=:focus', ...(frameId ? { frameId } : {}) }) as AIScriptTarget;
+      this.remember(tabId, found, frameId); return found;
+    }
     const parsed = parseScriptSelector(selector);
     if (parsed.kind === 'ref') {
-      const snapshotId = this.snapshots.get(tabId);
+      const snapshotId = this.snapshots.get(this.snapshotKey(tabId, frameId));
       if (!snapshotId)
         throw new Error('Take page.snapshot() before using an @ref on this tab.');
       return { elementId: parsed.elementId, snapshotId };
@@ -153,14 +161,15 @@ export class AIScriptAPI {
     const found = (await this.call(
       'find_element',
       parsed.kind === 'selector'
-        ? { tabId, selector: parsed.selector }
+        ? { tabId, selector: parsed.selector, ...(frameId ? { frameId } : {}) }
         : {
             tabId,
             label: parsed.label,
+            ...(frameId ? { frameId } : {}),
             ...(parsed.role ? { role: parsed.role } : {}),
           }
     )) as { elementId?: unknown; snapshotId?: unknown };
-    this.remember(tabId, found);
+    this.remember(tabId, found, frameId);
     if (typeof found?.elementId !== 'number' || typeof found.snapshotId !== 'string')
       throw new Error(
         `Could not find "${parsed.kind === 'selector' ? parsed.selector : parsed.label}".`
@@ -170,16 +179,24 @@ export class AIScriptAPI {
 
   async invoke(method: string, args: Record<string, unknown> = {}) {
     await this.resolveNamed(args);
+    const call = (tool: string, payload: Record<string, unknown>) => this.call(tool, {
+      ...payload,
+      ...(['fill_form','read_page','find_element','wait_until','extract_rows','click','double_click','hover','type','press_key','select_options','upload_files','click_at','drag_at','drag','wheel'].includes(tool) && args.frameId !== undefined
+        ? { frameId: string(args.frameId, 'frameId', 300) } : {}),
+    });
+    const remember = (tabId: string, output: unknown) => this.remember(tabId, output, args.frameId);
     switch (method) {
+      case 'fillForm': return call('fill_form',{tabId:this.tab(args),fields:args.fields});
+      case 'clickPage': return call('click_at',{tabId:this.tab(args),x:args.x,y:args.y,snapshotId:args.snapshotId,coordinateSpace:'viewport'});
       case 'session': {
-        const tabs = await this.call('list_tabs', {});
+        const tabs = await call('list_tabs', {});
         return { tabId: this.options.scopeTab(), tabs };
       }
       case 'tabs':
-        return this.call('list_tabs', {});
+        return call('list_tabs', {});
       case 'navigate': {
         const tabId = this.tab(args);
-        return this.call('navigate', {
+        return call('navigate', {
           tabId,
           url: string(args.url, 'url'),
           ...(args.waitUntil !== undefined
@@ -202,23 +219,23 @@ export class AIScriptAPI {
         if (args.request !== undefined) condition.request = string(args.request, 'request', 500);
         if (args.timeout !== undefined) condition.timeoutMs = args.timeout;
         if (args.timeoutMs !== undefined) condition.timeoutMs = args.timeoutMs;
-        return this.remember(tabId, await this.call('wait_until', condition));
+        return remember(tabId, await call('wait_until', condition));
       }
       case 'waitEvent':
-        return this.call('wait_event', {
+        return call('wait_event', {
           tabId: this.tab(args),
           event: string(args.event, 'event', 10),
           ...(args.timeout !== undefined ? { timeoutMs: args.timeout } : {}),
         });
       case 'clickAt': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('click_at', { tabId, ...target, x: args.x, y: args.y });
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('click_at', { tabId, ...target, x: args.x, y: args.y });
       }
       case 'dragAt': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('drag_at', {
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('drag_at', {
           tabId,
           ...target,
           ...(Array.isArray(args.path)
@@ -228,9 +245,9 @@ export class AIScriptAPI {
       }
       case 'drag': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        const destination = await this.target(tabId, args.to);
-        return this.call('drag', {
+        const target = await this.target(tabId, args.target, args.frameId);
+        const destination = await this.target(tabId, args.to, args.frameId);
+        return call('drag', {
           tabId,
           ...target,
           toElementId: destination.elementId,
@@ -238,8 +255,8 @@ export class AIScriptAPI {
       }
       case 'wheel': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('wheel', {
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('wheel', {
           tabId,
           ...target,
           ...(args.deltaX !== undefined ? { deltaX: args.deltaX } : {}),
@@ -248,9 +265,9 @@ export class AIScriptAPI {
       }
       case 'snapshot': {
         const tabId = this.tab(args);
-        return this.remember(
+        return remember(
           tabId,
-          await this.call('read_page', {
+          await call('read_page', {
             tabId,
             format: args.format === 'detailed' ? 'detailed' : 'compact',
             ...(args.maxText !== undefined ? { maxText: args.maxText } : {}),
@@ -262,11 +279,11 @@ export class AIScriptAPI {
       }
       case 'find': {
         const tabId = this.tab(args);
-        return this.remember(
+        return remember(
           tabId,
-          await this.call('find_element', {
+          await call('find_element', {
             tabId,
-            label: string(args.label, 'label', 1000),
+            label: string(args.label, 'label', 180),
             ...(args.role !== undefined ? { role: string(args.role, 'role', 40) } : {}),
           })
         );
@@ -275,29 +292,31 @@ export class AIScriptAPI {
       case 'doubleClick':
       case 'hover': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
+        const target = await this.target(tabId, args.target, args.frameId);
         const tool =
           method === 'click' ? 'click' : method === 'hover' ? 'hover' : 'double_click';
-        return this.call(tool, { tabId, ...target });
+        return call(tool, { tabId, ...target });
       }
+      case 'insert':
       case 'fill': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('type', {
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('type', {
           tabId,
           ...target,
-          text: string(args.value, 'value', 10000),
+          text: typeof args.value === 'string' && args.value.length <= 10000 ? args.value : string(args.value, 'value', 10000),
+          mode: method === 'insert' ? 'insert' : 'replace',
         });
       }
       case 'fillSaved':
-        return this.call('fill_saved_login', {
+        return call('fill_saved_login', {
           tabId: this.tab(args),
           accountId: string(args.accountId, 'accountId', 200),
         });
       case 'press': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('press_key', {
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('press_key', {
           tabId,
           ...target,
           key: string(args.key, 'key', 60),
@@ -305,21 +324,21 @@ export class AIScriptAPI {
       }
       case 'select': {
         const tabId = this.tab(args);
-        const target = await this.target(tabId, args.target);
-        return this.call('select_options', { tabId, ...target, values: args.values });
+        const target = await this.target(tabId, args.target, args.frameId);
+        return call('select_options', { tabId, ...target, values: args.values });
       }
       case 'scroll':
-        return this.call('scroll', {
+        return call('scroll', {
           tabId: this.tab(args),
           ...(args.amount !== undefined ? { amount: args.amount } : {}),
         });
       case 'back':
       case 'forward':
       case 'reload':
-        return this.call(method, { tabId: this.tab(args) });
+        return call(method, { tabId: this.tab(args) });
       case 'screenshot': {
         const tabId = this.tab(args);
-        const image = (await this.call('screenshot', {
+        const image = (await call('screenshot', {
           tabId,
           ...(args.imageFormat !== undefined
             ? { imageFormat: string(args.imageFormat, 'imageFormat', 10) }
@@ -354,13 +373,13 @@ export class AIScriptAPI {
         return receipt;
       }
       case 'console':
-        return this.call('read_console', {
+        return call('read_console', {
           tabId: this.tab(args),
           ...(args.since !== undefined ? { since: args.since } : {}),
           ...(args.limit !== undefined ? { limit: args.limit } : {}),
         });
       case 'requests':
-        return this.call('read_requests', {
+        return call('read_requests', {
           tabId: this.tab(args),
           ...(args.since !== undefined ? { since: args.since } : {}),
           ...(args.filter !== undefined ? { filter: string(args.filter, 'filter', 500) } : {}),
@@ -368,10 +387,10 @@ export class AIScriptAPI {
         });
       case 'setViewport': {
         const { tabId: _ignored, ...viewport } = args;
-        return this.call('set_viewport', { tabId: this.tab(args), ...viewport });
+        return call('set_viewport', { tabId: this.tab(args), ...viewport });
       }
       case 'extract':
-        return this.call('extract_rows', {
+        return call('extract_rows', {
           tabId: this.tab(args),
           selector: args.selector,
           columns: args.columns,
@@ -382,11 +401,17 @@ export class AIScriptAPI {
             : {}),
         });
       case 'useGroup':
-        return this.call('switch_group', { groupId: string(args.groupId, 'groupId', 300) });
+        return call('switch_group', { groupId: string(args.groupId, 'groupId', 300) });
+      case 'frames':
+        return call('list_frames', { tabId: this.tab(args) });
+      case 'clipboardWrite':
+        return call('write_clipboard', { text: args.text });
+      case 'activity':
+        return call('read_activity_log', { since: args.since, limit: args.limit });
       case 'clipboardRead':
-        return this.call('read_clipboard', {});
+        return call('read_clipboard', {});
       case 'newPage': {
-        const output = (await this.call('new_tab', {
+        const output = (await call('new_tab', {
           url: string(args.url, 'url'),
           ...(args.tabId !== undefined ? { tabId: string(args.tabId, 'tabId', 300) } : {}),
           ...(args.disposable === true ? { disposable: true } : {}),
@@ -396,11 +421,11 @@ export class AIScriptAPI {
         return output;
       }
       case 'selectTab':
-        return this.call('select_tab', { tabId: this.tab(args) });
+        return call('select_tab', { tabId: this.tab(args) });
       case 'closeTab':
-        return this.call('close_tab', { tabId: this.tab(args) });
+        return call('close_tab', { tabId: this.tab(args) });
       case 'dialog':
-        return this.call('handle_dialog', {
+        return call('handle_dialog', {
           tabId: this.tab(args),
           dialogId: string(args.dialogId, 'dialogId', 200),
           accept: args.accept === true,
@@ -409,13 +434,13 @@ export class AIScriptAPI {
             : {}),
         });
       case 'upload':
-        return this.call('upload_files', {
+        return call('upload_files', {
           tabId: this.tab(args),
-          ...(await this.target(this.tab(args), args.target)),
-          paths: args.paths,
+          ...(await this.target(this.tab(args), args.target, args.frameId)),
+          ...(args.uploadIds !== undefined ? {uploadIds: args.uploadIds} : {paths: args.paths}),
         });
       case 'handOff':
-        return this.call('hand_off', {
+        return call('hand_off', {
           reason: optionalString(args.reason, 'reason', 400) ?? 'The script asked for human help.',
         });
       case 'finish': {
@@ -429,9 +454,10 @@ export class AIScriptAPI {
         for (const tabId of owned) {
           if (keep.has(tabId)) continue;
           // eslint-disable-next-line no-await-in-loop
-          await this.call('close_tab', { tabId });
+          await call('close_tab', { tabId });
           closed.push(tabId);
         }
+        this.options.finish?.();
         return { finished: true, closed, kept: owned.filter((id) => keep.has(id)) };
       }
       default:

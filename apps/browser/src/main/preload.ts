@@ -416,7 +416,7 @@ const electronHandler = {
     openPreferences(): Promise<void> {
       return invokeWhenReady('ai-open-preferences');
     },
-    models(config?: { endpoint: string; key?: string }): Promise<string[]> {
+    models(config?: { endpoint?: string; key?: string; engine?: import('../browser/aiEngines').AIEngine }): Promise<string[]> {
       return invokeWhenReady('ai-models', config);
     },
     localModels(
@@ -451,6 +451,9 @@ const electronHandler = {
       return invokeWhenReady('ai-restart-for-storage');
     },
     settings(patch?: {
+      engine?: import('../browser/aiEngines').AIEngine;
+      openCodeModel?: string;
+    t3Model?: string;
       endpoint: string;
       model: string;
       key?: string;

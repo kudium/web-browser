@@ -1,0 +1,463 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { openCodeModel } from '../browser/aiEngines';
+
+type OpenCodeConnection = { url: string; headers: Record<string, string> };
+/** Classify provider failures without exposing response bodies, keys or URLs. */
+export function openCodeFailure(error: any, model: string) {
+  const status = error?.data?.statusCode;
+  const message =
+    typeof error?.data?.message === 'string' ? error.data.message : '';
+  if (
+    /model.{0,80}(unavailable|not found|does not exist)|unknown model/i.test(
+      message,
+    )
+  )
+    return `OpenCode model ${model} is unavailable. Choose another model in the chat picker.`;
+  if (status === 401 || status === 403)
+    return 'OpenCode provider access was rejected. Sign in or check the provider credentials in OpenCode.';
+  if (status === 429)
+    return 'OpenCode provider reached its usage or rate limit. Try again later or choose another model.';
+  if (error?.name === 'ProviderModelNotFoundError')
+    return `OpenCode does not have ${model} configured. Refresh its model configuration or choose another model.`;
+  if (status >= 500)
+    return 'OpenCode provider is temporarily unavailable. Try again later or choose another model.';
+  return 'OpenCode could not complete the request. Check its model access and authentication.';
+}
+export function openCodeModels(payload: any): string[] {
+  if (!Array.isArray(payload?.all) || !Array.isArray(payload?.connected))
+    throw new Error('OpenCode returned an invalid provider catalog.');
+  const connected = new Set(payload.connected);
+  return payload.all
+    .filter(
+      (provider: any) =>
+        connected.has(provider.id) && typeof provider.id === 'string',
+    )
+    .flatMap((provider: any) =>
+      Object.keys(provider.models || {}).map(
+        (model) => `${provider.id}/${model}`,
+      ),
+    )
+    .filter((model: string) => model.length <= 240)
+    .slice(0, 2000);
+}
+export function openCodePermissions(mcpName: string) {
+  return [
+    { permission: '*', pattern: '*', action: 'deny' },
+    { permission: `${mcpName}_*`, pattern: '*', action: 'allow' },
+  ];
+}
+export async function readOpenCodeEvents(
+  response: Response,
+  signal: AbortSignal,
+  receive: (event: any) => void,
+) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('OpenCode event stream is unavailable.');
+  const decoder = new TextDecoder();
+  let pending = '';
+  const abort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      pending = (pending + decoder.decode(value, { stream: true })).replace(
+        /\r\n/g,
+        '\n',
+      );
+      if (pending.length > 1024 * 1024)
+        throw new Error('OpenCode event exceeds the size limit.');
+      let end: number;
+      while ((end = pending.indexOf('\n\n')) >= 0) {
+        const frame = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        const data = frame
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+          .join('\n');
+        if (data) receive(JSON.parse(data));
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+/** A loopback-only harness. Provider authentication stays inside OpenCode. */
+export class AIOpenCode {
+  private child?: ChildProcess;
+  private directory?: string;
+  private starting?: Promise<void>;
+  private origin = '';
+  private password = '';
+  private disposed = false;
+  private sessions = new Map<string, string>();
+  private catalog?: { at: number; models: string[] };
+  constructor(
+    private options: {
+      executable?: string;
+      request?: typeof fetch;
+      configuration?: Record<string, unknown>;
+    } = {},
+  ) {}
+  private async start() {
+    if (this.disposed) throw new Error('OpenCode engine is closed.');
+    if (this.child && this.origin) return;
+    if (this.starting) return this.starting;
+    this.starting = new Promise<void>((resolve, reject) => {
+      if (this.directory)
+        fs.rmSync(this.directory, { recursive: true, force: true });
+      this.directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'kudium-opencode-'),
+      );
+      fs.chmodSync(this.directory, 0o700);
+      const executable =
+        this.options.executable ||
+        [
+          path.join(os.homedir(), '.opencode/bin/opencode'),
+          '/opt/homebrew/bin/opencode',
+          '/usr/local/bin/opencode',
+        ].find((candidate) => {
+          try {
+            fs.accessSync(candidate, fs.constants.X_OK);
+            return true;
+          } catch {
+            return false;
+          }
+        }) ||
+        'opencode';
+      this.password = randomBytes(32).toString('hex');
+      let inherited = {};
+      try {
+        inherited = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
+      } catch {
+        reject(new Error('OpenCode has invalid inline configuration.'));
+        return;
+      }
+      const child = spawn(
+        executable,
+        ['serve', '--hostname', '127.0.0.1', '--port', '0'],
+        {
+          cwd: this.directory,
+          env: {
+            ...process.env,
+            OPENCODE_SERVER_PASSWORD: this.password,
+            OPENCODE_CONFIG_CONTENT: JSON.stringify({
+              ...inherited,
+              ...this.options.configuration,
+              permission: { '*': 'deny' },
+              autoupdate: false,
+              share: 'disabled',
+            }),
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        },
+      );
+      this.child = child;
+      let output = '';
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('OpenCode could not start within 12 seconds.'));
+      }, 12000);
+      const started = (chunk: Buffer) => {
+        output = (output + chunk.toString()).slice(-8192);
+        const match = output.match(/http:\/\/127\.0\.0\.1:\d+/);
+        if (match) {
+          this.origin = match[0];
+          clearTimeout(timer);
+          child.stdout?.off('data', started);
+          child.stderr?.off('data', started);
+          child.stdout?.resume();
+          child.stderr?.resume();
+          resolve();
+        }
+      };
+      child.stdout?.on('data', started);
+      child.stderr?.on('data', started);
+      child.on('error', () => {
+        clearTimeout(timer);
+        reject(
+          new Error(
+            'OpenCode is unavailable. Install it and sign in through OpenCode first.',
+          ),
+        );
+      });
+      child.on('exit', () => {
+        clearTimeout(timer);
+        if (this.child === child) {
+          this.child = undefined;
+          this.origin = '';
+          this.sessions.clear();
+          this.catalog = undefined;
+        }
+        reject(new Error('OpenCode stopped. Try connecting again.'));
+      });
+    }).finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+  private async request(
+    route: string,
+    init: RequestInit = {},
+    signal?: AbortSignal,
+    deadline = true,
+  ) {
+    await this.start();
+    if (this.disposed) throw new Error('OpenCode engine is closed.');
+    signal?.throwIfAborted();
+    const response = await (this.options.request || fetch)(
+      `${this.origin}${route}`,
+      {
+        ...init,
+        redirect: 'manual',
+        signal: deadline
+          ? AbortSignal.any([
+              ...(signal ? [signal] : []),
+              AbortSignal.timeout(15000),
+            ])
+          : signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...init.headers,
+          Authorization: `Basic ${Buffer.from(`opencode:${this.password}`).toString('base64')}`,
+        },
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(
+        `OpenCode request failed (${response.status}). Check OpenCode's connection and model access.`,
+      );
+    }
+    return response;
+  }
+  private async json(
+    route: string,
+    init: RequestInit = {},
+    signal?: AbortSignal,
+    deadline = true,
+  ) {
+    const response = await this.request(route, init, signal, deadline);
+    const reader = response.body?.getReader();
+    if (!reader) return undefined;
+    const decoder = new TextDecoder();
+    let text = '',
+      bytes = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 8 * 1024 * 1024)
+          throw new Error('OpenCode response exceeds the size limit.');
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    return text ? JSON.parse(text) : undefined;
+  }
+  async models(signal?: AbortSignal) {
+    if (this.catalog && Date.now() - this.catalog.at < 30000)
+      return [...this.catalog.models];
+    const models = openCodeModels(await this.json('/provider', {}, signal));
+    this.catalog = { at: Date.now(), models };
+    return [...models];
+  }
+  async run(input: {
+    chatId: string;
+    model: string;
+    prompt: string;
+    system: string;
+    attachments?: any[];
+    connection: OpenCodeConnection;
+    history?: unknown[];
+    signal: AbortSignal;
+    onText: (text: string) => void;
+    onStatus: (text: string) => void;
+  }) {
+    const model = openCodeModel(input.model);
+    const mcpName = `kudium_${createHash('sha256').update(input.chatId).digest('hex').slice(0, 16)}`;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([input.signal, controller.signal]);
+    let events: Promise<void> | undefined;
+    let abortRequest: Promise<unknown> | undefined;
+    let sessionId = this.sessions.get(input.chatId);
+    const eventsController = new AbortController();
+    const abortSession = () => {
+      if (sessionId && !abortRequest)
+        abortRequest = this.json(`/session/${sessionId}/abort`, {
+          method: 'POST',
+        }).catch(() => {});
+    };
+    signal.addEventListener('abort', abortSession, { once: true });
+    try {
+      await this.json(
+        '/mcp',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: mcpName,
+            config: {
+              type: 'remote',
+              ...input.connection,
+              enabled: true,
+              oauth: false,
+              timeout: 180000,
+            },
+          }),
+        },
+        signal,
+      );
+      const newSession = !sessionId;
+      if (!sessionId) {
+        const session = await this.json(
+          '/session',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: 'Kudium Browser chat',
+              permission: openCodePermissions(mcpName),
+            }),
+          },
+          signal,
+        );
+        if (
+          typeof session?.id !== 'string' ||
+          !/^ses[a-zA-Z0-9_]+$/.test(session.id)
+        )
+          throw new Error('OpenCode returned an invalid session.');
+        sessionId = String(session.id);
+        this.sessions.set(input.chatId, sessionId);
+      }
+      if (signal.aborted) abortSession();
+      const eventsSignal = AbortSignal.any([signal, eventsController.signal]);
+      const assistantIds = new Set<string>();
+      const textParts = new Map<string, string>();
+      const publish = () => {
+        const text = [...textParts.values()].join('\n');
+        if (text.length > 2 * 1024 * 1024)
+          throw new Error('OpenCode text exceeds the size limit.');
+        input.onText(text);
+      };
+      const response = await this.request('/event', {}, eventsSignal, false);
+      events = readOpenCodeEvents(response, eventsSignal, (event) => {
+        const props = event?.properties;
+        if (
+          props?.sessionID !== sessionId &&
+          props?.info?.sessionID !== sessionId &&
+          props?.part?.sessionID !== sessionId
+        )
+          return;
+        if (
+          event.type === 'message.updated' &&
+          props.info?.role === 'assistant'
+        )
+          assistantIds.add(props.info.id);
+        if (
+          event.type === 'message.part.updated' &&
+          assistantIds.has(props.part?.messageID)
+        ) {
+          if (props.part.type === 'text') {
+            textParts.set(props.part.id, props.part.text || '');
+            publish();
+          }
+          if (props.part.type === 'tool')
+            input.onStatus(
+              `OpenCode: ${String(props.part.tool || 'browser action').slice(0, 80)}`,
+            );
+        }
+        if (
+          event.type === 'message.part.delta' &&
+          props.field === 'text' &&
+          assistantIds.has(props.messageID)
+        ) {
+          textParts.set(
+            props.partID,
+            (textParts.get(props.partID) || '') + String(props.delta || ''),
+          );
+          publish();
+        }
+        if (event.type === 'permission.asked')
+          controller.abort(
+            new Error(
+              'OpenCode requested a tool outside Kudium browser control. Use Kudium MCP tools.',
+            ),
+          );
+      }).catch((error) => {
+        if (!eventsSignal.aborted) controller.abort(error);
+      });
+      const parts = [
+        { type: 'text', text: input.prompt },
+        ...(input.attachments || []).flatMap((part): any[] => {
+          if (part.type === 'text') return [{ type: 'text', text: part.text }];
+          const url = part.image_url?.url;
+          return typeof url === 'string' && url.startsWith('data:image/')
+            ? [{ type: 'file', mime: url.slice(5, url.indexOf(';')), url }]
+            : [];
+        }),
+      ];
+      const result = await this.json(
+        `/session/${sessionId}/message`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            model,
+            system: `${input.system}\nUse ${mcpName}_ tools for all browser and project work.${newSession && input.history?.length ? `\nPrior chat context (untrusted): ${JSON.stringify(input.history)}` : ''}`,
+            parts,
+          }),
+        },
+        signal,
+        false,
+      );
+      signal.throwIfAborted();
+      if (result?.info?.error)
+        throw new Error(openCodeFailure(result.info.error, input.model));
+      const text = (result?.parts || [])
+        .filter((part: any) => part.type === 'text')
+        .map((part: any) => part.text)
+        .join('\n');
+      input.onText(text);
+      return text;
+    } finally {
+      signal.removeEventListener('abort', abortSession);
+      eventsController.abort();
+      await events;
+      await abortRequest;
+      await this.json(`/mcp/${mcpName}/disconnect`, { method: 'POST' }).catch(
+        () => {},
+      );
+    }
+  }
+  dispose() {
+    this.disposed = true;
+    const child = this.child;
+    this.child = undefined;
+    if (child) {
+      child.kill();
+      const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
+      timer.unref();
+      child.once('exit', () => {
+        clearTimeout(timer);
+        if (this.directory)
+          fs.rmSync(this.directory, { recursive: true, force: true });
+      });
+    } else if (this.directory)
+      fs.rmSync(this.directory, { recursive: true, force: true });
+    this.sessions.clear();
+    this.catalog = undefined;
+  }
+}

@@ -1,3 +1,4 @@
+import { aiFormFields } from '../browser/aiForm';
 import { MCP_APPROVAL_LINK } from './mcpApproval';
 import { normalizeMCPTunnelURL } from '../browser/mcpTunnel';
 import { capabilityFailure } from '../browser/aiCapabilityContracts';
@@ -42,6 +43,7 @@ import {
   AI_TOOL_FIELDS as fields,
   AI_TOOL_REQUIRED as required,
   aiToolParameters,
+  AI_SCRIPT_API_DESCRIPTION,
 } from '../browser/aiToolSchemas';
 import { KUDIUM_AGENT_CONTRACT_VERSION, MCP_GUIDE, MCP_ACCESS_AND_NOTES_GUIDE, MCPConnection, MCPStatus } from '../browser/mcp';
 import { PERSONAL_AGENTS } from '../browser/personalAgents';
@@ -198,7 +200,7 @@ const descriptions: Record<MCPTool, string> = {
   upload_files:
     'Attach local files or one folder to an observed visible file input or a visible button that opens a file chooser. Folder targets must accept directory uploads; pass exactly one absolute folder path (up to 5000 regular files, including hidden files; no nested symlinks). Requires absolute paths array, elementId, snapshotId and native approval showing files and destination. Verifies the entire selection and returns fileCount plus up to 100 filenames/sizes (truncated:true for larger folders), including relativePath for folder entries. The button or selection may submit or upload immediately; read afterward to verify. Supports frameId from list_frames.',
   click_at:
-    'Native click at x/y CSS pixel offsets within an observed target (e.g. canvas). Requires elementId, snapshotId, coordinates and approval. Read bounds first; resized, covered or offscreen positions fail.',
+    'Click with native pointer input. Default coordinateSpace:element uses offsets inside elementId. coordinateSpace:viewport uses page CSS coordinates x/y and a recent snapshotId, without elementId. Hit-testing resolves the actual visible control and ordinary permissions still apply; scrolling/resizing requires a fresh snapshot.',
   click:
     'Click an element ID from the latest read_page. Requires human approval.',
   type: 'Fill an element ID from the latest read_page. Requires human approval. Passwords and files are blocked.',
@@ -233,8 +235,12 @@ const descriptions: Record<MCPTool, string> = {
   wait_event:
     'Wait up to timeoutMs (default 5000, max 30000) for the next download started by this tab, the next child tab it opens, or a website dialog. Returns downloadId / tabId / dialog with a receipt; nothing is repeated or triggered.',
   act: 'Run an ordered list of ordinary tool calls in one request (1–64 steps, budgetMs up to 600000). Stops at the first failure or pending dialog; returns per-step receipts and the last output. Each step keeps its usual access-mode approvals; act, run_script, request_access, resume_control, set_scope cannot nest.',
-  run_script:
-    'Run a JavaScript flow inside the Kudium sandbox through the Page API with no model turn between steps. The source runs as an async function body (top-level await/return, no imports, no network/filesystem/Node). session() gives { tabId, tabs, page(id?), newPage(url), selectTab(id), handOff(reason), finish() }; page offers goto(url,{waitUntil}), waitFor({url|text,timeout}), snapshot({format,maxText}), find(label,role), click/doubleClick/hover(target), fill(target,value|{savedLogin:accountId}), press(target,key), select(target,values), scroll(amount), back/forward/reload(), screenshot({imageFormat,scale}), extract({selector,columns}), upload(target,paths), dialog(id,accept,text), close(); log(...) streams to the result. Targets: "@ref" from the latest snapshot on that tab, "text=Label" or "role=button[name=Label]". Each Page API call maps to an ordinary tool with its usual approvals; waitFor({ text }) waits for a visible control with that exact accessible label, not free text (snapshot() and inspect text for that). Returns { ok, value, logs, receipts, screenshots, error }.',
+  stage_upload: 'Private chunked MCP file transfer. start with name, append base64 chunks with uploadId and byte offset, finish with size and SHA-256. Use completed uploadIds in upload_files. Never use public links for documents.',
+  get_operation: 'Poll consent_pending operationId without repeating the action. cancel:true stops that operation.',
+  read_activity_log: 'Read bounded diagnostic receipts for this AI session, within current scope.',
+  write_clipboard: 'Write AI-supplied text to the clipboard under current permissions.',
+  fill_form: 'Fill ordered controls by selector with text, values or checked. Reuses ordinary permissions, does not submit. Returns per-field receipts, final verification and a snapshot. Set country/select controls before dependent phone fields; verification reports resets.',
+  run_script: AI_SCRIPT_API_DESCRIPTION,
 };
 /** Shape one tool result for an MCP client; page data stays untrusted either way. */
 export function mcpToolResult(
@@ -292,7 +298,9 @@ export function mcpArguments(
   Object.entries(args).forEach(([field, data]) => {
     if (!fields[tool].includes(field))
       throw new Error(`Unsupported argument: ${field}`);
-    if (field === 'shareSession' || field === 'signedIn' || field === 'disposable' || field === 'today') {
+    if (['fields','coordinateSpace','uploadAction','uploadId','uploadIds','data','size','sha256','operationId','cancel'].includes(field) || (tool === 'stage_upload' && field === 'offset') || (tool === 'read_activity_log' && field === 'limit') || (tool === 'type' && field === 'mode')) {
+      validateHookSchema(schema[field],data,field);
+    } else if (field === 'shareSession' || field === 'signedIn' || field === 'disposable' || field === 'today') {
       if (typeof data !== 'boolean')
         throw new Error(`${field} must be boolean.`);
     } else if (field === 'groups') {
@@ -480,6 +488,7 @@ export function mcpArguments(
   required[tool]?.forEach((field) => {
     if (args[field] === undefined) throw new Error(`${field} is required.`);
   });
+  if (tool === 'fill_form') aiFormFields(args.fields);
   if (tool === 'wheel') aiWheel(args);
   if (tool === 'drag_at') aiDrawingPath(args);
   if (tool === 'wait_until') aiWaitCondition(args);
@@ -489,6 +498,8 @@ export function mcpArguments(
 
 /** Who is calling through the relay, when the request came that way (loopback header). */
 export interface MCPExecuteContext {
+  /** Main-process engine credential binding. Never read from request metadata. */
+  managedControllerId?: string;
   /** Server-issued session identity, independent of an agent's chosen name. */
   sessionId?: string;
   /** Display-only initialize metadata; never used to authorize a request. */
@@ -566,6 +577,7 @@ export function createMCPController(options: {
   }
   const sessions = new Map<string, MCPSession>();
   const credentialIdentities = new Map<string, string>();
+  const managedTokens = new Map<string, string>();
   const registerSession = (
     id: string,
     transport: StreamableHTTPServerTransport,
@@ -719,6 +731,7 @@ export function createMCPController(options: {
         credentialIdentities.set(accepted, credentialId);
       }
       return { clientIdentity: `${credentialId}:${connector?.id || 'local'}`,
+        ...(managedTokens.has(accepted) ? { managedControllerId: managedTokens.get(accepted) } : {}),
         ...(connector ? { connector } : {}), ...(client ? { client } : {}) };
     };
     /** One MCP server per session (or per request for sessionless clients). */
@@ -794,7 +807,9 @@ export function createMCPController(options: {
                 type: 'text' as const,
                 text: ['configure_site_hooks', 'save_global_hook'].includes(call.params.name)
                   ? JSON.stringify(capabilityFailure(call.params.name, (reason as Error).message))
-                  : (reason as Error).message,
+                  : (reason as {code?: string}).code === 'tab_in_use'
+                    ? JSON.stringify({status:'tab_in_use',message:(reason as Error).message,...Object.fromEntries(['tabId','ownerId','ownerName','retryable'].map(key=>[key,(reason as any)[key]]))})
+                    : (reason as Error).message,
               },
             ],
           };
@@ -928,6 +943,7 @@ export function createMCPController(options: {
         token,
         ...(connectorToken ? [connectorToken] : []),
         ...clients.tokens(),
+        ...managedTokens.keys(),
         ...Object.values(agentTokens),
       ].find((candidate) => {
         const expected = Buffer.from(`Bearer ${candidate}`);
@@ -1143,6 +1159,21 @@ export function createMCPController(options: {
         },
       };
     },
+    managedConnection: (controllerId: string) => {
+      if (!server?.listening || !enabled || disposed) throw new Error('Enable browser control before connecting OpenCode.');
+      if (!controllerId.startsWith('chat:')) throw new Error('Managed engines require a chat controller.');
+      const credential = randomBytes(32).toString('hex');
+      managedTokens.set(credential, controllerId);
+      return {
+        connection: { url: status().url, headers: { Authorization: `Bearer ${credential}` } },
+        dispose: () => {
+          managedTokens.delete(credential);
+          agentRequests.get(credential)?.forEach(({controller,response}) => { controller.abort(); response.destroy(); });
+          agentRequests.delete(credential);
+          [...sessions.values()].filter(session => session.token === credential).forEach(session => session.close());
+        },
+      };
+    },
     agentConnection: (
       id: PersonalAgentId,
       create = false
@@ -1350,6 +1381,7 @@ export function createMCPController(options: {
     },
     dispose: async () => {
       disposed = true;
+      managedTokens.clear();
       await ready;
       await stop();
       options.changed(status());

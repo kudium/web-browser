@@ -30,7 +30,7 @@ export const AI_CLIPBOARD_MAX_CHARS = 20000;
 export interface AISessionToolsContext {
   host: BrowserWindow;
   signal: AbortSignal;
-  name: 'find_tabs' | 'switch_group' | 'save_flow' | 'read_clipboard';
+  name: 'find_tabs' | 'switch_group' | 'save_flow' | 'read_clipboard' | 'write_clipboard';
   args: Record<string, unknown>;
   tabs: () => IApp[];
   focused: () => string | undefined;
@@ -127,6 +127,13 @@ export async function aiSessionTool(context: AISessionToolsContext): Promise<unk
       );
     await context.setScope(target.id);
     return { groupId: target.id, name: target.name, changed: true };
+  }
+  if (name === 'write_clipboard') {
+    if (typeof args.text !== 'string' || args.text.length > AI_CLIPBOARD_MAX_CHARS) throw new Error('Clipboard text must be at most 20000 characters.');
+    if (context.mode !== 'full' && !(await context.review('Write clipboard text?', 'Replace the clipboard with AI-supplied plain text.', {button:'Write clipboard'})))
+      throw new Error('User declined writing the clipboard.');
+    context.signal.throwIfAborted(); context.check(); clipboard.writeText(args.text);
+    return {written:true,length:args.text.length};
   }
   if (name === 'read_clipboard') {
     const approved = await context.review(

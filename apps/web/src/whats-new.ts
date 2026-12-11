@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.45', date: '2026-12-11', title: 'Cleaner Autofill and more chat engines',
+    highlights: [
+      ['One suggestion for identical data', 'Autofill collapses identical saved form data across groups in the popup and panel, keeping the current group first. Different usernames, passwords and field values remain separate. Saved records stay intact.'],
+      ['Keep the input visible', 'The Autofill popup stays clear of its target input, adjusts when the page moves it, and closes when there is no safe space. The compact Fill form label is visible on hover and keyboard focus.'],
+      ['More ways to run chat', 'Choose Direct API, OpenCode or a compatible T3 Code engine from the model picker. External engines require their own installation and provider sign-in. Chat actions use the existing group scope, permissions and Stop controls.'],
+      ['More reliable browser actions', 'AI form filling verifies requested fields, uploads support scoped private file data, and pending action reviews retain the original execution. Clearer activity and permission feedback help explain progress.'],
+      ['Steadier Cloud relay', 'Relay authorizations are stored in PostgreSQL and connection errors explain when reconnection or authorization is needed. Existing lost authorizations may require one new pairing.'],
+      ['Clearer panels and project changes', 'Bitwarden panel compatibility follows the installed package layout, group menus have cleaner spacing, and developer diffs include surrounding file content with steadier scrolling and formatting previews.'],
+    ],
+  },
+  {
     version: '1.0.44', date: '2026-12-10', title: 'Autofill in your panel',
     highlights: [
       ['Fill from the panel', 'Search saved information, use matching website data across unlocked groups, and add new items from the compact plus button. Website matches appear first, with your current group prioritized.'],

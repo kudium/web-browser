@@ -91,6 +91,60 @@ in the sandboxed origin probe. Cancellation and deadlines must close only the
 auxiliary probes, never the user's tab. Preserve fixed diagnostic messages for
 the failing cookie/storage step; do not display native errors containing values.
 
+## Chat message actions
+
+User messages expose Edit and completed assistant replies expose Reply to.
+Reuse icon-only ChromeIconButton and workspace-row-action, with accessible labels
+and shared tooltips. Use a compact neutral rounded background and visible focus state.
+Place Edit below the right text edge and Reply to below the left text edge,
+with a 4px gap below the message and a stable 38px inter-message margin.
+Keep text width, padding and message height unchanged; revealing an action must
+never reflow the conversation or straddle a bubble border. Show it on message hover or keyboard
+focus, and keep it visible on touch devices. Streaming replies have no action.
+Edit appends the original user text to the draft. Reply to quotes the original
+assistant response above the existing draft. Both focus the composer and require
+explicit Send; they never change the chat, group scope or permissions.
+
+The browser header always exposes Toggle sidebar panels, including when no
+extension panels are installed. Recent tabs and default custom panels remain
+accessible through the same shared panel host.
+
+## Dropdown spacing
+
+Browser-owned single-selects, GroupPicker and Radix Select triggers share the
+app-select-inset token (12px). Native selects use one shared 14px chevron,
+12px from the trailing edge, with 10px between the text area and the icon.
+Keep native selection, keyboard navigation, labels and disabled behavior.
+Do not add a second arrow or custom popup to a native select. Multiple/list
+selects retain native presentation; forced-colors mode restores its native arrow.
+Use logical padding and flip the caret in RTL layouts. Preserve existing control
+heights, colors and surfaces. Check long values, focus, hover and disabled states
+in both themes at narrow widths before adding dropdown-specific overrides.
+
+## Settings helper text
+
+Keep helper copy short and place it below the related label in a padded
+preference row. Standalone help, errors and loading paragraphs directly inside
+preference-card share a 12px vertical inset and the preference-inset horizontal
+spacing. Use preference-card-note for a standalone disclosure. Never put helper
+text against a card border or remove its insets to make a section compact.
+Retain detailed requirements inside a disclosure and preserve meaningful errors.
+
+## AI engine settings
+
+The chat model options end with a quiet AI preferences shortcut, using the shared
+icon button and the existing openPreferences route. Close the popover when selected;
+keep the draft, chat and group context intact.
+
+The main Model settings page and chat picker share AIProviderSelect, AI_ENGINES
+and selectAIEngine. Engine changes validate connected models before saving through
+the existing AI settings bridge. Preserve direct endpoints, models and keys when
+selecting a harness. Show only the selected engine's provider/model dropdowns;
+harnesses use their own sign-in and never ask for another API key. Keep the model
+control aligned with Engine and Provider, with bounded dropdowns at narrow widths.
+Place engine help below its label with a 6px gap inside the padded preference row.
+Never insert a bare helper paragraph directly into a card against its edges.
+
 ## Rich AI chat responses
 
 Chat keeps Markdown for ordinary answers, code and user messages. Optional
@@ -116,6 +170,27 @@ remain keyboard-scrollable and support sorting without altering supplied facts.
 Details uses a collapsed native disclosure for supporting prose. Choices fill the composer, preserve its draft and
 require the user to send. Old, busy and streaming choices are disabled. Use the
 existing `request_user_feedback` flow when the agent must wait for an answer.
+
+Active AI tabs uses a compact labeled pill centered across the composer's top
+edge, mostly in the conversation with its lower edge overlapping the input.
+Position it absolutely so
+it adds no row or composer height. Preserve its animated aurora border and
+reduced-motion behavior. Keep its accessible label and tooltip, and reuse the
+shared working-pages popover with hover/focus Stop actions. Keep the overlapping
+button visible and clickable, including narrow panels and attached context.
+The popup ends with one compact View Activity log action that closes the popup
+and opens the existing AI Activity Log. Reuse this action from the toolbar and
+composer; never create a separate log viewer or fetch logs while opening the popup.
+
+The model settings popup has compact Provider and Model dropdown rows. Reuse
+`AIProviderSelect` from AI Settings and `GroupPicker` for searchable models,
+including its 100-result cap and custom model IDs. Mount the model list only in
+its dropdown, never as a permanent list above the settings. Switching providers
+restores their saved models and endpoint-scoped credentials through the shared
+settings API. Keep keys in the main process and the existing OS-encrypted key
+field; renderer metadata contains availability flags only. Session-only keys
+must remain session-only, and provider changes must never reuse another
+endpoint's credential. Unconfigured cloud providers require setup in AI Settings.
 
 Generated UI is static, bounded presentation data. Allow only the registered
 components; never enable generated HTML, scripts, remote embeds, expressions,
@@ -865,6 +940,12 @@ unsaved port edits and ignore stale initial status requests. The non-secret MCP
 credentialRevision invalidates copied configuration after token resets; do not
 keep stale credentials visible or expose a token in status metadata.
 
+Cloud connection approval uses the shared AI access-mode labels: Ask first,
+Standard and Full access. Select Full access by default, require the user to approve
+the connection, and preserve explicit lower limits. The relay limit caps the shared
+browser permission; Project tools separately enables remote files/scripts/terminals.
+Do not silently change the browser mode or add another per-action permission gate.
+
 Cloud relay keeps its title, live status and switch in one compact header.
 Show the saved connector URL during reconnects and reuse the shared hover/focus
 Copy overlay without shortening it. Project tools uses one switch and a hint;
@@ -916,3 +997,13 @@ produce zero reviews in Full access even with a persisted private-context marker
 including a new connection. It also verifies no-op mode requests, capped-client
 feedback, concrete Standard upload review and persisted mode changes. Its native
 review responses are stubbed; it does not use live accounts or a released app.
+
+### Chat engine, provider and model controls
+
+The chat model popover uses one aligned Engine, Provider and Model stack.
+Reuse `AIProviderSelect` for Engine/Provider and the searchable `GroupPicker`
+for Model. Keep the model catalog in its own bounded dropdown, not in the
+settings popover. Preserve Direct API selections when switching engines.
+OpenCode uses its connected provider/model catalog and own authentication;
+retain Kudium's Rich responses and Group context controls, while omitting
+ineffective direct-provider inference controls. See `docs/ai-engines.md`.

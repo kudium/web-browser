@@ -455,3 +455,52 @@ it('selects the first provider for a new configuration', async () => {
   expect(screen.getByLabelText('Model')).toHaveValue(NEW_AI_DEFAULTS.model);
   expect(screen.getByLabelText('API key')).toBeInTheDocument();
 });
+
+it.each(['opencode', 't3'])('selects %s using existing authentication and preserves direct configuration', async engine => {
+  let configuration = {...AI_DEFAULTS, hasKey:true, remembered:true, engine:'direct', openCodeModel:'fixture/remembered'};
+  const settings = window.electron.ai.settings as jest.Mock;
+  settings.mockImplementation(async patch => configuration = {...configuration, ...patch});
+  (window.electron.ai.models as jest.Mock).mockResolvedValue(['fixture/first', 'fixture/remembered', 'other/second']);
+  render(<Theme><AISettingsPage /></Theme>);
+  const picker = await screen.findByRole('combobox', {name:'AI engine'});
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker, {target:{value:engine}});
+  await waitFor(() => expect(picker).toHaveValue(engine));
+  expect(window.electron.ai.models).toHaveBeenCalledTimes(1);
+  expect(window.electron.ai.models).toHaveBeenCalledWith({engine});
+  expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('API endpoint')).not.toBeInTheDocument();
+  expect(settings).toHaveBeenLastCalledWith({...AI_DEFAULTS, engine, [engine==='t3'?'t3Model':'openCodeModel']:engine==='t3'?'fixture/first':'fixture/remembered'});
+  fireEvent.change(screen.getByLabelText('AI provider'), {target:{value:'other'}});
+  expect(screen.getByLabelText('Model')).toHaveValue('other/second');
+  fireEvent.click(screen.getByText('Save AI settings'));
+  await waitFor(() => expect(settings).toHaveBeenLastCalledWith({...AI_DEFAULTS, engine, [engine==='t3'?'t3Model':'openCodeModel']:'other/second'}));
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker, {target:{value:'direct'}});
+  await waitFor(() => expect(picker).toHaveValue('direct'));
+  expect(screen.getByLabelText('API endpoint')).toHaveValue(AI_DEFAULTS.endpoint);
+  expect(screen.getByLabelText('Model')).toHaveValue(AI_DEFAULTS.model);
+  expect(configuration.hasKey).toBe(true);
+});
+
+it('keeps the active engine when discovery fails and shows a useful error', async () => {
+  (window.electron.ai.models as jest.Mock).mockRejectedValue(new Error('OpenCode is not running'));
+  render(<Theme><AISettingsPage /></Theme>);
+  const picker = await screen.findByRole('combobox',{name:'AI engine'});
+  await waitFor(() => expect(picker).toBeEnabled());
+  fireEvent.change(picker,{target:{value:'opencode'}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('OpenCode is not running');
+  expect(picker).toHaveValue('direct');
+  expect(window.electron.ai.settings).toHaveBeenCalledTimes(1);
+});
+
+it('restores a saved harness and loads only its models', async () => {
+  (window.electron.ai.settings as jest.Mock).mockResolvedValue({...AI_DEFAULTS,hasKey:true,remembered:true,engine:'opencode',openCodeModel:'fixture/first'});
+  (window.electron.ai.models as jest.Mock).mockResolvedValue(['fixture/first','fixture/second']);
+  render(<Theme><AISettingsPage /></Theme>);
+  await waitFor(() => expect(screen.getByLabelText('Model')).toBeEnabled());
+  expect(screen.getByRole('combobox',{name:'AI engine'})).toHaveValue('opencode');
+  await screen.findByRole('option',{name:'second'});
+  expect(window.electron.ai.models).toHaveBeenCalledWith({engine:'opencode'});
+  expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+});

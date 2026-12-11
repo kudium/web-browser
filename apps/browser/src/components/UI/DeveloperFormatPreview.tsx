@@ -1,6 +1,7 @@
 /* File media has no caption sidecar; optional props use parameter defaults. */
 /* eslint-disable jsx-a11y/media-has-caption, react/require-default-props */
 import { ReactNode, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@radix-ui/themes';
 import type { ProjectFilesResult } from '../../browser/developerProject';
 import { parseFileTable } from '../../utils/fileTable';
@@ -53,16 +54,18 @@ export function DeveloperFormatPreview({
   file,
   text,
   children,
+  controlsHost = null,
 }: {
   file: NonNullable<ProjectFilesResult['file']>;
   text: string;
   children: ReactNode;
+  controlsHost?: HTMLElement | null;
 }) {
   const [source, setSource] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const extension = file.name.split('.').pop()?.toLowerCase();
   const format = ['md', 'markdown', 'csv', 'tsv', 'json'].includes(
-    extension || ''
+    extension || '',
   )
     ? extension
     : undefined;
@@ -79,12 +82,12 @@ export function DeveloperFormatPreview({
       format === 'csv' || format === 'tsv'
         ? parseFileTable(text, format === 'tsv' ? '\t' : ',')
         : undefined,
-    [format, text]
+    [format, text],
   );
   const markdown = useMemo(
     () =>
       format === 'md' || format === 'markdown' ? renderAIMessage(text) : '',
-    [format, text]
+    [format, text],
   );
   if (file.media?.type === 'application/pdf')
     return <DeveloperPDFPreview url={file.media.url} />;
@@ -118,30 +121,33 @@ export function DeveloperFormatPreview({
     );
   if (!format || file.text === undefined)
     return <div className="developer-format-preview">{children}</div>;
+  const controls = (
+    <div
+      className="developer-preview-controls"
+      role="group"
+      aria-label="File display"
+    >
+      <Button
+        size="1"
+        variant={source ? 'ghost' : 'soft'}
+        aria-pressed={!source}
+        onClick={() => setSource(false)}
+      >
+        Preview
+      </Button>
+      <Button
+        size="1"
+        variant={source ? 'soft' : 'ghost'}
+        aria-pressed={source}
+        onClick={() => setSource(true)}
+      >
+        Source
+      </Button>
+    </div>
+  );
   return (
     <div className="developer-format-preview">
-      <div
-        className="developer-preview-controls"
-        role="group"
-        aria-label="File display"
-      >
-        <Button
-          size="1"
-          variant={source ? 'ghost' : 'soft'}
-          aria-pressed={!source}
-          onClick={() => setSource(false)}
-        >
-          Preview
-        </Button>
-        <Button
-          size="1"
-          variant={source ? 'soft' : 'ghost'}
-          aria-pressed={source}
-          onClick={() => setSource(true)}
-        >
-          Source
-        </Button>
-      </div>
+      {controlsHost ? createPortal(controls, controlsHost) : controls}
       {source ? (
         children
       ) : (
@@ -167,7 +173,7 @@ export function DeveloperFormatPreview({
                             </th>
                           ) : (
                             <td key={column}>{cell}</td>
-                          )
+                          ),
                         )}
                       </tr>
                     ))}

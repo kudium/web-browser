@@ -1,6 +1,6 @@
 /* eslint jsx-a11y/label-has-associated-control: ["error", { "assert": "htmlFor" }] */
 import { LocalModelInstaller } from './LocalModelInstaller';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Callout, Switch } from '@radix-ui/themes';
 import { StorageRecoveryAction } from '../../UI/StorageRecoveryAction';
@@ -16,7 +16,11 @@ import {
 import { AI_DEFAULTS, AISettings } from '../../../browser/ai';
 import { useAIPagePreference } from '../../../utils/useAIPagePreference';
 import { AIGroupContextControl } from '../../UI/AIGroupContextControl';
+import { AIProviderSelect } from '../../UI/AIProviderSelect';
 import { aiGroupContextPolicy, type AIGroupContextPolicy } from '../../../browser/aiGroupContextPolicy';
+
+import { AI_ENGINES, aiEngine, type AIEngine } from '../../../browser/aiEngines';
+import { selectAIEngine } from '../../../utils/selectAIEngine';
 
 const providers = AI_PROVIDERS;
 const errorText = (reason: Error) =>
@@ -33,6 +37,11 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
     hasKey: false,
     remembered: false,
   });
+  const engine = aiEngine(saved.engine);
+  const [engineModel, setEngineModel] = useState('');
+  const [engineModels, setEngineModels] = useState<string[]>([]);
+  const loadedEngine = useRef<AIEngine | null>(null);
+  useEffect(() => { setEngineModel(engine === 't3' ? saved.t3Model || '' : saved.openCodeModel || ''); }, [engine, saved.t3Model, saved.openCodeModel]);
   const [provider, setProvider] = useState(providerFor(AI_DEFAULTS.endpoint));
   const [endpoint, setEndpoint] = useState(AI_DEFAULTS.endpoint);
   const [model, setModel] = useState(AI_DEFAULTS.model);
@@ -81,10 +90,31 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
       alive = false;
     };
   }, [retry]);
+  const changeEngine = async (next: AIEngine) => {
+    if (next === engine || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await selectAIEngine(saved, next);
+      loadedEngine.current = next;
+      setEngineModels(result.models); setSaved(result.settings); setModelError('');
+    } catch (reason) { setError(errorText(reason as Error)); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => {
+    if (!ready || engine === 'direct' || loadedEngine.current === engine) return undefined;
+    let alive = true;
+    setLoadingModels(true); setModelError(''); setEngineModels([]);
+    window.electron.ai.models({engine}).then(available => {
+      if (alive) { loadedEngine.current = engine; setEngineModels(available); }
+      return undefined;
+    }).catch(reason => { if (alive) setModelError(errorText(reason as Error)); })
+      .finally(() => { if (alive) setLoadingModels(false); }).catch(() => {});
+    return () => { alive = false; setLoadingModels(false); };
+  }, [ready, engine]);
   const local = isLocalAIEndpoint(endpoint);
   const apple = isAppleAIEndpoint(endpoint);
   useEffect(() => {
-    if (!ready || !local) return undefined;
+    if (!ready || !local || engine !== 'direct') return undefined;
     let alive = true;
     setLoadingModels(true);
     setModelError('');
@@ -116,7 +146,7 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
       alive = false;
       setLoadingModels(false);
     };
-  }, [endpoint, local, apple, ready]);
+  }, [endpoint, local, apple, ready, engine]);
   const save = async (clear = false) => {
     setBusy(true);
     setError('');
@@ -125,6 +155,8 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
       const value = await window.electron.ai.settings(
         clear
           ? { endpoint: saved.endpoint, model: saved.model, clear: true }
+          : engine !== 'direct'
+          ? {endpoint: saved.endpoint, model: saved.model, engine, [engine === 't3' ? 't3Model' : 'openCodeModel']: engineModel}
           : { endpoint, model, key, remember }
       );
       setSaved(value);
@@ -141,7 +173,12 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
     setLoadingModels(true);
     setModelError('');
     try {
-      const available = await window.electron.ai.models({ endpoint, key });
+      const available = await window.electron.ai.models(engine === 'direct' ? { endpoint, key } : {engine});
+      if (engine !== 'direct') {
+        setEngineModels(available);
+        if (!available.length) setModelError('No connected models. Sign in through the selected engine, then refresh.');
+        return;
+      }
       setModels(available);
       if (local) setModel((current) => current || available[0] || '');
       if (!available.length)
@@ -275,15 +312,42 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
           >
             <div className="preference-card">
               <div className="preference-row">
+                <div className="ai-engine-description"><label htmlFor="ai-engine">Engine</label>
+                  {engine !== 'direct' && <p id="ai-engine-help">Uses your existing {engine === 't3' ? 'T3 Code' : 'OpenCode'} sign-in.</p>}
+                </div>
+                <AIProviderSelect id="ai-engine" label="AI engine" value={engine} options={AI_ENGINES}
+                  disabled={!ready || busy || loadingModels} onChange={value => { void changeEngine(aiEngine(value)); }} />
+              </div>
+              {engine !== 'direct' && <>
+                <div className="preference-row">
+                  <label htmlFor="ai-engine-provider">Provider</label>
+                  <AIProviderSelect id="ai-engine-provider" value={engineModel.split('/')[0] || ''}
+                    options={[...new Set([...engineModels, engineModel].filter(Boolean).map(id => id.split('/')[0]))].map(id => ({id, label:saved.engineProviders?.find(item => item.id === id)?.label || id}))}
+                    onChange={id => setEngineModel(engineModels.find(model => model.startsWith(`${id}/`)) || '')} />
+                </div>
+                <div className="preference-row ai-model-row">
+                  <label htmlFor="ai-engine-model">Model</label>
+                  <div className="ai-model-controls ai-engine-model-controls">
+                    <select id="ai-engine-model" value={engineModel} onChange={event => setEngineModel(event.target.value)}>
+                      {[...new Set([engineModel, ...engineModels])].filter(id => id && id.startsWith(`${engineModel.split('/')[0]}/`)).map(id => <option key={id} value={id}>{id.slice(id.indexOf('/') + 1)}</option>)}
+                    </select>
+                    <Button type="button" variant="soft" size="1" disabled={loadingModels} onClick={loadModels}>Refresh models</Button>
+                    {modelError && <p className="ai-model-help" role="status">{modelError}</p>}
+                  </div>
+                </div>
+              </>}
+              {engine === 'direct' && <>
+
+              <div className="preference-row">
                 <div>
                   <label htmlFor="ai-provider">Provider</label>
                 </div>
-                <select
+                <AIProviderSelect
                   id="ai-provider"
                   value={provider}
-                  onChange={(event) => {
+                  onChange={(providerId) => {
                     const selected = providers.find(
-                      (item) => item.id === event.target.value
+                      (item) => item.id === providerId
                     )!;
                     setProvider(selected.id);
                     setEndpoint(selected.endpoint);
@@ -294,13 +358,7 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
                     setCustomModel(selected.id === 'custom');
                     setNotice('');
                   }}
-                >
-                  {providers.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <LocalModelInstaller
                 disabled={!ready || busy}
@@ -437,12 +495,13 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
                   />
                 </div>
               )}
+              </>}
             </div>
             <div className="ai-preferences-actions">
               <Button
                 type="submit"
                 disabled={
-                  !model.trim() ||
+                  engine !== 'direct' ? !engineModel.includes('/') : !model.trim() ||
                   (!local &&
                     (!saved.hasKey ||
                       endpoint.replace(/\/$/, '') !== saved.endpoint) &&
@@ -451,7 +510,7 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
               >
                 {busy ? 'Saving…' : 'Save AI settings'}
               </Button>
-              {saved.hasKey && (
+              {engine === 'direct' && saved.hasKey && (
                 <Button
                   type="button"
                   variant="soft"

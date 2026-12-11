@@ -126,3 +126,20 @@ it('validates scoped notes/todo reads and excludes unsupported inputs', () => {
   expect(mcpArguments('list_todos', {offset:50001}).args.offset).toBe(50001);
   expect(() => mcpArguments('list_notes', { allowAI: true })).toThrow();
 });
+
+
+it('validates insertion, private transfer and pending-operation arguments through the shared schema',()=> {
+  expect(mcpArguments('type',{selector:'css=#editor',text:'hello',mode:'insert'}).args.mode).toBe('insert');
+  expect(mcpArguments('stage_upload',{uploadAction:'append',uploadId:'u',offset:262144,data:'YQ=='}).args.offset).toBe(262144);
+  expect(mcpArguments('upload_files',{selector:'css=input',uploadIds:['u']}).args.uploadIds).toEqual(['u']);
+  expect(mcpArguments('get_operation',{operationId:'o',cancel:true}).args.cancel).toBe(true);
+  expect(()=>mcpArguments('stage_upload',{uploadAction:'finish',size:-1})).toThrow();
+  expect(()=>mcpArguments('get_operation',{operationId:'o',cancel:'yes'})).toThrow();
+  expect(()=>mcpArguments('read_activity_log',{limit:101})).toThrow();
+});
+it('advertises and validates batch form filling and page-coordinate clicks',()=> {
+  expect(mcpArguments('fill_form',{fields:[{selector:'css=#phone',text:'123'}]}).args.fields).toHaveLength(1);
+  expect(()=>mcpArguments('fill_form',{fields:[{selector:'css=#phone',text:'123',checked:true}]})).toThrow();
+  expect(mcpArguments('click_at',{snapshotId:'s',x:10,y:20,coordinateSpace:'viewport'}).args.coordinateSpace).toBe('viewport');
+  expect(()=>mcpArguments('click_at',{snapshotId:'s',x:10,y:20,coordinateSpace:'screen'})).toThrow();
+});

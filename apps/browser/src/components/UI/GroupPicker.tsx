@@ -40,6 +40,7 @@ export function GroupPicker({
   placeholder = 'Search groups…',
   allowCustom = false,
   searchable = true,
+  showOptions = true,
   optionIcon,
   triggerClassName = '',
   contentClassName = '',
@@ -69,6 +70,8 @@ export function GroupPicker({
   placeholder?: string;
   allowCustom?: boolean;
   searchable?: boolean;
+  /** Reuse the trigger/popover for compact controls without mounting a list. */
+  showOptions?: boolean;
   optionIcon?: (option: GroupOption) => ReactNode;
   triggerClassName?: string;
   contentClassName?: string;
@@ -203,7 +206,7 @@ export function GroupPicker({
         sideOffset={6}
       >
         {header}
-        {searchable && (
+        {showOptions && searchable && (
           <TextField.Root
             aria-label={`Search ${label.toLowerCase()}`}
             placeholder={placeholder}
@@ -239,7 +242,7 @@ export function GroupPicker({
             </TextField.Slot>
           </TextField.Root>
         )}
-        <div
+        {showOptions && <div
           id={`${id}-list`}
           role="listbox"
           aria-multiselectable={values ? true : undefined}
@@ -305,8 +308,8 @@ export function GroupPicker({
               </div>
             );
           })}
-        </div>
-        {allowCustom &&
+        </div>}
+        {showOptions && allowCustom &&
           query.trim() &&
           !options.some((option) => option.id === query.trim()) && (
             <Button
@@ -317,8 +320,8 @@ export function GroupPicker({
               Use {query.trim()}
             </Button>
           )}
-        {!visible.length && <p role="status">No matches</p>}
-        {matches.length > visible.length && (
+        {showOptions && !visible.length && <p role="status">No matches</p>}
+        {showOptions && matches.length > visible.length && (
           <p>Showing 100 of {matches.length}. Search to narrow the list.</p>
         )}
         {footer}

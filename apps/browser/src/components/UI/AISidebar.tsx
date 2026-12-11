@@ -6,7 +6,7 @@ import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
 import type { SidebarPageWidths } from '../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageColumns } from './SidebarPageColumns';
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { createElement, useCallback, useEffect, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Settings2,
@@ -28,8 +28,14 @@ import {
 import { aiThinking, thinkingOptions } from '../../browser/aiThinking';
 import { AIReplyChoices } from './AIReplyChoices';
 import { AIThinkingSlider } from './AIThinkingSlider';
+import { ChromeIconButton } from './ChromeIconButton';
+import { Close as PopoverClose } from '@radix-ui/react-popover';
 import { aiGroupContextPolicy, type AIGroupContextPolicy } from '../../browser/aiGroupContextPolicy';
-import { isLocalAIEndpoint, isAppleAIEndpoint } from '../../browser/aiProviders';
+import { AI_PROVIDERS, isLocalAIEndpoint, isAppleAIEndpoint, providerFor } from '../../browser/aiProviders';
+import { AIProviderSelect } from './AIProviderSelect';
+import { selectAIEngine } from '../../utils/selectAIEngine';
+import { AI_ENGINES, aiEngine, type AIEngine } from '../../browser/aiEngines';
+import { aiMessageDraft } from '../../browser/aiMessageDraft';
 import type { AIContextWindow } from '../../browser/aiContextWindow';
 import { SidebarPanelHost } from './SidebarPanelHost';
 import type { RecentTabsSource } from './RecentTabsPanel';
@@ -228,6 +234,7 @@ export function AISidebar({
   const pane = sidebarPane ?? savedPane;
   const setPane = onSidebarPaneChange ?? setSavedPane;
   const [autofillRequest, setAutofillRequest] = useState(0);
+  const [activityLogOpen, setActivityLogOpen] = useState(false);
   const pageOpen = (page: SidebarPage) => openedPages ? openedPages.includes(page) : pane === page;
 
   const [showStats] = useAIPagePreference('showStats', true);
@@ -250,6 +257,7 @@ export function AISidebar({
         });
       }
       setPane(menuPaneRequest.pane);
+      if (menuPaneRequest.activityLog) setActivityLogOpen(true);
       focusAssistantPanel(menuPaneRequest.pane);
     }
   }, [menuPaneRequest, setPane]);
@@ -272,7 +280,27 @@ export function AISidebar({
     hasKey: false,
     remembered: false,
   });
-  const aiConnected = settings.hasKey || isLocalAIEndpoint(settings.endpoint);
+  const engine = aiEngine(settings.engine);
+  const activeModel = engine === 't3' ? settings.t3Model || 'T3 Code' : engine !== 'direct' ? settings.openCodeModel || 'OpenCode' : settings.model;
+  const codeProvider = activeModel.includes('/') ? activeModel.slice(0,activeModel.indexOf('/')) : '';
+  const aiConnected = engine !== 'direct' || settings.hasKey || isLocalAIEndpoint(settings.endpoint);
+  const modelOptions = useMemo(() => [...new Set([activeModel, ...models.filter(model => engine === 'direct' || model.startsWith(`${codeProvider}/`))])]
+    .map(model => ({ id: model, name: engine !== 'direct' ? model.slice(model.indexOf('/')+1) : model.replace(/^models\//, '') })), [activeModel, models, engine, codeProvider]);
+  const providerSelectId = useId();
+  const engineSelectId = useId();
+  const [changingProvider, setChangingProvider] = useState(false);
+  const directProviderChoices = [
+    ...AI_PROVIDERS.filter(provider => provider.endpoint).map(provider => {
+      const saved = settings.providers?.find(profile => providerFor(profile.endpoint) === provider.id);
+      const endpoint = providerFor(settings.endpoint) === provider.id ? settings.endpoint : saved?.endpoint || provider.endpoint;
+      return { id: endpoint, label: provider.label, disabled: endpoint !== settings.endpoint && !isLocalAIEndpoint(endpoint) && !saved?.hasKey };
+    }),
+    ...(settings.providers || [{endpoint:settings.endpoint,model:settings.model,hasKey:settings.hasKey,remembered:settings.remembered}])
+      .filter(profile => providerFor(profile.endpoint) === 'custom')
+      .map(profile => ({id:profile.endpoint,label:new URL(profile.endpoint).host,disabled:!profile.hasKey})),
+  ];
+  const providerChoices = engine !== 'direct' ? [...new Set(models.map(model => model.slice(0,model.indexOf('/'))).concat(codeProvider).filter(Boolean))]
+    .map(id => ({id,label:engine === 't3' ? settings.engineProviders?.find(provider=>provider.id===id)?.label || id : id,disabled:false})) : directProviderChoices;
   const [external, setExternal] = useState<MCPStatus>();
   const [chatSkills, setChatSkills] = useState<AISkill[]>([]);
   const refreshSkills = () => {
@@ -406,7 +434,7 @@ export function AISidebar({
     setModels([]);
     if (aiConnected && window.electron.ai.models) {
       window.electron.ai
-        .models()
+        .models(engine !== 'direct' ? {engine} : undefined)
         .then((value) => {
           if (mounted) setModels(value);
           return undefined;
@@ -416,7 +444,7 @@ export function AISidebar({
     return () => {
       mounted = false;
     };
-  }, [settings.endpoint, aiConnected]);
+  }, [settings.endpoint, engine, aiConnected]);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const slash = slashDismissed
     ? null
@@ -601,13 +629,41 @@ export function AISidebar({
       setSettings(
         await window.electron.ai.settings({
           endpoint: settings.endpoint,
-          model,
+          model:engine !== 'direct' ? settings.model : model,
+          ...(engine !== 'direct' ? {[engine === 't3' ? 't3Model' : 'openCodeModel']:model.includes('/') ? model : `${codeProvider}/${model}`} : {}),
           remember: settings.remembered,
         })
       );
     } catch (reason) {
       showError(reason as Error);
     }
+  };
+  const changeProvider = async (endpoint: string) => {
+    if (engine !== 'direct') {
+      const model = models.find(item => item.startsWith(`${endpoint}/`));
+      if (model) await changeModel(model);
+      return;
+    }
+    if (endpoint === settings.endpoint || changingProvider) return;
+    setChangingProvider(true);
+    try {
+      const saved = settings.providers?.find(profile => profile.endpoint === endpoint);
+      const provider = AI_PROVIDERS.find(item => item.id === providerFor(endpoint));
+      let model = saved?.model || provider?.model || '';
+      if (!model && isLocalAIEndpoint(endpoint)) model = (await window.electron.ai.models({ endpoint }))[0] || '';
+      if (!model) throw new Error('No models are installed for this provider. Add one in AI Settings.');
+      setSettings(await window.electron.ai.settings({ endpoint, model }));
+    } catch (reason) { showError(reason as Error); }
+    finally { setChangingProvider(false); }
+  };
+  const changeEngine = async (next: AIEngine) => {
+    if (next === engine || changingProvider) return;
+    setChangingProvider(true);
+    try {
+      const selected = await selectAIEngine(settings, next);
+      setSettings(selected.settings);
+    } catch (reason) { showError(reason as Error); }
+    finally { setChangingProvider(false); }
   };
   useEffect(() => {
     let mounted = true;
@@ -638,6 +694,7 @@ export function AISidebar({
       .queue()
       .then((state) => {
         if (mounted && !received && (!state.conversationId || state.conversationId === selectedChatId.current)) setQueue(state);
+        return undefined;
       })
       .catch(showError);
     return () => {
@@ -1335,6 +1392,7 @@ export function AISidebar({
       !task ||
       attaching ||
       changingChat ||
+      changingProvider ||
       !aiConnected ||
       unavailable ||
       blockedMention ||
@@ -1442,7 +1500,6 @@ export function AISidebar({
     }
   };
   const otherInternalBusy = workingTabs.some(tab => tab.conversationId && tab.conversationId !== chatState?.selectedId);
-  const [activityLogOpen, setActivityLogOpen] = useState(false);
   const assistantActions = (tasks = false) => (
     <div className="ai-compact-actions">
       {!tasks && <button type="button" aria-label="Activity log" title="Activity log" aria-expanded={activityLogOpen} aria-controls="ai-chat-activity-log" onClick={() => setActivityLogOpen(value => !value)}><ScrollText size={17} /></button>}
@@ -1824,19 +1881,16 @@ export function AISidebar({
                     rich={event.type === 'message'}
                     onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
                     followUps={event.type === 'message' && !event.feedbackId}
+                    reuseLabel={event.type === 'user' ? 'Edit' : 'Reply to'}
                     onReuse={
-                      event.type === 'user' && !changingChat
+                      (event.type === 'user' || event.type === 'message') && !changingChat && !attaching
                         ? (text) => {
-                            const draft = promptValue.current;
-                            const prefix = draft.trim() ? `${draft}\n\n` : '';
-                            setPrompt(`${prefix}${text}`);
-                            setCursor(prefix.length + text.length);
+                            const next = aiMessageDraft(promptValue.current, text, event.type === 'message');
+                            setPrompt(next.text);
+                            setCursor(next.selectionEnd);
                             requestAnimationFrame(() => {
                               taskInput.current?.focus();
-                              taskInput.current?.setSelectionRange(
-                                prefix.length,
-                                prefix.length + text.length
-                              );
+                              taskInput.current?.setSelectionRange(next.selectionStart,next.selectionEnd);
                             });
                           }
                         : undefined
@@ -2056,6 +2110,7 @@ export function AISidebar({
               waitingForReply={false}
               onSelect={(id) => (onFocusWorkingTab || onFocusTab)?.(id)}
               onStop={onStopWorkingTab}
+              onViewActivityLog={() => setActivityLogOpen(true)}
             />
             {feedbackId && (
               <div className="ai-reply-context" role="region" aria-label="Reply to assistant">
@@ -2520,37 +2575,51 @@ export function AISidebar({
                   onChange={changePermissions}
                 />
               </div>
-              {aiConnected && !feedbackId && (
+              {!feedbackId && (
                 <GroupPicker
                   label="AI model"
                   triggerClassName="ai-model-picker"
                   contentClassName="ai-model-popover"
                   optionIcon={noPickerIcon}
-                  placeholder="Search models or enter ID…"
-                  allowCustom
+                  searchable={false}
+                  showOptions={false}
                   disabled={
                     changingChat ||
+                    changingProvider ||
                     busy ||
                     !!queue.messages.length ||
                     unavailable
                   }
-                  options={[...new Set([settings.model, ...models])].map(
-                    (model) => ({
-                      id: model,
-                      name: model.replace(/^models\//, ''),
-                    })
-                  )}
-                  value={settings.model}
+                  options={[{id:activeModel,name:activeModel.replace(/^models\//,'')}]}
+                  value={activeModel}
                   onChange={changeModel}
+                  header={<div className="ai-model-provider-controls"><div className="ai-model-setting-row">
+                    <label htmlFor={engineSelectId}>Engine</label>
+                    <AIProviderSelect id={engineSelectId} label="AI engine" value={engine} options={AI_ENGINES}
+                      disabled={changingProvider || changingChat || busy || !!queue.messages.length || unavailable}
+                      onChange={value => { void changeEngine(aiEngine(value)); }} />
+                  </div><div className="ai-model-setting-row">
+                    <label htmlFor={providerSelectId}>Provider</label>
+                    <AIProviderSelect id={providerSelectId} value={engine !== 'direct' ? codeProvider : settings.endpoint} options={providerChoices}
+                      disabled={changingProvider || changingChat || busy || !!queue.messages.length || unavailable}
+                      onChange={endpoint => { void changeProvider(endpoint); }} />
+                  </div><div className="ai-model-setting-row">
+                    <span>Model</span>
+                    <GroupPicker label="Choose AI model" triggerClassName="ai-model-selection" contentClassName="ai-model-popover ai-model-list-popover"
+                      showTriggerIcon={false} optionIcon={noPickerIcon} placeholder="Search models or enter ID…" allowCustom
+                      disabled={changingProvider || changingChat || busy || !!queue.messages.length || unavailable}
+                      options={modelOptions}
+                      value={activeModel} onChange={changeModel} />
+                  </div></div>}
                   triggerDetail={
-                    thinkingChoices.length > 1
+                    engine === 'direct' && thinkingChoices.length > 1
                       ? selectedThinking.name.replace('Thinking: ', '')
                       : undefined
                   }
-                  footer={
+                  footer={<>
                     <AIThinkingSlider
                       key={`${settings.endpoint}:${settings.model}`}
-                      options={thinkingChoices}
+                      options={engine !== 'direct' ? [] : thinkingChoices}
                       value={selectedThinking.id}
                       disabled={
                         changingChat ||
@@ -2564,10 +2633,16 @@ export function AISidebar({
                       onGroupContextPolicyChange={changeGroupContextPolicy}
                       onRichResponsesChange={changeRichResponses}
                       contextWindow={settings.contextWindow}
-                      onContextWindowChange={changeContextWindow}
+                      onContextWindowChange={engine !== 'direct' ? undefined : changeContextWindow}
                       contextWindowLimit={isAppleAIEndpoint(settings.endpoint) ? 4096 : undefined}
                     />
-                  }
+                    <div className="ai-model-shortcuts">
+                      <PopoverClose asChild>
+                        <ChromeIconButton icon={Settings2} label="Open AI preferences" text="AI preferences"
+                          className="ai-model-preferences-shortcut" onClick={openSettings} />
+                      </PopoverClose>
+                    </div>
+                  </>}
                 />
               )}
               <span className="ai-composer-state" role="status">
@@ -2603,6 +2678,7 @@ export function AISidebar({
                 }
                 disabled={
                   changingChat ||
+                  changingProvider ||
                   (!feedbackId && !aiConnected) ||
                   (!prompt.trim() && !attachments.length && !contexts.length) ||
                   attaching ||

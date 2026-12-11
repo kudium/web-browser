@@ -944,3 +944,25 @@ it('does not overwrite a fresh relay connection event with an older command repl
   expect(screen.getByText('Connected')).toBeInTheDocument();
   expect(screen.queryByText('Old connection error')).not.toBeInTheDocument();
 });
+
+
+it('stops the relay spinner and offers recovery when the cloud has lost its device', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  const relay: import('../browser/mcpRelay').MCPRelayStatus = {
+    enabled: true, paired: true, connected: false, needsPairing: true,
+    account: { available: true, signedIn: true },
+    relayUrl: 'https://browser.kudium.com', deviceId: 'fixture',
+    urls: { path: 'https://browser.kudium.com/relay/d/fixture/mcp' },
+    error: 'The cloud relay no longer recognizes this saved device.',
+    allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true },
+  };
+  Object.assign(window.electron.ai, {
+    onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn().mockResolvedValue(relay),
+  });
+  const { container } = render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  await screen.findByText('Reconnect required');
+  expect(container.querySelector('.ai-relay-spinner')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'connect' });
+});

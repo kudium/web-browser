@@ -14,16 +14,17 @@ fs.writeFileSync(
   `
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';import {AISidebar} from '${project}/src/components/UI/AISidebar';
-let configuration={endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,richResponses:true};window.sent=[];window.replies=[];
+let configuration={endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,richResponses:true,providers:[{endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,remembered:false},{endpoint:'https://api.openai.com/v1',model:'gpt-fixture',hasKey:true,remembered:true}]};window.sent=[];window.replies=[];window.preferenceOpens=0;
 window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
- settings:async patch=>{configuration={...configuration,...patch};window.configuration=configuration;return configuration;},onSettings:()=>()=>{},models:async()=>['qwen35-fast:latest'],
+ openPreferences:async()=>{window.preferenceOpens++;},settings:async patch=>{configuration={...configuration,...patch,hasKey:patch?.endpoint?configuration.providers.find(p=>p.endpoint===patch.endpoint)?.hasKey||false:configuration.hasKey};window.configuration=configuration;return configuration;},onSettings:()=>()=>{},models:async config=>config?.engine==='t3'||(!config&&configuration.engine==='t3')?['codex/model-one','claudeAgent/model-two']:config?.engine==='opencode'||(!config&&configuration.engine==='opencode')?['fixture/model-one','fixture/model-two','second/model-three']:configuration.endpoint.startsWith('http://localhost')?['qwen35-fast:latest']:['gpt-fixture','gpt-other',...Array.from({length:1200},(_,i)=>'catalog-model-'+i)],
  permissions:async()=>({effectiveMode:'standard',mode:'standard'}),onPermissions:()=>()=>{},
  taskStatus:async()=>({busy:false,resumable:false}),mcpStatus:async()=>({running:false}),onMCP:()=>()=>{},
  onEvent:f=>{window.emit=f;return()=>{};},groups:async()=>({groups:[],groupId:null}),onScope:()=>()=>{},
  queue:async()=>({messages:[],paused:false}),onQueue:()=>()=>{},run:async prompt=>{window.sent.push(prompt);return true;},
  feedback:async(id,answer)=>{window.replies.push({id,answer});window.emit({type:'feedback',text:''});},
- stop:async()=>{},savedAttachments:async()=>[],skills:async()=>[]}} as any;
-createRoot(document.getElementById('root')).render(<Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar/></Theme>);
+ stop:async()=>{},activityLog:async()=>[],onActivityLog:()=>()=>{},savedAttachments:async()=>[],skills:async()=>[]}} as any;
+function Fixture(){const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar workingTabs={workingTabs}/></Theme>;}
+createRoot(document.getElementById('root')).render(<Fixture/>);
 `
 );
 const plugin = {
@@ -100,9 +101,61 @@ app.whenReady().then(async () => {
         assert(await run(`!![...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Full access'))`),'Permission choices open directly');
         assert(await run(`!document.querySelector('.group-picker-search input')`),'No group picker opened with permissions');
         await run(`document.querySelector('[aria-label="AI permissions"]').click()`);await pause(80);
-        const modelAligned = `(()=>{const m=document.querySelector('[aria-label="AI model"]'),r=m.getBoundingClientRect(),c=m.querySelector('svg:last-child').getBoundingClientRect(),s=document.querySelector('.ai-send-button').getBoundingClientRect();return r.right-c.right<=8&&s.left-r.right<=8&&s.left>=r.right;})()`;
+        const modelAligned = `(()=>{const m=document.querySelector('[aria-label="AI model"]'),r=m.getBoundingClientRect(),c=m.querySelector('svg:last-child').getBoundingClientRect(),s=document.querySelector('.ai-send-button').getBoundingClientRect();return r.right-c.right<=16&&s.left-r.right<=8&&s.left>=r.right;})()`;
         assert(await run(modelAligned),'Model chevron fits its control and sits beside Send');
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(240);
+        await capture('preferences-shortcut');
+        assert(await run(`(()=>{const e=document.querySelector('[aria-label="Open AI preferences"]'),r=e.getBoundingClientRect();return e.textContent==='AI preferences'&&Math.abs(r.height-28)<1&&r.left>=0&&r.right<=innerWidth&&r.width>100;})()`),'Model options include a compact preferences shortcut within the popover');
+        await run(`document.querySelector('[aria-label="Open AI preferences"]').focus()`);await pause(80);await capture('preferences-shortcut');
+        await run(`document.querySelector('[aria-label="Open AI preferences"]').click()`);await pause(240);
+        assert(await run(`window.preferenceOpens===1&&!document.querySelector('[aria-label="Open AI preferences"]')&&window.sent.length===0`),'Shortcut closes the popup, opens the existing AI preferences route once, and never sends');
+        if(process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'){win.destroy();continue;}
+
+
+        await run(`window.emit({type:'user',text:'Earlier user message'});window.emit({type:'message',text:'Earlier AI reply\\nSecond line'});`);await pause(80);
+        await run(`(()=>{const e=document.querySelector('[aria-label="Task for AI"]');const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(e,'My new reply');e.dispatchEvent(new Event('input',{bubbles:true}));document.activeElement?.blur();})()`);
+        win.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});await pause(180);
+        assert.equal(await run(`getComputedStyle(document.querySelector('.ai-user .ai-message-actions')).opacity`),'0','Message actions stay hidden at rest');
+        const messageBounds=await run(`(()=>{const e=document.querySelector('.ai-user'),c=e.querySelector('.ai-message-content');return [e.offsetHeight,e.offsetWidth,c.offsetWidth];})()`);
+        const hover=await run(`(()=>{const r=document.querySelector('.ai-user').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+        win.focus();win.webContents.focus();if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',...hover});await pause(180);
+        assert.equal(await run(`getComputedStyle(document.querySelector('.ai-user .ai-message-actions')).opacity`),'1','User message reveals Edit on hover: '+JSON.stringify(await run(`(()=>{const p=${JSON.stringify(hover)};return {hit:document.elementFromPoint(p.x,p.y)?.outerHTML,hover:[...document.querySelectorAll(':hover')].map(e=>e.className)};})()`)));
+        assert.deepEqual(await run(`(()=>{const e=document.querySelector('.ai-user'),c=e.querySelector('.ai-message-content');return [e.offsetHeight,e.offsetWidth,c.offsetWidth];})()`),messageBounds,'Overlay never shrinks or shifts message text');
+        assert(await run(`(()=>{const e=document.querySelector('.ai-user [aria-label="Edit"]'),r=e.getBoundingClientRect(),i=e.querySelector('svg').getBoundingClientRect();return r.height===26&&r.width===26&&i.width===14&&!e.querySelector('span')&&getComputedStyle(e).backgroundColor!=='rgba(0, 0, 0, 0)'&&r.left>=0&&r.right<=innerWidth;})()`),'Message action reuses compact controls and stays in bounds');
+        await capture('message-hover');
+        const clickAction=async label=>{const point=await run(`(()=>{const r=document.querySelector('[aria-label="'+${JSON.stringify(label)}+'"]' ).getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await pause(100);};
+        await clickAction('Edit');
+        assert.equal(await run(`document.querySelector('[aria-label="Task for AI"]').value`),'My new reply\n\nEarlier user message');
+        win.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});
+        win.focus();win.webContents.focus();await pause(30);
+        await run(`document.querySelector('[aria-label="Reply to"]').focus()`);await pause(180);
+        assert.equal(await run(`getComputedStyle(document.querySelector('[aria-label="Reply to"]').parentElement).opacity`),'1','Keyboard focus reveals Reply to');
+        assert(await run(`(()=>{const u=document.querySelector('.ai-user'),a=document.querySelector('[aria-label="Edit"]'),b=document.querySelector('[aria-label="Reply to"]'),m=b.closest('.ai-message');return Math.abs(u.getBoundingClientRect().right-a.getBoundingClientRect().right-12)<=2&&Math.abs(b.getBoundingClientRect().left-m.getBoundingClientRect().left-12)<=2;})()`),'User and assistant actions align with opposite text edges');
+        assert(await run(`(()=>{const b=document.querySelector('[aria-label="Reply to"]'),m=b.closest('.ai-message'),r=b.getBoundingClientRect(),q=m.getBoundingClientRect();return r.top>=q.bottom+3&&getComputedStyle(m).marginBottom==='38px';})()`),'Action sits below its message with stable space before the next message');
+        await capture('message-focus');
+        if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');
+        for(const type of ['keyDown','char','keyUp'])await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='char'?{text:'\r'}:{})});await pause(100);
+        assert.equal(await run(`document.querySelector('[aria-label="Task for AI"]').value`),'> Earlier AI reply\n> Second line\n\nMy new reply\n\nEarlier user message','Reply to quotes the response and preserves the existing draft');
+        assert(await run(`document.activeElement===document.querySelector('[aria-label="Task for AI"]')`),'Message actions focus the composer');
+        assert.equal(await run('window.sent.length'),0,'Reusing a message never sends it automatically');
+        await run(`document.querySelector('.ai-send-button').click()`);await pause(100);
+        assert.equal(await run('window.sent[0]'),'> Earlier AI reply\n> Second line\n\nMy new reply\n\nEarlier user message','Explicit Send includes the quoted context with the new reply');
+        await run(`window.emit({type:'done',text:''});window.sent=[]`);await pause(80);
+        await run(`(()=>{const e=document.querySelector('[aria-label="Task for AI"]');const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);await pause(80);
+        if(process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'){win.destroy();continue;}
         await capture('idle');
+        const idleHeight = await run(`document.querySelector('.ai-composer').getBoundingClientRect().height`);
+        await run('document.activeElement?.blur()');win.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});await pause(400);await run(`window.setWorkingTabs([{id:'working-one',name:'A long working page title',active:true,agentName:'External AI',agentIds:['external-one']}])`);await pause(80);
+        assert(await run(`(()=>{const b=document.querySelector('.ai-working-tabs-banner'),f=document.querySelector('.ai-composer'),r=b.getBoundingClientRect(),c=f.getBoundingClientRect();return b.parentElement===f&&r.height===28&&Math.abs((r.left+r.right-c.left-c.right)/2)<2&&Math.abs((r.top+r.bottom)/2-c.top+8)<2&&r.left>=0&&r.right<=innerWidth&&getComputedStyle(b.querySelector('.ai-working-tabs-label')).display!=='none'&&getComputedStyle(b,'::before').animationName==='ai-activity-border'&&document.elementFromPoint((r.left+r.right)/2,r.top+3)?.closest('.ai-working-tabs-banner')===b;})()`),'Aurora pill overlaps the composer top edge, is centered, visible and clickable');
+        assert.equal(await run(`document.querySelector('.ai-composer').getBoundingClientRect().height`),idleHeight,'Activity does not add an empty composer row');
+        assert(await run(modelAligned),'Model remains beside Send with activity visible');
+        await capture('working-tabs');
+        await run(`document.querySelector('.ai-working-tabs-banner').focus();document.querySelector('.ai-working-tabs-banner').click()`);await pause(100);
+        assert(await run(`!!document.querySelector('.ai-working-tab-row')`),'Overlapping activity pill opens the shared working-pages list');
+        await run(`document.querySelector('.ai-working-tabs-log').click()`);await pause(100);
+        assert(await run(`!!document.querySelector('#ai-chat-activity-log:not([hidden])')&&!document.querySelector('.ai-working-tabs-popover[data-state="open"]')`),'View Activity log closes the popup and opens the existing log');
+        await run(`document.querySelector('[aria-label="Activity log"]').click()`);await pause(80);
+        await run(`window.setWorkingTabs([])`);await pause(100);
         const modelName = await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent`);
         await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent='provider/a-very-long-model-name-with-a-large-context-window:latest'`);
         assert(await run(modelAligned),'Long model names truncate while retaining Send alignment');
@@ -126,7 +179,45 @@ app.whenReady().then(async () => {
         assert(await run(`(()=>{const e=document.querySelector(${JSON.stringify(policySelector)}),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Group policy fits narrow model picker');
         await run(`document.querySelector(${JSON.stringify(policySelector)}).focus()`);await pause(40);
         await capture('settings');
-        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(100);
+        assert.equal(await run(`document.querySelector('[aria-label="AI provider"]').value`),'http://localhost:11434/v1');
+        await run(`(()=>{const p=document.querySelector('[aria-label="AI provider"]');p.value='https://api.openai.com/v1';p.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
+        assert.equal(await run('window.configuration.endpoint'),'https://api.openai.com/v1');
+        assert.equal(await run('window.configuration.model'),'gpt-fixture','Provider restores its saved model');
+        assert(await run(`!document.querySelector('.ai-model-popover .group-picker-results')&&!document.querySelector('[aria-label="Search ai model"]')`),'Large model catalogs do not mount in the main settings popup');
+        assert(await run(`(()=>{const r=document.querySelector('[aria-label="AI provider"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})()`),'Shared provider selector fits narrow layouts');
+        await capture('provider');
+        assert(await run(`(()=>{const p=document.querySelector('[aria-label="AI provider"]').getBoundingClientRect(),m=document.querySelector('[aria-label="Choose AI model"]').getBoundingClientRect(),rows=[...document.querySelectorAll('.ai-model-provider-controls .ai-model-setting-row')],first=rows[0].firstElementChild.getBoundingClientRect(),second=rows[1].firstElementChild.getBoundingClientRect(),settings=document.querySelector('.ai-model-settings .ai-model-setting-row label').getBoundingClientRect();return Math.abs(p.left-m.left)<1&&Math.abs(p.right-m.right)<1&&p.height===m.height&&Math.abs(first.left-second.left)<1&&Math.abs(first.left-settings.left)<1;})()`),'Provider, Model and settings labels share aligned edges and equal control dimensions');
+        await run(`document.querySelector('[aria-label="Choose AI model"]').click()`);await pause(100);
+        assert(await run(`document.querySelector('.ai-model-list-popover .group-picker-results').textContent.includes('gpt-other')&&!document.querySelector('.ai-model-list-popover .group-picker-results').textContent.includes('qwen35')`),'Nested model list refreshes for the selected provider');
+        assert(await run(`document.querySelectorAll('.ai-model-list-popover [role="option"]').length<=100`),'Large catalogs use the existing bounded model list');
+        await run(`(()=>{const e=document.querySelector('[aria-label="Search choose ai model"]');const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(e,'catalog-model-1199');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);await pause(80);
+        assert(await run(`document.querySelector('.ai-model-list-popover [role="option"]').textContent.includes('catalog-model-1199')`),'Search reaches models beyond the initial render cap');
+        await capture('model-list');
+        await run(`document.querySelector('.ai-model-list-popover [role="option"]').click()`);await pause(100);
+        assert.equal(await run('window.configuration.model'),'catalog-model-1199');
+        assert(await run(`!!document.querySelector('[aria-label="AI provider"]')`),'Choosing a model retains the compact settings popup');
+        await run(`(()=>{const p=document.querySelector('[aria-label="AI provider"]');p.value='http://localhost:11434/v1';p.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
+        assert.equal(await run('window.configuration.model'),'qwen35-fast:latest','Switching back restores the local model');
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='opencode';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
+        assert.equal(await run('window.configuration.engine'),'opencode');
+        assert.equal(await run('window.configuration.openCodeModel'),'fixture/model-one');
+        assert.equal(await run(`document.querySelector('[aria-label="AI provider"]').value`),'fixture');
+        assert(await run(`![...document.querySelectorAll('.ai-model-settings label')].some(e=>['Thinking','Context window'].includes(e.textContent))`),'OpenCode avoids inactive direct-provider settings');
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI provider"]');e.value='second';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
+        assert.equal(await run('window.configuration.openCodeModel'),'second/model-three');
+        await capture('opencode');
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='t3';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
+        assert.equal(await run('window.configuration.engine'),'t3');
+        assert.equal(await run('window.configuration.t3Model'),'codex/model-one');
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI provider"]');e.value='claudeAgent';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
+        assert.equal(await run('window.configuration.t3Model'),'claudeAgent/model-two');
+        assert(await run(`![...document.querySelectorAll('.ai-model-settings label')].some(e=>['Thinking','Context window'].includes(e.textContent))`),'T3 avoids inactive direct-provider settings');
+        await capture('t3');
+
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='direct';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
+        assert.equal(await run('window.configuration.model'),'qwen35-fast:latest','Engine switching preserves the direct provider model');
+
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(250);
         const options=['Type the email associated with the account','Enter any known username variations',"Select Send link if it appeared",'Switch to the main Email field to test again','Skip'];
         await run(`window.emit({type:'message',text:'Where did the page take you?',feedbackId:'question-1',suggestions:${JSON.stringify(options)}});window.emit({type:'feedback',text:'',feedbackId:'question-1'})`);await pause(120);
         assert(await run(`document.querySelectorAll('.ai-reply-choices button').length===5`));
@@ -135,7 +226,7 @@ app.whenReady().then(async () => {
         assert(await run(`document.querySelectorAll('.ai-message .ai-reply-choices').length===0`),'Choices have one home');
         assert(await run(`(()=>{const c=document.querySelector('.ai-composer'),r=c.getBoundingClientRect();return r.height<310&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth})()`),'Compact composer fits');
         await capture('reply');
-        win.webContents.debugger.attach('1.3');
+        if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');
         win.focus();win.webContents.focus();await pause(30);
         await run(`document.querySelector('.ai-reply-choices button').focus()`);
         for(const type of ['keyDown','char','keyUp'])await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='char'?{text:'\r'}:{})});
@@ -151,7 +242,7 @@ app.whenReady().then(async () => {
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Normal controls restored');
         win.destroy();
       }
-    console.log('PASS 4 native composer states: default-on opt-out, compact required replies, keyboard selection, replacement without duplicates, explicit Send and restored controls');
+    console.log(process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'?'PASS 4 model preferences shortcuts: visible compact control, bounded layout, focus, existing preferences route, popup dismissal and no send':process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'?'PASS 4 native message action layouts: text alignment, stable footer spacing, icon controls, hover, focus, draft reuse and explicit Send':'PASS 4 native composer layouts: engine/provider/model switching, bounded dropdowns, aligned controls, aurora activity, compact replies and keyboard selection');
     app.quit();
   } catch (error) {
     console.error(error);

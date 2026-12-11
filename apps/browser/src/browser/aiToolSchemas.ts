@@ -69,6 +69,10 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   switch_group: ['groupId'],
   save_flow: ['name', 'from', 'receipts', 'flowDestination', 'description'],
   read_clipboard: [],
+  write_clipboard: ['text'],
+  read_activity_log: ['since','limit'],
+  get_operation: ['operationId','cancel'],
+  stage_upload: ['uploadAction','uploadId','name','data','offset','size','sha256'],
   set_scope: ['groupId'],
   resolve_reference: ['reference'],
   create_task: [
@@ -128,15 +132,16 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
     'path',
     'frameId',
   ],
-  click_at: ['tabId', 'elementId', 'snapshotId', 'x', 'y', 'frameId'],
+  click_at: ['tabId', 'elementId', 'snapshotId', 'x', 'y', 'frameId','coordinateSpace'],
+  fill_form: ['tabId','frameId','fields'],
   click: ['tabId', 'elementId', 'snapshotId', 'frameId', 'selector', 'then'],
   download_file: ['tabId', 'url'],
   read_download: ['tabId', 'downloadId', 'offset', 'maxText'],
   control_download: ['tabId', 'downloadId', 'action'],
   list_downloads: ['tabId', 'since'],
   get_download: ['tabId', 'downloadId', 'timeoutMs'],
-  upload_files: ['tabId', 'elementId', 'snapshotId', 'paths', 'frameId'],
-  type: ['tabId', 'elementId', 'text', 'snapshotId', 'frameId', 'selector', 'then'],
+  upload_files: ['tabId', 'elementId', 'snapshotId', 'paths', 'uploadIds', 'frameId', 'selector'],
+  type: ['tabId', 'elementId', 'text', 'mode', 'snapshotId', 'frameId', 'selector', 'then'],
   press_key: ['tabId', 'elementId', 'snapshotId', 'key', 'frameId', 'selector', 'then'],
   scroll: ['tabId', 'amount'],
   back: ['tabId'],
@@ -175,6 +180,7 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
 };
 
 export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
+  write_clipboard: ['text'], get_operation: ['operationId'], stage_upload: ['uploadAction'],
   read_skill: ['skillId'],
   project_files: ['fileRequest'],
   project_scripts: ['scriptRequest'],
@@ -229,15 +235,28 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   drag: ['elementId', 'toElementId', 'snapshotId'],
   wheel: ['elementId', 'snapshotId'],
   drag_at: ['elementId', 'snapshotId'],
-  click_at: ['elementId', 'snapshotId', 'x', 'y'],
+  click_at: ['snapshotId', 'x', 'y'],
+  fill_form: ['fields'],
   click: [],
   hover: [],
   double_click: [],
-  upload_files: ['elementId', 'snapshotId', 'paths'],
-  type: ['elementId', 'text'],
+  upload_files: [],
+  type: ['text'],
 };
 
+export const AI_SCRIPT_API_DESCRIPTION = 'Run JavaScript as an async function body in the browser sandbox, no imports/network/Node/filesystem. Start with const s = await session(); session() is a Promise. s: page(id?), tabs (array), newPage(url), selectTab(id), useGroup(id), clipboard.read()/write(text), activity({since,limit}), handOff(reason), finish({keep}). Page: fillForm(fields), mouse.clickPage(x,y,snapshotId), frame(frameId), frames(), snapshot({frameId,format,maxText}), find(label,role), click(target), fill(target,text) replaces, insert(target,text) inserts, keyboard.type(text) or type(target,text) inserts at selection; keyboard.press(key) or press(target,key); goto/waitFor/select/scroll/back/forward/reload/screenshot/extract/upload(target,paths|{uploadIds})/dialog/close. Target: @id with latest snapshot in that frame, text=Label, role=button[name=Label], css=selector. Editable text changes preserve refs; changed/replaced controls still require a fresh snapshot. finish releases owned page locks and closes disposable tabs except keep. Returns {ok,value,logs,receipts,screenshots,error}. If consent_pending is returned, poll get_operation with operationId, never repeat the action.';
+
 const properties: Record<string, Record<string, unknown>> = {
+  coordinateSpace: {type:'string',enum:['element','viewport'],description:'Default element uses offsets inside elementId. viewport uses page CSS coordinates with a recent snapshot; the actual hit is validated and reviewed.'},
+  fields: {type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{selector:{type:'string',minLength:1,maxLength:1000},text:{type:'string',maxLength:10000},values:{type:'array',minItems:1,maxItems:200,items:{type:'string',maxLength:1000}},checked:{type:'boolean'}},required:['selector'],additionalProperties:false}},
+  uploadAction: {type:'string',enum:['start','append','finish','discard']},
+  uploadId: {type:'string',maxLength:100},
+  uploadIds: {type:'array',minItems:1,maxItems:32,items:{type:'string',maxLength:100}},
+  data: {type:'string',maxLength:349528,description:'Canonical base64 chunk, up to 256 KiB decoded. Private transfer, never a public URL.'},
+  size: {type:'integer',minimum:0,maximum:67108864},
+  sha256: {type:'string',pattern:'^[a-f0-9]{64}$'},
+  operationId: {type:'string',maxLength:100},
+  cancel: {type:'boolean'},
   skillId: { type: 'string', description: 'ID from list_skills' },
   caps: {
     type: 'object',
@@ -707,7 +726,7 @@ const properties: Record<string, Record<string, unknown>> = {
     type: 'string',
     maxLength: 65536,
     description:
-      'JavaScript run inside the browser as the body of an async function (top-level await and return allowed, no imports). Globals: session() → { tabId, tabs, page(id?), newPage(url), selectTab(id), handOff(reason), finish() }; page: goto(url,{waitUntil}), waitFor({url|text,timeout}), snapshot({format,maxText}), find(label,role), click/doubleClick/hover(target), fill(target,value|{savedLogin}), press(target,key), select(target,values), scroll(amount), back/forward/reload(), screenshot({imageFormat,scale}), extract({selector,columns}), upload(target,paths), dialog(id,accept,text), close(); log(...). Targets: "@ref" from the latest snapshot, "text=Label", or "role=button[name=Label]". Returned value, logs, receipts and screenshots come back with the result.',
+      AI_SCRIPT_API_DESCRIPTION,
   },
   maxText: {
     type: 'integer',
@@ -785,12 +804,12 @@ const properties: Record<string, Record<string, unknown>> = {
   x: {
     type: 'number',
     minimum: 0,
-    description: 'click_at CSS pixel offset from observed target left edge.',
+    description: 'click_at CSS x: offset inside the target by default, or viewport x with coordinateSpace:viewport.',
   },
   y: {
     type: 'number',
     minimum: 0,
-    description: 'click_at CSS pixel offset from observed target top edge.',
+    description: 'click_at CSS y: offset inside the target by default, or viewport y with coordinateSpace:viewport.',
   },
   amount: { type: 'number' },
   deltaX: { type: 'number', minimum: -2000, maximum: 2000 },
@@ -802,7 +821,13 @@ export function aiToolParameters(name: AITool) {
     type: 'object' as const,
     properties: Object.fromEntries(
       AI_TOOL_FIELDS[name].map((field) => [field,
-        (name === 'list_notes' || name === 'list_todos') && (field === 'offset' || field === 'limit')
+        name === 'read_activity_log' && field === 'limit'
+          ? {type:'integer',minimum:1,maximum:100}
+          : name === 'stage_upload' && field === 'offset'
+          ? {type:'integer', minimum:0, maximum:67108864}
+          : name === 'type' && field === 'mode'
+          ? {type:'string',enum:['insert','replace'],description:'Insert at selection or replace. Rich-text defaults to insert; inputs default to replace.'}
+          : (name === 'list_notes' || name === 'list_todos') && (field === 'offset' || field === 'limit')
           ? {type:'integer', minimum:field === 'limit' ? 1 : 0, maximum:field === 'limit' ? 100 : 2000000}
           : name === 'list_todos' && field === 'today'
           ? { type:'boolean', description:'True lists incomplete tasks in local Today; false lists incomplete unscheduled tasks; omit for all tasks in scope.' }
@@ -816,7 +841,15 @@ export function aiToolParameters(name: AITool) {
   };
 }
 
+
+
 const toolDescriptions: Partial<Record<AITool, string>> = {
+  click_at: 'Use target-relative offsets by default, or coordinateSpace:viewport with page CSS x/y and a recent snapshotId without elementId. The actual visible hit is validated and reviewed. Read again after scrolling or resizing.',
+  fill_form: 'Fill 1–32 controls in the given order, with selector and exactly one of text, values or checked. Uses ordinary action permissions, does not submit. Returns receipts and one final snapshot plus verification, including fields reset by later dropdown selections. Set country/select controls before dependent phone/text fields.',
+  write_clipboard: 'Write AI-supplied plain text to the local clipboard using the current permission mode. Does not read clipboard contents.',
+  read_activity_log: 'Read bounded diagnostic receipts for this AI session and accessible groups. No tool arguments, page contents or other AI sessions.',
+  get_operation: 'Poll an operationId returned with consent_pending. The original action continues after human approval; do not repeat it. cancel:true stops only that operation.',
+  stage_upload: 'Privately transfer file bytes over MCP. start(name) returns uploadId; append(uploadId,offset,data) sends canonical base64 chunks up to 256 KiB; finish(uploadId,size,sha256) verifies bytes. Pass completed uploadIds to upload_files. Files stay private, expire after 15 minutes, and are removed on session closure. Maximum 64 MiB/file.',
   new_tab:
     'Open a page in the source tab group and return its tab ID. Accepts HTTP(S) and file:/// URLs. Full access may open regular local browser documents outside the linked project. Standard and Ask first are limited to already scoped local documents or the source tab linked project; Ask first retains action review. Local file data is not uploaded by opening it. Locked groups and connector access ceilings remain enforced. Verify the resulting tab with list_tabs or read_page.',
   navigate:
@@ -830,8 +863,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
   wait_event:
     'Wait up to timeoutMs for the next download, popup tab or website dialog from this tab; returns its id so the flow can continue.',
   act: 'Run an ordered list of ordinary tool calls in one request with one receipt per step; stops at the first failure or pending dialog and returns the last output. Each step keeps its usual approvals.',
-  run_script:
-    'Run a JavaScript flow inside the browser sandbox through the Page API (navigate, wait, snapshot, click, fill, extract, screenshot, hand off) without a model turn between steps. Each Page API call maps to an ordinary tool with its usual approvals; the script has no network, filesystem or Node access. Returns the script value, logs, receipts and screenshots.',
+  run_script: AI_SCRIPT_API_DESCRIPTION,
   list_skills:
     'List user-enabled skills. Discover reusable workflows before relevant tasks.',
   read_skill:

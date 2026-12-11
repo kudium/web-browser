@@ -1,8 +1,11 @@
+import { aiFormFields, verifyAIForm } from '../browser/aiForm';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import { AIActivityLogStore, aiTransferLogMetadata } from '../browser/aiActivityLog';
 import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
 import { AIControllerSessions } from './aiControllerSessions';
+import { AIExternalOperations } from './aiExternalOperations';
+import { AIUploadData } from './aiUploadData';
 import { authorizeAIDownloads, authorizeAIDownloadURL, releaseAIDownloads, deleteManagedDownload } from './downloads';
 import { readAIDownloadFile } from './aiDownloadFiles';
 import { listAINoteData } from './aiNoteReads';
@@ -274,12 +277,14 @@ import { validateHookSchema } from '../browser/aiHookSchemas';
 import { aiKey } from '../browser/aiKeys';
 import { attachAIInputGuard } from './aiInterrupt';
 import {
+  type AIProtocolSend,
   observeAIPointer,
   settleAIProtocol,
   withAIProtocol,
 } from './aiProtocol';
 import { createMCPController, MCPTool, MCPExecuteContext } from './mcp';
 import { createMCPRelayClient, MCPRelayClient } from './mcpRelay';
+import { approveMCPRelayConsent } from './mcpRelayApproval';
 import { PersonalAgentConnections } from './personalAgentConnections';
 import { PERSONAL_AGENTS } from '../browser/personalAgents';
 import type { PersonalAgentRequest } from '../browser/personalAgents';
@@ -300,6 +305,10 @@ import {
 import type { IApp } from '../types';
 import { aiNewGroupName, aiNewGroupFields } from './aiNewGroup';
 import type { DownloadRecord } from '../browser/downloads';
+import { readAIProviderCredentials, rememberedAIProviderCredentials, readAIProviderModels, type AIProviderCredentials } from './aiProviderCredentials';
+import { aiEngine, openCodeModel, type AIEngine } from '../browser/aiEngines';
+import { AIOpenCode } from './aiOpenCode';
+import { AIT3 } from './aiT3';
 
 // Embedders and isolated desktop fixtures prepare storage before registering AI.
 export { initializeLocalStorage } from './localStorage';
@@ -312,9 +321,14 @@ let sharedConfiguration:
         richResponses?: boolean;
         groupContextPolicy?: AIGroupContextPolicy;
         contextWindowsByModel?: AIContextWindows;
+        providerModels?: Record<string, string>;
+        engine?: AIEngine;
+        openCodeModel?: string;
+    t3Model?: string;
       };
       key: string;
       remembered: boolean;
+      providerKeys: AIProviderCredentials;
     }
   | undefined;
 
@@ -345,10 +359,25 @@ export function readAIPage(
       ['button', 'submit', 'reset'].includes(node.type)
         ? node.value
         : '';
+    let contextualLabel = '';
+    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
+    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
+      let parent = node.parentElement;
+      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
+        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
+        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
+        if (label) contextualLabel = (label.textContent || '').trim();
+        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
+          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
+        if (contextualLabel && contextualLabel.length <= 180) break;
+        contextualLabel = '';
+      }
+    }
     return (
       labelledBy ||
       node.getAttribute('aria-label') ||
       labels ||
+      contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
       node.textContent ||
@@ -395,6 +424,7 @@ export function readAIPage(
       node instanceof HTMLSelectElement
     )
       return node.value;
+    if (node.getAttribute('role') === 'combobox') return node.getAttribute('aria-valuetext') || (node.textContent || '').replace(/\s+/g,' ').trim();
     return undefined;
   };
   const signature = (node: Element) =>
@@ -402,6 +432,8 @@ export function readAIPage(
       node.tagName,
       ...[
         'aria-label',
+        'aria-labelledby',
+        'contenteditable',
         'placeholder',
         'type',
         'href',
@@ -414,8 +446,8 @@ export function readAIPage(
         'multiple',
         'size',
       ].map((attribute) => node.getAttribute(attribute)),
-      (node.textContent || '').slice(0, 180),
-      labelFor(node),
+      (node as HTMLElement).isContentEditable ? null : (node.textContent || '').slice(0, 180),
+      (node as HTMLElement).isContentEditable ? null : labelFor(node),
       node.matches(':disabled'),
       node instanceof HTMLSelectElement
         ? [
@@ -441,10 +473,17 @@ export function readAIPage(
     let node = walker.nextNode() as Element | null;
     while (node && nodes.length < 250 && visitedNodes < 50000) {
       visitedNodes += 1;
+      const ancestor = node.parentElement?.closest('a,button,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"]');
       if (
-        node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
-        ) &&
+        (wantedNode || !ancestor || labelFor(ancestor) !== labelFor(node)) &&
+        (!wantedLabel || wantedRole || !['listbox','menu','grid','region'].includes(roleFor(node)) || !Array.from(node.children).some(child=>labelFor(child)===wantedLabel)) &&
+        (!['HTML', 'BODY'].includes(node.tagName)) &&
+        !(node instanceof HTMLLabelElement && node.control) &&
+        (node === wantedNode || node.matches(
+          'a,button,input,textarea,select,canvas,[role="button"],[role="link"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"],[aria-haspopup],[onclick],[contenteditable],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
+        ) || (getComputedStyle(node).cursor === 'pointer' && !!labelFor(node) && !Array.from(node.children).some(child => labelFor(child) === labelFor(node!))) || (!!wantedLabel && labelFor(node) === wantedLabel &&
+          !['HTML', 'BODY'].includes(node.tagName) &&
+          !Array.from(node.children).some(child => labelFor(child) === wantedLabel))) &&
         node.getClientRects().length &&
         getComputedStyle(node).visibility !== 'hidden' &&
         (!wantedLabel || labelFor(node) === wantedLabel) &&
@@ -466,6 +505,8 @@ export function readAIPage(
   (window as any).kudiumbrowserAISnapshot = {
     id: snapshotId,
     url: window.location.href,
+    viewport: {width:window.innerWidth,height:window.innerHeight,scrollX:window.scrollX,scrollY:window.scrollY},
+    createdAt: Date.now(),
     entries: nodes.map((node, index) => ({
       node,
       signature: signature(node),
@@ -544,6 +585,8 @@ export function readAIPage(
       bounds: bounds[index],
       label: labelFor(node),
       role: roleFor(node),
+      ...(node.hasAttribute('aria-expanded') ? {expanded:node.getAttribute('aria-expanded')==='true'} : {}),
+      ...(node.hasAttribute('aria-selected') ? {selected:node.getAttribute('aria-selected')==='true'} : {}),
       value: valueFor(node)?.slice(0, 1000),
       valueTruncated: (valueFor(node)?.length || 0) > 1000,
       checked:
@@ -605,10 +648,25 @@ export function findAIElement(label: string) {
       ['button', 'submit', 'reset'].includes(node.type)
         ? node.value
         : '';
+    let contextualLabel = '';
+    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
+    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
+      let parent = node.parentElement;
+      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
+        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
+        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
+        if (label) contextualLabel = (label.textContent || '').trim();
+        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
+          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
+        if (contextualLabel && contextualLabel.length <= 180) break;
+        contextualLabel = '';
+      }
+    }
     return (
       labelledBy ||
       node.getAttribute('aria-label') ||
       labels ||
+      contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
       node.textContent ||
@@ -623,10 +681,13 @@ export function findAIElement(label: string) {
   let matches = 0;
   const visit = (root: Document | ShadowRoot) => {
     Array.from(root.querySelectorAll('*')).forEach((node) => {
+      const ancestor = node.parentElement?.closest('a,button,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"]');
       if (
-        node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
-        ) &&
+        (!ancestor || labelFor(ancestor) !== labelFor(node)) &&
+        (!node.matches('[role="listbox"],[role="menu"],[role="grid"],[role="region"]') || !Array.from(node.children).some(child=>labelFor(child)===label)) &&
+        (node.matches(
+          'a,button,input,textarea,select,canvas,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
+        ) || (!['HTML','BODY','LABEL'].includes(node.tagName) && labelFor(node) === label && !Array.from(node.children).some(child=>labelFor(child)===label))) &&
         node.getClientRects().length &&
         getComputedStyle(node).visibility !== 'hidden'
       ) {
@@ -666,10 +727,25 @@ export function resolveAISelector(selector: string): Element {
       ['button', 'submit', 'reset'].includes(node.type)
         ? node.value
         : '';
+    let contextualLabel = '';
+    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
+    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
+      let parent = node.parentElement;
+      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
+        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
+        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
+        if (label) contextualLabel = (label.textContent || '').trim();
+        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
+          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
+        if (contextualLabel && contextualLabel.length <= 180) break;
+        contextualLabel = '';
+      }
+    }
     return (
       labelledBy ||
       node.getAttribute('aria-label') ||
       labels ||
+      contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
       node.textContent ||
@@ -778,11 +854,14 @@ export function resolveAISelector(selector: string): Element {
           })();
     everywhere((root) => {
       root
-        .querySelectorAll(
-          'a,button,input,textarea,select,canvas,[role],[contenteditable="true"],[tabindex]'
+        .querySelectorAll(kind === 'text' ? '*' :
+          'a,button,input,textarea,select,canvas,[role],[contenteditable],[tabindex]'
         )
         .forEach((node) => {
           if (
+            !['HTML','BODY'].includes(node.tagName) &&
+            !(node instanceof HTMLLabelElement && node.control) &&
+            (kind !== 'text' || !Array.from(node.children).some(child => labelFor(child) === wanted.label)) &&
             labelFor(node) === wanted.label &&
             (!wanted.role || roleFor(node) === wanted.role)
           )
@@ -832,6 +911,26 @@ export function aiPageActionSource(mode: AIAccessMode, approved = false) {
   return `function(action,id,text,snapshotId,rebind){return (${actAIPage.toString()})(action,id,text,snapshotId,${approved || mode === 'standard' || mode === 'full'},rebind===true);}`;
 }
 
+/** Hit-test viewport coordinates, then route through the ordinary observed-target action. */
+export function resolveAIPagePoint(x: number, y: number, snapshotId: string) {
+  const snapshot = (window as any).kudiumbrowserAISnapshot;
+  if (!snapshot || snapshot.id !== snapshotId || snapshot.url !== window.location.href || Date.now()-snapshot.createdAt>30000)
+    throw new Error('Snapshot changed or expired. Read the page before a page-coordinate click.');
+  if (snapshot.viewport.width !== window.innerWidth || snapshot.viewport.height !== window.innerHeight || snapshot.viewport.scrollX !== window.scrollX || snapshot.viewport.scrollY !== window.scrollY)
+    throw new Error('Viewport changed. Read the page before a page-coordinate click.');
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x<0 || y<0 || x>=window.innerWidth || y>=window.innerHeight)
+    throw new Error('Coordinate is outside the viewport.');
+  let node = document.elementFromPoint(x,y);
+  while(node?.shadowRoot) {
+    const inner = node.shadowRoot.elementFromPoint(x,y);
+    if (!inner || inner === node) break;
+    node = inner;
+  }
+  if (!node || ['HTML','BODY','IFRAME'].includes(node.tagName)) throw new Error('No visible control at this coordinate. Use frameId for iframe contents.');
+  const rect = node.getBoundingClientRect();
+  return {node,x:x-rect.left,y:y-rect.top};
+}
+
 export function actAIPage(
   action: string,
   id: number,
@@ -857,10 +956,25 @@ export function actAIPage(
       ['button', 'submit', 'reset'].includes(node.type)
         ? node.value
         : '';
+    let contextualLabel = '';
+    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
+    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
+      let parent = node.parentElement;
+      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
+        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
+        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
+        if (label) contextualLabel = (label.textContent || '').trim();
+        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
+          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
+        if (contextualLabel && contextualLabel.length <= 180) break;
+        contextualLabel = '';
+      }
+    }
     return (
       labelledBy ||
       node.getAttribute('aria-label') ||
       labels ||
+      contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
       node.textContent ||
@@ -883,6 +997,8 @@ export function actAIPage(
     element.tagName,
     ...[
       'aria-label',
+      'aria-labelledby',
+      'contenteditable',
       'placeholder',
       'type',
       'href',
@@ -895,8 +1011,8 @@ export function actAIPage(
       'multiple',
       'size',
     ].map((attribute) => element.getAttribute(attribute)),
-    (element.textContent || '').slice(0, 180),
-    labelFor(element),
+    element.isContentEditable ? null : (element.textContent || '').slice(0, 180),
+    element.isContentEditable ? null : labelFor(element),
     element.matches(':disabled'),
     element instanceof HTMLSelectElement
       ? [
@@ -1048,6 +1164,7 @@ export function actAIPage(
             label
           )),
       sensitiveInput,
+      contentEditable: node.isContentEditable,
       htmlDraggable: Boolean(
         node.draggable || node.closest('[draggable="true"]')
       ),
@@ -1062,7 +1179,7 @@ export function actAIPage(
     ].includes(action)
   )
     node.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  if (action === 'key_focus' || action === 'key_validate') {
+  if (action === 'key_focus' || action === 'key_validate' || action === 'text_focus') {
     if (
       node instanceof HTMLInputElement &&
       (['file', 'hidden'].includes(node.type) ||
@@ -1071,7 +1188,21 @@ export function actAIPage(
       throw new Error(
         'Password entry requires action approval. File and hidden targets use their dedicated tools.'
       );
-    if (action === 'key_focus') node.focus();
+    if (action === 'key_focus' || action === 'text_focus') node.focus();
+    if (action === 'text_focus') {
+      if (node.isContentEditable) {
+        const selection = window.getSelection();
+        if (!selection) throw new Error('Editor selection is unavailable.');
+        const inside = !!selection.rangeCount && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
+        if (text === 'replace' || !inside) {
+          const range = document.createRange(); range.selectNodeContents(node);
+          if (text !== 'replace') range.collapse(true);
+          selection.removeAllRanges(); selection.addRange(range);
+        }
+      } else if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        if (text === 'replace') node.select();
+      } else throw new Error('Focused target is not editable.');
+    }
     if (
       node instanceof HTMLInputElement &&
       (['file', 'hidden'].includes(node.type) ||
@@ -1233,7 +1364,10 @@ export function actAIPage(
     )
       throw new Error('Choose an enabled option value from read_page.');
     node.value = text;
-  } else if (node.isContentEditable) node.textContent = text;
+  } else if (node.isContentEditable) {
+    actAIPage('text_focus', id, 'insert', snapshotId, allowPassword);
+    if (!document.execCommand('insertText', false, text)) throw new Error('Editor rejected text insertion.');
+  }
   else throw new Error('Target is not editable.');
   node.dispatchEvent(new Event('input', { bubbles: true }));
   node.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1425,9 +1559,14 @@ return function registerScopedAI(
     richResponses?: boolean;
     groupContextPolicy?: AIGroupContextPolicy;
     contextWindowsByModel?: AIContextWindows;
+    providerModels?: Record<string, string>;
+    engine?: AIEngine;
+    openCodeModel?: string;
+    t3Model?: string;
   } = activeConfiguration?.settings || { ...AI_DEFAULTS };
   let key = activeConfiguration?.key || '';
   let remembered = activeConfiguration?.remembered || false;
+  let providerKeys: AIProviderCredentials = activeConfiguration?.providerKeys || {};
   if (!activeConfiguration) {
     try {
       const saved = JSON.parse(fs.readFileSync(
@@ -1437,6 +1576,10 @@ return function registerScopedAI(
       settings = {
         endpoint: aiProviderURL(saved.endpoint).replace(/\/$/, ''),
         model: String(saved.model).slice(0, 120),
+        providerModels: readAIProviderModels(saved.providerModels),
+        engine: aiEngine(saved.engine),
+        openCodeModel: typeof saved.openCodeModel === 'string' ? saved.openCodeModel.slice(0,240) : undefined,
+        t3Model: typeof saved.t3Model === 'string' ? saved.t3Model.slice(0,240) : undefined,
         thinking: aiThinking(saved.thinking),
         richResponses: saved.richResponses !== false,
         groupContextPolicy: aiGroupContextPolicy(saved.groupContextPolicy),
@@ -1453,14 +1596,17 @@ return function registerScopedAI(
             : {},
       };
       if (saved.key && safeStorage.isEncryptionAvailable()) {
-        key = safeStorage.decryptString(Buffer.from(saved.key, 'base64'));
-        remembered = true;
+        providerKeys = readAIProviderCredentials(safeStorage.decryptString(Buffer.from(saved.key, 'base64')), settings.endpoint);
+        key = providerKeys[settings.endpoint]?.key || '';
+        remembered = !!providerKeys[settings.endpoint]?.remembered;
       }
     } catch {
       /* First run or unavailable OS keychain. */
     }
   }
-  activeConfiguration = { settings, key, remembered };
+  activeConfiguration = { settings, key, remembered, providerKeys };
+  const openCode = new AIOpenCode();
+  const t3 = new AIT3({filename: privateMode ? undefined : path.join(dataRoot, 'ai-t3-threads.json')});
   const releaseAITextRequests = registerAITextRequests(hostContents, () => ({
     endpoint: settings.endpoint, model: settings.model, key,
     contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
@@ -1658,7 +1804,7 @@ return function registerScopedAI(
     );
   };
   const hookAuthoring = new AIHookAuthoring(host, async (message, detail, technicalDetail, signal) => {
-    const answer = await showBrowserDialog(host, {
+    const answer = await reviewBrowserDialog(host, {
       type: 'question', signal, message, detail,
       technicalDetailLabel: 'Review hook', technicalDetail,
       buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0,
@@ -1675,6 +1821,7 @@ return function registerScopedAI(
   const aiRecipient = () =>
     JSON.stringify([
       !!executionState().externalRun,
+      aiEngine(settings.engine), settings.openCodeModel, settings.t3Model,
       settings.endpoint,
       settings.model,
       createHash('sha256').update(key).digest('hex'),
@@ -1764,7 +1911,7 @@ return function registerScopedAI(
           const approvalDetail = reusableInteraction
             ? `${options.detail || ''}\n\nAllow ${actionClass === 'type' ? 'typing' : 'page interactions'} on ${origin || 'this website'} for this AI session. Permission, group or private-data changes require a new approval.`
             : options.detail || '';
-          const answer = await dialog.showMessageBox(host, {
+          const answer = await reviewNativeDialog(host, {
             ...options,
             detail: approvalDetail,
             ...(privateReview
@@ -2089,6 +2236,21 @@ return function registerScopedAI(
   };
   const inputAttention = new AIInputAttention(browserActivity);
   const activityLog = new AIActivityLogStore();
+  const externalOperations = new AIExternalOperations();
+  const reviewWith = async <O extends {message?: string}, R>(
+    perform: (owner: BrowserWindow, options: O) => Promise<R>,
+    owner: BrowserWindow,
+    options: O,
+  ) => {
+    const id = controllers.current()?.id;
+    externalOperations.pending(id, options.message || 'Waiting for approval.');
+    try { return await perform(owner, options); }
+    finally { externalOperations.resume(id); }
+  };
+  const reviewBrowserDialog = (owner: BrowserWindow, options: Parameters<typeof showBrowserDialog>[1]) => reviewWith(showBrowserDialog, owner, options);
+  const reviewNativeDialog = (owner: BrowserWindow, options: MessageBoxOptions) => reviewWith((host, options) => dialog.showMessageBox(host, options), owner, options);
+
+  const uploadData = new AIUploadData();
   const recordActivity = (value: Parameters<AIActivityLogStore['append']>[0]) => {
     if (configurationDisposed) return;
     // Capture display names once from in-scope cached metadata, never page probes.
@@ -2116,6 +2278,7 @@ return function registerScopedAI(
   const activityIdentity = () => {
     const owner = controllers.current();
     return {
+      controllerId: owner?.id || 'builtin',
       source: owner && !owner.state.conversationId ? 'external' as const : 'internal' as const,
       agent: owner?.state.agentName || (owner?.state.conversationId ? currentConversation().title : 'Kudium AI') || 'Kudium AI',
       conversationId: owner?.state.conversationId || (!owner ? currentConversation().id : undefined),
@@ -2439,7 +2602,7 @@ return function registerScopedAI(
     state.run?.abort();
     state.composerQueue?.dispose();
     state.externalRun?.abort();
-    if (state.agentId) releaseAIDownloads(state.agentId, true);
+    if (state.agentId) { releaseAIDownloads(state.agentId, true); uploadData.release(state.agentId); externalOperations.remove(state.agentId); }
     state.activityLayer?.dispose();
     state.scriptRuntime?.dispose();
     state.externalAccessReview.cancel();
@@ -2540,7 +2703,7 @@ return function registerScopedAI(
     await state.groupContextPermission.authorize({ policy, current: state.groupId, next, signal, check,
       review: async session => {
         const selected = targetName || aiGroups(access.tabs()).find(group => group.id === next)?.name || 'All groups';
-        const answer = await dialog.showMessageBox(host, { type: 'question', signal,
+        const answer = await reviewNativeDialog(host, { type: 'question', signal,
           message: session ? `Allow ${state.agentName || 'this AI'} to switch groups?` : 'Change AI group context?',
           detail: session
             ? 'For this session. Group protections and website permissions still apply.'
@@ -2703,7 +2866,8 @@ return function registerScopedAI(
     controllers.stop();
     if (includeBuiltIn) for (const state of controllers.values()) { state.composerQueue?.pause(); state.run?.abort(); }
     releaseAIDownloads('builtin', true);
-    for (const state of controllers.values()) if (state.agentId) releaseAIDownloads(state.agentId, true);
+    uploadData.release('builtin');
+    for (const state of controllers.values()) if (state.agentId) { releaseAIDownloads(state.agentId, true); uploadData.release(state.agentId); }
     executionState().externalAccessReview.cancel();
     if (includeBuiltIn) {
       executionState().run?.abort();
@@ -2800,6 +2964,8 @@ return function registerScopedAI(
   // longer disable it; retain their saved data for backwards compatibility.
   const contextPreference = (_configuration = settings) => true;
   const info = (): AISettings => ({
+    engine: aiEngine(settings.engine), openCodeModel: settings.openCodeModel, t3Model: settings.t3Model,
+    engineProviders: aiEngine(settings.engine) === 't3' ? t3.cachedProviders().map(({id,label})=>({id,label})) : undefined,
     endpoint: settings.endpoint,
     model: settings.model,
     thinking: settings.thinking,
@@ -2809,6 +2975,10 @@ return function registerScopedAI(
     contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
     hasKey: !!key,
     remembered,
+    providers: Object.entries({ ...settings.providerModels, [settings.endpoint]: settings.model }).map(([endpoint, model]) => ({
+      endpoint, model, hasKey: endpoint === settings.endpoint ? !!key : !!providerKeys[endpoint]?.key,
+      remembered: endpoint === settings.endpoint ? remembered : !!providerKeys[endpoint]?.remembered,
+    })),
   });
   let privateConfigurationCustomized = false;
   let inheritedConfiguration = sharedConfiguration;
@@ -2823,6 +2993,7 @@ return function registerScopedAI(
     settings = configured.settings;
     key = configured.key;
     remembered = configured.remembered;
+    providerKeys = configured.providerKeys;
     activeConfiguration = configured;
     sendUI('ai-settings-changed', info());
   };
@@ -2997,6 +3168,16 @@ return function registerScopedAI(
         release();
       }
     }
+    if (name === 'stage_upload') return uploadData.execute(controllers.current()?.id || 'builtin', args, signal);
+    if (name === 'read_activity_log') {
+      const since = aiAuditSince(args.since) ?? 0;
+      const limit = args.limit === undefined ? 50 : args.limit;
+      if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw new Error('limit must be 1–100.');
+      const owner = controllers.current()?.id || 'builtin';
+      const groups = new Set(scopedAITabs(access.tabs(), executionState().groupId).map(aiGroupId));
+      const entries = activityLog.read().filter(entry => entry.controllerId === owner && entry.time >= since && (!entry.groupId || groups.has(entry.groupId)));
+      return { entries: entries.slice(-Number(limit)).map(({controllerId: _owner, ...entry}) => entry), truncated: entries.length > Number(limit) };
+    }
     if (name === 'run_script') {
       const source = aiScriptSource(args.source);
       const intent = aiRunIntent(args.intent);
@@ -3011,6 +3192,11 @@ return function registerScopedAI(
           scopeTab: () =>
             typeof args.tabId === 'string' ? args.tabId : scopeTab(),
           ownedTabs: () => [...(executionState().activeRun?.ownedTabs ?? [])],
+          finish: () => {
+            const owner = controllers.current()?.id;
+            if (owner) controllers.release(owner);
+            executionState().workingTabIds.clear(); executionState().activityLayer?.set();
+          },
           resolveTab: async (sessionName) => {
             // `s.page("qa")`: a named session from kudium.workspace.json.
             const named = scopeManifest()?.ai?.sessions?.[sessionName];
@@ -3029,6 +3215,8 @@ return function registerScopedAI(
               }`
             ),
         });
+        // Runtime IPC does not inherit the initiating controller's async context.
+        api.invoke = controllers.bind(api.invoke.bind(api));
         executionState().scriptRuntime ||= installScriptRuntime();
         const result = await executionState().scriptRuntime!.run({
           source,
@@ -3063,7 +3251,7 @@ return function registerScopedAI(
       )
         throw new Error('auditPath must be an absolute path ending in .jsonl.');
       const lines = audit.export({ since });
-      const answer = await showBrowserDialog(host, {
+      const answer = await reviewBrowserDialog(host, {
         type: 'question',
         signal,
         title: 'Export audit log',
@@ -3139,7 +3327,7 @@ return function registerScopedAI(
       const requester = executionState().externalClient?.name || executionState().relayConnector?.name;
       const review = async (reviewSignal: AbortSignal) => {
         focusMCPApproval(host);
-        const answer = await showBrowserDialog(host, {
+        const answer = await reviewBrowserDialog(host, {
           type: 'question', signal: reviewSignal,
           message: `Change AI permissions to ${AI_ACCESS_MODES.find(entry => entry.id === mode)!.name}?`,
           detail: `${requester ? `Requested by ${requester}\n\n` : ''}${reason}`, buttons: ['Keep permissions', 'Change permissions'],
@@ -3198,7 +3386,8 @@ return function registerScopedAI(
       name === 'find_tabs' ||
       name === 'switch_group' ||
       name === 'save_flow' ||
-      name === 'read_clipboard'
+      name === 'read_clipboard' ||
+      name === 'write_clipboard'
     ) {
       return aiSessionTool({
         host,
@@ -3356,7 +3545,7 @@ return function registerScopedAI(
       const reason = aiHandoffReason(args.reason);
       const ownerId = controllers.current()?.id;
       if (!humanControl && (!ownerId || !controllers.isStopped(ownerId))) return { resumed: true, alreadyActive: true };
-      const approval = await dialog.showMessageBox(host, {
+      const approval = await reviewNativeDialog(host, {
         type: 'question',
         signal,
         message: 'Resume external AI?',
@@ -3651,7 +3840,7 @@ return function registerScopedAI(
                   executionState().activeRun?.consent.covers('shell', scopeOrigin())))
             )
               return;
-            const answer = await showBrowserDialog(host, {
+            const answer = await reviewBrowserDialog(host, {
               type: 'question',
               signal,
               title: execution ? 'Run project command' : 'Project access',
@@ -4168,7 +4357,7 @@ return function registerScopedAI(
       const epoch = personalDataRevision();
       const document = watchAITabDocument(contents);
       try {
-        const answer = await showBrowserDialog(host, {
+        const answer = await reviewBrowserDialog(host, {
           type: 'question',
           signal,
           message: 'Set up these site hooks?',
@@ -4432,6 +4621,7 @@ return function registerScopedAI(
         document.dispose();
       }
     }
+    if (tab && isGroupLocked(tab)) throw new Error('Group is locked.');
     if (name === 'select_tab') {
       sendUI('browser-tab-request', { action: 'select', id });
       for (let count = 0; count < 40; count += 1) {
@@ -4449,9 +4639,14 @@ return function registerScopedAI(
       access.contents(id)?.focus();
       return { tabId: id, focused: true };
     }
-    const contents = access.contents(id);
-    if (!contents || contents.isDestroyed())
-      throw new Error('Select this tab to wake it before reading.');
+    let contents = access.contents(id);
+    if (!contents || contents.isDestroyed()) {
+      runStatus('Waking tab');
+      await tool('select_tab', {tabId:id}, signal, privateBinding);
+      signal.throwIfAborted();
+      contents = access.contents(id);
+      if (!contents || contents.isDestroyed()) throw new Error('Tab is sleeping. Use select_tab with this tabId to wake it, then retry.');
+    }
     if (name === 'request_personal_data') {
       return bindAction(tab, signal, async (checkOwner, retainUntil) => {
         const epoch = personalDataRevision();
@@ -4663,7 +4858,7 @@ return function registerScopedAI(
         if (input.id) vault.readSafe(input.id, dataScope, 0, contents.getURL());
       });
       const expectedURL = contents.getURL();
-      const answer = await dialog.showMessageBox(host, {
+      const answer = await reviewNativeDialog(host, {
         type: 'question',
         message: input.id
           ? 'Replace saved personal information?'
@@ -4898,7 +5093,7 @@ return function registerScopedAI(
             });
             if (!document) throw new Error('Choose an enabled saved document.');
             const expectedURL = contents.getURL();
-            const answer = await dialog.showMessageBox(host, {
+            const answer = await reviewNativeDialog(host, {
               type: 'question',
               signal,
               message: `Attach “${document.name}”?`,
@@ -5236,6 +5431,7 @@ return function registerScopedAI(
       if (
         ![
           'read_page',
+          'fill_form',
           'read_options',
           'extract_rows',
           'click',
@@ -5341,6 +5537,32 @@ return function registerScopedAI(
             : 'No visible element matches that label.'
         );
       return { ...snapshot, elementId: snapshot.elements[0].id };
+    }
+    if (name === 'fill_form') {
+      const fields = aiFormFields(args.fields);
+      const receipts: {selector:string;tool:string;ok:boolean;error?:string}[] = [];
+      for (const field of fields) {
+        signal.throwIfAborted();
+        const shared = {tabId:id, ...(frameId ? {frameId} : {}), selector:field.selector};
+        const action = field.values ? 'select_options' : field.checked !== undefined ? 'click' : 'type';
+        try {
+          if (field.checked !== undefined) {
+            const observed = await tool('find_element', shared, signal, privateBinding);
+            const element = observed.elements[0];
+            if (element.role !== 'checkbox' && element.role !== 'radio' && element.role !== 'switch') throw new Error('checked requires a checkbox, radio or switch.');
+            if ((element.checked === true || element.checked === 'true') !== field.checked)
+              await tool('click', shared, signal, privateBinding);
+          } else await tool(action, {...shared, ...(field.values ? {values:field.values} : {text:field.text, mode:'replace'})}, signal, privateBinding);
+          receipts.push({selector:field.selector,tool:action,ok:true});
+        } catch(error) {
+          signal.throwIfAborted();
+          receipts.push({selector:field.selector,tool:action,ok:false,error:(error as Error).message});
+          break;
+        }
+      }
+      const verification = await pageProgram(`(${verifyAIForm.toString()})(${JSON.stringify(fields)},${resolveAISelector.toString()})`);
+      const snapshot = await pageProgram(`(${readAIPage.toString()})(0)`);
+      return {ok:receipts.length===fields.length && receipts.every(receipt=>receipt.ok) && verification.every((field:{verified:boolean})=>field.verified),receipts,verification,snapshot};
     }
     if (name === 'wait_until') {
       if (
@@ -5709,6 +5931,13 @@ return function registerScopedAI(
       });
       return 'Scrolled.';
     }
+    if (name === 'click_at' && args.coordinateSpace === 'viewport') {
+      const found = await pageProgram(`(() => {const hit=(${resolveAIPagePoint.toString()})(${JSON.stringify(args.x)},${JSON.stringify(args.y)},${JSON.stringify(args.snapshotId)}); const snapshot=(${readAIPage.toString()})(0,'','',hit.node); return {snapshot,x:hit.x,y:hit.y};})()`);
+      if (found.snapshot.elements.length !== 1) throw new Error('The page coordinate did not resolve to a visible target.');
+      Object.assign(args,{elementId:found.snapshot.elements[0].id,snapshotId:found.snapshot.snapshotId,x:found.x,y:found.y});
+    }
+    if ((name === 'type' || name === 'press_key') && args.elementId === undefined && args.selector === undefined)
+      args.selector = 'css=:focus';
     // A selector stands in for elementId + snapshotId: resolve it to a fresh
     // single-element snapshot first, with the same isolated-world program.
     if (typeof args.selector === 'string' && args.elementId === undefined) {
@@ -5733,6 +5962,8 @@ return function registerScopedAI(
           ? 'Pass elementId with snapshotId, or a selector.'
           : 'Invalid element ID.'
       );
+    if (args.mode !== undefined && args.mode !== 'insert' && args.mode !== 'replace')
+      throw new Error('Text mode must be insert or replace.');
     let text = typeof args.text === 'string' ? args.text.slice(0, 10000) : '';
     if (name === 'select_options')
       text = JSON.stringify(aiSelectValues(args.values));
@@ -5781,7 +6012,10 @@ return function registerScopedAI(
     const wheel = name === 'wheel' ? aiWheel(args) : undefined;
     if (wheel && typeof args.snapshotId !== 'string')
       throw new Error('Wheel requires snapshotId.');
-    const filePaths = name === 'upload_files' ? args.paths : undefined;
+    const filePaths = name === 'upload_files'
+      ? args.uploadIds !== undefined
+        ? (() => { if (args.paths !== undefined) throw new Error('Choose paths or uploadIds, not both.'); return uploadData.paths(controllers.current()?.id || 'builtin', args.uploadIds); })()
+        : args.paths : undefined;
     if (
       name === 'upload_files' &&
       (typeof args.snapshotId !== 'string' ||
@@ -5833,7 +6067,10 @@ return function registerScopedAI(
         return answer;
       };
       // Uploading from outside the linked project folder is a hard-floor action.
-      const linkedProject = await aiDeveloperProjectInfo(host, tab.id);
+      let linkedProject: Awaited<ReturnType<typeof aiDeveloperProjectInfo>> | undefined;
+      try { linkedProject = await aiDeveloperProjectInfo(host, tab.id); } catch(error) {
+        if ((error as Error).message !== 'Developer project is unavailable.') throw error;
+      }
       const uploadOutsideProject =
         !linkedProject?.path ||
         files.some(
@@ -6440,6 +6677,20 @@ return function registerScopedAI(
             await wait(actionSignal);
             return 'Dragged source to destination. Read the page to verify the result.';
           }
+          if (name === 'type' && (args.mode === 'insert' || observed.contentEditable)) {
+            const mode = args.mode === 'replace' ? 'replace' : 'insert';
+            const dispatch = async (send: AIProtocolSend, runProgram: (code: string) => Promise<any>) => {
+              await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+              await runProgram(`(${actionSource(true)})("text_focus",${target},${JSON.stringify(mode)},${JSON.stringify(observed.snapshotId)})`);
+              await runProgram(`(${actionSource(true)})("key_validate",${target},"",${JSON.stringify(observed.snapshotId)})`);
+              check(); actionSignal.throwIfAborted();
+              await send('Input.insertText', { text });
+              await wait(actionSignal);
+            };
+            if (frameId) await withAIFrame(contents, frameId, actionSignal, dispatch);
+            else await withAIProtocol(contents, actionSignal, send => dispatch(send, actionPageProgram));
+            return mode === 'insert' ? 'Inserted text at the editor selection.' : 'Replaced editor text.';
+          }
           if (name === 'press_key' && keyEvent) {
             const dispatch = async (
               send: (
@@ -6626,6 +6877,62 @@ return function registerScopedAI(
       aiContextBudget(settings.endpoint, aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model)) * 2,
       taskId || recovery ? undefined : currentChat.taskMemory
     );
+    if (aiEngine(settings.engine) !== 'direct') {
+      const harness = aiEngine(settings.engine);
+      const harnessName = harness === 't3' ? 'T3 Code' : 'OpenCode';
+      const harnessModel = harness === 't3' ? settings.t3Model : settings.openCodeModel;
+      let connection: ReturnType<typeof mcp.managedConnection> | undefined;
+      const owner = `chat:${currentChat.id}`;
+      try {
+        if (!harnessModel) throw new Error(`Choose a ${harnessName} model first.`);
+        if (historyContext.messages.length && currentChat.privateRecipient !== aiRecipient()) {
+          const source = access.tabs().find(item => item.id === scopeTab() && !item.archived);
+          await discloseData(source, 'reuse_private_context', signal, () => historyContext.messages);
+        }
+        emit({ type:'status', text:`Connecting to ${harnessName}…` });
+        await mcp.ready; signal.throwIfAborted();
+        connection = mcp.managedConnection(owner);
+        const revoke = () => {connection?.dispose(); controllers.release(owner);};
+        signal.addEventListener('abort', revoke, {once:true});
+        const runInput = { chatId:currentChat.id,model:harnessModel,
+          prompt:prompt || 'Continue the current task.', attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
+          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.`,
+          onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
+        };
+        let summary:string;
+        try {
+          summary = harness === 't3' ? await t3.run({...runInput,mode:executionState().taskAccessMode || 'standard',onRequest:async request => {
+            if (request.type === 'question') {
+              const answers:Record<string,unknown> = {};
+              for (const question of request.questions || []) {
+                const result = await tool('request_user_feedback', {title:question.question.slice(0,120),reason:'T3 Code needs your answer to continue.',suggestions:question.options?.slice(0,5).map(option=>option.label.slice(0,200))},signal) as {answer:string};
+                const option = question.options?.find(option=>option.label===result.answer);
+                answers[question.id] = option?.value ?? result.answer;
+              }
+              return {answers};
+            }
+            const options = request.options || [];
+            if (!options.length || options.length>5) throw new Error('Answer this provider request in T3 Code.');
+            const result = await tool('request_user_feedback', {title:'T3 Code needs a decision',reason:(request.prompt || 'Choose how to continue this provider operation.').slice(0,300),suggestions:options.map(option=>option.label.slice(0,200))},signal) as {answer:string};
+            const chosen = options.find(option=>option.label===result.answer);
+            if (!chosen) throw new Error('Choose one of the provider’s decisions.');
+            return {decision:chosen.decision};
+          }}) : await openCode.run(runInput);
+        } finally {signal.removeEventListener('abort',revoke);}
+        if (!summary.trim()) throw new Error(`${harnessName} returned no response. Check its model access and authentication.`);
+        emit({type:'message',text:summary});
+        return {state:'completed',summary};
+      } catch (error) {
+        const summary = signal.aborted ? 'Task stopped.' : (error as Error).message;
+        emit({type:signal.aborted?'handoff':'error',text:summary});
+        return {state:signal.aborted?'stopped':'failed',summary};
+      } finally {
+        connection?.dispose(); controllers.release(owner);
+        await executionState().dialogs.stop();
+        if (executionState().run === controller) executionState().run = undefined;
+        executionState().taskAccessMode = undefined; permissionsChanged(); emit({type:'done',text:''});
+      }
+    }
     const messages: any[] = recovery?.messages ?? [
       { role: 'system', content: aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy)) },
       {
@@ -7158,7 +7465,7 @@ return function registerScopedAI(
           executionState().run ||
           executionState().externalRun ||
           executionState().dialogs.busy() ||
-          (!key && !isLocalAIEndpoint(settings.endpoint)) ||
+          (aiEngine(settings.engine) === 'direct' && !key && !isLocalAIEndpoint(settings.endpoint)) ||
           executionState().activeCheckpoint ||
           (humanControl && scheduled)
         )
@@ -7333,7 +7640,7 @@ return function registerScopedAI(
         );
       const owner = BrowserWindow.fromWebContents(event.sender) || host;
       const failures = localStorageRecoveryFiles();
-      const result = await dialog.showMessageBox(owner, {
+      const result = await reviewNativeDialog(owner, {
         type: failures.length ? 'warning' : 'info',
         title: failures.length
           ? 'Saved data could not be recovered'
@@ -7499,6 +7806,9 @@ return function registerScopedAI(
     )
       throw new Error('Stop the current run before changing settings.');
     if (patch) {
+      if (patch.engine !== undefined && !['direct','opencode','t3'].includes(patch.engine)) throw new Error('Choose an AI engine.');
+      if (patch.openCodeModel !== undefined) openCodeModel(patch.openCodeModel);
+      if (patch.t3Model !== undefined) openCodeModel(patch.t3Model, 'T3 Code');
       const nextSettings = {
         thinking: aiThinking(patch.thinking ?? settings.thinking),
         endpoint: aiProviderURL(patch.endpoint).replace(/\/$/, ''),
@@ -7532,25 +7842,30 @@ return function registerScopedAI(
         throw new Error('Choose whether rich responses are enabled.');
       if (patch.groupContextPolicy !== undefined && !validAIGroupContextPolicy(patch.groupContextPolicy))
         throw new Error('Choose a valid group context policy.');
-      const nextConfiguration = { ...nextSettings, contextManagementByModel, contextWindowsByModel, richResponses: patch.richResponses ?? settings.richResponses ?? true,
+      const nextConfiguration = { ...nextSettings, engine: aiEngine(patch.engine ?? settings.engine), openCodeModel: patch.openCodeModel ?? settings.openCodeModel, t3Model: patch.t3Model ?? settings.t3Model, providerModels: { ...settings.providerModels, [settings.endpoint]: settings.model, [nextSettings.endpoint]: nextSettings.model }, contextManagementByModel, contextWindowsByModel, richResponses: patch.richResponses ?? settings.richResponses ?? true,
         groupContextPolicy: aiGroupContextPolicy(patch.groupContextPolicy ?? settings.groupContextPolicy) };
       if (!nextSettings.model) throw new Error('Model is required.');
       const newKey = typeof patch.key === 'string' ? patch.key.trim() : '';
       if (
         !patch.clear &&
         !isLocalAIEndpoint(nextSettings.endpoint) &&
-        key &&
         nextSettings.endpoint !== settings.endpoint &&
-        !newKey
+        !newKey &&
+        !providerKeys[nextSettings.endpoint]?.key
       )
         throw new Error('Enter an API key for the new provider endpoint.');
       const nextKey =
         patch.clear || isLocalAIEndpoint(nextSettings.endpoint)
           ? ''
-          : newKey || key;
-      const nextRemembered = !!patch.remember && !!nextKey;
+          : newKey || (nextSettings.endpoint === settings.endpoint ? key : providerKeys[nextSettings.endpoint]?.key || '');
+      const nextRemembered = !!(patch.remember ?? (nextSettings.endpoint === settings.endpoint ? remembered : providerKeys[nextSettings.endpoint]?.remembered)) && !!nextKey;
+      const nextProviderKeys = { ...providerKeys };
+      if (key) nextProviderKeys[settings.endpoint] = { key, remembered };
+      if (nextKey) nextProviderKeys[nextSettings.endpoint] = { key: nextKey, remembered: nextRemembered };
+      else delete nextProviderKeys[nextSettings.endpoint];
+      const rememberedKeys = rememberedAIProviderCredentials(nextProviderKeys);
       if (
-        nextRemembered &&
+        rememberedKeys &&
         (!safeStorage.isEncryptionAvailable() ||
           safeStorage.getSelectedStorageBackend?.() === 'basic_text')
       )
@@ -7566,8 +7881,8 @@ return function registerScopedAI(
         settingsFile,
         JSON.stringify({
           ...nextConfiguration,
-          key: nextRemembered
-            ? safeStorage.encryptString(nextKey).toString('base64')
+          key: rememberedKeys
+            ? safeStorage.encryptString(rememberedKeys).toString('base64')
             : undefined,
         }),
         { mode: 0o600 }
@@ -7577,7 +7892,8 @@ return function registerScopedAI(
       settings = nextConfiguration;
       key = nextKey;
       remembered = nextRemembered;
-      activeConfiguration = { settings, key, remembered };
+      providerKeys = nextProviderKeys;
+      activeConfiguration = { settings, key, remembered, providerKeys };
       if (privateMode) privateConfigurationCustomized = true;
       else {
         sharedConfiguration = activeConfiguration;
@@ -7607,19 +7923,22 @@ return function registerScopedAI(
   });
   ipcMain.handle('ai-models', async (event, config) => {
     trusted(event, true);
-    const endpoint = config
+    if (aiEngine(config?.engine ?? settings.engine) === 'opencode') return openCode.models();
+    if (aiEngine(config?.engine ?? settings.engine) === 't3') return t3.models();
+    const endpoint = config?.endpoint
       ? aiProviderURL(config.endpoint).replace(/\/$/, '')
       : settings.endpoint;
     if (
       !isLocalAIEndpoint(endpoint) &&
       config &&
       endpoint !== settings.endpoint &&
-      !config.key?.trim()
+      !config.key?.trim() &&
+      !providerKeys[endpoint]?.key
     )
       throw new Error(
         'Enter an API key for the selected provider to load models.'
       );
-    const savedCredential = endpoint === settings.endpoint ? key : '';
+    const savedCredential = endpoint === settings.endpoint ? key : providerKeys[endpoint]?.key || '';
     const credential =
       typeof config?.key === 'string' && config.key.trim()
         ? config.key.trim()
@@ -7975,7 +8294,7 @@ return function registerScopedAI(
         )
           throw new Error('Group changed while saving. Try again.');
       };
-      const answer = await dialog.showMessageBox(host, {
+      const answer = await reviewNativeDialog(host, {
         type: 'question',
         message: `Save “${original.name}” to Personal Data?`,
         detail: `${
@@ -8040,7 +8359,7 @@ return function registerScopedAI(
 
     if (executionState().run || executionState().externalRun)
       throw new Error('An AI controller is already running.');
-    if (!key && !isLocalAIEndpoint(settings.endpoint))
+    if (aiEngine(settings.engine) === 'direct' && !key && !isLocalAIEndpoint(settings.endpoint))
       throw new Error('Add an API key first.');
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000)
       throw new Error('Enter a task under 12,000 characters.');
@@ -8127,7 +8446,7 @@ return function registerScopedAI(
         conversationId:executionState().conversationId,
         started: userEvent,
       });
-    if (needsTitle) {
+    if (needsTitle && aiEngine(settings.engine) === 'direct') {
       const configuration = { ...settings };
       requestAIProvider(
         `${configuration.endpoint}/${
@@ -8247,7 +8566,7 @@ return function registerScopedAI(
     const prompt = typeof input === 'string' ? input : input?.prompt;
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000)
       throw new Error('Enter a task under 12,000 characters.');
-    if (!key && !isLocalAIEndpoint(settings.endpoint))
+    if (aiEngine(settings.engine) === 'direct' && !key && !isLocalAIEndpoint(settings.endpoint))
       throw new Error('Add an API key first.');
     const queuedInput = structuredClone(input);
     const ids = typeof input === 'string' ? [] : input.attachmentIds;
@@ -8266,7 +8585,7 @@ return function registerScopedAI(
   const resumeSavedTask = () => {
     if (executionState().run || executionState().externalRun)
       throw new Error('An AI controller is already running.');
-    if (!key && !isLocalAIEndpoint(settings.endpoint))
+    if (aiEngine(settings.engine) === 'direct' && !key && !isLocalAIEndpoint(settings.endpoint))
       throw new Error('Add an API key first.');
     const saved =
       executionState().activeCheckpoint &&
@@ -8345,6 +8664,7 @@ return function registerScopedAI(
       state.externalScopePending = undefined;
       const pages = [...state.workingTabIds];
       controllers.stopSession(id, !state.conversationId);
+      uploadData.release(id);
       state.composerQueue?.pause();
       state.run?.abort();
       state.externalRun?.abort();
@@ -8417,7 +8737,7 @@ return function registerScopedAI(
     approveConnector: async (clientName) => {
       if (host.isDestroyed()) return false;
       focusMCPApproval(host);
-      const answer = await showBrowserDialog(host, {
+      const answer = await reviewBrowserDialog(host, {
         message: clientName
           ? `Allow “${clientName}” to control Kudium?`
           : 'Allow the Kudium MCP connector?',
@@ -8435,8 +8755,12 @@ return function registerScopedAI(
     },
     clientPermissionsChanged: (clientId) => {
       for (const state of controllers.values()) {
-        if (state.externalSessionInfo?.client?.id === clientId)
+        if (state.externalSessionInfo?.client?.id === clientId) {
           state.actionConsent.clear();
+          state.authorityRevision += 1;
+          state.externalRun?.abort();
+          state.externalAccessReview.cancel();
+        }
       }
     },
     changed: (status) => {
@@ -8445,7 +8769,14 @@ return function registerScopedAI(
       relay?.mcpChanged(status.enabled && status.running).catch(() => {});
     },
     execute: async (name: MCPTool, args, signal, context) => {
-      if (humanControl && name !== 'resume_control')
+      if (context?.managedControllerId) {
+        const id = context.managedControllerId;
+        const state = controllers.state(id);
+        if (!state?.run || aiEngine(settings.engine) === 'direct' || humanControl || host.isDestroyed())
+          throw new Error('This OpenCode chat is no longer running.');
+        return controllers.withContext(id, () => tool(name as AITool, args, AbortSignal.any([signal, state.run!.signal])));
+      }
+      if (humanControl && name !== 'resume_control' && name !== 'get_operation')
         throw new Error(
           'The user has control. Wait for them to request resume_control or Resume in Kudium Browser.'
         );
@@ -8464,9 +8795,10 @@ return function registerScopedAI(
           'Project tools are unavailable through the relay. The user can allow them in External AI → Relay.'
         );
       const identity = context?.sessionId || `${context?.connector?.id || 'local'}:${context?.client?.id || 'default'}`;
-      if (controllers.isStopped(identity) && name !== 'resume_control')
+      if (controllers.isStopped(identity) && name !== 'resume_control' && name !== 'get_operation')
         throw new Error('The user stopped this AI. Ask them to resume browser access, or use resume_control only when they explicitly request continuing.');
-      return controllers.execute(identity, signal, async (state, controller) => {
+      if (name === 'get_operation') return externalOperations.read(identity, args.operationId, args.cancel === true);
+      return externalOperations.run(identity, name, signal, operationSignal => controllers.execute(identity, operationSignal, async (state, controller) => {
       state.agentId = identity;
       state.agentName = context?.client?.name || context?.connector?.name || context?.sessionName || 'External AI';
       const now = Date.now();
@@ -8510,7 +8842,7 @@ return function registerScopedAI(
           });
         else emit({ type: 'done', source: 'external', text: '' });
       }
-      });
+      }));
     },
   });
   relay = createMCPRelayClient({
@@ -8525,22 +8857,7 @@ return function registerScopedAI(
       const token = mcp.connection().mcpServers.kudiumbrowser.headers.Authorization.replace(/^Bearer /, '');
       return { url: status.url, token, port: status.port };
     },
-    // A cloud client asking for access: the same connector approval, naming the
-    // client and its redirect host; Full is never granted at consent.
-    approveConsent: async (client) => {
-      if (host.isDestroyed()) return { approved: false };
-      focusMCPApproval(host);
-      const answer = await showBrowserDialog(host, {
-        message: `Allow “${client.name}” to control this browser through the relay?`,
-        detail: `Redirects to ${client.redirectHost} · scope ${client.scope}\n\nRemote clients are capped at Standard access and cannot use project folders, scripts or terminals unless you allow that in External AI → Relay. You can lower or revoke this connector there at any time.`,
-        buttons: ['Cancel', 'Allow (Ask first)', 'Allow (Standard)'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      if (host.isDestroyed() || answer.response === 0) return { approved: false };
-      return { approved: true, name: client.name, ceiling: answer.response === 1 ? 'ask' : 'standard' };
-    },
+    approveConsent: (client) => approveMCPRelayConsent(host, client),
     changed: (status) => {
       if (!host.isDestroyed()) sendUI('ai-mcp-relay-changed', status);
     },
@@ -8684,7 +9001,7 @@ return function registerScopedAI(
             ? mcp.agentConnection(agent.id, true)
             : undefined,
           async (message, filename) => {
-            const answer = await dialog.showMessageBox(owner, {
+            const answer = await reviewNativeDialog(owner, {
               type: 'question',
               message,
               detail: `Only this browser connection will change. A private backup is saved first.\n${filename}`,
@@ -8817,7 +9134,10 @@ return function registerScopedAI(
   return () => {
     releaseWorkspaceAccess();
     releaseAITextRequests();
+    openCode.dispose();
+    void t3.dispose();
     configurationDisposed = true;
+    externalOperations.dispose(); uploadData.dispose();
     configurationListeners.delete(refreshConfiguration);
     executionState().composerQueue?.dispose();
     executionState().composerRevision += 1;

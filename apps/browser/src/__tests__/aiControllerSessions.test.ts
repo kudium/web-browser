@@ -81,8 +81,8 @@ it('allows different tabs, rejects conflicting ownership and releases only the c
   );
   await sessions.execute('two', new AbortController().signal, async () => {
     sessions.claim('two-tab');
-    expect(() => sessions.claim('one-tab')).toThrow('another AI');
-    expect(() => sessions.claim('builtin-tab')).toThrow('another AI');
+    expect(() => sessions.claim('one-tab')).toThrow('being used');
+    expect(() => sessions.claim('builtin-tab')).toThrow('being used');
   });
   expect(sessions.owner('one-tab')).toBe('one');
   expect(sessions.owner('two-tab')).toBeUndefined();
@@ -109,7 +109,7 @@ it('retains pending-dialog claims and disposes only the closing session', async 
     sessions.execute('two', new AbortController().signal, async () =>
       sessions.claim('page'),
     ),
-  ).rejects.toThrow('another AI');
+  ).rejects.toThrow('being used');
   sessions.remove('one');
   expect(sessions.owner('page')).toBeUndefined();
   expect(dispose).toHaveBeenCalledTimes(1);
@@ -162,7 +162,7 @@ it('binds UI continuations and retains a running internal chat while another is 
   });
   sessions.withContext('chat:two', () => {
     expect(sessions.current()?.id).toBe('chat:two');
-    expect(() => sessions.claim('tab-one')).toThrow('another AI');
+    expect(() => sessions.claim('tab-one')).toThrow('being used');
     sessions.claim('tab-two');
   });
   expect(sessions.busy()).toBe(true);
@@ -327,4 +327,12 @@ it('ignores stale row identities and does not evict paused external access', () 
   expect(() => sessions.withContext('three', () => {})).toThrow('Too many');
   sessions.resumeAll();
   expect(sessions.hasStopped()).toBe(false);
+});
+
+it('reports the actual lock owner without changing parallel-session isolation',()=> {
+  const sessions=new AIControllerSessions(()=>({agentName:'Muse'}),()=>{});
+  sessions.withContext('one',()=>sessions.claim('page'));
+  try { sessions.withContext('two',()=>sessions.claim('page')); throw new Error('Expected conflict'); }
+  catch(error) {expect(error).toMatchObject({code:'tab_in_use',ownerId:'one',ownerName:'Muse',tabId:'page',retryable:true});}
+  sessions.clear();
 });

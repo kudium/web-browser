@@ -15,7 +15,7 @@ export const families = {
   skills: ['list_skills', 'read_skill'],
   tasks: ['create_task', 'save_flow'],
   todos: ['create_todo', 'list_todos', 'list_notes', 'read_personal_data'],
-  sessions: ['find_tabs', 'switch_group', 'read_clipboard'],
+  sessions: ['find_tabs', 'switch_group', 'read_clipboard', 'write_clipboard'],
   personal_data: [
     'list_notes',
     'list_todos',
@@ -48,9 +48,11 @@ export const families = {
     'control_download',
     'upload_chat_attachment',
     'upload_files',
+    'stage_upload',
   ],
   advanced_interaction: [
     'wait_until',
+    'fill_form',
     'read_options',
     'select_options',
     'extract_rows',
@@ -67,7 +69,7 @@ export const families = {
     'wait_event',
   ],
   flows: ['act', 'run_script'],
-  qa: ['read_console', 'read_requests', 'set_viewport', 'export_audit_log'],
+  qa: ['read_console', 'read_requests', 'set_viewport', 'export_audit_log', 'read_activity_log', 'get_operation'],
   email: ['get_email_context', 'create_email_alias', 'list_email_aliases', 'wait_for_email'],
 } as const;
 

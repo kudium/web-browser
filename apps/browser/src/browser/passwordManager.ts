@@ -32,6 +32,8 @@ export type VaultSummary = Omit<
   VaultItem,
   'password' | 'fields' | 'notes' | 'document' | 'todo'
 > & {
+  /** Opaque identity of complete fill data, including protected values. */
+  dedupeKey?: string;
   fieldCount: number;
   fieldNames?: string[];
   noteType?: 'todo';

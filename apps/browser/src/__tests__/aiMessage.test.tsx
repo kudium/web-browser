@@ -240,3 +240,17 @@ it('opens an activity deep link in the Activity workspace', () => {
     window.removeEventListener('kudiumbrowser-open-activity', open);
   }
 });
+
+
+it('message reuse passes original content, uses the latest callback and never offers streaming replies', () => {
+  const reuse=jest.fn(),next=jest.fn();
+  const original='**Answer**\n\n[Reference](https://example.com)';
+  const view=render(<div className="ai-message"><AIMessage text={original} onReuse={reuse} reuseLabel="Reply to" /></div>);
+  fireEvent.click(screen.getByRole('button',{name:'Reply to'}));
+  expect(reuse).toHaveBeenCalledWith(original);
+  view.rerender(<div className="ai-message"><AIMessage text="Updated answer" onReuse={next} reuseLabel="Reply to" /></div>);
+  fireEvent.click(screen.getByRole('button',{name:'Reply to'}));
+  expect(next).toHaveBeenCalledWith('Updated answer');expect(reuse).toHaveBeenCalledTimes(1);
+  view.rerender(<div className="ai-message"><AIMessage text="Still working" streaming onReuse={next} reuseLabel="Reply to" /></div>);
+  expect(screen.queryByRole('button',{name:'Reply to'})).not.toBeInTheDocument();
+});

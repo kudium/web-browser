@@ -7,7 +7,10 @@ export interface AutofillPriority {
 }
 
 /** Self-contained for serialization into the isolated page preload. */
-export function compareAutofillPriority(a: AutofillPriority, b: AutofillPriority) {
+export function compareAutofillPriority(
+  a: AutofillPriority,
+  b: AutofillPriority,
+) {
   return (
     Number(!!b.website) - Number(!!a.website) ||
     Number(!!b.related) - Number(!!a.related) ||
@@ -42,4 +45,19 @@ export function compareScopedAutofill(
     browserData: !item.scope,
   });
   return compareAutofillPriority(priority(a), priority(b));
+}
+
+/** Display only: retain the first ranked copy, never remove stored records. */
+export function deduplicateAutofill<T>(
+  items: readonly T[],
+  identity: (item: T) => string | undefined,
+): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = identity(item);
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

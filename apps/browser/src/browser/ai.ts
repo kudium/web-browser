@@ -2,10 +2,15 @@ import type { AICapabilityOutcome } from './aiCapabilityContracts';
 import type { AIThinking } from './aiThinking';
 import { AI_PROVIDERS } from './aiProviders';
 export interface AISettings {
+  engine?: import('./aiEngines').AIEngine;
+  openCodeModel?: string;
+  t3Model?: string;
+  engineProviders?: Array<{id:string;label:string}>;
   endpoint: string;
   model: string;
   hasKey: boolean;
   remembered: boolean;
+  providers?: Array<{ endpoint: string; model: string; hasKey: boolean; remembered: boolean }>;
   thinking?: AIThinking;
   contextManagement?: boolean;
   richResponses?: boolean;
@@ -145,6 +150,10 @@ export const AI_TOOLS = [
   'switch_group',
   'save_flow',
   'read_clipboard',
+  'write_clipboard',
+  'read_activity_log',
+  'get_operation',
+  'stage_upload',
   'set_scope',
   'resolve_reference',
   'create_task',
@@ -164,6 +173,7 @@ export const AI_TOOLS = [
   'navigate',
   'click',
   'click_at',
+  'fill_form',
   'type',
   'select_options',
   'upload_files',

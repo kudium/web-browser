@@ -177,6 +177,9 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   let socketTimer: ReturnType<typeof setTimeout> | undefined;
   let error: string | undefined;
   let disposed = false;
+  let needsPairing = false;
+  let connectionRevision = 0;
+  let diagnosis: AbortController | undefined;
   const inflight = new Map<string, AbortController>();
   /** MCP sessions opened through the relay, per connector, ended when the socket drops. */
   const sessions = new Map<string, Set<string>>();
@@ -199,6 +202,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
           }
         : {}),
     connected,
+    ...(needsPairing ? { needsPairing: true } : {}),
     ...(reconnectAt && !connected ? { reconnectInMs: Math.max(0, reconnectAt - Date.now()) } : {}),
     allowProjectTools: store.allowProjectTools,
     connectors: Object.entries(store.connectors).map(([id, entry]) => ({ id, ...entry })),
@@ -396,6 +400,9 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const disconnect = (reason: string) => {
+    connectionRevision += 1;
+    diagnosis?.abort();
+    diagnosis = undefined;
     clearTimeout(socketTimer);
     socketTimer = undefined;
     clearTimeout(reconnectTimer);
@@ -421,7 +428,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const scheduleReconnect = () => {
-    if (disposed || !store.enabled || !store.deviceToken ||
+    if (disposed || needsPairing || !store.enabled || !store.deviceToken ||
       !options.endpoint() || reconnectTimer) return;
     const delay = reconnectDelay(attempt);
     attempt += 1;
@@ -436,7 +443,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   };
 
   const connect = () => {
-    if (disposed || socket || !store.enabled || !store.deviceToken || !options.endpoint()) return;
+    if (disposed || needsPairing || socket || !store.enabled || !store.deviceToken || !options.endpoint()) return;
     let current: RelaySocketLike;
     try {
       current = createSocket(relaySocketURL(store.relayUrl), { Authorization: `Bearer ${store.deviceToken}` });
@@ -451,7 +458,36 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       error = detail;
       disconnect('Relay connection lost.');
       endSessions().catch(() => {});
-      scheduleReconnect();
+      if (!store.deviceId) { scheduleReconnect(); return; }
+      // WebSocket errors omit HTTP status. Diagnose once with a bounded,
+      // authenticated metadata request, without replacing the saved identity.
+      const revision = connectionRevision;
+      const controller = new AbortController();
+      diagnosis = controller;
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      timeout.unref?.();
+      const diagnose = async () => {
+        try {
+          const response = await fetchImpl(`${store.relayUrl}/relay/devices/${encodeURIComponent(store.deviceId!)}`, {
+            headers: { Authorization: `Bearer ${store.deviceToken}` },
+            redirect: 'error', signal: controller.signal,
+          });
+          // Release the response transport without reading device metadata.
+          try { await response.body?.cancel(); } catch { /* Already closed. */ }
+          if (disposed || revision !== connectionRevision) return;
+          if (response.status === 401 || response.status === 404) {
+            needsPairing = true;
+            error = 'Saved device is no longer registered. Reconnect the relay and your assistant once.';
+            changed();
+          } else scheduleReconnect();
+        } finally {
+          clearTimeout(timeout);
+          if (diagnosis === controller) diagnosis = undefined;
+        }
+      };
+      diagnose().catch(() => {
+        if (!disposed && revision === connectionRevision) scheduleReconnect();
+      });
     };
     const deadline = (ms: number, detail: string) => {
       clearTimeout(socketTimer);
@@ -486,16 +522,15 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       handleFrame(frame).catch(() => {});
     };
     current.onerror = () => {
-      failed ('The relay connection failed. Retrying automatically.');
+      failed('The relay connection failed. Retrying automatically.');
     };
     current.onclose = (event) => {
       if (socket !== current) return;
       disconnect('Relay connection closed.');
       endSessions().catch(() => {});
       if (event?.code === 4401 || event?.code === 4403) {
-        error = 'The relay rejected the device token. Pair again.';
-        store.enabled = false;
-        save();
+        needsPairing = true;
+        error = 'Saved device was rejected. Reconnect the relay and your assistant once.';
         changed();
         return;
       }
@@ -600,12 +635,14 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
             throw new Error(
               'Enable external control and the paired relay before retrying.',
             );
+          needsPairing = false;
           disconnect('Retrying relay connection.');
           endSessions().catch(() => {});
           attempt = 0;
           connect();
           break;
         case 'pair': {
+          needsPairing = false;
           disconnect('Pairing again.');
           await endSessions();
           store.relayUrl = request.relayUrl;
@@ -631,6 +668,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
             if (disposed || !options.endpoint()) throw new Error('External control was turned off while pairing.');
             store.relayUrl = validRelayURL(created.relayUrl);
             store.deviceToken = validDeviceToken(created.deviceToken);
+            needsPairing = false;
             store.deviceId = created.deviceId;
             store.connectors = {};
             store.enabled = false;
@@ -655,6 +693,7 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
           await endSessions();
           store.relayUrl = request.relayUrl;
           store.deviceToken = created.deviceToken;
+          needsPairing = false;
           store.deviceId = created.deviceId;
           store.enabled = true;
           save();

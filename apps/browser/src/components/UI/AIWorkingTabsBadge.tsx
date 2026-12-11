@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { Popover } from '@radix-ui/themes';
 import { Popover as PrimitivePopover } from 'radix-ui';
-import { LoaderCircle, MessageCircle, Sparkles, Square } from 'lucide-react';
+import { LoaderCircle, MessageCircle, ScrollText, Sparkles, Square } from 'lucide-react';
 import { AppIcon } from './AppIcon/AppIcon';
 import { PanelPopoverContent } from './PanelDialog';
 import { TabThumbnail } from './TabThumbnail';
@@ -37,6 +37,7 @@ export function AIWorkingTabsBadge({
   waitingForReply = false,
   onSelect,
   onStop,
+  onViewActivityLog,
   children,
 }: {
   tabs: AIWorkingTab[];
@@ -44,6 +45,7 @@ export function AIWorkingTabsBadge({
   waitingForReply?: boolean;
   onSelect: (id: string) => void;
   onStop?: (tab: AIWorkingTab) => Promise<void>;
+  onViewActivityLog?: () => void;
   children?: ReactElement<HTMLAttributes<HTMLButtonElement>>;
 }) {
   const [open, setOpen] = useState(false);
@@ -78,7 +80,7 @@ export function AIWorkingTabsBadge({
     if (!tabs.length && !waitingForReply) close();
   }, [tabs.length, waitingForReply]);
   const working =
-    !waitingForReply && tabs.some((tab) => tab.id === activeTabId);
+    !waitingForReply && tabs.some((tab) => tab.active || tab.id === activeTabId);
   if (!tabs.length && !waitingForReply) return children || null;
   return (
     <Popover.Root
@@ -123,6 +125,7 @@ export function AIWorkingTabsBadge({
             className="ai-working-tabs-banner"
             data-working={working || undefined}
             data-waiting={waitingForReply || undefined}
+            title={waitingForReply ? 'AI needs your reply' : `Active AI tabs (${tabs.length})`}
             aria-label={
               waitingForReply
                 ? 'AI needs your reply'
@@ -140,7 +143,7 @@ export function AIWorkingTabsBadge({
             ) : (
               <Sparkles size={13} aria-hidden="true" />
             )}
-            <span>
+            <span className="ai-working-tabs-label">
               {waitingForReply ? 'Needs your reply' : 'Active AI tabs'}
             </span>
             <span className="ai-working-tabs-count" aria-hidden="true">
@@ -283,6 +286,19 @@ export function AIWorkingTabsBadge({
             </div>
           ))}
         </div>
+        {onViewActivityLog && (
+          <button
+            type="button"
+            className="ai-working-tabs-log"
+            onClick={() => {
+              close();
+              onViewActivityLog();
+            }}
+          >
+            <ScrollText size={14} aria-hidden="true" />
+            View Activity log
+          </button>
+        )}
       </PanelPopoverContent>
     </Popover.Root>
   );

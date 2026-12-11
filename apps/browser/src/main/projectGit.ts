@@ -1870,7 +1870,9 @@ export async function projectGit(
             '--no-ext-diff',
             '--no-textconv',
             '--no-color',
-            '--unified=3',
+            // Include the whole file so the preview can scroll beyond the changes.
+            // The output and inline-preview limits below still bound this read.
+            '--unified=2147483647',
             ...(request.side === 'staged' ? ['--cached'] : []),
             '--',
             literal(

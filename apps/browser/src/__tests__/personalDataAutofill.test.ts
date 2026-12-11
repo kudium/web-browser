@@ -233,7 +233,7 @@ it.each(['picker', 'quick', 'chooser', 'timeout', 'suggestion', 'password sugges
     await opening; for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     if (mode !== 'quick' && mode !== 'timeout') {
       expect(email.value).toBe('');
-      const fill = Array.from(shadow!.querySelectorAll<HTMLButtonElement>('.panel button')).find((button) => mode === 'suggestion' ? button.getAttribute('aria-label') === 'Fill email: work@example.com' : button.textContent === (mode === 'chooser' ? 'Work' : mode === 'password suggestion' ? 'Fill form · Password' : 'Fill this form'))!;
+      const fill = Array.from(shadow!.querySelectorAll<HTMLButtonElement>('.panel button')).find((button) => mode === 'suggestion' ? button.getAttribute('aria-label') === 'Fill email: work@example.com' : button.textContent === (mode === 'chooser' ? 'Work' : mode === 'password suggestion' ? 'Fill form · Password' : 'Fill form'))!;
       if (mode === 'picker') expect(fill.parentElement?.className).toBe('heading');
       if (mode === 'picker') {
         const key = (value: string) => hostKey!({ isTrusted: true, key: value, preventDefault: jest.fn(), stopPropagation: jest.fn() });
@@ -841,8 +841,60 @@ it('remembers a completed popup drag relative to inputs and cancels stale drag f
     // If the field grows to occupy the viewport during a drag, dismiss the popup.
     inputs[0].getBoundingClientRect = () => ({ left: 0, right: innerWidth, top: 0, bottom: innerHeight }) as DOMRect;
     lastHandlers.pointermove({ ...event, clientX: 900, clientY: 600 });
+    lastHandlers.pointerup(event); // Flush the last drag position before release.
     jest.advanceTimersByTime(20);
     expect(shadow.querySelector('.panel')).toBeNull();
     expect(saved).toEqual({ side: 'above', x: 50, y: 46 });
   } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; jest.useRealTimers(); }
+});
+
+it('keeps an open popup clear of moving fields, closes when space disappears, and cancels tracking', async () => {
+  let shadow!: ShadowRoot;
+  const originalAttach = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = originalAttach.call(this, init); return shadow;
+  });
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
+  const raf = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+    frames.set(++nextFrame, callback); return nextFrame;
+  });
+  const caf = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id); });
+  const tick = () => { const next = frames.entries().next().value!; frames.delete(next[0]); next[1](0); };
+  document.body.innerHTML = '<input type="email" autocomplete="email">';
+  const input = document.querySelector('input')!;
+  let field = { left: 80, right: 380, top: 200, bottom: 240 };
+  let contentHeight = 70;
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, right: left + width, top, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) });
+  input.getClientRects = () => [rect(field.left, field.top, field.right - field.left, field.bottom - field.top)] as any;
+  const originalBounds = HTMLElement.prototype.getBoundingClientRect;
+  const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === input) return rect(field.left, field.top, field.right - field.left, field.bottom - field.top);
+    if (this.classList.contains('panel')) {
+      if (!this.style.width) return rect(0, 0, 0, 0);
+      const height = Math.min(contentHeight, parseFloat(this.style.maxHeight));
+      const top = this.style.top === 'auto' ? innerHeight - parseFloat(this.style.bottom) - height : parseFloat(this.style.top);
+      return rect(parseFloat(this.style.left), top, parseFloat(this.style.width), height);
+    }
+    return originalBounds.call(this);
+  });
+  const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? [] : null), on: jest.fn() };
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  const check = () => {
+    const panel = shadow.querySelector<HTMLElement>('.panel')!;
+    const box = panel.getBoundingClientRect();
+    expect(box.right <= field.left - 4 || box.left >= field.right + 4 ||
+      box.bottom <= field.top - 4 || box.top >= field.bottom + 4).toBe(true);
+  };
+  try {
+    await settle(); input.focus(); await settle(); await settle(); check();
+    const recordsRequests = bridge.invoke.mock.calls.filter(([name]) => name.endsWith('records')).length;
+    field = { ...field, top: innerHeight - 100, bottom: innerHeight - 60 }; tick(); check();
+    contentHeight = 1000; tick(); check();
+    expect(bridge.invoke.mock.calls.filter(([name]) => name.endsWith('records'))).toHaveLength(recordsRequests);
+    field = { left: 0, right: innerWidth, top: 0, bottom: innerHeight }; tick();
+    expect(shadow.host.isConnected).toBe(false); expect(frames.size).toBe(0);
+    input.blur(); field = { left: 80, right: 380, top: 200, bottom: 240 }; input.focus(); await settle();
+    expect(frames.size).toBe(1); dispose(); expect(frames.size).toBe(0);
+  } finally { dispose(); bounds.mockRestore(); raf.mockRestore(); caf.mockRestore(); attach.mockRestore(); document.body.innerHTML = ''; }
 });

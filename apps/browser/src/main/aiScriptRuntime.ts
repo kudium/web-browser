@@ -58,46 +58,53 @@ const __call = (method, args) => globalThis.__kudiumCall(method, args);
 const log = (...parts) => {
   globalThis.__kudiumLog(parts.map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(' '));
 };
-const __page = (id) => {
+const __page = (id, initialFrame) => {
+  let frameId = initialFrame;
+  const __context = () => ({ tabId: id, ...(frameId ? {frameId} : {}) });
   const page = {
     id,
-    goto: (url, options = {}) => __call('navigate', { tabId: id, url, waitUntil: options.waitUntil }),
-    waitFor: (condition = {}) => __call('wait', { tabId: id, ...condition }),
-    waitForEvent: (event, options = {}) => __call('waitEvent', { tabId: id, event, ...options }),
+    goto: (url, options = {}) => __call('navigate', { ...__context(), url, waitUntil: options.waitUntil }),
+    waitFor: (condition = {}) => __call('wait', { ...__context(), ...condition }),
+    waitForEvent: (event, options = {}) => __call('waitEvent', { ...__context(), event, ...options }),
     mouse: {
-      click: (target, x, y) => __call('clickAt', { tabId: id, target, x, y }),
-      drag: (target, from, to) => __call('dragAt', { tabId: id, target, x: from.x, y: from.y, toX: to.x, toY: to.y }),
-      draw: (target, path) => __call('dragAt', { tabId: id, target, path }),
-      wheel: (target, deltaX, deltaY) => __call('wheel', { tabId: id, target, deltaX, deltaY }),
+      clickPage: (x,y,snapshotId) => __call('clickPage',{...__context(),x,y,snapshotId}),
+      click: (target, x, y) => __call('clickAt', { ...__context(), target, x, y }),
+      drag: (target, from, to) => __call('dragAt', { ...__context(), target, x: from.x, y: from.y, toX: to.x, toY: to.y }),
+      draw: (target, path) => __call('dragAt', { ...__context(), target, path }),
+      wheel: (target, deltaX, deltaY) => __call('wheel', { ...__context(), target, deltaX, deltaY }),
     },
     keyboard: {
-      type: (target, text) => __call('fill', { tabId: id, target, value: text }),
-      press: (target, key) => __call('press', { tabId: id, target, key }),
+      type: (target, text) => __call('insert', { ...__context(), target: text === undefined ? undefined : target, value: text === undefined ? target : text }),
+      press: (target, key) => __call('press', { ...__context(), target: key === undefined ? undefined : target, key: key === undefined ? target : key }),
     },
-    drag: (target, to) => __call('drag', { tabId: id, target, to }),
-    snapshot: (options = {}) => __call('snapshot', { tabId: id, ...options }),
-    find: (label, role) => __call('find', { tabId: id, label, role }),
-    click: (target) => __call('click', { tabId: id, target }),
-    doubleClick: (target) => __call('doubleClick', { tabId: id, target }),
-    hover: (target) => __call('hover', { tabId: id, target }),
+    drag: (target, to) => __call('drag', { ...__context(), target, to }),
+    frame: (id) => __page(page.id, id),
+    frames: () => __call('frames', { tabId: id }),
+    snapshot: (options = {}) => { if (options.frameId !== undefined) frameId = options.frameId; return __call('snapshot', { ...__context(), ...options }); },
+    find: (label, role) => __call('find', { ...__context(), label, role }),
+    click: (target) => __call('click', { ...__context(), target }),
+    doubleClick: (target) => __call('doubleClick', { ...__context(), target }),
+    hover: (target) => __call('hover', { ...__context(), target }),
+    insert: (target, value) => __call('insert', { ...__context(), target, value }),
+    fillForm: (fields) => __call('fillForm',{...__context(),fields}),
     fill: (target, value) =>
       value && typeof value === 'object' && value.savedLogin
-        ? __call('fillSaved', { tabId: id, accountId: value.savedLogin })
-        : __call('fill', { tabId: id, target, value }),
-    press: (target, key) => __call('press', { tabId: id, target, key }),
-    select: (target, values) => __call('select', { tabId: id, target, values: Array.isArray(values) ? values : [values] }),
-    scroll: (amount) => __call('scroll', { tabId: id, amount }),
-    back: () => __call('back', { tabId: id }),
-    forward: () => __call('forward', { tabId: id }),
-    reload: () => __call('reload', { tabId: id }),
-    screenshot: (options = {}) => __call('screenshot', { tabId: id, ...options }),
-    console: (options = {}) => __call('console', { tabId: id, ...options }),
-    requests: (options = {}) => __call('requests', { tabId: id, ...options }),
-    setViewport: (options = {}) => __call('setViewport', { tabId: id, ...options }),
-    extract: (request) => __call('extract', { tabId: id, ...request }),
-    upload: (target, paths) => __call('upload', { tabId: id, target, paths }),
-    dialog: (dialogId, accept, promptText) => __call('dialog', { tabId: id, dialogId, accept, promptText }),
-    close: () => __call('closeTab', { tabId: id }),
+        ? __call('fillSaved', { ...__context(), accountId: value.savedLogin })
+        : __call('fill', { ...__context(), target, value }),
+    press: (target, key) => __call('press', { ...__context(), target: key === undefined ? undefined : target, key: key === undefined ? target : key }),
+    select: (target, values) => __call('select', { ...__context(), target, values: Array.isArray(values) ? values : [values] }),
+    scroll: (amount) => __call('scroll', { ...__context(), amount }),
+    back: () => __call('back', { ...__context() }),
+    forward: () => __call('forward', { ...__context() }),
+    reload: () => __call('reload', { ...__context() }),
+    screenshot: (options = {}) => __call('screenshot', { ...__context(), ...options }),
+    console: (options = {}) => __call('console', { ...__context(), ...options }),
+    requests: (options = {}) => __call('requests', { ...__context(), ...options }),
+    setViewport: (options = {}) => __call('setViewport', { ...__context(), ...options }),
+    extract: (request) => __call('extract', { ...__context(), ...request }),
+    upload: (target, files) => __call('upload', { ...__context(), target, ...(Array.isArray(files) ? {paths:files} : files) }),
+    dialog: (dialogId, accept, promptText) => __call('dialog', { ...__context(), dialogId, accept, promptText }),
+    close: () => __call('closeTab', { ...__context() }),
     select_: undefined,
   };
   delete page.select_;
@@ -114,7 +121,8 @@ async function session() {
       return __page(opened.tabId);
     },
     useGroup: (groupId) => __call('useGroup', { groupId }),
-    clipboard: { read: () => __call('clipboardRead', {}) },
+    clipboard: { read: () => __call('clipboardRead', {}), write: (text) => __call('clipboardWrite', {text}) },
+    activity: (options = {}) => __call('activity', options),
     selectTab: (id) => __call('selectTab', { tabId: id }),
     handOff: (reason) => __call('handOff', { reason }),
     finish: (options = {}) => __call('finish', options),

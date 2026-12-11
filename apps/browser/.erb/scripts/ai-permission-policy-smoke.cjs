@@ -132,7 +132,18 @@ const clients = [];
   const call = async (client, name, args = {}) => {
     const result = await client.callTool({ name, arguments: args });
     assert(!result.isError, JSON.stringify(result));
-    return JSON.parse(result.content.find((item) => item.type === 'text').text);
+    const value=JSON.parse(result.content.find((item) => item.type === 'text').text);
+    if(value.operationId && value.pending) {
+      for(let i=0;i<100;i++) {
+        const response=await client.callTool({name:'get_operation',arguments:{operationId:value.operationId}});
+        assert(!response.isError,JSON.stringify(response));
+        const operation=JSON.parse(response.content.find(item=>item.type==='text').text);
+        if(!operation.pending) { assert.equal(operation.status,'completed',JSON.stringify(operation)); return operation.result; }
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+      throw new Error('Operation did not settle');
+    }
+    return value;
   };
   const click = async (client) => {
     const page = await call(client, 'read_page', { tabId: 'page' });
@@ -288,7 +299,14 @@ const clients = [];
   }
   await evaluate("test.mcp('client-ceiling',{id:'limited',ceiling:'full'})");
   const cancelledRun = await Promise.race([pendingRun, new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Stale run review did not cancel')),5000);timer.unref();})]);
-  assert(cancelledRun.isError,'Changing permissions cancels the stale review');
+  const cancelledReceipt=JSON.parse(cancelledRun.content.find(item=>item.type==='text').text);
+  let settled;
+  for(let i=0;i<100;i++) {
+    settled=JSON.parse((await limited.callTool({name:'get_operation',arguments:{operationId:cancelledReceipt.operationId}})).content.find(item=>item.type==='text').text);
+    if(!settled.pending) break;
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert(['cancelled','failed'].includes(settled.status),'Changing permissions cancels the stale review');
   holdActionReview = false;
   reviews.length = 0;
   const freshPage = await call(limited,'read_page',{tabId:'page'});

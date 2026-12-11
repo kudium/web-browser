@@ -65,3 +65,25 @@ it.each([
 ])('rejects invalid persisted placement %j', value => {
   expect(validAutofillPopupPlacement(value)).toBe(false);
 });
+
+it('keeps the complete scrollable popup clear of inputs, including growth and saved offsets', () => {
+  for (const width of [240, 360, 1024]) for (const height of [120, 240, 768]) {
+    const field = { left: 8, right: width - 8, top: height / 2 - 16, bottom: height / 2 + 16 };
+    for (const side of ['above', 'below', 'left', 'right'] as const) {
+      const result = layoutAutofillPopup(field, { width, height }, { width: 0, height: 0 }, { side, x: 0, y: 0 });
+      if (!result) continue;
+      for (const contentHeight of [30, 80, 320, 1000]) {
+        const actualHeight = Math.min(contentHeight, result.maxHeight);
+        const top = result.bottom === undefined ? result.top : height - result.bottom - actualHeight;
+        expect(result.left + result.width <= field.left - 4 || result.left >= field.right + 4 ||
+          top + actualHeight <= field.top - 4 || top >= field.bottom + 4).toBe(true);
+      }
+    }
+  }
+});
+
+it('rejects invalid geometry instead of returning an unsafe popup position', () => {
+  expect(layoutAutofillPopup({ ...input, top: NaN }, viewport, size)).toBeNull();
+  expect(layoutAutofillPopup(input, { ...viewport, width: Infinity }, size)).toBeNull();
+  expect(layoutAutofillPopup(input, viewport, size, null, { left: NaN, top: 0 })).toBeNull();
+});

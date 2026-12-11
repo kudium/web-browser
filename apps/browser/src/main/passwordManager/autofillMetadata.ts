@@ -1,13 +1,18 @@
-import { compareScopedAutofill } from '../../browser/autofillPriority';
+import {
+  compareScopedAutofill,
+  deduplicateAutofill,
+} from '../../browser/autofillPriority';
 import type { VaultItem, DataOverride } from '../../browser/passwordManager';
 import { isProtectedField } from '../../browser/passwordManager';
 import { effectiveRecords } from './records';
 export function autofillMetadata(
   items: VaultItem[],
   overrides: DataOverride[],
+  identity?: (item: VaultItem) => string | undefined,
 ) {
   const project = (item: VaultItem) => ({
     id: item.id,
+    dedupeKey: identity?.(item),
     origin: item.origin,
     scope: item.scope,
     kind: item.kind,
@@ -22,6 +27,7 @@ export function autofillMetadata(
   });
   const byId = new Map(items.map((item) => [item.id, item]));
   return {
+    identityVersion: identity ? 1 : undefined,
     records: items.map(project),
     overrides: overrides.map((override) => {
       const base = byId.get(override.recordId);
@@ -69,15 +75,16 @@ export class AutofillMetadataCache {
           (item) => item.scope && item.scope !== scope && available(item.scope),
         ),
       ];
-    return records
-      .filter(
-        (item) =>
-          (!item.origin || item.origin === origin) &&
-          ['profile', 'knowledge', 'login'].includes(item.kind),
-      )
-      .sort(
-        (a, b) => compareScopedAutofill(a, b, { scope, origin }),
-      )
+    return deduplicateAutofill(
+      records
+        .filter(
+          (item) =>
+            (!item.origin || item.origin === origin) &&
+            ['profile', 'knowledge', 'login'].includes(item.kind),
+        )
+        .sort((a, b) => compareScopedAutofill(a, b, { scope, origin })),
+      (item) => item.dedupeKey,
+    )
       .slice(0, 50)
       .map(({ kind, canFillLogin, fields }) => ({
         kind,

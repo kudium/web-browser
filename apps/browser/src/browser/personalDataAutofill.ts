@@ -34,6 +34,7 @@ export function installPersonalDataAutofill(
   let movedPlacement = false;
   let popupPlacement: AutofillPopupPlacement | null = null;
   let movedPopupPlacement = false;
+  let cancelPopupTracking: (() => void) | null = null;
   let cancelPanelDrag: (() => void) | null = null;
   let dragging = false;
   let suppressClick = false;
@@ -68,23 +69,65 @@ export function installPersonalDataAutofill(
       return best > 0 && scores.filter((score) => score === best).length === 1;
     });
   };
-  const close = () => { cancelPanelDrag?.(); cancelPanelDrag = null; loginPrompt = false; dragging = false; generation++; openCurrent = null; refreshQuickFill = null; updateTriggers = null; host?.remove(); host = null; root = null; };
+  const close = () => { cancelPopupTracking?.(); cancelPopupTracking = null; cancelPanelDrag?.(); cancelPanelDrag = null; loginPrompt = false; dragging = false; generation++; openCurrent = null; refreshQuickFill = null; updateTriggers = null; host?.remove(); host = null; root = null; };
   const position = () => {
     if (!host || !target) return;
     const rect = target.getBoundingClientRect();
     host.style.left = `${Math.max(8, Math.min((placement.side === 'left' ? rect.left : rect.right) + placement.x, innerWidth - 68))}px`;
     host.style.top = `${Math.max(8, Math.min(rect.top + rect.height / 2 + placement.y, innerHeight - 34))}px`;
   };
+  const popupViewport = () => ({
+    left: window.visualViewport?.offsetLeft || 0,
+    top: window.visualViewport?.offsetTop || 0,
+    width: window.visualViewport?.width || innerWidth,
+    height: window.visualViewport?.height || innerHeight,
+  });
   const placePopup = (panel: HTMLDivElement, input: HTMLInputElement | HTMLTextAreaElement, desired?: { left: number; top: number }) => {
-    const size = panel.getBoundingClientRect();
-    const layout = popupGeometry.layoutAutofillPopup(input.getBoundingClientRect(), { width: innerWidth, height: innerHeight }, size, popupPlacement, desired);
+    const size = panel.getBoundingClientRect(), field = input.getBoundingClientRect();
+    const viewport = popupViewport();
+    const layout = popupGeometry.layoutAutofillPopup({
+      left: field.left - viewport.left, right: field.right - viewport.left,
+      top: field.top - viewport.top, bottom: field.bottom - viewport.top,
+    }, viewport, size, popupPlacement, desired && {
+      left: desired.left - viewport.left, top: desired.top - viewport.top,
+    });
     if (!layout) return null;
     panel.style.width = `${layout.width}px`;
     panel.style.maxHeight = `${layout.maxHeight}px`;
-    panel.style.left = `${layout.left}px`;
-    panel.style.top = layout.bottom === undefined ? `${layout.top}px` : 'auto';
-    panel.style.bottom = layout.bottom === undefined ? 'auto' : `${layout.bottom}px`;
+    panel.style.left = `${layout.left + viewport.left}px`;
+    panel.style.top = layout.bottom === undefined ? `${layout.top + viewport.top}px` : 'auto';
+    panel.style.bottom = layout.bottom === undefined ? 'auto' : `${innerHeight - viewport.top - viewport.height + layout.bottom}px`;
     return layout;
+  };
+  const trackPopup = (panel: HTMLDivElement, input: HTMLInputElement | HTMLTextAreaElement) => {
+    cancelPopupTracking?.();
+    let frame: number | undefined;
+    let previous = '';
+    const cancel = () => { if (frame !== undefined) cancelAnimationFrame(frame); frame = undefined; };
+    cancelPopupTracking = cancel;
+    const update = () => {
+      frame = undefined;
+      if (disposed || !panel.isConnected || !input.isConnected) { cancel(); return; }
+      const field = input.getBoundingClientRect(), viewport = popupViewport();
+      const context = [field.left, field.right, field.top, field.bottom, viewport.left, viewport.top, viewport.width, viewport.height].join(',');
+      if (context !== previous) {
+        previous = context;
+        if (!placePopup(panel, input)) { close(); return; }
+      }
+      // Check actual rendered bounds too, including transformed fixed-position ancestors.
+      const bounds = panel.getBoundingClientRect();
+      const overlap = bounds.width > 0 && bounds.height > 0 &&
+        bounds.right > field.left - 4 && bounds.left < field.right + 4 &&
+        bounds.bottom > field.top - 4 && bounds.top < field.bottom + 4;
+      const outside = bounds.width > 0 && bounds.height > 0 && (
+        bounds.left < viewport.left + 7.5 || bounds.right > viewport.left + viewport.width - 7.5 ||
+        bounds.top < viewport.top + 7.5 || bounds.bottom > viewport.top + viewport.height - 7.5);
+      if (overlap || outside) { close(); return; }
+      // Only an open popup samples two element bounds. Animation transforms have no
+      // reliable resize/mutation event, so validate before each rendered frame.
+      frame = requestAnimationFrame(update);
+    };
+    update();
   };
   const makePanelDraggable = (panel: HTMLDivElement, header: HTMLDivElement, input?: HTMLInputElement | HTMLTextAreaElement) => {
     header.title = 'Drag to reposition';
@@ -186,7 +229,7 @@ export function installPersonalDataAutofill(
     const update = button('Update existing data', () => finish(true));
     prompt.append(update, button('Cancel', () => finish(false))); panel.append(prompt); update.focus();
   });
-  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.saved-confirmation{display:flex;align-items:flex-start;gap:8px;padding:10px 8px 8px;line-height:1.45;overflow-wrap:anywhere}.saved-confirmation svg{flex:0 0 16px;margin-top:1px;color:light-dark(#268344,#75cf94)}.saved-confirmation span{min-width:0}.confirmation-actions{display:flex;justify-content:flex-end;padding:0 4px 4px}.panel .confirmation-actions button{width:auto;padding:6px 10px}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:12px;font-weight:500;color:light-dark(#202124,#f4f4f5)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 30px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
+  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.saved-confirmation{display:flex;align-items:flex-start;gap:8px;padding:10px 8px 8px;line-height:1.45;overflow-wrap:anywhere}.saved-confirmation svg{flex:0 0 16px;margin-top:1px;color:light-dark(#268344,#75cf94)}.saved-confirmation span{min-width:0}.confirmation-actions{display:flex;justify-content:flex-end;padding:0 4px 4px}.panel .confirmation-actions button{width:auto;padding:6px 10px}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:12px;font-weight:500;color:light-dark(#202124,#f4f4f5)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:auto;height:26px;padding:3px 7px;font-size:11px;font-weight:500;white-space:nowrap;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 78px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
   const applyPanelStyles = (shadow: ShadowRoot) => {
     // Inline <style> elements remain subject to the website's CSP inside
     // a closed shadow root. Constructed sheets keep browser UI styled on
@@ -321,6 +364,8 @@ export function installPersonalDataAutofill(
       manage.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>';
       const headerActions = document.createElement('div'); headerActions.className = 'header-actions'; headerActions.append(save, manage, dismiss);
       header.append(title, headerActions); panel.append(header, content); root?.append(panel);
+      trackPopup(panel, input);
+      if (!panel.isConnected) return;
       if (manual === 'save' || manual === 'save-form' || manual === 'save-page') { await actions.get(save)?.(); return; }
       const addActions = () => {
         if (input.type === 'password') content.append(button('Generate strong password', () => {
@@ -640,8 +685,11 @@ export function installPersonalDataAutofill(
             entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); card.append(entry);
           }
           if (input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
-            const fill = button('Fill this form', () => { void fillForm(record); });
-            fill.className = 'fill-form'; fill.setAttribute('aria-label', `Fill form: ${record.title}`); fill.title = 'Fill this form'; const label=document.createElement('span'); label.className='visually-hidden'; label.textContent=fill.textContent; fill.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h4M5 21h4M7 3v18M16 3h4M16 21h4M18 3v18M7 8H4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h3M18 8h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/></svg>'; fill.append(label); heading.append(fill);
+            const fill = button('Fill form', () => { void fillForm(record); });
+            fill.className = 'fill-form';
+            fill.setAttribute('aria-label', `Fill form: ${record.title}`);
+            fill.title = 'Fill this form';
+            heading.append(fill);
           }
           appendCard();
         }
@@ -898,6 +946,7 @@ export function installPersonalDataAutofill(
   document.addEventListener('keydown', onKey);
   const closeField = () => { if (!loginPrompt) close(); };
   addEventListener('scroll', closeField, true); addEventListener('resize', closeField); addEventListener('pagehide', close);
+  window.visualViewport?.addEventListener('scroll', closeField); window.visualViewport?.addEventListener('resize', closeField);
   bridge.on('personal-data-autofill-command', (_event, command) => {
     if (!enabled || disposed || !command || typeof command !== 'object' || !['pick', 'save', 'fill', 'save-form', 'save-page'].includes(command.action)) return;
     const clicked = document.elementFromPoint(command.x, command.y);
@@ -965,5 +1014,6 @@ export function installPersonalDataAutofill(
     document.removeEventListener('pointerdown', onPointer, true);
     document.removeEventListener('keydown', onKey);
     removeEventListener('scroll', closeField, true); removeEventListener('resize', closeField); removeEventListener('pagehide', close);
+    window.visualViewport?.removeEventListener('scroll', closeField); window.visualViewport?.removeEventListener('resize', closeField);
   };
 }

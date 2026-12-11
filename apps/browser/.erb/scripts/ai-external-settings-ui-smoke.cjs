@@ -87,6 +87,13 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
           );
         }
       };
+      const testTunnelHelp=async()=>{
+        await run(`if(!document.querySelector('.ai-manual-connection').open)document.querySelector('.ai-manual-connection summary').click()`);await pause(100);
+      await run(`(()=>{const e=document.getElementById('ai-mcp-format');e.value='tunnel';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(100);
+      assert(await run(`(()=>{const e=document.getElementById('ai-mcp-tunnel-help'),row=e.closest('.preference-row'),r=e.getBoundingClientRect(),p=row.getBoundingClientRect();return r.width>=140&&r.left-p.left>=12&&p.bottom-r.bottom>=12&&document.querySelector('.preference-card-note > summary')?.textContent==='Tunnel requirements';})()`),'Tunnel help and requirements use padded settings content');
+      await run(`document.getElementById('ai-mcp-tunnel').scrollIntoView({block:'center'})`);await pause(100);await capture('tunnel-help');
+      };
+      if(process.env.KUDIUM_CARD_HELP_ONLY==='1'){await testTunnelHelp();win.destroy();console.log('PASS padded tunnel help '+width+'px '+theme);continue;}
       assert.equal(await run(`document.querySelectorAll('[aria-label="Enable external control"]').length`),1);
       assert(await run(`![...document.querySelectorAll('button')].some(e=>e.textContent==='Enable')`));
       assert.equal(await run(`document.querySelectorAll('[aria-label^="Permission ceiling for"]').length`),2);
@@ -127,6 +134,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       assert(await run(`!!document.querySelector('[aria-label="MCP configuration"]').value.includes('disposable-fixture-token')`));
       await run(`document.querySelector('.ai-manual-connection').scrollIntoView({block:'start'})`);await pause(180);await capture('advanced');
       assert(await run(`document.documentElement.scrollWidth<=innerWidth`),'Full settings fit narrow screen');
+      await testTunnelHelp();
       await win.loadFile(path.join(root,'index.html'),{query:{theme,empty:'true'}});await pause(160);
       assert.equal(await run(`document.querySelectorAll('.ai-clients').length`),0,'No duplicate empty client list');
       assert.equal(await run(`document.querySelectorAll('.feature-empty-state').length`),1);

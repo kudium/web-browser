@@ -186,8 +186,9 @@ it.each([
           return;
         }
         const fill = [...shadow.querySelectorAll('button')].find(
-          (button) => button.textContent === 'Fill this form',
+          (button) => button.className === 'fill-form',
         )!;
+        expect(fill.textContent).toBe('Fill form');
         clicks.get(fill)!({ isTrusted: true } as Event);
         await flush();
       } else if (mode === 'multiple websites') {
