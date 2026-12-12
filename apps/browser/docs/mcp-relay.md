@@ -197,3 +197,79 @@ from its local token alone. After deploying the database migration, reconnect th
 device and its assistant once. Subsequent service restarts retain its identity.
 Explicitly removed devices and revoked or expired connector tokens still require
 fresh authorization.
+
+## Account session health
+
+Account sign-in and encrypted sync share one OS-encrypted credential. The desktop
+checks the existing signed session at startup and hourly while running, including
+when encrypted sync is off. Focus and wake trigger a fresh check, coalescing any
+request already in flight. The existing Better Auth session endpoint renews valid
+sessions according to its daily renewal policy. Network failures retain sign-in
+and retry after a minute; they never discard the credential or enable encrypted sync.
+
+A rejected or expired session is retained as account identity with an explicit
+sign-in-required state, including after restart. Signing in again to the same
+account preserves its encryption key and device identity. This does not revive
+expired or revoked credentials, use another group's website cookies, or replace
+an existing relay device. A paired relay uses its independent device token and
+can remain connected while account sign-in needs renewal.
+
+Account changes update relay settings through a shared main-process subscription.
+Failed pairing is published as status feedback. Settings status requests have a
+five-second deadline and pairing controls have a forty-second deadline; either
+failure leaves recovery controls available. Socket connection and heartbeat
+checks retain their independent deadlines, retry backoff and saved device identity.
+
+## Simple relay controls
+
+Cloud relay shows **Sign in** for a signed-out account and one on/off switch for
+an available account. Sign in starts the existing desktop account authorization
+in this section, showing the same approval code and cancellation controls as Sync.
+It never enables encrypted sync or remote access automatically. Account updates
+replace the sign-in controls with the switch without reopening Preferences.
+
+Turning the switch on starts the existing External control service if needed,
+then links the account-backed device on first use. Later toggles reuse its saved
+identity and connector permissions. A rejected device is linked again only after
+an explicit enable or retry. Turning it off drops local remote access immediately.
+Manual pairing, Project tools, connector permissions and device management remain
+in the collapsed Connection details disclosure. The connector URL stays available
+while enabled. No separate Pair or Connect step is required in the normal flow.
+
+## Connecting an assistant
+
+Cloud relay is a remote MCP server using Streamable HTTP over HTTPS and OAuth
+2.1. Cloud sync is a separate encrypted data synchronization feature and does
+not expose browser tools to assistants. An assistant application or MCP client
+must support remote MCP with OAuth; the model itself does not connect directly.
+
+Turn Cloud relay on, copy its Connector URL, and add that URL in the assistant’s
+remote MCP or connector settings. Complete the requested sign-in and approve the
+connection in Kudium, choosing its access limit. Keep Kudium running with the
+relay on while using the assistant. Third-party clients use the relay’s OAuth
+flow, not the private device token. The UI keeps these steps in the collapsed
+Connect an assistant guide beside the URL.
+
+In External AI → MCP connection, choose **Cloud relay (OAuth)** from
+**Client configuration** to copy the remote MCP snippet. It contains the
+connector URL only, with no local bearer token or private device credentials.
+Turning relay off clears the snippet. The assistant completes OAuth and the
+existing Kudium approval flow when it connects.
+
+The client configuration picker shows controls for the selected connection only.
+**HTTPS / tunnel** offers Cloudflare (a temporary address using installed
+`cloudflared`) or a custom endpoint, with requirements in the shared info hint.
+**Cloud relay (OAuth)** shows account sign-in and the relay switch in place.
+Connection state and drafts are retained when switching options. Cloud relay hides its MCP snippet until account sign-in completes. The snippet
+area otherwise stays visible, with compact setup guidance
+until the selected connection has an endpoint. It then displays the generated
+configuration automatically. Copying remains disabled while it is off or starting.
+
+MCP connection settings stay visible near the External control switch, before
+coding-agent setup and personal agents. Only connection diagnostics use a
+collapsed disclosure; transport selection and the available snippet do not.
+
+Public MCP URLs use HTTP(S), while the browser device connection uses WS(S).
+Upgrade requests must map their WebSocket scheme back to HTTP(S) when advertising
+connector URLs. Kudium also normalizes older relay hello URLs before exposing
+status or copying a snippet, preserving URL validation and local-only HTTP.

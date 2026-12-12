@@ -4,6 +4,26 @@ export interface AccountRelayDevice {
   deviceId: string;
   deviceToken: string;
 }
+const listeners = new Set<() => void>();
+let lastStatus = '';
+export function notifyAccountRelayChanged() {
+  const value = JSON.stringify(accountRelayStatus());
+  if (value === lastStatus) return;
+  lastStatus = value;
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      /* Account listeners cannot break persistence. */
+    }
+  }
+}
+export function onAccountRelayChanged(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 let provider:
   | {
       create: () => Promise<AccountRelayDevice>;
@@ -12,12 +32,16 @@ let provider:
   | undefined;
 export function registerAccountRelay(
   create: () => Promise<AccountRelayDevice>,
-  status: () => MCPRelayAccountStatus
+  status: () => MCPRelayAccountStatus,
 ) {
   const current = { create, status };
   provider = current;
+  notifyAccountRelayChanged();
   return () => {
-    if (provider === current) provider = undefined;
+    if (provider === current) {
+      provider = undefined;
+      notifyAccountRelayChanged();
+    }
   };
 }
 export function accountRelayStatus(): MCPRelayAccountStatus {
@@ -36,7 +60,8 @@ export function createAccountRelayDevice() {
   if (!status.available) throw new Error(status.reason);
   if (!status.signedIn)
     throw new Error(
-      'Sign in to Kudium in Preferences → Sync, then connect the relay.'
+      status.reason ||
+        'Sign in to Kudium in Preferences → Sync, then connect the relay.',
     );
   return provider!.create();
 }

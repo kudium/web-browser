@@ -89,6 +89,23 @@ describe.skipIf(!url)('Better Auth with PostgreSQL', () => {
     expect((await call('/api/auth/reset-password', 'POST', resetBody)).status).toBe(400);
     expect((await call('/api/auth/sign-in/email', 'POST', { email: mailEmail, password: resetBody.newPassword })).status).toBe(200);
   });
+  test('renews an active signed desktop session without another login or encrypted sync request', async () => {
+    const signin = await request('/api/auth/sign-in/email', 'POST', { email, password });
+    expect(signin.status).toBe(200); const result = await signin.json();
+    const signed = signin.headers.get('set-auth-token')!;
+    // A session last renewed two days ago is still valid and is due for renewal.
+    const previousExpiry = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    await db.update(authSession).set({ expiresAt: previousExpiry }).where(eq(authSession.token, result.token));
+    const renewal = await request('/api/auth/get-session', 'GET', undefined, { Authorization: `Bearer ${signed}` });
+    expect(renewal.status).toBe(200);
+    const renewed = await renewal.json();
+    expect(renewed.user.id).toBe(result.user.id);
+    expect(new Date(renewed.session.expiresAt).getTime()).toBeGreaterThan(previousExpiry.getTime() + 24 * 60 * 60 * 1000);
+    const renewedSigned = renewal.headers.get('set-auth-token');
+    expect(renewedSigned).toBeTruthy();
+    expect((await request('/v1/sync/status', 'GET', undefined, { Authorization: `Bearer ${renewedSigned}` })).status).toBe(200);
+    expect((await request('/v1/sync/status', 'GET', undefined, { Authorization: `Bearer ${signed}` })).status).toBe(200);
+  });
   test('expires sessions through the database instead of trusting a cached token', async () => {
     const signin = await request('/api/auth/sign-in/email', 'POST', { email, password });
     expect(signin.status).toBe(200); const result = await signin.json();

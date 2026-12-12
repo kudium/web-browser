@@ -28,6 +28,16 @@ module.exports = async ({client,host,first,url,root,content,downloadManager}) =>
   for(let i=0;i<100 && !clicked;i++) {clicked=downloadManager.getDownloadsForContents(first.webContents).find(record=>!before.has(record.id));if(!clicked)await new Promise(resolve=>setTimeout(resolve,20));}
   assert(clicked?.aiManaged && !clicked.awaitingSaveLocation,'Approved clicks save without another Save dialog');
   await call('get_download',{downloadId:clicked.id,timeoutMs:30000});
+  // Observe a new download from page code while the agent waits for its event.
+  const waitingEvent=call('wait_event',{event:'download',timeoutMs:5000});
+  await new Promise(resolve=>setTimeout(resolve,100));
+  // Simulate the human's save destination for this page-authored download.
+  first.webContents.session.once('will-download',(_event,item)=>item.setSavePath(path.join(root,'event-download.txt')));
+  await first.webContents.executeJavaScript('document.querySelector("a[download]").click();undefined');
+  const downloadEvent=content(await waitingEvent);
+  assert.equal(downloadEvent.event,'download');assert(downloadEvent.downloadId);
+  const eventFile=content(await call('get_download',{downloadId:downloadEvent.downloadId,timeoutMs:30000}));
+  assert(eventFile.available && !eventFile.aiManaged && !eventFile.awaitingSaveLocation,'Observation does not authorize AI-managed saving');
   const deleted = content(await call('control_download',{downloadId:start.downloadId,action:'delete'}));
   assert(deleted.deleted && !fs.existsSync(file.file.path));
   assert((await call('read_download',{downloadId:start.downloadId})).isError);
@@ -41,6 +51,18 @@ module.exports = async ({client,host,first,url,root,content,downloadManager}) =>
   await invoke('ai-permissions','ask');
   let reviews=0;dialog.showMessageBox=async()=>{reviews++;return {response:0};};
   const declined = await call('download_file',{url:url+'ai-download'});
-  assert(declined.isError && reviews===1,'Download creation retains Ask-first permission review');
-  console.log('PASS: real AI downloads bypass the Save picker only after authorization; unique files, read pagination, click downloads, owned deletion, delayed-response Stop and declined requests are verified.');
+  let denied = declined.isError;
+  if (!denied) {
+    let operation=content(declined);
+    assert(operation.pending && operation.operationId, JSON.stringify(operation));
+    const operationId=operation.operationId;
+    for(let i=0;i<100 && operation.pending;i++) {
+      await new Promise(resolve=>setTimeout(resolve,20));
+      operation=content(await client.callTool({name:'get_operation',arguments:{operationId}}));
+    }
+    denied=!!operation.error;
+  }
+  assert(denied && reviews===1,'Download creation retains Ask-first permission review');
+  assert.deepEqual(downloadManager.getDownloadsForContents(first.webContents).map(record=>record.id),savedIds,'Denied requests create no download');
+  console.log('PASS: real AI downloads bypass the Save picker only after authorization; download events, unique files, read pagination, click downloads, owned deletion, delayed-response Stop and declined requests are verified.');
 };

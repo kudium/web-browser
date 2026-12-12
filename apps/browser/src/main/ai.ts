@@ -11,7 +11,7 @@ import { readAIDownloadFile } from './aiDownloadFiles';
 import { listAINoteData } from './aiNoteReads';
 import { MCPAccessReview, focusMCPApproval } from './mcpApproval';
 import { registerWorkspaceAccess } from './aiWorkspaceAccess';
-import { createAccountRelayDevice, accountRelayStatus } from './accountRelay';
+import { createAccountRelayDevice, accountRelayStatus, onAccountRelayChanged } from './accountRelay';
 import { appleFillRequested } from './aiAppleIntent';
 import { capabilityFailure } from '../browser/aiCapabilityContracts';
 import { AICompletionContract } from './aiCompletionContract';
@@ -193,6 +193,7 @@ import { addRequestRule } from './requestRules';
 import { diffAISnapshot } from '../browser/aiSnapshotDiff';
 import { watchAITabDocument } from './aiTabs';
 import { observeAIPage } from './aiObservation';
+import { aiEvaluateRequest, evaluationFrame, evaluateAIPage, type AIEvaluateResult } from './aiEvaluate';
 import { AIDialogs, AIDepartureBlockedError } from './aiDialogs';
 import { runAIAct, AIStepDispatch, AIStepReceipt } from './aiRun';
 import { AIScriptAPI } from './aiScriptApi';
@@ -340,7 +341,8 @@ export function readAIPage(
   maxText = 18000,
   wantedLabel = '',
   wantedRole = '',
-  wantedNode?: Element
+  wantedNode?: Element,
+  allowHiddenFileInput = false
 ) {
   const labelFor = (node: Element) => {
     const root = node.getRootNode() as Document | ShadowRoot;
@@ -484,8 +486,8 @@ export function readAIPage(
         ) || (getComputedStyle(node).cursor === 'pointer' && !!labelFor(node) && !Array.from(node.children).some(child => labelFor(child) === labelFor(node!))) || (!!wantedLabel && labelFor(node) === wantedLabel &&
           !['HTML', 'BODY'].includes(node.tagName) &&
           !Array.from(node.children).some(child => labelFor(child) === wantedLabel))) &&
-        node.getClientRects().length &&
-        getComputedStyle(node).visibility !== 'hidden' &&
+        ((allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file') ||
+          (node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')) &&
         (!wantedLabel || labelFor(node) === wantedLabel) &&
         (!wantedRole || roleFor(node) === wantedRole) &&
         (!wantedNode || node === wantedNode)
@@ -509,6 +511,7 @@ export function readAIPage(
     createdAt: Date.now(),
     entries: nodes.map((node, index) => ({
       node,
+      uploadOnly: allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file',
       signature: signature(node),
       optionReceipts:
         node instanceof HTMLSelectElement
@@ -705,11 +708,15 @@ export function findAIElement(label: string) {
 }
 
 /**
- * Resolve one selector to exactly one visible element, or throw. Forms:
+ * Resolve one selector to exactly one visible element, or throw. Uploads alone
+ * may opt into hidden native file inputs. Forms:
  * css=<selector>, xpath=<expression>, href=<url or path>, text=<label>,
  * role=<role>[name=<label>]. Runs in the isolated world like read_page.
  */
-export function resolveAISelector(selector: string): Element {
+export function resolveAISelector(
+  selector: string,
+  allowHiddenFileInput = false
+): Element {
   const labelFor = (node: Element) => {
     const root = node.getRootNode() as Document | ShadowRoot;
     const labelledBy = (node.getAttribute('aria-labelledby') || '')
@@ -780,8 +787,8 @@ export function resolveAISelector(selector: string): Element {
     return 'generic';
   };
   const visible = (node: Element) =>
-    node.getClientRects().length > 0 &&
-    getComputedStyle(node).visibility !== 'hidden';
+    (allowHiddenFileInput && node instanceof HTMLInputElement && node.type === 'file') ||
+    (node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden');
   const everywhere = (visit: (root: Document | ShadowRoot) => void) => {
     const walk = (root: Document | ShadowRoot) => {
       visit(root);
@@ -1035,8 +1042,8 @@ export function actAIPage(
   let node = entry?.node as HTMLElement | undefined;
   const usable = (candidate: HTMLElement | undefined): candidate is HTMLElement =>
     !!candidate?.isConnected &&
-    candidate.getClientRects().length > 0 &&
-    getComputedStyle(candidate).visibility !== 'hidden';
+    ((entry.uploadOnly === true && ['inspect', 'file_info'].includes(action) && candidate instanceof HTMLInputElement && candidate.type === 'file') ||
+      (candidate.getClientRects().length > 0 && getComputedStyle(candidate).visibility !== 'hidden'));
   if (!usable(node) || (node && entry.signature !== signatureOf(node))) {
     // A re-rendered page often replaces nodes in place. For low-risk actions,
     // re-resolve the ref by its recorded fingerprint when exactly one visible
@@ -1151,6 +1158,8 @@ export function actAIPage(
         node instanceof HTMLInputElement && node.type === 'password',
       downloadURL: node instanceof HTMLAnchorElement && /^https?:/.test(node.href) ? node.href : undefined,
       fileInput: node instanceof HTMLInputElement && node.type === 'file',
+      hiddenFileInput: node instanceof HTMLInputElement && node.type === 'file' &&
+        (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden'),
       sensitiveAction,
       safeInteraction:
         !sensitiveAction &&
@@ -1852,6 +1861,8 @@ return function registerScopedAI(
       return {response:1, checkboxChecked:false};
     };
     const mode = effectiveAccessMode();
+    if (name === 'evaluate' && (mode === 'full' || (!forceReview && trustedGroup() &&
+        executionState().externalClient?.ceiling !== 'standard' && executionState().externalClient?.ceiling !== 'ask'))) return allowed();
     const privateReview =
       forcePrivateReview ||
       ((executionState().externalRun ? mcp.privateDataDisclosed() : executionState().disclosureTaskPrivate) &&
@@ -2750,7 +2761,9 @@ return function registerScopedAI(
     const url =
       name === 'wait_for_email'
         ? EMAIL_TAINT_ORIGIN
-        : read?.url ?? access.tabs().find((item) => item.id === tabId)?.url;
+        : name === 'evaluate' && !aiOrigin(read?.url)
+          ? access.tabs().find((item) => item.id === tabId)?.url
+          : read?.url ?? access.tabs().find((item) => item.id === tabId)?.url;
     executionState().taint.setOwnOrigins(workspaceOwnOrigins(scopeManifest()));
     executionState().taint.read(url);
   };
@@ -3078,6 +3091,7 @@ return function registerScopedAI(
   ): Promise<any> => {
     signal.throwIfAborted();
     privateBinding?.check();
+    if (name === 'evaluate') aiEvaluateRequest(args);
     // Claims are held until this controller's request/run ends. Discovery does
     // not reserve the focused page; nested run steps claim their actual targets.
     // One engine path: a run is ordinary tool calls under one controller lease,
@@ -3122,7 +3136,7 @@ return function registerScopedAI(
           const { text: _typed, ...rest } = stepArgs;
           executionState().activeRun!.trace.push({
             tool: step,
-            args: step === 'type' ? { ...rest, text: typeof stepArgs.text === 'string' ? stepArgs.text : '' } : stepArgs,
+            args: step === 'evaluate' ? {tabId:stepArgs.tabId,frameId:stepArgs.frameId,intent:stepArgs.intent} : step === 'type' ? { ...rest, text: typeof stepArgs.text === 'string' ? stepArgs.text : '' } : stepArgs,
             ...(typeof element?.label === 'string' ? { label: element.label as string } : {}),
             ...(typeof element?.role === 'string' ? { role: element.role as string } : {}),
             ...(stepTab ? { tabId: stepTab } : {}),
@@ -3189,6 +3203,7 @@ return function registerScopedAI(
       );
       try {
         const api = new AIScriptAPI(runStep, {
+          intent,
           scopeTab: () =>
             typeof args.tabId === 'string' ? args.tabId : scopeTab(),
           ownedTabs: () => [...(executionState().activeRun?.ownedTabs ?? [])],
@@ -4647,6 +4662,39 @@ return function registerScopedAI(
       contents = access.contents(id);
       if (!contents || contents.isDestroyed()) throw new Error('Tab is sleeping. Use select_tab with this tabId to wake it, then retry.');
     }
+    if (name === 'evaluate') {
+      const request = aiEvaluateRequest(args);
+      const targetContents = contents;
+      const started = Date.now();
+      let frameURL = '';
+      try {
+        return await bindAction(tab, signal, async check => {
+          const frame = await evaluationFrame(targetContents, request.frameId, signal);
+          frameURL = frame.url;
+          check();
+          const mode = effectiveAccessMode();
+          const trusted = trustedGroup() &&
+            executionState().externalClient?.ceiling !== 'standard' &&
+            executionState().externalClient?.ceiling !== 'ask';
+          const answer = await approve(name, {
+            type: 'question', signal,
+            message: `Run script in page: ${request.intent}. Script can read and change page content.`,
+            detail: `Tab: ${targetContents.getTitle() || tab?.name || request.tabId}\nFrame: ${frame.url}`,
+            buttons: ['Cancel', 'Run script'], defaultId: 0, cancelId: 0,
+          }, false, mode !== 'full' && !trusted, false, false, {reviewOrigin: aiOrigin(frame.url)});
+          check();
+          signal.throwIfAborted();
+          if (answer.response !== 1)
+            throw new Error('User declined page evaluation. Script was not run.');
+          const result = await evaluateAIPage(targetContents, request, frame, signal);
+          if (result.ok) check();
+          return result;
+        });
+      } catch (error) {
+        return {ok: false, logs: [], error: (error as Error).message,
+          url: frameURL, durationMs: Date.now() - started};
+      }
+    }
     if (name === 'request_personal_data') {
       return bindAction(tab, signal, async (checkOwner, retainUntil) => {
         const epoch = personalDataRevision();
@@ -5457,6 +5505,12 @@ return function registerScopedAI(
         throw new Error('Only webpage frames can be controlled.');
       frameURL = frame.url;
     }
+    // Selector uploads share the protocol world so hidden inputs can be resolved
+    // by DOM identity rather than requiring a visible hit-test point.
+    const protocolUpload =
+      name === 'upload_files' &&
+      typeof args.selector === 'string' &&
+      args.elementId === undefined;
     // Each frame keeps its target map in an isolated JavaScript world.
     const pageProgram = (code: string, programSignal = signal) => {
       privateBinding?.check();
@@ -5470,6 +5524,7 @@ return function registerScopedAI(
         if (frameId)
           return executeAIFrame(contents, frameId, code, executionSignal);
         if (
+          protocolUpload ||
           !contents.getURL() ||
           contents.getURL() === 'about:blank' ||
           tab.openerTabId ||
@@ -5944,7 +5999,7 @@ return function registerScopedAI(
       const found = await pageProgram(
         `(() => { const node = (${resolveAISelector.toString()})(${JSON.stringify(
           args.selector
-        )}); return (${readAIPage.toString()})(0, '', '', node); })()`
+        )},${name === 'upload_files'}); return (${readAIPage.toString()})(0, '', '', node,${name === 'upload_files'}); })()`
       );
       if (found.elements.length !== 1)
         throw new Error(
@@ -6256,18 +6311,24 @@ return function registerScopedAI(
           return found.backendNodeId as number;
         });
       const locate = async () =>
-        frameId
+        frameId || observed.hiddenFileInput
           ? withAIFrame(
               contents,
-              frameId,
+              frameId ||
+                (await listAIFrames(contents, signal)).find(
+                  (item) => !item.parentId
+                )!.id,
               signal,
               async (send, runProgram, pointer) => {
-                const point = await runProgram(
-                  `(${actionSource()})("file_point",${target},"",${JSON.stringify(
-                    observed.snapshotId
-                  )})`
+                if (!observed.hiddenFileInput) {
+                  const point = await runProgram(
+                    `(${actionSource()})("file_point",${target},"",${JSON.stringify(observed.snapshotId)})`
+                  );
+                  await pointer(point, undefined, false);
+                }
+                await runProgram(
+                  `(${actionSource()})("file_info",${target},"",${JSON.stringify(observed.snapshotId)})`
                 );
-                await pointer(point, undefined, false);
                 const node = await runProgram(
                   `window.kudiumbrowserAISnapshot.entries[${target}].node`,
                   false
@@ -6825,15 +6886,29 @@ return function registerScopedAI(
     const identity = activityIdentity();
     const tabId = typeof args.tabId === 'string' ? args.tabId : AI_TOOL_FIELDS[name]?.includes('tabId') ? scopeTab() : undefined;
     const started = Date.now();
+    const recordEvaluation = (result: AIEvaluateResult) => {
+      if (name !== 'evaluate') return;
+      audit.append({time:new Date().toISOString(), agent:identity.agent, kind:'evaluate', tabId,
+        url:result.url, intent:typeof args.intent === 'string' ? args.intent.slice(0,200) : '',
+        sourceSha256:createHash('sha256').update(typeof args.source === 'string' ? args.source : '').digest('hex'),
+        ok:result.ok, ...(result.error ? {error:result.error} : {}), durationMs:result.durationMs, steps:[], approvals:[]});
+    };
     const kind = name === 'set_scope' || name === 'switch_group' ? 'scope' as const : 'tool' as const;
     const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
     try {
       const result = await executeTool(...parameters);
+      if (name === 'evaluate') recordEvaluation(result);
       const failed = result && typeof result === 'object' && (result.ok === false || result.isError === true || typeof result.error === 'string');
       finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
       return result;
     } catch (error) {
       finishActivity(log?.id, { ...identity, tabId, tool: name, kind, status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
+      if (name === 'evaluate') {
+        const result: AIEvaluateResult = {ok:false,logs:[],error:(error as Error).message,
+          url:tabId && scopedAITabs(access.tabs(), executionState().groupId).some(item => item.id === tabId) ? access.contents(tabId)?.getURL() || '' : '',durationMs:Date.now()-started};
+        recordEvaluation(result);
+        return result;
+      }
       throw error;
     }
   };
@@ -8862,6 +8937,7 @@ return function registerScopedAI(
       if (!host.isDestroyed()) sendUI('ai-mcp-relay-changed', status);
     },
   });
+  const stopRelayAccountChanges = privateMode ? undefined : onAccountRelayChanged(() => relay?.accountChanged());
   relay.mcpChanged(mcp.status().enabled && mcp.status().running).catch(() => {});
   const resumeRelay = () => {
     if (relay?.status().enabled && mcp.status().enabled && mcp.status().running)
@@ -9164,6 +9240,7 @@ return function registerScopedAI(
     executionState().externalAccessReview.cancel();
     executionState().externalRun?.abort();
     executionState().dialogs.stop().catch(() => {});
+    stopRelayAccountChanges?.();
     relay?.dispose().catch(() => {});
     powerMonitor?.removeListener('resume', resumeRelay);
     relay = undefined;

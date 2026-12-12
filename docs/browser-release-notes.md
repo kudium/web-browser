@@ -1,9 +1,10 @@
-A cleaner sidebar, a simpler welcome tour and more reliable Mac builds.
+More capable external AI tools and clearer browser connections.
 
-- Folder and group labels align consistently, with quieter disclosure controls and shallow nesting. Hover actions preserve title and icon placement.
-- Pointer movement over clipped sidebar rows no longer scrolls or focuses them. Keyboard navigation still reveals the selected row.
-- The welcome tour uses one focused illustration per chapter and compact features, preserving optional setup and progress.
-- Apple Silicon and Intel builds install and verify their own native PDF rendering dependencies.
-- Installer uploads retry safely and reuse completed files. Independent architecture builds record phase timings, with parallel packaging available as an optional mode when resources permit.
+- External AI can use evaluate to read or change exact DOM state in a selected frame, including about:srcdoc editors, with existing scope checks, explicit script consent, timeouts and private audit receipts.
+- File uploads resolve hidden native inputs in main frames, open shadow roots and cross-origin frames. Private staged file transfer and the Page upload API use the same consent and verified-selection checks.
+- Cloud relay drops stale sessions after local MCP credentials rotate. Connection diagnostics explain expired accounts and missing device registration, with bounded checks and recovery actions.
+- External AI settings keep MCP configuration visible and show the controls for the selected connection method. Account sign-in and relay approval reuse shared browser dialogs with clearer permission descriptions.
+- Desktop account sessions renew while encrypted sync is paused. Expired sessions request sign-in without discarding saved account data; offline failures retain the existing account.
+- Favorite tabs no longer show redundant active-tab locator controls.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

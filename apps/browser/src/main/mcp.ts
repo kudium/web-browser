@@ -44,6 +44,7 @@ import {
   AI_TOOL_REQUIRED as required,
   aiToolParameters,
   AI_SCRIPT_API_DESCRIPTION,
+  AI_EVALUATE_DESCRIPTION,
 } from '../browser/aiToolSchemas';
 import { KUDIUM_AGENT_CONTRACT_VERSION, MCP_GUIDE, MCP_ACCESS_AND_NOTES_GUIDE, MCPConnection, MCPStatus } from '../browser/mcp';
 import { PERSONAL_AGENTS } from '../browser/personalAgents';
@@ -198,7 +199,7 @@ const descriptions: Record<MCPTool, string> = {
   get_download:
     'Inspect a downloadId from this tab. Completed files include a local path only when an existing regular file matches the recorded byte count. Other states or missing/changed files report available:false. awaitingSaveLocation:true means the human must choose a native save destination. Optional timeoutMs (100–30000) waits on this same download; timeout returns timedOut:true. Never retrigger the download.',
   upload_files:
-    'Attach local files or one folder to an observed visible file input or a visible button that opens a file chooser. Folder targets must accept directory uploads; pass exactly one absolute folder path (up to 5000 regular files, including hidden files; no nested symlinks). Requires absolute paths array, elementId, snapshotId and native approval showing files and destination. Verifies the entire selection and returns fileCount plus up to 100 filenames/sizes (truncated:true for larger folders), including relativePath for folder entries. The button or selection may submit or upload immediately; read afterward to verify. Supports frameId from list_frames.',
+    'Attach local files or private stage_upload uploadIds to an observed file input or visible chooser button. Supply elementId/snapshotId or one unambiguous selector; a selector can resolve hidden native file inputs in main frames, open shadow roots or frameId from list_frames, including about:srcdoc. Folder targets must accept directory uploads; pass exactly one absolute folder path (up to 5000 regular files; no nested symlinks). Existing scope and native approval showing files and destination apply. Verifies selection and returns fileCount plus up to 100 filenames/sizes, with truncated:true for larger folders and relativePath for folder entries. Attachment may upload immediately; read afterward to verify.',
   click_at:
     'Click with native pointer input. Default coordinateSpace:element uses offsets inside elementId. coordinateSpace:viewport uses page CSS coordinates x/y and a recent snapshotId, without elementId. Hit-testing resolves the actual visible control and ordinary permissions still apply; scrolling/resizing requires a fresh snapshot.',
   click:
@@ -241,6 +242,7 @@ const descriptions: Record<MCPTool, string> = {
   write_clipboard: 'Write AI-supplied text to the clipboard under current permissions.',
   fill_form: 'Fill ordered controls by selector with text, values or checked. Reuses ordinary permissions, does not submit. Returns per-field receipts, final verification and a snapshot. Set country/select controls before dependent phone fields; verification reports resets.',
   run_script: AI_SCRIPT_API_DESCRIPTION,
+  evaluate: AI_EVALUATE_DESCRIPTION,
 };
 /** Shape one tool result for an MCP client; page data stays untrusted either way. */
 export function mcpToolResult(
@@ -420,6 +422,9 @@ export function mcpArguments(
           throw new Error(`Step ${index + 1} (${step.tool}): ${(reason as Error).message}`);
         }
       });
+    } else if (field === 'args') {
+      if (JSON.stringify(data) === undefined || Buffer.byteLength(JSON.stringify(data)) > 100 * 1024)
+        throw new Error('args must be JSON of at most 100 KB.');
     } else if (field === 'source') {
       aiScriptSource(data);
     } else if (field === 'width' || field === 'height') {

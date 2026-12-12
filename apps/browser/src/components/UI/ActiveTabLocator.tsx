@@ -15,7 +15,7 @@ export function ActiveTabLocator({ tab, groupId, list, onReveal }: {
   const [location, setLocation] = useState<{ tabId: string; direction: Direction }>();
   useLayoutEffect(() => {
     const root = list.current;
-    if (!root) return undefined;
+    if (!root || tab.favorite) return undefined;
     const owner = root.ownerDocument.defaultView!;
     let frame: number | undefined;
     let observed: HTMLElement | undefined;
@@ -57,8 +57,8 @@ export function ActiveTabLocator({ tab, groupId, list, onReveal }: {
       mutations.disconnect();
       resize.disconnect();
     };
-  }, [tab.id, groupId, list]);
-  if (!location || location.tabId !== tab.id) return null;
+  }, [tab.id, tab.favorite, groupId, list]);
+  if (tab.favorite || !location || location.tabId !== tab.id) return null;
   const Chevron = location.direction === 'above' ? ChevronUp : ChevronDown;
   const label = `Show active tab: ${tab.customName || tab.name}`;
   return (

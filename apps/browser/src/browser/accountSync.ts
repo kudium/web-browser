@@ -70,7 +70,7 @@ export function accountSyncErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
   if (/Invalid sync label/.test(message)) return 'A tab or group name could not be synced. Your local data is safe. Retry sync.';
   if (/session expired|unauthorized|\b401\b/i.test(message)) return 'Your session expired. Sign in again to resume sync.';
-  if (/network|fetch failed|failed to fetch|offline|timed out|timeout/i.test(message)) return 'Could not reach Kudium. Check your connection and retry.';
+  if (/network|fetch failed|failed to fetch|offline|timed out|timeout|did not respond/i.test(message)) return 'Could not reach Kudium. Check your connection and retry.';
   if (/secure local storage|storage recovery|EPERM|EACCES|ENOSPC/i.test(message)) return 'Secure storage is unavailable. Check storage recovery in Preferences, then retry.';
   if (/recovery key|decrypt/i.test(message)) return 'Could not unlock your backups. Check your recovery key and try again.';
   if (/unlock Personal Data|master password|authentication.*cancel|authentication.*unsuccessful/i.test(message)) return 'Unlock Personal Data to continue. Your local data is safe.';

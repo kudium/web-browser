@@ -38,6 +38,7 @@ interface Credential {
   deviceId: string;
   key?: string;
   enrolled?: boolean;
+  requiresSignIn?: boolean;
 }
 interface Stored {
   credential?: Credential;
@@ -92,6 +93,8 @@ export class AccountSyncClient {
   private failures = 0;
 
   private retryAt = 0;
+  private accountCheckAt = 0;
+  private accountCheck?: Promise<void>;
   private workspaceProposal?: { token: string; input: NonNullable<AccountSyncClient['input']>; preferences?: Partial<BrowserPreferences> };
 
   constructor(
@@ -103,6 +106,7 @@ export class AccountSyncClient {
       open: (url: string) => Promise<void>;
       request?: typeof syncRequest;
       workspaceChanged?: () => void;
+      accountChanged?: () => void;
       applyPreferences?: (patch: Partial<BrowserPreferences>) => void;
     },
   ) {
@@ -119,15 +123,69 @@ export class AccountSyncClient {
       if (this.saved.credential.key) this.phase = 'key-required';
       if (this.saved.credential.enrolled) this.phase = 'ready';
       this.message = 'Account connected. Sync runs when enabled.';
+      if (this.saved.credential.requiresSignIn) this.reportFailure(new SyncHTTPError(401, 'unauthorized'));
     }
   }
 
-  private request(...args: Parameters<typeof syncRequest>) {
-    return (this.options.request || syncRequest)(...args);
+  private async request(...args: Parameters<typeof syncRequest>) {
+    const credential = this.saved.credential;
+    try {
+      return await (this.options.request || syncRequest)(...args);
+    } catch (error) {
+      if (credential && credential === this.saved.credential && args[1] === credential.token &&
+          error instanceof SyncHTTPError && error.status === 401) {
+        this.requireAccountSignIn(credential);
+      }
+      throw error;
+    }
+  }
+
+  private requireAccountSignIn(credential: Credential) {
+    if (credential !== this.saved.credential) return;
+    this.reportFailure(new SyncHTTPError(401, 'unauthorized'));
+    if (!credential.requiresSignIn) {
+      credential.requiresSignIn = true;
+      this.persist();
+    }
+  }
+
+  /** Renew the existing signed session, even when encrypted sync is paused. */
+  refreshAccountSession(force = false): Promise<void> {
+    if (this.accountCheck) return this.accountCheck;
+    const credential = this.saved.credential;
+    if (!credential || credential.requiresSignIn || this.pending ||
+        (!force && Date.now() < this.accountCheckAt)) return Promise.resolve();
+    this.accountCheckAt = Date.now() + 60 * 60 * 1000;
+    const work = async () => {
+      try {
+        const result = await this.request('/api/auth/get-session', credential.token);
+        if (credential !== this.saved.credential) return;
+        const session = result.body;
+        if (!session) { this.requireAccountSignIn(credential); return; }
+        if (typeof session.user?.id !== 'string' || typeof session.user.email !== 'string' ||
+            createHash('sha256').update(`better-auth\0${session.user.id}`).digest('hex') !== credential.accountId)
+          throw new Error('Invalid account session');
+        const token = result.headers.get('set-auth-token');
+        if (token && token.length > 16384) throw new Error('Invalid account session');
+        if ((token && credential.token !== token) || credential.email !== session.user.email) {
+          if (token) credential.token = token;
+          credential.email = session.user.email;
+          this.persist();
+        }
+      } catch (error) {
+        if (credential !== this.saved.credential) return;
+        // Offline and service failures do not invalidate a saved account.
+        if (!(error instanceof SyncHTTPError && error.status === 401))
+          this.accountCheckAt = Date.now() + 60 * 1000;
+      }
+    };
+    this.accountCheck = work().finally(() => { this.accountCheck = undefined; });
+    return this.accountCheck;
   }
 
   private persist() {
     this.options.save(this.saved);
+    this.options.accountChanged?.();
   }
 
   private reportFailure(error: unknown) {
@@ -168,16 +226,17 @@ export class AccountSyncClient {
         tabs: snapshot.openTabs?.length || snapshot.workspace?.apps.length || 0,
       }),
     );
+    const expired = !!this.saved.credential?.requiresSignIn && !this.pending;
     return {
-      phase: this.phase,
-      errorCode: this.phase === 'error' ? this.errorCode : undefined,
+      phase: expired ? 'error' : this.phase,
+      errorCode: expired ? 'session-expired' : this.phase === 'error' ? this.errorCode : undefined,
       connected: Boolean(this.saved.credential),
       email: this.saved.credential?.email,
       userCode: this.pending?.userCode,
       recoveryKey:
         this.phase === 'key-required' ? this.saved.credential?.key : undefined,
       lastSyncedAt: this.saved.lastSyncedAt,
-      message: this.message,
+      message: expired ? 'Your session expired. Sign in again to reconnect your account.' : this.message,
       remote,
       noteDevices: this.options.preferences().cloudSync.categories.notes
         ? [...this.noteRecords].map((recordId) => ({
@@ -310,6 +369,7 @@ export class AccountSyncClient {
       this.failures = 0;
       this.retryAt = 0;
       this.pending = undefined;
+      this.accountCheckAt = 0;
       this.persist();
       const credential = this.saved.credential!;
       this.managedKeyAttempted = false;
@@ -389,6 +449,7 @@ export class AccountSyncClient {
   async autoUnlock() {
     if (
       this.managedKeyAttempted ||
+      this.saved.credential?.requiresSignIn ||
       !this.saved.credential ||
       this.saved.credential.enrolled
     )
@@ -1316,11 +1377,12 @@ export class AccountSyncClient {
   }
 
   isAccountConnected() {
-    return !!this.saved.credential;
+    return !!this.saved.credential && !this.saved.credential.requiresSignIn;
   }
 
   async createRelayDevice(): Promise<AccountRelayDevice> {
     const credential = this.saved.credential;
+    if (credential?.requiresSignIn) throw new Error('Your account session expired. Sign in again in Preferences → Sync, then try again.');
     if (!credential) throw new Error('Connect your Kudium account in Preferences → Sync, then select Connect cloud relay. Encrypted sync does not need to be enabled.');
     let body: Record<string, unknown>;
     try {

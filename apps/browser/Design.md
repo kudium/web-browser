@@ -45,6 +45,10 @@ Expanded folder groups end their tab list with a quiet Add tab row. Reuse
 focus. Match tab-row height, inset and gap; keep the action inside the collapsed
 container's inert boundary. Locked, compact and favorite groups do not show it.
 
+Do not show the active-tab locator for Favorites, including other tabs in a
+favorite group. Favorites has its own navigation outside the space list. Stop
+tracking immediately when the active tab moves into Favorites.
+
 When the active tab is outside the group-list viewport, show one compact
 favicon-and-chevron pill at the hidden edge. Place the chevron beside the icon
 in a compact 44px-wide, 26px-high control; its direction indicates above or below.
@@ -1068,3 +1072,15 @@ The header and footer remain visible while the chapter scrolls in small windows.
 Reuse the shared setup actions and never enable an AI connector implicitly.
 Verify all five chapters, expanded choices, focus and reduced motion with the
 production stylesheet using `.erb/scripts/run-onboarding.cjs`.
+
+## Cloud assistant connection approval
+
+Reuse showBrowserDialog's scope selector for the shared AI access modes. Keep
+Full access selected by default, with one Cancel and one Connect action on the
+same footer row. Explain the selected mode using AI_ACCESS_MODES, without another
+permission policy. The requesting assistant and return host remain visible; scope
+and Project tools requirements belong in Connection details. No badges or multiple
+competing Allow buttons. Selection descriptions reserve stable space and respond
+accessibly without resizing the dialog. Preserve explicit lower modes, cancellation,
+closed-browser checks and permission ceilings. Verify the real modal with
+`.erb/scripts/relay-approval-ui-smoke.cjs` in both themes at 440px and 320px.

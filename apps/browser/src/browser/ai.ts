@@ -161,6 +161,7 @@ export const AI_TOOLS = [
   'resume_control',
   'set_page_appearance',
   'read_page',
+  'evaluate',
   'read_options',
   'extract_rows',
   'screenshot',

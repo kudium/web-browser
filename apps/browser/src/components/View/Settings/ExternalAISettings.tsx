@@ -1,5 +1,9 @@
 import { ExternalAISessions } from './ExternalAISessions';
-import type { MCPRelayStatus } from '../../../browser/mcpRelay';
+import {
+  mcpRelayConfiguration,
+  relayMCPEndpoint,
+  type MCPRelayStatus,
+} from '../../../browser/mcpRelay';
 import type { MCPConnection } from '../../../browser/mcp';
 import {
   normalizeMCPTunnelURL,
@@ -33,20 +37,85 @@ export function ExternalAISettings({
   const [notice, setNotice] = useState('');
   const [clientPending, setClientPending] = useState<string>();
   const [format, setFormat] = useState<
-    'http' | 'https' | 'stdio' | 'tunnel' | 'quick'
+    'http' | 'https' | 'stdio' | 'tunnel' | 'relay'
   >('http');
+  const [relay, setRelay] = useState<MCPRelayStatus>();
   const [quickTunnel, setQuickTunnel] =
     useState<MCPRelayStatus['quickTunnel']>();
-  useEffect(() => {
-    if (quickTunnel?.ready && quickTunnel.url) setFormat('quick');
-    else setFormat((current) => (current === 'quick' ? 'http' : current));
-  }, [quickTunnel?.ready, quickTunnel?.url]);
+  let relayEndpoint = '';
+  try {
+    if (relay?.urls)
+      relayEndpoint = relayMCPEndpoint(
+        relay.urls.path || relay.urls.host || '',
+      );
+  } catch {
+    /* Configuration generation reports invalid endpoints. */
+  }
+  const [tunnelSource, setTunnelSource] = useState<'cloudflare' | 'custom'>(
+    'cloudflare',
+  );
+  const connectionFormat =
+    format === 'tunnel' && tunnelSource === 'cloudflare' ? 'quick' : format;
+  const connectionReady =
+    !!status?.running &&
+    (format === 'relay'
+      ? !!relay?.enabled &&
+        !!relay.paired &&
+        !!(relay.urls?.path || relay.urls?.host)
+      : connectionFormat === 'quick'
+        ? !!quickTunnel?.ready && !!quickTunnel.url
+        : format === 'tunnel'
+          ? !!status.tunnelUrl
+          : format === 'https'
+            ? !!status.httpsUrl
+            : true);
   const [tunnelDraft, setTunnelDraft] = useState<string>();
   const [tunnelError, setTunnelError] = useState('');
-  const [configuration, setConfiguration] = useState('');
-  const [configError, setConfigError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [manualOpen, setManualOpen] = useState(false);
+  const [configuration, setConfiguration] = useState('');
+  const [configurationKey, setConfigurationKey] = useState('');
+  const configKey = JSON.stringify([
+    connectionFormat,
+    connectionReady,
+    status?.running,
+    status?.url,
+    status?.tunnelUrl,
+    status?.httpsUrl,
+    status?.credentialRevision,
+    revision,
+    active,
+    quickTunnel?.url,
+    quickTunnel?.ready,
+    relay?.enabled,
+    relay?.paired,
+    relay?.urls?.path,
+    relay?.urls?.host,
+  ]);
+  const visibleConfiguration =
+    configurationKey === configKey ? configuration : '';
+  const showSnippet =
+    format !== 'relay' ||
+    relay?.account?.signedIn === true ||
+    (!!relay?.paired && relay.account?.signedIn !== false);
+  const [configError, setConfigError] = useState('');
+  const snippetPlaceholder =
+    configError ||
+    (connectionReady
+      ? 'Loading configuration…'
+      : format === 'relay'
+        ? relay?.account?.signedIn === false
+          ? 'Sign in and turn on cloud relay to generate the MCP snippet.'
+          : 'Turn on cloud relay to generate the MCP snippet.'
+        : connectionFormat === 'quick'
+          ? quickTunnel?.available === false
+            ? 'Install cloudflared, then start the tunnel to generate the MCP snippet.'
+            : 'Start the Cloudflare tunnel to generate the MCP snippet.'
+          : format === 'tunnel'
+            ? 'Save your HTTPS endpoint to generate the MCP snippet.'
+            : format === 'https' && status?.running
+              ? 'Turn on Local HTTPS to generate the MCP snippet.'
+              : 'Enable external control to generate the MCP snippet.');
+
   const statusVersion = useRef(0);
   const portEdited = useRef(false);
   const mounted = useRef(false);
@@ -117,16 +186,18 @@ export function ExternalAISettings({
     let alive = true;
     setConfiguration('');
     setConfigError('');
-    if (active && status?.running && manualOpen) {
+    if (active && connectionReady && status?.running) {
       const request: Promise<unknown> =
-        format === 'stdio'
-          ? window.electron.ai.mcpStdio()
-          : window.electron.ai.mcpConnection();
+        format === 'relay'
+          ? Promise.resolve().then(() => mcpRelayConfiguration(relay))
+          : format === 'stdio'
+            ? window.electron.ai.mcpStdio()
+            : window.electron.ai.mcpConnection();
       request
         .then((value) => {
           if (alive) {
             let shown = value;
-            if (format === 'quick') {
+            if (connectionFormat === 'quick') {
               if (!quickTunnel?.ready || !quickTunnel.url)
                 throw new Error(
                   'Start Quick tunnel and wait for it to connect.',
@@ -152,6 +223,7 @@ export function ExternalAISettings({
               };
             }
             setConfiguration(JSON.stringify(shown, null, 2));
+            setConfigurationKey(configKey);
           }
           return undefined;
         })
@@ -163,6 +235,9 @@ export function ExternalAISettings({
       alive = false;
     };
   }, [
+    configKey,
+    connectionReady,
+    connectionFormat,
     status?.running,
     status?.url,
     status?.tunnelUrl,
@@ -170,10 +245,13 @@ export function ExternalAISettings({
     status?.credentialRevision,
     format,
     revision,
-    manualOpen,
     active,
     quickTunnel?.url,
     quickTunnel?.ready,
+    relay?.enabled,
+    relay?.paired,
+    relay?.urls?.path,
+    relay?.urls?.host,
   ]);
   const update = async (enabled: boolean, rotate = false) => {
     statusVersion.current++;
@@ -233,7 +311,8 @@ export function ExternalAISettings({
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(configuration);
+      if (!visibleConfiguration) return;
+      await navigator.clipboard.writeText(visibleConfiguration);
       setNotice('Copied.');
     } catch (reason) {
       setError(message(reason));
@@ -359,6 +438,292 @@ export function ExternalAISettings({
           </Callout.Text>
         </Callout.Root>
       )}
+      <section className="ai-mcp-connection" aria-label="MCP connection">
+        <div className="ai-mcp-content">
+          <div className="ai-connection-config">
+            <div className="ai-config-toolbar">
+              <label htmlFor="ai-mcp-format">MCP connection</label>
+              <select
+                id="ai-mcp-format"
+                aria-label="Client configuration"
+                value={format}
+                onChange={(event) =>
+                  setFormat(
+                    event.target.value as
+                      'http' | 'https' | 'stdio' | 'tunnel' | 'relay',
+                  )
+                }
+              >
+                <option value="http">HTTP</option>
+                <option value="relay">Cloud relay (OAuth)</option>
+                <option value="https">Local HTTPS</option>
+                <option value="tunnel">HTTPS / tunnel</option>
+                <option value="stdio">stdio · Node 22+</option>
+              </select>
+              <Button
+                variant="soft"
+                disabled={busy || !visibleConfiguration}
+                onClick={copy}
+              >
+                Copy
+              </Button>
+            </div>
+            {(format === 'http' ||
+              format === 'stdio' ||
+              format === 'https') && (
+              <>
+                <div className="preference-card">
+                  <div className="preference-row">
+                    <label htmlFor="ai-mcp-port">Local port</label>
+                    <div className="ai-port-controls">
+                      <input
+                        id="ai-mcp-port"
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        value={port}
+                        aria-invalid={!validPort}
+                        aria-describedby={
+                          !validPort ? 'ai-port-error' : undefined
+                        }
+                        disabled={busy}
+                        onChange={(event) => {
+                          portEdited.current = true;
+                          setPort(Number(event.target.value));
+                        }}
+                      />
+                      <Button
+                        disabled={busy || !validPort || port === status?.port}
+                        title={
+                          port === status?.port
+                            ? 'Port is already applied'
+                            : undefined
+                        }
+                        variant="soft"
+                        onClick={() => update(status?.enabled || false)}
+                      >
+                        Apply
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+                {!validPort && (
+                  <p id="ai-port-error" role="alert" className="ai-model-help">
+                    Use a port from 1024 to 65535.
+                  </p>
+                )}
+              </>
+            )}
+            {format === 'https' && (
+              <>
+                <div className="preference-card">
+                  <div className="preference-row">
+                    <div>
+                      <div className="preference-label">
+                        <strong>Local HTTPS</strong>
+                        <PreferenceHint label="Local HTTPS">
+                          For clients that refuse plain http. Kudium creates a
+                          certificate authority that can only sign for
+                          localhost, 127.0.0.1 and ::1, trusts it for your user
+                          account, proves that a certificate for any other site
+                          is rejected, and serves https on the next port. Node
+                          agents: run setup with --https so NODE_EXTRA_CA_CERTS
+                          points at the CA file.
+                        </PreferenceHint>
+                      </div>
+                      {status?.httpsUrl ? (
+                        <p className="ai-model-help">
+                          <code>{status.httpsUrl}</code>
+                          <br />
+                          CA certificate: <code>{status.caPath}</code>
+                          {status.httpsTrusted === false &&
+                            status.httpsNotice && (
+                              <>
+                                <br />
+                                {status.httpsNotice}
+                              </>
+                            )}
+                        </p>
+                      ) : (
+                        <p className="ai-model-help">
+                          {status?.https
+                            ? status.httpsNotice ||
+                              'Enable external control to start https.'
+                            : 'Off. http on 127.0.0.1 stays available either way.'}
+                        </p>
+                      )}
+                    </div>
+                    <Switch
+                      aria-label="Local HTTPS"
+                      checked={!!status?.https}
+                      disabled={busy || !status?.enabled}
+                      onCheckedChange={(enabled) => void toggleHttps(enabled)}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            {format === 'tunnel' && (
+              <div className="ai-tunnel-source">
+                <div className="preference-label">
+                  <label htmlFor="ai-tunnel-source">Tunnel</label>
+                  <PreferenceHint label="Tunnel requirements">
+                    Cloudflare creates a temporary HTTPS address using your
+                    installed cloudflared. For a custom tunnel, forward to{' '}
+                    {status?.url}, preserve Authorization and streaming, and set
+                    the upstream Host to 127.0.0.1:{status?.port}. OAuth-only
+                    clients should use Cloud relay. Tunnel providers can see
+                    forwarded traffic.
+                  </PreferenceHint>
+                </div>
+                <select
+                  id="ai-tunnel-source"
+                  value={tunnelSource}
+                  onChange={(event) =>
+                    setTunnelSource(
+                      event.target.value as 'cloudflare' | 'custom',
+                    )
+                  }
+                >
+                  <option value="cloudflare">Cloudflare</option>
+                  <option value="custom">Custom endpoint</option>
+                </select>
+              </div>
+            )}
+            <MCPRelaySettings
+              active={active}
+              view={
+                format === 'relay'
+                  ? 'relay'
+                  : format === 'tunnel' && tunnelSource === 'cloudflare'
+                    ? 'tunnel'
+                    : 'hidden'
+              }
+              externalEnabled={!!status?.enabled && !!status?.running}
+              onOpenAccount={onOpenAccount}
+              onEnableExternal={() => update(true)}
+              onQuickTunnelChange={setQuickTunnel}
+              onRelayChange={setRelay}
+            />
+            {format === 'tunnel' && tunnelSource === 'custom' && (
+              <div className="ai-custom-tunnel">
+                <div className="preference-row ai-tunnel-endpoint-row">
+                  <div>
+                    <label htmlFor="ai-mcp-tunnel">Custom HTTPS endpoint</label>
+                  </div>
+                  <div className="ai-port-controls ai-tunnel-controls">
+                    <input
+                      id="ai-mcp-tunnel"
+                      type="url"
+                      placeholder="https://your-tunnel.example/mcp"
+                      value={tunnelDraft ?? status?.tunnelUrl ?? ''}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setTunnelDraft(event.target.value);
+                        setTunnelError('');
+                      }}
+                      aria-invalid={!!tunnelError}
+                    />
+                    <Button
+                      disabled={
+                        busy ||
+                        !status ||
+                        (tunnelDraft ?? status.tunnelUrl ?? '') ===
+                          (status.tunnelUrl ?? '')
+                      }
+                      onClick={saveTunnel}
+                    >
+                      Save endpoint
+                    </Button>
+                  </div>
+                </div>
+                {tunnelError && <p role="alert">{tunnelError}</p>}
+              </div>
+            )}
+            {connectionReady && (
+              <>
+                <div className="ai-config-address">
+                  <span>Endpoint</span>
+                  <code>
+                    {format === 'relay'
+                      ? relay?.enabled && relay?.paired
+                        ? relayEndpoint || 'Connecting cloud relay'
+                        : 'Turn on cloud relay'
+                      : connectionFormat === 'quick'
+                        ? `${quickTunnel?.url}/mcp`
+                        : format === 'tunnel'
+                          ? status?.tunnelUrl || 'No tunnel endpoint configured'
+                          : format === 'https'
+                            ? status?.httpsUrl || status?.url
+                            : status?.url}
+                  </code>
+                </div>
+              </>
+            )}
+            {showSnippet && (
+              <>
+                <label
+                  className="ai-mcp-snippet-label"
+                  htmlFor="ai-mcp-configuration"
+                >
+                  MCP snippet
+                </label>
+                <textarea
+                  id="ai-mcp-configuration"
+                  aria-label="MCP configuration"
+                  className={
+                    !visibleConfiguration ? 'ai-mcp-snippet-pending' : undefined
+                  }
+                  readOnly
+                  value={visibleConfiguration}
+                  rows={9}
+                  spellCheck={false}
+                  placeholder={snippetPlaceholder}
+                />
+              </>
+            )}
+            {visibleConfiguration && (
+              <>
+                <div className="ai-config-footer">
+                  <small>
+                    {format === 'relay'
+                      ? 'Uses OAuth. No access token is included.'
+                      : 'Contains a private access token.'}
+                  </small>
+                  {format !== 'relay' && (
+                    <Button
+                      disabled={busy}
+                      variant="ghost"
+                      title="Disconnect clients and regenerate their access tokens"
+                      onClick={() => update(true, true)}
+                    >
+                      Reset access tokens
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+            {configError && (
+              <p role="alert">
+                {configError}{' '}
+                <Button
+                  type="button"
+                  variant="surface"
+                  size="1"
+                  onClick={() => setRevision((value) => value + 1)}
+                >
+                  Retry
+                </Button>
+              </p>
+            )}
+            {!status?.running && format !== 'relay' && format !== 'tunnel' && (
+              <p className="ai-model-help">
+                External control is {status?.enabled ? 'unavailable' : 'off'}.
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
       <ExternalAISessions active={active} />
       {notice && (
         <p role="status" className="ai-model-help">
@@ -476,240 +841,6 @@ export function ExternalAISettings({
         onBusy={setBusy}
         onUpdated={refresh}
       />
-      <details className="ai-manual-connection" open={manualOpen}>
-        <summary
-          onClick={(event) => {
-            event.preventDefault();
-            setManualOpen((value) => !value);
-          }}
-        >
-          Connection options
-        </summary>
-        <div className="ai-manual-content">
-          <div className="preference-card">
-            <div className="preference-row">
-              <label htmlFor="ai-mcp-port">Local port</label>
-              <div className="ai-port-controls">
-                <input
-                  id="ai-mcp-port"
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  value={port}
-                  aria-invalid={!validPort}
-                  aria-describedby={!validPort ? 'ai-port-error' : undefined}
-                  disabled={busy}
-                  onChange={(event) => {
-                    portEdited.current = true;
-                    setPort(Number(event.target.value));
-                  }}
-                />
-                <Button
-                  disabled={busy || !validPort || port === status?.port}
-                  title={
-                    port === status?.port
-                      ? 'Port is already applied'
-                      : undefined
-                  }
-                  variant="soft"
-                  onClick={() => update(status?.enabled || false)}
-                >
-                  Apply
-                </Button>
-              </div>
-            </div>
-          </div>
-          {!validPort && (
-            <p id="ai-port-error" role="alert" className="ai-model-help">
-              Use a port from 1024 to 65535.
-            </p>
-          )}
-          <div className="preference-card">
-            <div className="preference-row">
-              <div>
-                <div className="preference-label">
-                  <strong>Local HTTPS</strong>
-                  <PreferenceHint label="Local HTTPS">
-                    For clients that refuse plain http. Kudium creates a
-                    certificate authority that can only sign for localhost,
-                    127.0.0.1 and ::1, trusts it for your user account, proves
-                    that a certificate for any other site is rejected, and
-                    serves https on the next port. Node agents: run setup with
-                    --https so NODE_EXTRA_CA_CERTS points at the CA file.
-                  </PreferenceHint>
-                </div>
-                {status?.httpsUrl ? (
-                  <p className="ai-model-help">
-                    <code>{status.httpsUrl}</code>
-                    <br />
-                    CA certificate: <code>{status.caPath}</code>
-                    {status.httpsTrusted === false && status.httpsNotice && (
-                      <>
-                        <br />
-                        {status.httpsNotice}
-                      </>
-                    )}
-                  </p>
-                ) : (
-                  <p className="ai-model-help">
-                    {status?.https
-                      ? status.httpsNotice ||
-                        'Enable external control to start https.'
-                      : 'Off. http on 127.0.0.1 stays available either way.'}
-                  </p>
-                )}
-              </div>
-              <Switch
-                aria-label="Local HTTPS"
-                checked={!!status?.https}
-                disabled={busy || !status?.enabled}
-                onCheckedChange={(enabled) => void toggleHttps(enabled)}
-              />
-            </div>
-          </div>
-          <MCPRelaySettings
-            active={active && manualOpen}
-            externalEnabled={!!status?.enabled && !!status?.running}
-            onOpenAccount={onOpenAccount}
-            onQuickTunnelChange={setQuickTunnel}
-          />
-          {status?.running ? (
-            <>
-              <div className="ai-connection-config">
-                <div className="ai-config-toolbar">
-                  <label htmlFor="ai-mcp-format">Client configuration</label>
-                  <select
-                    id="ai-mcp-format"
-                    value={format}
-                    onChange={(event) =>
-                      setFormat(
-                        event.target.value as
-                          'http' | 'https' | 'stdio' | 'tunnel' | 'quick',
-                      )
-                    }
-                  >
-                    <option value="http">HTTP</option>
-                    {quickTunnel?.ready && quickTunnel.url && (
-                      <option value="quick">Quick tunnel HTTPS</option>
-                    )}
-                    {status?.httpsUrl && (
-                      <option value="https">Local HTTPS</option>
-                    )}
-                    <option value="tunnel">Custom HTTPS / tunnel</option>
-                    <option value="stdio">stdio · Node 22+</option>
-                  </select>
-                  <Button
-                    variant="soft"
-                    disabled={busy || !configuration}
-                    onClick={copy}
-                  >
-                    Copy
-                  </Button>
-                </div>
-                {format === 'tunnel' && (
-                  <div className="preference-card">
-                    <div className="preference-row ai-tunnel-endpoint-row">
-                      <div>
-                        <label htmlFor="ai-mcp-tunnel">Custom HTTPS endpoint</label>
-                        <p id="ai-mcp-tunnel-help">Use the MCP URL from your tunnel service. Start the tunnel separately.</p>
-                      </div>
-                      <div className="ai-port-controls ai-tunnel-controls">
-                        <input
-                          id="ai-mcp-tunnel"
-                          type="url"
-                          placeholder="https://your-tunnel.example/mcp"
-                          value={tunnelDraft ?? status?.tunnelUrl ?? ''}
-                          disabled={busy}
-                          onChange={(event) => {
-                            setTunnelDraft(event.target.value);
-                            setTunnelError('');
-                          }}
-                          aria-invalid={!!tunnelError}
-                          aria-describedby="ai-mcp-tunnel-help"
-                        />
-                        <Button
-                          disabled={
-                            busy ||
-                            !status ||
-                            (tunnelDraft ?? status.tunnelUrl ?? '') ===
-                              (status.tunnelUrl ?? '')
-                          }
-                          onClick={saveTunnel}
-                        >
-                          Save endpoint
-                        </Button>
-                      </div>
-                    </div>
-                    <details className="preference-card-note">
-                      <summary>Tunnel requirements</summary>
-                      <p className="ai-model-help">
-                        Forward to {status?.url}, preserve Authorization and
-                        streaming, and set the upstream Host to 127.0.0.1:
-                        {status?.port}. OAuth-only clients need an OAuth
-                        gateway. Your tunnel provider can see forwarded traffic.
-                      </p>
-                    </details>
-                    {tunnelError && <p role="alert">{tunnelError}</p>}
-                  </div>
-                )}
-                <div className="ai-config-address">
-                  <span>Endpoint</span>
-                  <code>
-                    {format === 'quick'
-                      ? `${quickTunnel?.url}/mcp`
-                      : format === 'tunnel'
-                        ? status.tunnelUrl || 'No tunnel endpoint configured'
-                        : format === 'https'
-                          ? status.httpsUrl || status.url
-                          : status.url}
-                  </code>
-                </div>
-                <textarea
-                  aria-label="MCP configuration"
-                  readOnly
-                  value={configuration}
-                  rows={9}
-                  spellCheck={false}
-                  placeholder={configError ? '' : 'Loading configuration…'}
-                />
-                {configError && (
-                  <p role="alert">
-                    {configError}{' '}
-                    <Button
-                      type="button"
-                      variant="surface"
-                      size="1"
-                      onClick={() => setRevision((value) => value + 1)}
-                    >
-                      Retry
-                    </Button>
-                  </p>
-                )}
-                <div className="ai-config-footer">
-                  <small>Contains a private access token.</small>
-                  <Button
-                    disabled={busy}
-                    variant="ghost"
-                    title="Disconnect clients and regenerate their access tokens"
-                    onClick={() => update(true, true)}
-                  >
-                    Reset access tokens
-                  </Button>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="ai-connection-off">
-              <p>
-                External control is {status?.enabled ? 'unavailable' : 'off'}.
-              </p>
-              <small>
-                Enable MCP to connect an external AI. No API key needed.
-              </small>
-            </div>
-          )}
-        </div>
-      </details>
     </section>
   );
 }

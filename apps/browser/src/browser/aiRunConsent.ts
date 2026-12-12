@@ -38,6 +38,7 @@ const classes: Partial<Record<AITool, AIActionClass>> = {
   get_download: 'read',
   list_skills: 'read',
   read_skill: 'read',
+  evaluate: 'interact',
   click: 'interact',
   double_click: 'interact',
   hover: 'interact',
@@ -99,6 +100,7 @@ export function aiSensitiveAction(
     )
   )
     return true;
+  if (tool === 'evaluate') return true;
   if (tool === 'close_tab') return context.userTab !== false;
   if (tool === 'project_terminal' || tool === 'project_scripts') return true;
   if (tool === 'navigate' && context.crossOriginPost) return true;
@@ -147,7 +149,7 @@ export function inferActScope(
 
 const scriptMethods: [RegExp, AIActionClass][] = [
   [/\.(?:snapshot|waitFor|find|extract|screenshot)\s*\(/, 'read'],
-  [/\.(?:click|doubleClick|hover|press|select|scroll|dialog)\s*\(/, 'interact'],
+  [/\.(?:evaluate|click|doubleClick|hover|press|select|scroll|dialog)\s*\(/, 'interact'],
   [/\.fill\s*\(/, 'type'],
   [
     /\.(?:goto|back|forward|reload)\s*\(|\.newPage\s*\(|\.selectTab\s*\(/,

@@ -294,3 +294,18 @@ describe('relay OAuth and forwarding', () => {
     expect(parseDeviceFrame('nope')).toBeUndefined();
   });
 });
+
+test('device upgrades advertise HTTP MCP URLs rather than WebSocket URLs', async () => {
+  const h = setup();
+  const device = await h.newDevice();
+  await h.call(`/relay/devices/${device.deviceId}/enabled`, { method: 'POST', token: device.deviceToken, body: JSON.stringify({ enabled: true }) });
+  for (const [protocol, expected] of [['wss', 'https'], ['ws', 'http']]) {
+    let urls: { path: string; host?: string } | undefined;
+    const response = await h.app.fetch(new Request(`${protocol}://relay.kudium.com/relay/device`, { headers: { Authorization: `Bearer ${device.deviceToken}` } }), {
+      server: { upgrade: (_request, options) => { urls = options.data.urls; return false; } },
+    });
+    expect(response.status).toBe(426);
+    expect(urls?.path).toBe(`${expected}://relay.kudium.com/relay/d/${device.deviceId}/mcp`);
+    expect(urls?.host).toBe(`https://${device.deviceId}.relay.kudium.com/mcp`);
+  }
+});

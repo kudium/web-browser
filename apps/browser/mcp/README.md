@@ -10,7 +10,7 @@ Kudium Browser exposes a local MCP tool server. The external AI client handles m
 
 The server defaults to `http://127.0.0.1:43187/mcp`. Preferences can change its port. A generated local access token authenticates the client; it is not a model API key. The configuration contains this token. Keep it private. Kudium Browser binds only to the IPv4 loopback address and rejects browser Origin headers, DNS aliases, and unauthenticated calls. Remote/cloud clients cannot directly reach this local endpoint.
 
-Tools cover tabs and navigation, page/frame observation, pointer and keyboard actions, condition waits, uploads, downloads and website dialogs. The server's tool list contains current schemas. Screenshots are PNG image results; new tabs share the source session. Approvals follow the footer mode: Ask first, Standard (routine browsing is automatic), or Full access. User-requested login with supplied credentials is supported in Full access; password values remain omitted from page observations. Only one AI controller can act at a time.
+Tools cover tabs and navigation, page/frame observation, pointer and keyboard actions, condition waits, uploads, downloads and website dialogs. The server's tool list contains current schemas. Screenshots are PNG image results; new tabs share the source session. Approvals follow the footer mode: Ask first, Standard (routine browsing is automatic), or Full access. User-requested login with supplied credentials is supported in Full access; password values remain omitted from page observations. Each tab has one AI controller at a time. Completed actions release their claim; pending website dialogs retain it until answered or cancelled.
 
 Use `get_access` to inspect permissions and `request_access` to request a mode change with local human confirmation. External clients cannot silently change permissions.
 
@@ -111,3 +111,66 @@ Each quick connection has an independent token. **Disconnect** revokes that agen
 Other MCP clients can continue using **Other agents & manual setup**. The HTTP/stdio connection JSON is loaded only when that disclosure is open.
 
 Sources: [Hermes MCP configuration](https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference), [OpenClaw native MCP](https://docs.openclaw.ai/tools/mcp).
+
+## Page evaluation escape hatch
+
+Prefer `read_page`, selectors and ordinary action tools. Use `evaluate` when a
+control is missing from the snapshot, an action rejects a custom widget, or you
+need exact DOM structure or state. It runs in the selected frame's **main world**,
+with the same `document`, `window` and application globals as website code.
+`frameId` comes from `list_frames`; omit it for the main frame. Both `about:srcdoc`
+and cross-process website frames are supported.
+
+```js
+evaluate({
+  tabId,
+  frameId,
+  intent: 'Insert email body',
+  source: 'document.body.focus(); document.execCommand("insertText", false, args.text); return document.body.innerText',
+  args: { text: 'Hello\n\nWorld' },
+  timeoutMs: 10000,
+});
+```
+
+`source` is an async function body, so it can use `await` and `return`. The tool
+returns `{ok, value?, logs, error?, url, durationMs}`. Values must serialize to
+JSON. A value above 100 KiB becomes a bounded JSON text prefix with
+`truncated:true` and its original `valueBytes`. Logs are limited to 50 entries of
+2,000 characters. Console methods are preserved; capture uses Chromium events
+from the selected execution context while the evaluation is running.
+
+Ask first and Standard review every evaluation, showing intent, tab title and
+frame URL. Full access and eligible trusted groups run automatically, respecting
+connector ceilings, locked groups, current scope and human takeover. A script
+can read or change anything accessible to website code, including page-held
+credentials and same-origin state, and has that page's network privileges.
+It has no additional Node or filesystem privileges.
+
+Timeout defaults to 10 seconds and accepts 100 to 30,000 milliseconds. On timeout
+or Stop, Kudium requests Chromium execution termination. Navigation returns
+`frame navigated` without retry. Termination cannot roll back completed changes
+or reliably remove timers, listeners and callbacks the script already scheduled.
+
+Inside `run_script`, use `page.evaluate(source, args, {intent, timeoutMs})` or
+`page.frame(frameId).evaluate(...)`. These return the same result envelope and use
+the same per-evaluation permission checks. The optional intent defaults to the
+surrounding run's intent. Evaluation audits record timestamp, agent, tab ID, frame
+URL, intent, SHA-256 of source, outcome and duration, without source, args, logs or
+return values. Reconnect MCP after updating the browser to refresh cached tools.
+
+Regression: from `apps/browser`, run
+`env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/mcp-smoke.cjs --evaluate-only --oop-frames`.
+The compose case uses a fictional local srcdoc editor and signature, not a live
+Zoho account, and never sends mail.
+
+## Uploads and native controls
+
+Use `upload_files` with an observed `elementId` and `snapshotId`, or an unambiguous `selector`. Selectors also resolve hidden native file inputs in the main frame, open shadow roots and frames from `list_frames`, including `about:srcdoc`. Visible buttons that open a file chooser remain supported. `page.upload(selector, options)` and `page.frame(frameId).upload(selector, options)` use the same implementation. Inputs must remain connected, enabled and unchanged through approval; normal consent, scope, file checks and verified selection still apply.
+
+Remote agents transfer bytes privately using `stage_upload`: `start` with a filename, `append` canonical base64 chunks with an offset, then `finish` with size and SHA-256. Pass the resulting opaque `uploadIds` to `upload_files`. Handles belong to the authenticated session, expire after 15 minutes and are deleted on session closure. Chunks are limited to 256 KiB and each file to 64 MiB. Local agents can instead supply real absolute Mac paths. `evaluate` cannot attach a file by assigning its path to an input.
+
+Use `handle_dialog` for website alert, confirm and prompt dialogs. Use `wait_event` for download, popup and dialog events, then the returned ID to continue. `get_download` waits on an existing download without repeating its triggering action. Browser and operating-system consent prompts still require the human.
+
+DOM-created events are untrusted. Use native `press_key` or `type` for focused controls and `screenshot` with `click_at` or `drag_at` for canvas or inaccessible widget internals. `evaluate` can inspect a reachable cross-origin frame in its own main world; it does not expose closed shadow roots or reconstruct canvas semantics.
+
+When local MCP credentials or the endpoint change, Cloud relay drops its old connection and local sessions. Clients must initialize again, and local clients must refresh their copied configuration after a token reset. Actions are never automatically replayed. Revoked or expired connector credentials still require authorization.

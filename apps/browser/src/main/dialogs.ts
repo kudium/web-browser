@@ -42,7 +42,7 @@ export interface BrowserDialogOptions extends MessageBoxOptions {
     pages: { name: string; url: string; hooks: boolean }[];
     hooks: { origin: string; source: string }[];
   };
-  scope?: { label: string; response: number }[];
+  scope?: { label: string; response: number; detail?: string }[];
   scopeLabel?: string;
   confirmLabel?: string;
   technicalDetail?: string;
@@ -262,7 +262,7 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   const checkboxResult = options.checkboxLabel
     ? ", checkboxChecked: document.getElementById('dialog-checkbox').checked"
     : '';
-  return `<!doctype html><html data-glass="${glass}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><style>
+  return `<!doctype html><html data-glass="${glass}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><style>
   ${browserDialogStyles}
   ${
     review
@@ -308,14 +308,16 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
     options.scope
       ? `<label for="scope">${escapeHtml(
           options.scopeLabel || 'Available in'
-        )}</label><select id="scope">${options.scope
+        )}</label><select id="scope"${options.scope.some((scope) => scope.detail) ? ' aria-describedby="scope-description"' : ''}>${options.scope
           .map(
             (scope) =>
               `<option value="${scope.response}" ${
                 scope.response === primaryResponse ? 'selected' : ''
               }>${escapeHtml(scope.label)}</option>`
           )
-          .join('')}</select>`
+          .join('')}</select>${options.scope.some((scope) => scope.detail)
+            ? `<div class="scope-descriptions" id="scope-description">${options.scope.map((scope) => `<p data-scope-description="${scope.response}"${scope.response === primaryResponse ? ' class="active"' : ' aria-hidden="true"'}>${escapeHtml(scope.detail || '')}</p>`).join('')}</div>`
+            : ''}`
       : ''
   }${
     options.technicalDetail
@@ -370,7 +372,8 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   document.querySelectorAll('button[data-response]').forEach(button=>button.addEventListener('click',()=>window.finish(Number(button.dataset.response))));
   ${
     options.scope
-      ? `document.getElementById('confirm').onclick=()=>window.finish(Number(document.getElementById('scope').value));`
+      ? `document.getElementById('confirm').onclick=()=>window.finish(Number(document.getElementById('scope').value));
+        document.getElementById('scope').addEventListener('change',event=>{document.querySelectorAll('[data-scope-description]').forEach(note=>{const selected=note.dataset.scopeDescription===event.target.value;note.classList.toggle('active',selected);note.setAttribute('aria-hidden',String(!selected))})});`
       : ''
   }
   ${

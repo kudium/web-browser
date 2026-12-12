@@ -253,3 +253,30 @@ it.each([undefined, -1, 4, 1.5])('keeps cancellation focused when a default is a
   const html = dialogDocument({ message: 'Confirm?', buttons: ['Cancel', 'Allow'], cancelId: 0, defaultId });
   expect(html).toContain("document.getElementById('cancel')?.focus()");
 });
+
+it('uses one approval action with accessible, escaped descriptions for shared access choices', () => {
+  const html = dialogDocument({
+    message: 'Connect “Muse <script>” to Kudium?',
+    buttons: ['Cancel', 'Connect'],
+    cancelId: 0,
+    defaultId: 3,
+    confirmLabel: 'Connect',
+    scopeLabel: 'Browser access',
+    scope: [
+      { label: 'Ask first', detail: 'Review <actions>', response: 1 },
+      { label: 'Standard', detail: 'Browse and review interactions', response: 2 },
+      { label: 'Full access', detail: 'Allow supported actions', response: 3 },
+    ],
+  });
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const select = doc.querySelector<HTMLSelectElement>('#scope');
+  expect(select?.value).toBe('3');
+  expect(select?.getAttribute('aria-describedby')).toBe('scope-description');
+  expect(doc.querySelectorAll('footer button')).toHaveLength(2);
+  expect(doc.getElementById('confirm')?.textContent).toBe('Connect');
+  expect(doc.querySelector('[data-scope-description="1"]')?.textContent).toBe('Review <actions>');
+  expect(doc.querySelector('[data-scope-description="1"]')?.getAttribute('aria-hidden')).toBe('true');
+  expect(doc.querySelector('[data-scope-description="3"]')?.className).toBe('active');
+  expect(doc.querySelector('actions')).toBeNull();
+  expect(doc.querySelector('h1 script')).toBeNull();
+});

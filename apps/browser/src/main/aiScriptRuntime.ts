@@ -63,6 +63,7 @@ const __page = (id, initialFrame) => {
   const __context = () => ({ tabId: id, ...(frameId ? {frameId} : {}) });
   const page = {
     id,
+    evaluate: (source, args, options = {}) => __call('evaluate', { ...__context(), source, args, ...options }),
     goto: (url, options = {}) => __call('navigate', { ...__context(), url, waitUntil: options.waitUntil }),
     waitFor: (condition = {}) => __call('wait', { ...__context(), ...condition }),
     waitForEvent: (event, options = {}) => __call('waitEvent', { ...__context(), event, ...options }),

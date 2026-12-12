@@ -9,7 +9,7 @@ import {
 import fs from 'fs';
 import path from 'path';
 import { setHookPublisher, setHookAccountStatus } from '../hookMarketplace';
-import { registerAccountRelay } from '../accountRelay';
+import { registerAccountRelay, notifyAccountRelayChanged } from '../accountRelay';
 import {
   authenticatePersonalData,
   withPersonalData,
@@ -68,6 +68,7 @@ export function registerAccountSync(
           );
           fs.renameSync(`${file}.tmp`, file);
         },
+        accountChanged: notifyAccountRelayChanged,
         preferences: getBrowserPreferences,
         applyPreferences: updateBrowserPreferences,
         enable: () => {
@@ -94,12 +95,18 @@ export function registerAccountSync(
   setHookPublisher((data) => get().publishHook(data));
   const releaseAccountRelay = registerAccountRelay(() => get().createRelayDevice(), () => {
     if (!safeStorage.isEncryptionAvailable()) return { available: false, signedIn: false, reason: 'Secure storage is unavailable. Resolve storage recovery in Preferences before connecting your account.' };
-    try { return { available: true, signedIn: get().isAccountConnected() }; }
+    try {
+      const instance = get();
+      const signedIn = instance.isAccountConnected();
+      return { available: true, signedIn,
+        ...(!signedIn && instance.status().connected
+          ? { reason: 'Your account session expired. Sign in again in Preferences → Sync.' } : {}) };
+    }
     catch { return { available: false, signedIn: false, reason: 'Your saved account could not be opened. Resolve storage recovery in Preferences before connecting.' }; }
   });
   setHookAccountStatus(() => {
     const status = get().status();
-    return { signedIn: status.connected, email: status.email };
+    return { signedIn: get().isAccountConnected(), email: status.email };
   });
   ipcMain.handle(
     'account-sync',
@@ -126,7 +133,10 @@ export function registerAccountSync(
         throw new Error('Invalid sync request');
       const instance = get();
       let operationMessage: string | undefined;
-      if (action === 'status' && !main(owner)) await instance.autoUnlock();
+      if (action === 'status' && !main(owner)) {
+        void instance.refreshAccountSession();
+        await instance.autoUnlock();
+      }
       if (action === 'sync-personal-data') {
         if (main(owner))
           throw new Error('Manage personal data in Preferences.');
@@ -312,6 +322,7 @@ export function registerAccountSync(
   const timer = setInterval(() => {
     if (!client) return;
     const now = Date.now();
+    void client.refreshAccountSession();
     if (now - lastPoll >= client.pollingInterval()) {
       lastPoll = now;
       client.poll().catch(() => {});
@@ -417,7 +428,7 @@ export function registerAccountSync(
   }, 1000);
   timer.unref();
   const wake = () => {
-    if (client) schedule.wake();
+    if (client) { schedule.wake(); void client.refreshAccountSession(true); }
   };
   const focused = (_event: Electron.Event, window: BrowserWindow) => {
     if (main(window) && trusted(window)) wake();

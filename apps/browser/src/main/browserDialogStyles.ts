@@ -26,6 +26,12 @@ p { white-space:pre-line; line-height:1.55; margin:0 0 14px; color:light-dark(#6
 .content > :last-child { margin-bottom:0; }
 label { display:block; font-weight:500; margin:8px 0; }
 select, input, textarea { width:100%; padding:7px 9px; border:1px solid light-dark(#d2d2d6,#55555a); border-radius:6px; background:light-dark(#fff,#3a3a3d); color:inherit; font:inherit; }
+select:not([multiple]):is(:not([size]),[size="1"]) { appearance:none; padding-inline:12px 36px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238b8b90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; }
+select:not([multiple]):dir(rtl) { background-position:left 12px center; }
+.scope-descriptions { display:grid; margin-top:10px; }
+.scope-descriptions > p { grid-area:1/1; margin:0; font-size:12px; line-height:1.6; visibility:hidden; }
+.scope-descriptions > p.active { visibility:visible; }
+@media(forced-colors:active) { select:not([multiple]):is(:not([size]),[size="1"]) { appearance:auto; background-image:none; } }
 .input-row + .input-row { margin-top:14px; }
 .input-group + .input-group { margin-top:22px; }
 .input-group h2 { font-size:12px; font-weight:600; color:light-dark(#737377,#adadb2); margin:0 0 10px; }

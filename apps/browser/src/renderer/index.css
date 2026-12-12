@@ -7706,3 +7706,48 @@ select:not([multiple]):is(:not([size]), [size='1']):dir(rtl) { background-positi
 .ai-model-preferences-shortcut .chrome-button-text { display:inline; }
 .ai-model-preferences-shortcut svg { width:14px; height:14px; }
 .ai-model-preferences-shortcut:focus-visible { outline:2px solid var(--accent-8); outline-offset:-2px; }
+
+/* The connection picker owns one surface and only the selected transport's controls. */
+.preferences-shell .external-ai-settings .ai-connection-config > .preference-card {
+  border:0; background:transparent; box-shadow:none; margin:0; border-radius:0;
+}
+.preferences-shell .external-ai-settings .ai-connection-config .preference-row {
+  padding:12px 0; min-width:0;
+}
+.ai-tunnel-source { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 0; }
+.ai-tunnel-source label { color:var(--gray-11); font-size:13px; }
+.ai-tunnel-source select { max-width:100%; padding:6px 10px; }
+.preferences-shell .external-ai-settings .ai-custom-tunnel > .preference-row {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,320px); gap:12px;
+}
+.ai-custom-tunnel > .preference-row > div { min-width:0; }
+.preferences-shell .external-ai-settings .ai-tunnel-settings > .preference-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px;
+}
+.ai-tunnel-settings .ai-model-help { margin:4px 0 0; overflow-wrap:anywhere; }
+.preferences-shell .external-ai-settings .ai-connection-config .ai-relay-diagnostics > summary { padding:10px 0; }
+@media(max-width:640px) {
+  .preferences-shell .external-ai-settings .ai-custom-tunnel > .preference-row,
+  .preferences-shell .external-ai-settings .ai-tunnel-settings > .preference-row { grid-template-columns:minmax(0,1fr); }
+  .ai-tunnel-settings > .preference-row > button { justify-self:start; }
+}
+
+.preferences-shell .external-ai-settings .ai-tunnel-source {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px;
+}
+.preferences-shell .external-ai-settings .ai-tunnel-source > select { width:auto; min-width:0; max-width:100%; }
+.ai-tunnel-source .preference-label { min-width:0; }
+.ai-tunnel-source .preference-label label { margin:0; }
+.ai-relay-manual-pairing > .preference-label { padding:12px var(--preference-inset,16px) 0; font-size:13px; }
+.preferences-shell .external-ai-settings .ai-connection-config .ai-relay-manual-pairing > .preference-label { padding-left:0; padding-right:0; }
+
+.external-ai-settings .ai-mcp-snippet-label { display:block; margin:12px 0 8px; font-size:12px; color:var(--gray-11); }
+.external-ai-settings .ai-connection-config textarea.ai-mcp-snippet-pending { height:76px; min-height:76px; resize:none; white-space:normal; }
+
+/* MCP stays near the master control, outside any disclosure. */
+.external-ai-settings .ai-mcp-content { min-width:0; }
+.external-ai-settings .ai-mcp-connection { min-width:0; margin:0; }
+.external-ai-settings .ai-mcp-connection .ai-config-toolbar > label { font-size:13px; font-weight:600; }
+.external-ai-settings .ai-mcp-connection .ai-config-toolbar { margin-bottom:8px; }
+.external-ai-settings .ai-mcp-connection .ai-config-footer { margin-top:8px; }
+.external-ai-settings .ai-mcp-connection textarea:not(.ai-mcp-snippet-pending) { height:156px; min-height:100px; }

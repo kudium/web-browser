@@ -25,9 +25,14 @@ it('offers all shared modes and selects Full access as the default connection ap
     expect.objectContaining({
       buttons: [
         'Cancel',
-        'Allow (Ask first)',
-        'Allow (Standard)',
-        'Allow (Full access)',
+        'Connect',
+      ],
+      scopeLabel: 'Browser access',
+      confirmLabel: 'Connect',
+      scope: [
+        expect.objectContaining({ label: 'Ask first', response: 1 }),
+        expect.objectContaining({ label: 'Standard', response: 2 }),
+        expect.objectContaining({ label: 'Full access', response: 3 }),
       ],
       defaultId: 3,
       cancelId: 0,

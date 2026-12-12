@@ -71,7 +71,6 @@ it('offers enable while off, then displays and copies the selected configuration
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('External control is off.');
   fireEvent.click(
     screen.getByRole('switch', { name: 'Enable external control' }),
@@ -111,7 +110,6 @@ it('recovers from a failed status request without leaving enable permanently dis
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText(/Service unavailable/);
   expect(
     screen.getByRole('switch', { name: 'Enable external control' }),
@@ -128,7 +126,6 @@ it('rechecks service state on focus and enables copy for a running service', asy
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('External control is off.');
   (window.electron.ai.mcpStatus as jest.Mock).mockResolvedValue({
     enabled: true,
@@ -156,7 +153,6 @@ it('reconnects an enabled service after a startup failure', async () => {
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText(/Port occupied/);
   fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
   await screen.findByText('Running');
@@ -179,7 +175,6 @@ it('allows disabling a running service even when the edited port is invalid', as
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('Running');
   fireEvent.change(screen.getByLabelText('Local port'), {
     target: { value: '80' },
@@ -212,7 +207,6 @@ it('clears a stale connection error when focus discovers a healthy service', asy
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText(/Connection lost/);
   (window.electron.ai.mcpStatus as jest.Mock).mockResolvedValue({
     enabled: true,
@@ -240,7 +234,6 @@ it('keeps a healthy connection usable without offering a disruptive reconnect', 
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('Running');
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled(),
@@ -271,7 +264,6 @@ it('retries loading visible configuration after a connection error', async () =>
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText(/Configuration unavailable/);
   expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -306,7 +298,6 @@ it('resumes a human-paused connection without restarting MCP or changing its tok
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('Paused by you');
   fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
   await screen.findByText('Running');
@@ -357,8 +348,8 @@ it('connects a detected personal agent without asking the user to copy configura
     id: 'hermes',
     action: 'connect',
   });
-  expect(window.electron.ai.mcpConnection).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Copy' })).not.toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeVisible();
   expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   expect(screen.getByText(/Hermes configured/)).toHaveTextContent(
     'Usually available within a minute.',
@@ -427,7 +418,6 @@ it('saves a user tunnel and copies its HTTPS URL with the existing bearer token'
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('Running');
   expect(
     screen.queryByLabelText('Custom HTTPS endpoint'),
@@ -436,6 +426,7 @@ it('saves a user tunnel and copies its HTTPS URL with the existing bearer token'
   fireEvent.change(screen.getByLabelText('Client configuration'), {
     target: { value: 'tunnel' },
   });
+  fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: 'custom' } });
   fireEvent.change(screen.getByLabelText('Custom HTTPS endpoint'), {
     target: { value: 'https://custom.example/bridge/mcp' },
   });
@@ -450,6 +441,7 @@ it('saves a user tunnel and copies its HTTPS URL with the existing bearer token'
   fireEvent.change(screen.getByLabelText('Client configuration'), {
     target: { value: 'tunnel' },
   });
+  fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: 'custom' } });
   await waitFor(() =>
     expect(
       (screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value,
@@ -483,7 +475,6 @@ it('rejects insecure tunnel URLs and keeps unsaved endpoints out of configuratio
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await screen.findByText('Running');
   expect(
     screen.queryByLabelText('Custom HTTPS endpoint'),
@@ -492,6 +483,7 @@ it('rejects insecure tunnel URLs and keeps unsaved endpoints out of configuratio
   fireEvent.change(screen.getByLabelText('Client configuration'), {
     target: { value: 'tunnel' },
   });
+  fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: 'custom' } });
   fireEvent.change(screen.getByLabelText('Custom HTTPS endpoint'), {
     target: { value: 'http://custom.example/mcp' },
   });
@@ -503,9 +495,8 @@ it('rejects insecure tunnel URLs and keeps unsaved endpoints out of configuratio
   fireEvent.change(screen.getByLabelText('Client configuration'), {
     target: { value: 'tunnel' },
   });
-  await screen.findByText(
-    'Save an HTTPS tunnel endpoint before copying its configuration.',
-  );
+  fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: 'custom' } });
+  expect(screen.getByLabelText('MCP configuration')).toHaveValue('');
   expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
 });
 
@@ -547,21 +538,21 @@ it('connects the relay through the native account action and exposes its path UR
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Connect cloud relay' }),
+    await screen.findByRole('switch', { name: 'Cloud relay' }),
   );
-  await screen.findByRole('button', { name: 'Copy connector URL' });
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('/abcdefghijklmnop/mcp'));
   expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({
-    action: 'connect',
+    action: 'enable', enabled: true,
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Copy connector URL' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-    'https://browser.kudium.com/relay/d/abcdefghijklmnop/mcp',
+    expect.stringContaining('https://browser.kudium.com/relay/d/abcdefghijklmnop/mcp'),
   );
 });
 
-it('uses only a ready quick tunnel in client configuration and falls back when it stops', async () => {
+it('uses only a ready quick tunnel in client configuration and clears its snippet when it stops', async () => {
   let relay = {
     enabled: false,
     paired: false,
@@ -605,13 +596,13 @@ it('uses only a ready quick tunnel in client configuration and falls back when i
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   await waitFor(() =>
     expect(
       (screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value,
     ).toContain('127.0.0.1'),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Use quick tunnel' }));
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'tunnel' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Start tunnel' }));
   await waitFor(() =>
     expect(
       (screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value,
@@ -621,11 +612,9 @@ it('uses only a ready quick tunnel in client configuration and falls back when i
     (screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value,
   ).toContain('Bearer test-token');
   fireEvent.click(screen.getByRole('button', { name: 'Stop tunnel' }));
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value,
-    ).toContain('http://127.0.0.1:43187/mcp'),
-  );
+  await waitFor(() => expect(screen.getByLabelText('MCP configuration')).toHaveValue(''));
+  expect(screen.getByRole('button', { name: /^Copy$/ })).toBeDisabled();
+  expect(screen.getByLabelText('Client configuration')).toHaveValue('tunnel');
 });
 
 it('shows environment limitations without a dead relay switch or connect action', async () => {
@@ -650,7 +639,7 @@ it('shows environment limitations without a dead relay switch or connect action'
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
   await screen.findByText(
     'Cloud account pairing is unavailable in private windows.',
   );
@@ -658,7 +647,7 @@ it('shows environment limitations without a dead relay switch or connect action'
     screen.queryByRole('switch', { name: 'Cloud relay' }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Connect cloud relay' }),
+    screen.queryByRole('switch', { name: 'Cloud relay' }),
   ).not.toBeInTheDocument();
 });
 
@@ -681,13 +670,13 @@ it('routes a signed-out account to Sync instead of trying to pair', async () => 
       <ExternalAISettings onOpenAccount={openAccount} />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Sign in to Kudium' }),
+    await screen.findByRole('button', { name: 'Sign in' }),
   );
   expect(openAccount).toHaveBeenCalledTimes(1);
   expect(window.electron.ai.mcpRelay).not.toHaveBeenCalledWith({
-    action: 'connect',
+    action: 'enable', enabled: true,
   });
   expect(window.electron.ai.mcpUpdate).not.toHaveBeenCalled();
   expect(
@@ -708,7 +697,7 @@ it('lets a signed-in user enable external control before connecting and surfaces
   Object.assign(window.electron.ai, {
     onMCPRelay: jest.fn(() => () => {}),
     mcpRelay: jest.fn(async (request) => {
-      if (request.action === 'connect')
+      if (request.action === 'enable')
         throw new Error(
           'Your account session expired. Reconnect in Preferences → Sync.',
         );
@@ -720,14 +709,14 @@ it('lets a signed-in user enable external control before connecting and surfaces
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
   const enable = await screen.findByRole('switch', {
     name: 'Enable external control',
   });
   expect(enable).toBeEnabled();
   fireEvent.click(enable);
-  const connect = await screen.findByRole('button', {
-    name: 'Connect cloud relay',
+  const connect = await screen.findByRole('switch', {
+    name: 'Cloud relay',
   });
   await waitFor(() => expect(connect).toBeEnabled());
   fireEvent.click(connect);
@@ -737,7 +726,7 @@ it('lets a signed-in user enable external control before connecting and surfaces
     document.querySelector('.ai-relay-settings > .preference-row'),
   );
   expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({
-    action: 'connect',
+    action: 'enable', enabled: true,
   });
 });
 
@@ -765,7 +754,6 @@ it('shows an external-control startup failure beside the relay instead of silent
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   fireEvent.click(
     await screen.findByRole('switch', { name: 'Enable external control' }),
   );
@@ -775,7 +763,7 @@ it('shows an external-control startup failure beside the relay instead of silent
   expect(error.closest('[role="alert"]')).toBeInTheDocument();
   expect(error.closest('.external-ai-settings')).toBeInTheDocument();
   expect(window.electron.ai.mcpRelay).not.toHaveBeenCalledWith({
-    action: 'connect',
+    action: 'enable', enabled: true,
   });
 });
 
@@ -820,7 +808,6 @@ it('applies live status without rescanning installations or overwriting an edite
     </Theme>,
   );
   await screen.findByText('MCP service off');
-  fireEvent.click(screen.getByText('Connection options'));
   fireEvent.change(screen.getByLabelText('Local port'), {
     target: { value: '45000' },
   });
@@ -896,7 +883,6 @@ it('refreshes copied configuration after a token reset without rescanning agents
       <ExternalAISettings />
     </Theme>,
   );
-  fireEvent.click(screen.getByText('Connection options'));
   const config = (await screen.findByLabelText(
     'MCP configuration',
   )) as HTMLTextAreaElement;
@@ -938,6 +924,7 @@ it('does not overwrite a fresh relay connection event with an older command repl
   let complete!: (status: Status) => void;
   Object.assign(window.electron.ai, { onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }), mcpRelay: jest.fn(request => request.action === 'status' ? Promise.resolve(relay) : new Promise<Status>(resolve => { complete = resolve; })) });
   render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  fireEvent.click(screen.getByText('Connection details'));
   fireEvent.click(await screen.findByRole('switch', { name: 'Allow project tools remotely' }));
   act(() => emit({ ...relay, connected: true, error: undefined }));
   await act(async () => complete(relay));
@@ -962,7 +949,276 @@ it('stops the relay spinner and offers recovery when the cloud has lost its devi
   const { container } = render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
   await screen.findByText('Reconnect required');
   expect(container.querySelector('.ai-relay-spinner')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
-  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'connect' });
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'enable', enabled: true });
+});
+
+it('bounds a silent relay status request and makes Retry available', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  jest.useFakeTimers();
+  try {
+    Object.assign(window.electron.ai, { onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn(() => new Promise(() => {})) });
+    render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+    expect(screen.getByText('Checking relay…')).toBeInTheDocument();
+    await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByText('Could not check relay')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not reach Kudium');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    (window.electron.ai.mcpRelay as jest.Mock).mockResolvedValueOnce({ paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: true } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled();
+  } finally { jest.useRealTimers(); }
+});
+
+it('updates an expired relay account and recovers after sign-in without reopening settings', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: true } };
+  let emit!: (value: Status) => void; const onOpenAccount = jest.fn();
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }), mcpRelay: jest.fn().mockResolvedValue(relay) });
+  render(<Theme><MCPRelaySettings externalEnabled onOpenAccount={onOpenAccount} /></Theme>);
+  await screen.findByRole('switch', { name: 'Cloud relay' });
+  act(() => emit({ ...relay, account: { available: true, signedIn: false, reason: 'Your account session expired. Sign in again.' } }));
+  expect(screen.getByRole('alert')).toHaveTextContent('session expired');
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' })); expect(onOpenAccount).toHaveBeenCalledTimes(1);
+  act(() => emit(relay));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled();
+});
+
+it('ends a silent relay pairing action with feedback and releases its busy controls', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  jest.useFakeTimers();
+  try {
+    const relay = { paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: true } };
+    Object.assign(window.electron.ai, { onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn(request => request.action === 'status' ? Promise.resolve(relay) : new Promise(() => {})) });
+    render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('switch', { name: 'Cloud relay' }));
+    expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeDisabled();
+    await act(async () => { await jest.advanceTimersByTimeAsync(40000); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not reach Kudium');
+    expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled();
+  } finally { jest.useRealTimers(); }
+});
+
+it('cancels relay waits when settings is hidden and ignores late results after it reopens', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: true } };
+  let complete!: (value: Status) => void;
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn(request => request.action === 'status' ? Promise.resolve(relay) : new Promise<Status>(resolve => { complete = resolve; })) });
+  const { rerender } = render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('switch', { name: 'Cloud relay' }));
+  await act(async () => { rerender(<Theme><MCPRelaySettings externalEnabled active={false} /></Theme>); });
+  await act(async () => { rerender(<Theme><MCPRelaySettings externalEnabled /></Theme>); });
+  await act(async () => { complete({ ...relay, connected: true, paired: true, enabled: true }); });
+  expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByText('Connected')).not.toBeInTheDocument();
+});
+
+it('keeps a newly connected relay healthy when an older retry rejects', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { paired: true, enabled: true, connected: false, reconnectInMs: 1000, error: 'Could not reach Kudium.', relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false } };
+  let emit!: (value: Status) => void; let reject!: (reason: Error) => void;
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }), mcpRelay: jest.fn(request => request.action === 'status' ? Promise.resolve(relay) : new Promise<Status>((_resolve, fail) => { reject = fail; })) });
+  render(<Theme><MCPRelaySettings externalEnabled /></Theme>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  act(() => emit({ ...relay, connected: true, error: undefined, reconnectInMs: undefined }));
+  await act(async () => { reject(new Error('Old retry failed')); });
+  expect(screen.getByText('Connected')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('signs in directly in Cloud relay, then enables through one toggle without enabling sync', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: false } };
+  let emit!: (value: Status) => void;
+  const openAccount = jest.fn();
+  const accountSync = jest.fn(async () => ({ phase: 'connecting', connected: false, userCode: 'ABCD1234', message: 'Approve this device', remote: [] }));
+  Object.assign(window.electron.browser, { accountSync });
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }), mcpRelay: jest.fn(async request => request.action === 'status' ? relay : { ...relay, paired: true, enabled: true, connected: true, account: { available: true, signedIn: true } }) });
+  render(<Theme><MCPRelaySettings externalEnabled onOpenAccount={openAccount} /></Theme>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+  await screen.findByText('ABCD1234');
+  expect(accountSync).toHaveBeenCalledWith('connect', { authMode: 'sign-in' });
+  expect(openAccount).not.toHaveBeenCalled();
+  expect(window.electron.ai.mcpRelay).not.toHaveBeenCalledWith({ action: 'enable', enabled: true });
+  act(() => emit({ ...relay, account: { available: true, signedIn: true } }));
+  expect(screen.queryByText('ABCD1234')).not.toBeInTheDocument();
+  const toggle = screen.getByRole('switch', { name: 'Cloud relay' });
+  expect(toggle).toBeEnabled(); fireEvent.click(toggle);
+  await screen.findByText('Connected');
+  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'enable', enabled: true });
+  expect(accountSync).not.toHaveBeenCalledWith('enable', expect.anything());
+});
+
+it('starts existing external control as part of switching cloud relay on', async () => {
+  const { MCPRelaySettings } = await import('../components/View/Settings/MCPRelaySettings');
+  const relay = { paired: false, enabled: false, connected: false, relayUrl: 'https://browser.kudium.com', allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false }, account: { available: true, signedIn: true } };
+  const enableExternal = jest.fn(async () => true);
+  Object.assign(window.electron.ai, { onMCPRelay: jest.fn(() => () => {}), mcpRelay: jest.fn(async request => request.action === 'status' ? relay : { ...relay, paired: true, enabled: true, connected: true }) });
+  render(<Theme><MCPRelaySettings externalEnabled={false} onEnableExternal={enableExternal} /></Theme>);
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('switch', { name: 'Cloud relay' }));
+  await screen.findByText('Connected');
+  expect(enableExternal).toHaveBeenCalledTimes(1);
+  expect(window.electron.ai.mcpRelay).toHaveBeenCalledWith({ action: 'enable', enabled: true });
+});
+
+it('copies OAuth relay configuration, follows URL changes and clears it when relay is off', async () => {
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { enabled: true, paired: true, connected: true, relayUrl: 'https://browser.kudium.com', urls: { path: 'https://browser.kudium.com/relay/d/fixture/mcp' }, allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false } };
+  let emit!: (value: Status) => void;
+  Object.assign(window.electron.ai, {
+    mcpStatus: jest.fn().mockResolvedValue({ enabled: true, running: true, port: 43187, url: 'http://127.0.0.1:43187/mcp' }),
+    mcpRelay: jest.fn().mockResolvedValue(relay),
+    onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }),
+  });
+  render(<Theme><ExternalAISettings /></Theme>);
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('Bearer test-token'));
+  (window.electron.ai.mcpConnection as jest.Mock).mockClear();
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  const expected = JSON.stringify({ mcpServers: { kudiumbrowser: { url: relay.urls!.path } } }, null, 2);
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toBe(expected));
+  expect(window.electron.ai.mcpConnection).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Reset access tokens' })).not.toBeInTheDocument();
+  expect(screen.getByText('Uses OAuth. No access token is included.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+  await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expected));
+  act(() => emit({ ...relay, urls: { path: 'https://browser.kudium.com/relay/d/updated/mcp' }, quickTunnel: { running: true, ready: true, available: true, url: 'https://fixture.trycloudflare.com' } }));
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('/updated/mcp'));
+  expect(screen.getByLabelText('Client configuration')).toHaveValue('relay');
+  act(() => emit({ ...relay, enabled: false, connected: false }));
+  expect(screen.getByLabelText('MCP configuration')).toHaveValue('');
+  expect(screen.getByRole('button', { name: /^Copy$/ })).toBeDisabled();
+  await screen.findByText('Off');
+  expect(screen.getByLabelText('Client configuration')).toHaveValue('relay');
+});
+
+it('ignores a pending local credential reply after selecting cloud relay', async () => {
+  let complete!: (value: unknown) => void;
+  Object.assign(window.electron.ai, {
+    mcpStatus: jest.fn().mockResolvedValue({ enabled: true, running: true, port: 43187, url: 'http://127.0.0.1:43187/mcp' }),
+    mcpConnection: jest.fn(() => new Promise(resolve => { complete = resolve; })),
+    mcpRelay: jest.fn().mockResolvedValue({ enabled: true, paired: true, connected: true, relayUrl: 'https://browser.kudium.com', urls: { path: 'https://browser.kudium.com/relay/d/fixture/mcp' }, allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: false } }),
+    onMCPRelay: jest.fn(() => () => {}),
+  });
+  render(<Theme><ExternalAISettings /></Theme>);
+  await waitFor(() => expect(window.electron.ai.mcpConnection).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('/fixture/mcp'));
+  await act(async () => complete({ mcpServers: { kudiumbrowser: { url: 'http://localhost/mcp', headers: { Authorization: 'Bearer stale-secret' } } } }));
+  expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).not.toContain('stale-secret');
+});
+
+it('shows only the selected transport, retains custom drafts, and offers account sign-in inside cloud relay', async () => {
+  const relay = { enabled: false, paired: false, connected: false, relayUrl: 'https://browser.kudium.com', account: { available: true, signedIn: false }, allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true } };
+  Object.assign(window.electron.ai, { mcpRelay: jest.fn().mockResolvedValue(relay), onMCPRelay: jest.fn(() => () => {}) });
+  Object.assign(window.electron.browser, { accountSync: jest.fn().mockResolvedValue({ phase: 'connecting', userCode: 'TEST-CODE' }) });
+  render(<Theme><ExternalAISettings /></Theme>);
+  expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'tunnel' } });
+  expect(screen.getByLabelText('Tunnel')).toHaveValue('cloudflare');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Start tunnel' })).toBeEnabled());
+  expect(screen.queryByLabelText('Local port')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('MCP configuration')).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: 'About Tunnel requirements' }));
+  expect(await screen.findByText(/preserve Authorization and streaming/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: 'custom' } });
+  fireEvent.change(screen.getByLabelText('Custom HTTPS endpoint'), { target: { value: 'https://custom.example/mcp' } });
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  expect(screen.queryByLabelText('Tunnel')).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+  await screen.findByText('TEST-CODE');
+  fireEvent.click(screen.getByText('Connection details'));
+  expect(document.querySelector('.ai-relay-diagnostics details')).toBeNull();
+  expect(screen.getByLabelText('Device token')).toBeInTheDocument();
+  expect(window.electron.browser.accountSync).toHaveBeenCalledWith('connect', { authMode: 'sign-in' });
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'tunnel' } });
+  expect(screen.getByLabelText('Custom HTTPS endpoint')).toHaveValue('https://custom.example/mcp');
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  expect(screen.getByText('TEST-CODE')).toBeInTheDocument();
+  expect(window.electron.ai.mcpRelay).not.toHaveBeenCalledWith({ action: 'enable', enabled: true });
+});
+
+it('shows the local HTTPS setup before generating and copying its own endpoint snippet', async () => {
+  const running = { enabled: true, running: true, port: 43187, url: 'http://127.0.0.1:43187/mcp' };
+  Object.assign(window.electron.ai, { mcpStatus: jest.fn().mockResolvedValue(running), mcpUpdate: jest.fn().mockResolvedValue({ ...running, https: true, httpsUrl: 'https://localhost:43188/mcp', httpsTrusted: true }) });
+  render(<Theme><ExternalAISettings /></Theme>);
+  await screen.findByText('Running');
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'https' } });
+  expect(screen.getByLabelText('MCP configuration')).toHaveValue('');
+  fireEvent.click(screen.getByRole('switch', { name: 'Local HTTPS' }));
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('https://localhost:43188/mcp'));
+  expect(window.electron.ai.mcpUpdate).toHaveBeenCalledWith({ enabled: true, port: 43187, https: true });
+  fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+  await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('https://localhost:43188/mcp')));
+});
+
+it.each([
+  ['http', undefined, 'Enable external control'],
+  ['stdio', undefined, 'Enable external control'],
+  ['https', undefined, 'Enable external control'],
+  ['tunnel', 'cloudflare', 'Start the Cloudflare tunnel'],
+  ['tunnel', 'custom', 'Save your HTTPS endpoint'],
+])('keeps the snippet area visible with setup guidance for %s %s', async (format, source, guidance) => {
+  render(<Theme><ExternalAISettings /></Theme>);
+  await screen.findByText('External control is off.');
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: format } });
+  if (source) fireEvent.change(screen.getByLabelText('Tunnel'), { target: { value: source } });
+  const snippet = screen.getByLabelText('MCP configuration');
+  expect(snippet).toHaveValue('');
+  expect(snippet.getAttribute('placeholder')).toContain(guidance);
+  expect(screen.getByText('MCP snippet')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Copy$/ })).toBeDisabled();
+});
+
+it('hides the cloud snippet until account sign-in completes and keeps sign-in available', async () => {
+  type Status = import('../browser/mcpRelay').MCPRelayStatus;
+  const relay: Status = { enabled: false, paired: false, connected: false, relayUrl: 'https://browser.kudium.com', account: { available: true, signedIn: false }, allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true } };
+  let emit!: (value: Status) => void;
+  Object.assign(window.electron.ai, { mcpRelay: jest.fn().mockResolvedValue(relay), onMCPRelay: jest.fn(listener => { emit = listener; return () => {}; }) });
+  render(<Theme><ExternalAISettings /></Theme>);
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  await screen.findByRole('button', { name: 'Sign in' });
+  expect(screen.queryByLabelText('MCP configuration')).not.toBeInTheDocument();
+  act(() => emit({ ...relay, account: { available: true, signedIn: true } }));
+  expect(screen.getByLabelText('MCP configuration').getAttribute('placeholder')).toContain('Turn on cloud relay');
+  expect(screen.getByRole('switch', { name: 'Cloud relay' })).toBeInTheDocument();
+  act(() => emit(relay));
+  expect(screen.queryByLabelText('MCP configuration')).not.toBeInTheDocument();
+});
+
+it('makes MCP setup visible beside the master control without opening a disclosure', async () => {
+  render(<Theme><ExternalAISettings /></Theme>);
+  await screen.findByText('External control is off.');
+  const settings = screen.getByRole('region', { name: 'MCP connection' });
+  expect(settings.closest('details')).toBeNull();
+  expect(screen.getByLabelText('Client configuration')).toBeVisible();
+  expect(screen.getByLabelText('MCP configuration')).toBeVisible();
+  expect(settings.compareDocumentPosition(screen.getByText('Connect your coding agent')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText('Connection options')).not.toBeInTheDocument();
+});
+
+it('displays and copies an HTTPS MCP endpoint from an older relay WebSocket URL', async () => {
+  Object.assign(window.electron.ai, {
+    mcpStatus: jest.fn().mockResolvedValue({ enabled: true, running: true, port: 43187, url: 'http://127.0.0.1:43187/mcp' }),
+    mcpRelay: jest.fn().mockResolvedValue({ enabled: true, paired: true, connected: true, relayUrl: 'https://browser.kudium.com', account: { available: true, signedIn: true }, urls: { path: 'wss://browser.kudium.com/relay/d/device/mcp' }, allowProjectTools: false, connectors: [], quickTunnel: { running: false, available: true } }),
+    onMCPRelay: jest.fn(() => () => {}),
+  });
+  render(<Theme><ExternalAISettings /></Theme>);
+  fireEvent.change(screen.getByLabelText('Client configuration'), { target: { value: 'relay' } });
+  await waitFor(() => expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).toContain('https://browser.kudium.com/relay/d/device/mcp'));
+  expect(screen.getByText('https://browser.kudium.com/relay/d/device/mcp')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+  await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('https://browser.kudium.com/relay/d/device/mcp')));
+  expect((screen.getByLabelText('MCP configuration') as HTMLTextAreaElement).value).not.toContain('wss:');
 });

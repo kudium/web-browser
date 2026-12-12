@@ -116,6 +116,16 @@ const views = new Map();
   assert.equal(listed.tools.find(tool=>tool.name==='drag_at').inputSchema.properties.path.maxItems,128);
   const guide=await client.readResource({uri:'kudiumbrowser://guide'});assert(guide.contents[0].text.includes('untrusted'));
   assert.equal(content(await client.callTool({name:'list_tabs',arguments:{}})).length,1);
+  if(process.argv.includes('--upload-control-only')) {
+    await require('./ai-upload-control-acceptance.cjs')({client,host,tabs,views,first,url,connection,content});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
+  if(process.argv.includes('--evaluate-only')) {
+    await require('./ai-evaluate-acceptance.cjs')({client,host,tabs,first,url,root,content});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
   if(process.argv.includes('--tab-references-only')) {
     const link = content(await client.callTool({name:'list_tabs',arguments:{}}))[0].deepLink;
     assert.equal(link,'kudium://tab/first?group=mcp-test&space=default');

@@ -277,3 +277,52 @@ export function validRelayCommand(value: unknown): MCPRelayCommand {
       throw new Error('Unknown relay action.');
   }
 }
+
+export { requestDeadline as relayRequestDeadline } from './requestDeadline';
+
+/** Safe recovery copy, without native IPC wrappers or network details. */
+export function relayErrorMessage(reason: unknown): string {
+  const message =
+    reason instanceof Error
+      ? reason.message.replace(
+          /^Error invoking remote method '[^']+': (Error: )?/,
+          '',
+        )
+      : '';
+  if (/session expired|unauthorized|sign in/i.test(message))
+    return 'Your account session expired. Sign in again to connect.';
+  if (/network|fetch|offline|timeout|timed out|did not respond/i.test(message))
+    return 'Could not reach Kudium. Check your connection and try again.';
+  if (/Relay refused \(40[134]\)/.test(message))
+    return 'This device needs to reconnect. Connect the relay again.';
+  if (/Relay refused \([45]\d\d\)/.test(message))
+    return 'Cloud relay is temporarily unavailable. Try again shortly.';
+  return message || 'Could not complete this action. Try again.';
+}
+
+/** Older relays derive connector URLs from the WebSocket upgrade request. */
+export function relayMCPEndpoint(value: string): string {
+  let endpoint: URL;
+  try { endpoint = new URL(value); }
+  catch { throw new Error('Enter a valid relay URL.'); }
+  if (endpoint.protocol === 'wss:') endpoint.protocol = 'https:';
+  else if (endpoint.protocol === 'ws:') endpoint.protocol = 'http:';
+  validRelayURL(endpoint.href);
+  return endpoint.href;
+}
+
+export function relayMCPEndpoints(urls: NonNullable<MCPRelayStatus['urls']>) {
+  return {
+    path: relayMCPEndpoint(urls.path),
+    ...(urls.host ? { host: relayMCPEndpoint(urls.host) } : {}),
+  };
+}
+
+/** Remote MCP uses OAuth, never the local server's private bearer token. */
+export function mcpRelayConfiguration(status?: Pick<MCPRelayStatus, 'enabled' | 'paired' | 'urls'>) {
+  if (!status?.enabled || !status.paired)
+    throw new Error('Turn on cloud relay to copy its configuration.');
+  const endpoint = status.urls?.path || status.urls?.host;
+  if (!endpoint) throw new Error('Cloud relay is still connecting. Try again shortly.');
+  return { mcpServers: { kudiumbrowser: { url: relayMCPEndpoint(endpoint) } } };
+}

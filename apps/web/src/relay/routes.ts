@@ -67,7 +67,9 @@ export function createRelay(options: RelayOptions) {
   const hostOf = (c: Ctx) => (c.req.header('host') ?? new URL(c.req.url).host).toLowerCase();
   const requestOrigin = (c: Ctx) => {
     const url = new URL(c.req.url);
-    const proto = c.req.header('x-forwarded-proto') ?? url.protocol.replace(':', '');
+    const protocol = c.req.header('x-forwarded-proto') ?? url.protocol.replace(':', '');
+    // Bun exposes ws/wss on upgrade requests; OAuth and MCP use HTTP(S).
+    const proto = protocol === 'wss' ? 'https' : protocol === 'ws' ? 'http' : protocol;
     return `${proto}://${hostOf(c)}`;
   };
   const deviceURLs = (origin: string, deviceId: string) => ({

@@ -14,12 +14,14 @@ interface FrameInfo {
   url: string;
   name: string;
   sessionId?: string;
+  loaderId?: string;
 }
 
-async function withFrames<T>(
+export async function withFrames<T>(
   contents: WebContents,
   signal: AbortSignal,
-  execute: (send: Send, frames: FrameInfo[]) => Promise<T>
+  execute: (send: Send, frames: FrameInfo[]) => Promise<T>,
+  options: { timeoutMs?: number } = {}
 ) {
   const sessions = new Map<
     string,
@@ -74,6 +76,7 @@ async function withFrames<T>(
           url: tree.frame.url,
           name: tree.frame.name || '',
           sessionId,
+          loaderId: tree.frame.loaderId,
         };
         const existing = frames.findIndex((item) => item.id === frame.id);
         if (existing >= 0) frames[existing] = frame;
@@ -97,7 +100,7 @@ async function withFrames<T>(
         );
       }
       return execute(send, frames);
-    });
+    }, options);
   } finally {
     contents.debugger.removeListener('message', onMessage);
   }
@@ -105,7 +108,7 @@ async function withFrames<T>(
 
 export async function listAIFrames(contents: WebContents, signal: AbortSignal) {
   return withFrames(contents, signal, async (_send, frames) =>
-    frames.map(({ sessionId: _session, ...frame }) => frame)
+    frames.map(({ sessionId: _session, loaderId: _loader, ...frame }) => frame)
   );
 }
 export async function withAIFrame<T>(

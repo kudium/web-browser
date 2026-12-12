@@ -5558,6 +5558,7 @@ export function Main() {
                 </div>
               </nav>
               {!compact && selected && !selected.archived && !lockedGroup(selected) &&
+                !favorites.some(item => groupKey(item) === groupKey(selected)) &&
                 (selected.spaceId || 'default') === active.id && (
                 <ActiveTabLocator tab={selected} groupId={groupKey(selected)} list={scopeList}
                   onReveal={() => revealSearchTab(selected)} />

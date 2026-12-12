@@ -6,6 +6,7 @@ import net from 'net';
 import { EventEmitter } from 'events';
 import {
   lowerCeiling,
+  mcpRelayConfiguration,
   parseQuickTunnelURL,
   parseRelayFrame,
   relaySocketURL,
@@ -125,6 +126,7 @@ function harness(initial?: Record<string, unknown>, createDevice?: () => Promise
   const consents: { name: string; redirectHost: string }[] = [];
   const statuses: unknown[] = [];
   let endpointEnabled = true;
+  let endpointToken = 'local-token';
   const fetchImpl = jest.fn(async (url: string, init: RequestInit) => {
     requests.push({ url, init });
     const body = typeof init.body === 'string' ? init.body : '';
@@ -136,7 +138,7 @@ function harness(initial?: Record<string, unknown>, createDevice?: () => Promise
   }) as unknown as typeof fetch;
   const client = createMCPRelayClient({
     filename,
-    endpoint: () => (endpointEnabled ? { url: 'http://127.0.0.1:43187/mcp', token: 'local-token', port: 43187 } : undefined),
+    endpoint: () => (endpointEnabled ? { url: 'http://127.0.0.1:43187/mcp', token: endpointToken, port: 43187 } : undefined),
     approveConsent: async (clientInfo) => {
       consents.push(clientInfo);
       return { approved: clientInfo.name !== 'Denied', name: `${clientInfo.name}!`, ceiling: 'full' };
@@ -159,6 +161,7 @@ function harness(initial?: Record<string, unknown>, createDevice?: () => Promise
     consents,
     statuses,
     filename,
+    rotateEndpoint: () => { endpointToken = 'rotated-local-token'; },
     setEndpoint: (enabled: boolean) => {
       endpointEnabled = enabled;
     },
@@ -657,4 +660,100 @@ it('bounds a stalled device diagnosis and retries a transient failure', async ()
   } finally {
     await h.client.dispose(); h.cleanup(); jest.useRealTimers();
   }
+});
+
+it('publishes failed account pairing feedback to every settings subscriber', async () => {
+  const h = harness(undefined, async () => { throw new Error('Your account session expired. Sign in again.'); });
+  try {
+    await expect(h.client.command({ action: 'connect' })).rejects.toThrow('session expired');
+    expect(h.client.status()).toMatchObject({ paired: false, enabled: false, error: expect.stringContaining('session expired') });
+    expect(h.statuses.at(-1)).toMatchObject({ error: expect.stringContaining('session expired') });
+    expect(h.sockets).toHaveLength(0);
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it('links on first enable and reuses the same device on later toggles', async () => {
+  const create = jest.fn(async () => ({ relayUrl: 'https://browser.kudium.com', deviceId: 'abcdefghijklmnop', deviceToken: 'kd_abcdefghijklmnopqrstuvwxyz' }));
+  const h = harness(undefined, create);
+  try {
+    const first = await h.client.command({ action: 'enable', enabled: true });
+    expect(first).toMatchObject({ paired: true, enabled: true, deviceId: 'abcdefghijklmnop' });
+    await h.client.command({ action: 'enable', enabled: false });
+    expect(h.client.status().enabled).toBe(false);
+    await h.client.command({ action: 'enable', enabled: true });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(h.client.status()).toMatchObject({ enabled: true, deviceId: first.deviceId });
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it('does not turn relay back on when switched off while initial linking is pending', async () => {
+  let complete!: (value: { relayUrl: string; deviceId: string; deviceToken: string }) => void;
+  const h = harness(undefined, () => new Promise(resolve => { complete = resolve; }));
+  try {
+    const pending = h.client.command({ action: 'enable', enabled: true });
+    await h.client.command({ action: 'enable', enabled: false });
+    complete({ relayUrl: 'https://browser.kudium.com', deviceId: 'abcdefghijklmnop', deviceToken: 'kd_abcdefghijklmnopqrstuvwxyz' });
+    await expect(pending).rejects.toThrow('turned off');
+    expect(h.client.status()).toMatchObject({ paired: false, enabled: false });
+    expect(h.client.status().error).toBeUndefined();
+    expect(h.sockets).toHaveLength(0);
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it('creates only an OAuth endpoint snippet and rejects disabled or unsafe relay URLs', () => {
+  const status = { enabled: true, paired: true, urls: { path: 'https://browser.kudium.com/relay/d/fixture/mcp', host: 'https://unused.example/mcp' } };
+  expect(mcpRelayConfiguration(status)).toEqual({ mcpServers: { kudiumbrowser: { url: status.urls.path } } });
+  expect(() => mcpRelayConfiguration({ ...status, enabled: false })).toThrow('Turn on cloud relay');
+  expect(() => mcpRelayConfiguration({ ...status, urls: undefined })).toThrow('still connecting');
+  for (const path of ['http://remote.example/mcp', 'https://user:secret@example.com/mcp', 'https://example.com/mcp?token=secret', 'https://example.com/mcp#secret'])
+    expect(() => mcpRelayConfiguration({ ...status, urls: { path } })).toThrow();
+});
+
+it('normalizes legacy WebSocket hello URLs without changing the device transport', async () => {
+  const h = harness();
+  try {
+    await h.client.command({ action: 'pair', relayUrl: 'https://relay.test', deviceToken: 'kd_0123456789abcdefghij' });
+    h.sockets[0].open();
+    h.sockets[0].receive({ type: 'hello', version: 1, deviceId: 'dev-1', urls: { path: 'wss://relay.test/relay/d/dev-1/mcp', host: 'wss://dev-1.relay.test/mcp' }, pingIntervalMs: 20000, idleTimeoutMs: 1800000 });
+    await flush();
+    expect(h.sockets[0].url).toBe('wss://relay.test/relay/device');
+    expect(h.client.status().urls).toEqual({ path: 'https://relay.test/relay/d/dev-1/mcp', host: 'https://dev-1.relay.test/mcp' });
+    expect(mcpRelayConfiguration(h.client.status()).mcpServers.kudiumbrowser.url).toBe('https://relay.test/relay/d/dev-1/mcp');
+  } finally { await h.client.dispose(); h.cleanup(); }
+});
+
+it('normalizes old relay endpoints while preserving URL protections', () => {
+  const status = { enabled: true, paired: true, urls: { path: 'wss://browser.kudium.com/relay/d/device/mcp' } };
+  expect(mcpRelayConfiguration(status).mcpServers.kudiumbrowser.url).toBe('https://browser.kudium.com/relay/d/device/mcp');
+  expect(mcpRelayConfiguration({ ...status, urls: { path: 'ws://localhost:43187/relay/d/device/mcp' } }).mcpServers.kudiumbrowser.url).toBe('http://localhost:43187/relay/d/device/mcp');
+  for (const path of ['ws://remote.example/mcp', 'wss://user:secret@example.com/mcp', 'wss://example.com/mcp?token=secret', 'wss://example.com/mcp#secret'])
+    expect(() => mcpRelayConfiguration({ ...status, urls: { path } })).toThrow();
+});
+
+
+it('resets relay sessions on local MCP token rotation without replaying actions', async () => {
+  const h = harness({enabled:true,relayUrl:'https://relay.test',deviceToken:'kd_0123456789abcdefghij',connectors:{}});
+  try {
+    await h.client.mcpChanged(true);
+    const old = h.sockets[0]; old.open();
+    old.receive({type:'request',id:'initialize-old',method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize'}),connector:{id:'c1',name:'Agent',ceiling:'standard'}});
+    await flush(); await flush();
+    expect(h.client.sessions().get('c1')).toEqual(['sess-1']);
+    const oldMessage = old.onmessage;
+    h.rotateEndpoint();
+    await h.client.mcpChanged(true);
+    expect(old.closed?.reason).toContain('credentials changed');
+    expect(h.client.sessions().size).toBe(0);
+    expect(h.sockets).toHaveLength(2);
+    const replacement = h.sockets[1]; replacement.open();
+    const before = h.requests.filter(request=>request.init.method==='POST').length;
+    oldMessage?.({data:JSON.stringify({type:'request',id:'stale-action',method:'POST',body:'{"method":"tools/call"}',connector:{id:'c1',name:'Agent',ceiling:'standard'}})});
+    await flush();
+    expect(h.requests.filter(request=>request.init.method==='POST')).toHaveLength(before);
+    replacement.receive({type:'request',id:'initialize-new',method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:2,method:'initialize'}),connector:{id:'c1',name:'Agent',ceiling:'standard'}});
+    await flush(); await flush();
+    const latest = h.requests.filter(request=>request.init.method==='POST').at(-1)!;
+    expect((latest.init.headers as Record<string,string>).Authorization).toBe('Bearer rotated-local-token');
+    expect(h.client.status().connected).toBe(true);
+  } finally { await h.client.dispose(); h.cleanup(); }
 });

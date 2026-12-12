@@ -11,6 +11,7 @@ export const AI_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']
 export const AI_TAINTING_READS = [
   'read_download',
   'read_page',
+  'evaluate',
   'wait_until',
   'find_element',
   'extract_rows',

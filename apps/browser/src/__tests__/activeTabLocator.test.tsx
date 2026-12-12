@@ -22,7 +22,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {jest.restoreAllMocks();jest.useRealTimers();});
-function setup() {
+function setup(currentTab = tab) {
   const root=document.createElement('nav');
   root.getBoundingClientRect=()=>bounds({top:0,bottom:100,height:100});
   const row=document.createElement('button');
@@ -30,7 +30,7 @@ function setup() {
   row.getBoundingClientRect=()=>bounds(rect);
   root.append(row);document.body.append(root);
   const reveal=jest.fn();
-  const view=render(<ActiveTabLocator tab={tab} groupId="group" list={{current:root}} onReveal={reveal}/>);
+  const view=render(<ActiveTabLocator tab={currentTab} groupId="group" list={{current:root}} onReveal={reveal}/>);
   return {root,row,reveal,...view,cleanup:()=>{view.unmount();root.remove();}};
 }
 it('shows the favicon and direction for clipped rows, then hides after reveal',()=>{
@@ -63,4 +63,29 @@ it('drops stale selection state and cleans up scroll tracking when unmounted',()
   expect(screen.queryByRole('button',{name:/Show active tab/})).toBeNull();
   const remove=jest.spyOn(view.root,'removeEventListener');view.cleanup();
   expect(remove).toHaveBeenCalledWith('scroll',expect.any(Function));
+});
+
+it('never shows or tracks a favorite tab outside the space list', () => {
+  rect = { top:120, bottom:154, height:34 };
+  const view = setup({ ...tab, favorite:true });
+  expect(screen.queryByRole('button', { name:/Show active tab/ })).toBeNull();
+  expect(ResizeObserver).not.toHaveBeenCalled();
+  act(() => { fireEvent.scroll(view.root); jest.runOnlyPendingTimers(); });
+  expect(screen.queryByRole('button', { name:/Show active tab/ })).toBeNull();
+  expect(view.reveal).not.toHaveBeenCalled();
+  view.cleanup();
+});
+
+it('hides immediately when the same active tab moves into Favorites and resumes after removal', () => {
+  rect = { top:120, bottom:154, height:34 };
+  const view = setup();
+  expect(screen.getByRole('button', { name:/Show active tab/ })).toBeInTheDocument();
+  const remove = jest.spyOn(view.root, 'removeEventListener');
+  const list = { current:view.root };
+  view.rerender(<ActiveTabLocator tab={{...tab,favorite:true}} groupId="group" list={list} onReveal={view.reveal}/>);
+  expect(screen.queryByRole('button', { name:/Show active tab/ })).toBeNull();
+  expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function));
+  view.rerender(<ActiveTabLocator tab={{...tab,favorite:false}} groupId="group" list={list} onReveal={view.reveal}/>);
+  expect(screen.getByRole('button', { name:/Show active tab/ })).toBeInTheDocument();
+  view.cleanup();
 });

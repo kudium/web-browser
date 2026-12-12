@@ -425,3 +425,57 @@ test('invalid local metadata becomes recoverable status instead of throwing from
 test('untrusted remote labels retain strict limits', () => {
   expect(() => validateIncomingSnapshot({ version: 1, deviceId: 'device', createdAt: 1, openTabs: [{ id: 'tab', sessionId: 'group', spaceId: 'default', url: 'https://example.com', title: 'x'.repeat(257) }] })).toThrow('Invalid sync label');
 });
+
+test('renews a signed account while sync is off, coalesces checks and persists only private credential changes', async () => {
+  const { createHash } = await import('crypto');
+  const accountId = createHash('sha256').update('better-auth\0user-one').digest('hex');
+  const saved = { credential: { token: 'private-old', email: 'test@example.com', accountId, deviceId: 'one' } };
+  const request = jest.fn(async () => ({ status: 200, headers: new Headers({ 'set-auth-token': 'private-renewed' }), body: { user: { id: 'user-one', email: 'updated@example.com' } } }));
+  const save = jest.fn(); const accountChanged = jest.fn(); const enable = jest.fn();
+  const client = new AccountSyncClient({ load: () => saved, save, accountChanged, preferences: () => defaultPreferences, enable, open: async () => {}, request });
+  await Promise.all([client.refreshAccountSession(), client.refreshAccountSession(), client.refreshAccountSession(true)]);
+  await client.refreshAccountSession();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith('/api/auth/get-session', 'private-old');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ credential: expect.objectContaining({ token: 'private-renewed', email: 'updated@example.com' }) }));
+  expect(accountChanged).toHaveBeenCalledTimes(1); expect(enable).not.toHaveBeenCalled();
+  expect(JSON.stringify(client.status())).not.toContain('private-renewed');
+  await client.refreshAccountSession(true);
+  expect(request).toHaveBeenLastCalledWith('/api/auth/get-session', 'private-renewed');
+});
+
+test.each(['empty', 'unauthorized'])('detects %s sessions once and retains sign-in recovery after restart and pause', async kind => {
+  const { SyncHTTPError } = await import('../main/sync/transport');
+  const saved = { credential: { token: 'private', email: 'test@example.com', accountId: 'one', deviceId: 'one', enrolled: true } };
+  const request = jest.fn(async () => { if (kind === 'unauthorized') throw new SyncHTTPError(401, 'unauthorized'); return { status: 200, headers: new Headers(), body: null }; });
+  const save = jest.fn(); const options = { load: () => saved, save, preferences: () => defaultPreferences, enable: jest.fn(), open: async () => {}, request };
+  const client = new AccountSyncClient(options);
+  await client.refreshAccountSession(); await client.refreshAccountSession(true);
+  expect(request).toHaveBeenCalledTimes(1); expect(client.isAccountConnected()).toBe(false);
+  expect(client.status()).toMatchObject({ phase: 'error', connected: true, errorCode: 'session-expired' });
+  client.pause(); expect(client.status().errorCode).toBe('session-expired');
+  const restarted = new AccountSyncClient(options);
+  expect(restarted.isAccountConnected()).toBe(false);
+  expect(restarted.status().errorCode).toBe('session-expired');
+  await expect(restarted.createRelayDevice()).rejects.toThrow('session expired');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+test('offline renewal preserves login and retries on recovery without enabling sync', async () => {
+  const request = jest.fn(async () => { throw new TypeError('fetch failed'); });
+  const save = jest.fn();
+  const client = new AccountSyncClient({ load: () => ({ credential: { token: 'private', email: 'test@example.com', accountId: 'one', deviceId: 'one' } }), save, preferences: () => defaultPreferences, enable: jest.fn(), open: async () => {}, request });
+  await client.refreshAccountSession(); await client.refreshAccountSession();
+  expect(request).toHaveBeenCalledTimes(1); expect(client.isAccountConnected()).toBe(true); expect(save).not.toHaveBeenCalled();
+  await client.refreshAccountSession(true); expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('late renewal cannot restore a signed-out account or accept a different account identity', async () => {
+  let complete!: (value: any) => void;
+  const request = jest.fn(async (path: string) => path === '/api/auth/get-session' ? new Promise<any>(resolve => { complete = resolve; }) : { status: 200, headers: new Headers(), body: {} });
+  const save = jest.fn();
+  const client = new AccountSyncClient({ load: () => ({ credential: { token: 'private', email: 'test@example.com', accountId: 'one', deviceId: 'one' } }), save, preferences: () => defaultPreferences, enable: jest.fn(), open: async () => {}, request });
+  const work = client.refreshAccountSession(); await client.disconnect(); save.mockClear();
+  complete({ status: 200, headers: new Headers({ 'set-auth-token': 'stale' }), body: { user: { id: 'other-user', email: 'other@example.com' } } }); await work;
+  expect(client.isAccountConnected()).toBe(false); expect(save).not.toHaveBeenCalled();
+});

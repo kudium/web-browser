@@ -109,6 +109,7 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   list_tabs: ['groupId', 'encoding'],
   get_current_tab: [],
   read_page: ['tabId', 'maxText', 'frameId', 'format', 'encoding'],
+  evaluate: ['tabId', 'frameId', 'source', 'args', 'intent', 'timeoutMs'],
   create_group: [
     'tabId',
     'name',
@@ -231,6 +232,7 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   wait_event: ['event'],
   act: ['steps'],
   run_script: ['source'],
+  evaluate: ['tabId', 'source', 'intent'],
   press_key: ['key'],
   drag: ['elementId', 'toElementId', 'snapshotId'],
   wheel: ['elementId', 'snapshotId'],
@@ -244,7 +246,9 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   type: ['text'],
 };
 
-export const AI_SCRIPT_API_DESCRIPTION = 'Run JavaScript as an async function body in the browser sandbox, no imports/network/Node/filesystem. Start with const s = await session(); session() is a Promise. s: page(id?), tabs (array), newPage(url), selectTab(id), useGroup(id), clipboard.read()/write(text), activity({since,limit}), handOff(reason), finish({keep}). Page: fillForm(fields), mouse.clickPage(x,y,snapshotId), frame(frameId), frames(), snapshot({frameId,format,maxText}), find(label,role), click(target), fill(target,text) replaces, insert(target,text) inserts, keyboard.type(text) or type(target,text) inserts at selection; keyboard.press(key) or press(target,key); goto/waitFor/select/scroll/back/forward/reload/screenshot/extract/upload(target,paths|{uploadIds})/dialog/close. Target: @id with latest snapshot in that frame, text=Label, role=button[name=Label], css=selector. Editable text changes preserve refs; changed/replaced controls still require a fresh snapshot. finish releases owned page locks and closes disposable tabs except keep. Returns {ok,value,logs,receipts,screenshots,error}. If consent_pending is returned, poll get_operation with operationId, never repeat the action.';
+export const AI_EVALUATE_DESCRIPTION = 'Run an async function body in the selected frame main world, with document, window, site globals and JSON args. Prefer snapshot/action tools first. Use evaluate when read_page omits a target or action tools reject it, such as contenteditable in an iframe, shadow DOM, a custom dropdown, structural queries or exact DOM verification. Script can read and change page content and use the page network privileges. Standard/Ask first review each evaluation; Full access or an eligible trusted group is automatic. Returns {ok,value,logs,error,url,durationMs}; values over 100 KB become a JSON text prefix with truncated:true. Timeout defaults to 10000 ms, maximum 30000; navigation fails without retry. Example: evaluate({tabId,frameId,intent:"Insert email body",source:\'document.body.focus(); document.execCommand("insertText", false, args.text); return document.body.innerText\',args:{text:"Hello\\n\\nWorld"}}).';
+
+export const AI_SCRIPT_API_DESCRIPTION = 'Run JavaScript as an async function body in the browser sandbox, no imports/network/Node/filesystem. Start with const s = await session(); session() is a Promise. s: page(id?), tabs (array), newPage(url), selectTab(id), useGroup(id), clipboard.read()/write(text), activity({since,limit}), handOff(reason), finish({keep}). Page: evaluate(source,args,{intent,timeoutMs}) runs in the page main world under separate evaluation consent, fillForm(fields), mouse.clickPage(x,y,snapshotId), frame(frameId), frames(), snapshot({frameId,format,maxText}), find(label,role), click(target), fill(target,text) replaces, insert(target,text) inserts, keyboard.type(text) or type(target,text) inserts at selection; keyboard.press(key) or press(target,key); goto/waitFor/select/scroll/back/forward/reload/screenshot/extract/upload(target,paths|{uploadIds})/dialog/close. Target: @id with latest snapshot in that frame, text=Label, role=button[name=Label], css=selector. Editable text changes preserve refs; changed/replaced controls still require a fresh snapshot. finish releases owned page locks and closes disposable tabs except keep. Returns {ok,value,logs,receipts,screenshots,error}. If consent_pending is returned, poll get_operation with operationId, never repeat the action.';
 
 const properties: Record<string, Record<string, unknown>> = {
   coordinateSpace: {type:'string',enum:['element','viewport'],description:'Default element uses offsets inside elementId. viewport uses page CSS coordinates with a recent snapshot; the actual hit is validated and reviewed.'},
@@ -722,6 +726,7 @@ const properties: Record<string, Record<string, unknown>> = {
     maximum: 600000,
     description: 'Wall-clock budget for the whole run (default 120000).',
   },
+  args: { description: 'JSON value passed as args to the page function.' },
   source: {
     type: 'string',
     maxLength: 65536,
@@ -821,7 +826,11 @@ export function aiToolParameters(name: AITool) {
     type: 'object' as const,
     properties: Object.fromEntries(
       AI_TOOL_FIELDS[name].map((field) => [field,
-        name === 'read_activity_log' && field === 'limit'
+        name === 'evaluate' && field === 'source'
+          ? {type:'string',minLength:1,maxLength:65536,description:'Async function body in the page main world. Has document, window, site globals and args. Use return for JSON data and await for asynchronous work.'}
+          : name === 'evaluate' && field === 'timeoutMs'
+          ? {...properties[field],default:10000}
+          : name === 'read_activity_log' && field === 'limit'
           ? {type:'integer',minimum:1,maximum:100}
           : name === 'stage_upload' && field === 'offset'
           ? {type:'integer', minimum:0, maximum:67108864}
@@ -844,6 +853,7 @@ export function aiToolParameters(name: AITool) {
 
 
 const toolDescriptions: Partial<Record<AITool, string>> = {
+  upload_files: 'Attach files using paths from this Mac or private stage_upload uploadIds. Supply an observed elementId/snapshotId or one unambiguous selector. Selectors can target hidden native file inputs, including open shadow roots and frameId from list_frames (about:srcdoc supported), or visible buttons that open a chooser. Existing consent, scope, file constraints and selection verification apply; attachment may upload immediately. Do not invent local paths. Verify afterward with read_page.',
   click_at: 'Use target-relative offsets by default, or coordinateSpace:viewport with page CSS x/y and a recent snapshotId without elementId. The actual visible hit is validated and reviewed. Read again after scrolling or resizing.',
   fill_form: 'Fill 1–32 controls in the given order, with selector and exactly one of text, values or checked. Uses ordinary action permissions, does not submit. Returns receipts and one final snapshot plus verification, including fields reset by later dropdown selections. Set country/select controls before dependent phone/text fields.',
   write_clipboard: 'Write AI-supplied plain text to the local clipboard using the current permission mode. Does not read clipboard contents.',
@@ -864,6 +874,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
     'Wait up to timeoutMs for the next download, popup tab or website dialog from this tab; returns its id so the flow can continue.',
   act: 'Run an ordered list of ordinary tool calls in one request with one receipt per step; stops at the first failure or pending dialog and returns the last output. Each step keeps its usual approvals.',
   run_script: AI_SCRIPT_API_DESCRIPTION,
+  evaluate: AI_EVALUATE_DESCRIPTION,
   list_skills:
     'List user-enabled skills. Discover reusable workflows before relevant tasks.',
   read_skill:

@@ -75,6 +75,7 @@ export class AIScriptAPI {
     private readonly dispatch: AIScriptDispatch,
     private readonly options: {
       scopeTab: () => string | undefined;
+      intent?: string;
       /** Tabs this run opened; finish() closes them unless kept. */
       ownedTabs?: () => string[];
       finish?: () => void;
@@ -118,7 +119,8 @@ export class AIScriptAPI {
       this.signal.throwIfAborted();
       const output = await this.dispatch(tool, args, this.signal);
       receipt.durationMs = Date.now() - startedAt;
-      receipt.ok = true;
+      receipt.ok = tool === 'evaluate' ? (output as {ok:boolean}).ok : true;
+      if (tool === 'evaluate' && !receipt.ok) receipt.error = (output as {error?:string}).error;
       const value = output as { url?: unknown; pending?: unknown } | undefined;
       if (typeof value?.url === 'string') receipt.url = value.url;
       if (value?.pending === true) receipt.pending = true;
@@ -181,7 +183,7 @@ export class AIScriptAPI {
     await this.resolveNamed(args);
     const call = (tool: string, payload: Record<string, unknown>) => this.call(tool, {
       ...payload,
-      ...(['fill_form','read_page','find_element','wait_until','extract_rows','click','double_click','hover','type','press_key','select_options','upload_files','click_at','drag_at','drag','wheel'].includes(tool) && args.frameId !== undefined
+      ...(['evaluate','fill_form','read_page','find_element','wait_until','extract_rows','click','double_click','hover','type','press_key','select_options','upload_files','click_at','drag_at','drag','wheel'].includes(tool) && args.frameId !== undefined
         ? { frameId: string(args.frameId, 'frameId', 300) } : {}),
     });
     const remember = (tabId: string, output: unknown) => this.remember(tabId, output, args.frameId);
@@ -389,6 +391,8 @@ export class AIScriptAPI {
         const { tabId: _ignored, ...viewport } = args;
         return call('set_viewport', { tabId: this.tab(args), ...viewport });
       }
+      case 'evaluate':
+        return call('evaluate', { tabId: this.tab(args), source: args.source, ...(args.args !== undefined ? {args: args.args} : {}), intent: args.intent || this.options.intent || 'Evaluate page DOM', ...(args.timeoutMs !== undefined ? {timeoutMs: args.timeoutMs} : {}) });
       case 'extract':
         return call('extract_rows', {
           tabId: this.tab(args),
@@ -436,7 +440,10 @@ export class AIScriptAPI {
       case 'upload':
         return call('upload_files', {
           tabId: this.tab(args),
-          ...(await this.target(this.tab(args), args.target, args.frameId)),
+          ...(typeof args.target === 'string' &&
+          parseScriptSelector(args.target).kind !== 'ref'
+            ? { selector: args.target }
+            : await this.target(this.tab(args), args.target, args.frameId)),
           ...(args.uploadIds !== undefined ? {uploadIds: args.uploadIds} : {paths: args.paths}),
         });
       case 'handOff':

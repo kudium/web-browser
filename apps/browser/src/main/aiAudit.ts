@@ -16,7 +16,10 @@ export interface AIAuditEntry {
   time: string;
   /** Client name for external runs, "Kudium assistant" for the built-in one. */
   agent: string;
-  kind: 'act' | 'run_script';
+  kind: 'act' | 'run_script' | 'evaluate';
+  tabId?: string;
+  url?: string;
+  sourceSha256?: string;
   groupId?: string;
   groupName?: string;
   intent: string;

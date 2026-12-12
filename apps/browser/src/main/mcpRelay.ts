@@ -28,6 +28,7 @@ import {
   parseRelayFrame,
   redirectHost,
   relaySocketURL,
+  relayMCPEndpoints,
   validRelayCommand,
   validRelayURL,
   validDeviceToken,
@@ -179,6 +180,8 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
   let disposed = false;
   let needsPairing = false;
   let connectionRevision = 0;
+  // Ephemeral local authority identity, never persisted or exposed in status.
+  let localEndpoint: ReturnType<typeof options.endpoint>;
   let diagnosis: AbortController | undefined;
   const inflight = new Map<string, AbortController>();
   /** MCP sessions opened through the relay, per connector, ended when the socket drops. */
@@ -453,11 +456,13 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       return;
     }
     socket = current;
+    localEndpoint = options.endpoint();
     const failed = (detail: string) => {
       if (socket !== current) return;
       error = detail;
       disconnect('Relay connection lost.');
       endSessions().catch(() => {});
+      changed();
       if (!store.deviceId) { scheduleReconnect(); return; }
       // WebSocket errors omit HTTP status. Diagnose once with a bounded,
       // authenticated metadata request, without replacing the saved identity.
@@ -509,6 +514,8 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
       const frame = parseRelayFrame(typeof event.data === 'string' ? event.data : String(event.data));
       if (!frame) return;
       if (frame.type === 'hello') {
+        try { frame.urls = relayMCPEndpoints(frame.urls); }
+        catch { failed('The relay returned an invalid MCP endpoint. Try reconnecting.'); return; }
         connected = true;
         heartbeatMs = Math.min(
           120000,
@@ -618,12 +625,69 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
     changed();
   };
 
+  const linkAccount = async () => {
+          if (!options.endpoint()) throw new Error('Enable external control before connecting the relay.');
+          if (!options.createDevice) throw new Error('Account pairing is unavailable.');
+          if (creatingDevice) throw new Error('Relay pairing is already in progress.');
+          let revision = connectionRevision;
+          const current = () => !disposed && !!options.endpoint() && revision === connectionRevision;
+          creatingDevice = true;
+          error = undefined;
+          changed();
+          try {
+            const created = await options.createDevice();
+            if (!current()) throw new Error('External control was turned off while pairing. Connect again when it is enabled.');
+            disconnect('Pairing again.');
+            revision = connectionRevision;
+            await endSessions();
+            if (!current()) throw new Error('External control was turned off while pairing.');
+            store.relayUrl = validRelayURL(created.relayUrl);
+            store.deviceToken = validDeviceToken(created.deviceToken);
+            needsPairing = false;
+            store.deviceId = created.deviceId;
+            store.connectors = {};
+            store.enabled = false;
+            save();
+            await api(`/relay/devices/${encodeURIComponent(created.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: true }) }, created.deviceToken);
+            if (!current()) {
+              await api(`/relay/devices/${encodeURIComponent(created.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: false }) }, created.deviceToken).catch(() => {});
+              throw new Error('External control was turned off while pairing.');
+            }
+            store.enabled = true;
+            save();
+            error = undefined;
+            attempt = 0;
+            connect();
+          } catch (reason) {
+            if (revision === connectionRevision) error = reason instanceof Error ? reason.message : 'Could not connect the relay. Try again.';
+            throw reason;
+          } finally { creatingDevice = false; changed(); }
+  };
+
   return {
     status,
+    accountChanged() {
+      if (options.accountState?.().signedIn && /session expired|sign in/i.test(error || '')) error = undefined;
+      changed();
+    },
     /** Called whenever local external control changes; off drops remote access within the call. */
     async mcpChanged(enabled: boolean) {
+      const next = enabled ? options.endpoint() : undefined;
+      const rotated =
+        localEndpoint && next &&
+        (localEndpoint.token !== next.token || localEndpoint.url !== next.url);
+      localEndpoint = next;
       if (!enabled) await dropAll('External control was turned off.');
-      else if (store.enabled) connect();
+      else if (store.enabled) {
+        if (rotated) {
+          // Old MCP session IDs belong to the revoked local authority. Drop the
+          // relay connection so clients initialize again; never replay actions.
+          disconnect('Local MCP credentials changed. Reinitialize the MCP session.');
+          await endSessions();
+        }
+        connect();
+        changed();
+      }
     },
     async command(value: unknown): Promise<MCPRelayStatus> {
       const request = validRelayCommand(value) as MCPRelayCommand;
@@ -655,37 +719,9 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
           connect();
           break;
         }
-        case 'connect': {
-          if (!options.endpoint()) throw new Error('Enable external control before connecting the relay.');
-          if (!options.createDevice) throw new Error('Account pairing is unavailable.');
-          if (creatingDevice) throw new Error('Relay pairing is already in progress.');
-          creatingDevice = true;
-          try {
-            const created = await options.createDevice();
-            if (disposed || !options.endpoint()) throw new Error('External control was turned off while pairing. Connect again when it is enabled.');
-            disconnect('Pairing again.');
-            await endSessions();
-            if (disposed || !options.endpoint()) throw new Error('External control was turned off while pairing.');
-            store.relayUrl = validRelayURL(created.relayUrl);
-            store.deviceToken = validDeviceToken(created.deviceToken);
-            needsPairing = false;
-            store.deviceId = created.deviceId;
-            store.connectors = {};
-            store.enabled = false;
-            save();
-            await api(`/relay/devices/${encodeURIComponent(created.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: true }) }, created.deviceToken);
-            if (disposed || !options.endpoint()) {
-              await api(`/relay/devices/${encodeURIComponent(created.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: false }) }, created.deviceToken).catch(() => {});
-              throw new Error('External control was turned off while pairing.');
-            }
-            store.enabled = true;
-            save();
-            error = undefined;
-            attempt = 0;
-            connect();
-          } finally { creatingDevice = false; changed(); }
+        case 'connect':
+          await linkAccount();
           break;
-        }
         case 'create': {
           const created = await api('/relay/devices', { method: 'POST', body: JSON.stringify({ name: request.name || 'Kudium Browser' }) }, request.bearer);
           if (typeof created.deviceToken !== 'string' || typeof created.deviceId !== 'string') throw new Error('The relay did not return a device.');
@@ -715,21 +751,42 @@ export function createMCPRelayClient(options: MCPRelayOptions) {
           break;
         }
         case 'enable': {
-          store.enabled = request.enabled;
-          save();
+          if (request.enabled && (!store.deviceToken || needsPairing)) {
+            await linkAccount();
+            break;
+          }
           if (!request.enabled) {
+            error = undefined;
+            store.enabled = false;
+            save();
             await dropAll('The relay was turned off.');
+            changed();
             if (store.deviceToken && store.deviceId)
               await api(`/relay/devices/${encodeURIComponent(store.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: false }) }, store.deviceToken).catch(() => {});
           } else {
-            if (!store.deviceToken) throw new Error('Pair this browser with the relay first.');
-            if (store.deviceId)
-              await api(`/relay/devices/${encodeURIComponent(store.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: true }) }, store.deviceToken).catch(() => {});
-            attempt = 0;
-            clearTimeout(reconnectTimer);
-            reconnectTimer = undefined;
-            reconnectAt = undefined;
-            connect();
+            const revision = connectionRevision;
+            try {
+              if (store.deviceId)
+                await api(`/relay/devices/${encodeURIComponent(store.deviceId)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled: true }) }, store.deviceToken!);
+              if (disposed || revision !== connectionRevision) throw new Error('External control was turned off while connecting.');
+              store.enabled = true;
+              save();
+              error = undefined;
+              attempt = 0;
+              clearTimeout(reconnectTimer);
+              reconnectTimer = undefined;
+              reconnectAt = undefined;
+              connect();
+            } catch (reason) {
+              if (revision === connectionRevision) {
+                store.enabled = false;
+                save();
+                error = reason instanceof Error ? reason.message : 'Could not connect the relay. Try again.';
+                if (/Relay refused \(40[134]\)/.test(error)) needsPairing = true;
+                changed();
+              }
+              throw reason;
+            }
           }
           break;
         }

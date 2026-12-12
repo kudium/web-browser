@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, TextField } from '@radix-ui/themes';
 import {
   Cloud,
-  ShieldCheck,
   CheckCircle2,
   KeyRound,
   Laptop,
@@ -12,6 +11,7 @@ import {
   LockKeyhole,
 } from 'lucide-react';
 import { PreferenceHint } from '../../UI/PreferenceHint';
+import { AccountConnectionPrompt } from './AccountConnectionPrompt';
 import { browser } from '../../../browser/client';
 import {
   AccountSyncAction,
@@ -172,33 +172,8 @@ export function AccountSyncSettings({
         </div>
       )}
       {status?.phase === 'connecting' && (
-        <div className="sync-key-setup">
-          <strong>
-            <ShieldCheck size={18} />
-            Compare the device code
-          </strong>
-          <p>
-            Finish signing in on the website, then approve this code. This page
-            will update automatically when your browser is connected.
-          </p>
-          <code>{status.userCode}</code>
-          <div className="sync-sign-in-actions">
-            <Button
-              variant="soft"
-              disabled={busy}
-              onClick={() => action('connect')}
-            >
-              Continue on website
-            </Button>
-          </div>
-          <Button
-            variant="soft"
-            disabled={busy}
-            onClick={() => action('cancel')}
-          >
-            Cancel connection
-          </Button>
-        </div>
+        <AccountConnectionPrompt code={status.userCode} busy={busy}
+          onContinue={() => action('connect')} onCancel={() => action('cancel')} />
       )}
       {status?.phase === 'key-required' && (
         <div className="sync-key-setup">

@@ -51,6 +51,7 @@ export const families = {
     'stage_upload',
   ],
   advanced_interaction: [
+    'evaluate',
     'wait_until',
     'fill_form',
     'read_options',

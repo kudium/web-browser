@@ -13,15 +13,19 @@ export async function approveMCPRelayConsent(
   if (host.isDestroyed()) return { approved: false };
   focusMCPApproval(host);
   const answer = await showBrowserDialog(host, {
-    message: `Allow “${client.name}” to control this browser through the relay?`,
-    detail: `Redirects to ${client.redirectHost} · scope ${client.scope}\n\nUses your browser’s permissions. Enable Project tools for files, scripts and terminals. Change or revoke access in External AI.`,
-    buttons: [
-      'Cancel',
-      ...RELAY_CEILINGS.map(
-        (mode) =>
-          `Allow (${AI_ACCESS_MODES.find((entry) => entry.id === mode)!.name})`,
-      ),
-    ],
+    message: `Connect “${client.name}” to Kudium?`,
+    eyebrow: `Returns to ${client.redirectHost}`,
+    icon: 'shield',
+    detail: 'Change or revoke this connection in External AI settings.',
+    buttons: ['Cancel', 'Connect'],
+    confirmLabel: 'Connect',
+    scopeLabel: 'Browser access',
+    scope: RELAY_CEILINGS.map((mode, index) => {
+      const access = AI_ACCESS_MODES.find((entry) => entry.id === mode)!;
+      return { label: access.name, detail: access.detail, response: index + 1 };
+    }),
+    technicalDetailLabel: 'Connection details',
+    technicalDetail: `Return website: ${client.redirectHost}\nScope: ${client.scope}\nFiles, scripts and terminals require Project tools to be enabled separately.`,
     defaultId: RELAY_CEILINGS.indexOf(RELAY_DEFAULT_CEILING) + 1,
     cancelId: 0,
     noLink: true,

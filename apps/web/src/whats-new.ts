@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.47', date: '2026-12-11', title: 'More capable external AI and clearer connections',
+    highlights: [
+      ['Exact page access when needed', 'External AI can evaluate scripts in a selected page or iframe for editors, custom widgets and exact DOM verification. Existing group scope, script consent, timeouts and private audit receipts apply. Ordinary page tools remain available.'],
+      ['More reliable file attachments', 'Uploads resolve hidden native file inputs in main frames, open shadow roots and cross-origin frames, including srcdoc editors. Private staged transfer and Page uploads share the same approval and selection checks.'],
+      ['Clearer external AI setup', 'MCP configuration stays visible, and the connection picker shows the controls for the selected transport. Account sign-in and relay approval use shared browser dialogs with clearer permission descriptions.'],
+      ['Steadier account and relay sessions', 'Desktop account sessions renew while encrypted sync is paused. Expired accounts request sign-in, offline failures retain saved data, and local MCP token rotation clears stale relay sessions.'],
+      ['Quieter favorite tabs', 'Favorite tabs no longer show redundant active-tab locator controls.'],
+    ],
+  },
+  {
     version: '1.0.46', date: '2026-12-11', title: 'A cleaner sidebar and welcome tour',
     highlights: [
       ['Clearer folders and groups', 'Aligned folder labels, quieter disclosure controls and shallow nesting make tabs and collections easier to scan. Hover actions keep titles and icons in place.'],

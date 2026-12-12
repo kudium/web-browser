@@ -30,3 +30,17 @@ test('account status is credential-free and releasing an older provider keeps it
     expect(create).toHaveBeenCalledTimes(1);
   } finally { release(); }
 });
+
+test('account changes notify relay listeners once and preserve the actionable reason', async () => {
+  const { onAccountRelayChanged, notifyAccountRelayChanged } = await import('../main/accountRelay');
+  let status = { available: true, signedIn: true, reason: undefined as string | undefined };
+  const release = registerAccountRelay(jest.fn(), () => status);
+  const changed = jest.fn(); const stop = onAccountRelayChanged(changed);
+  try {
+    notifyAccountRelayChanged(); expect(changed).not.toHaveBeenCalled();
+    status = { available: true, signedIn: false, reason: 'Your account session expired. Sign in again.' };
+    notifyAccountRelayChanged(); notifyAccountRelayChanged(); expect(changed).toHaveBeenCalledTimes(1);
+    expect(() => createAccountRelayDevice()).toThrow('session expired');
+    stop(); status = { available: true, signedIn: true, reason: undefined }; notifyAccountRelayChanged(); expect(changed).toHaveBeenCalledTimes(1);
+  } finally { stop(); release(); }
+});
