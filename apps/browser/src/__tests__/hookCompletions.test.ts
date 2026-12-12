@@ -21,6 +21,8 @@ test('recognizes the context namespace, nested APIs and destructured aliases', (
     'back',
     'forward',
     'stop',
+    'getIdleState',
+    'reloadIfIdle',
   ]);
   expect(complete('await context.activity.cre')?.from).toBe(
     'await context.activity.'.length
