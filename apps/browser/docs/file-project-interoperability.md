@@ -75,8 +75,10 @@ are checked against the originating group's project.
 scripts and lockfiles, including nested packages, plus git status/diff. Run an ID,
 then read the returned execution ID for bounded stdout/stderr, exit code and
 timestamps. IDs include script and pre/post lifecycle contents, so changed
-scripts invalidate an approval. No arbitrary shell parsing is exposed. Sensitive
-commands always review locally. Existing user-authored action scripts remain
+scripts invalidate an approval. No arbitrary shell parsing is exposed.
+Manifest reads use bounded descriptors and reject symbolic-link replacement
+between discovery and execution. Metadata is reused within each discovery call.
+Sensitive commands always review locally. Existing user-authored action scripts remain
 available through `project_scripts`, with explicit local review.
 
 `project_terminal preview` reads the process output, detects a loopback URL and

@@ -2,10 +2,43 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import * as discovery from '../main/projectScriptDiscovery';
 import {
   aiProjectCommands,
   projectPreviewURL,
 } from '../main/aiProjectCommands';
+it('rejects a package manifest swapped to an outside symlink after discovery', async () => {
+  const parent = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'project-manifest-race-'),
+  );
+  const root = path.join(parent, 'project');
+  await fs.mkdir(root);
+  const manifest = path.join(root, 'package.json');
+  const outside = path.join(parent, 'outside.json');
+  await fs.writeFile(
+    manifest,
+    JSON.stringify({ scripts: { lint: 'eslint .' } }),
+  );
+  await fs.writeFile(
+    outside,
+    JSON.stringify({ scripts: { lint: 'outside-secret-command' } }),
+  );
+  const original = discovery.discoverProjectScripts;
+  const spy = jest
+    .spyOn(discovery, 'discoverProjectScripts')
+    .mockImplementation(async (folder, check) => {
+      const result = await original(folder, check);
+      await fs.unlink(manifest);
+      await fs.symlink(outside, manifest);
+      return result;
+    });
+  try {
+    await expect(aiProjectCommands(root)).rejects.toThrow('symbolic link');
+  } finally {
+    spy.mockRestore();
+    await fs.rm(parent, { recursive: true, force: true });
+  }
+});
 it('discovers nested package commands as argv and invalidates approvals when scripts or lifecycle hooks change', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'project-registry-'));
   try {

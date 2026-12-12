@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { constants } from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { discoverProjectScripts } from './projectScriptDiscovery';
@@ -17,6 +18,8 @@ export interface AIProjectCommand {
 /** A registry of exact argv, never a shell parser. Discovery does not execute anything. */
 export async function aiProjectCommands(folder: string, check = () => {}) {
   const discovery = await discoverProjectScripts(folder, check);
+  const root = await fs.realpath(folder);
+  const manifests = new Map<string, { scripts?: Record<string, unknown> }>();
   const commands: AIProjectCommand[] = [];
   for (const candidate of discovery.candidates) {
     if (path.basename(candidate.source) !== 'package.json') continue;
@@ -26,17 +29,56 @@ export async function aiProjectCommands(folder: string, check = () => {}) {
         candidate.command,
       );
     if (!match) continue;
-    const manifest = JSON.parse(
-      await fs.readFile(path.join(folder, candidate.source), 'utf8'),
-    );
+    let manifest = manifests.get(candidate.source);
+    if (!manifest) {
+      const filename = path.join(root, candidate.source);
+      if ((await fs.realpath(filename)) !== filename)
+        throw new Error(
+          'Project command manifest changed to a symbolic link. Discover again after fixing the project path.',
+        );
+      const handle = await fs.open(
+        filename,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size > 1024 * 1024)
+          throw new Error(
+            'Project command manifest must be a regular file up to 1 MiB.',
+          );
+        const buffer = Buffer.alloc(1024 * 1024 + 1);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+        const current = await handle.stat();
+        const target = await fs.stat(filename);
+        if (
+          bytesRead !== stat.size ||
+          bytesRead > 1024 * 1024 ||
+          current.size !== stat.size ||
+          current.mtimeMs !== stat.mtimeMs ||
+          (await fs.realpath(filename)) !== filename ||
+          target.dev !== stat.dev ||
+          target.ino !== stat.ino ||
+          target.size !== stat.size ||
+          target.mtimeMs !== stat.mtimeMs
+        )
+          throw new Error(
+            'Project command manifest changed while reading. Discover again.',
+          );
+        manifest = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
+        manifests.set(candidate.source, manifest!);
+      } finally {
+        await handle.close();
+      }
+    }
     check();
-    const script = manifest.scripts?.[match[2]];
+    const scripts = manifest?.scripts || {};
+    const script = scripts[match[2]];
     if (typeof script !== 'string') continue;
     // An allowlisted script can itself run arbitrary code. Bind its ID to its current contents.
     const scriptContents = [
-      manifest.scripts[`pre${match[2]}`],
+      scripts[`pre${match[2]}`],
       script,
-      manifest.scripts[`post${match[2]}`],
+      scripts[`post${match[2]}`],
     ]
       .filter((value) => typeof value === 'string')
       .join('\n');
