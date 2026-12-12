@@ -210,8 +210,12 @@ app.whenReady().then(async () => {
         assert(await run(`!!document.querySelector('.ai-engine-project [aria-label="Link project folder"]')&&document.querySelector('.ai-send-button').disabled`),'Scope dropdown exposes link and blocks Send when missing');
         await run(`document.querySelector('.ai-engine-project button').click()`);await pause(120);
         assert.equal(await run('window.linkCalls'),1);assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'Linked folder appears only in scope dropdown');await capture('project-linked');
-        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);await capture('project-compact');
-        assert(await run(`!document.querySelector('.ai-engine-project')&&!!document.querySelector('.ai-project-breadcrumb')`),'Closed scope keeps only the small breadcrumb');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);
+        // Radix retains closing content through its exit animation. Bound the wait
+        // to its actual removal rather than asserting during that animation.
+        for(let attempt=0;attempt<40&&await run(`!!document.querySelector('.ai-engine-project')`);attempt++)await pause(25);
+        await capture('project-compact');
+        assert(await run(`!document.querySelector('.ai-engine-project')&&!!document.querySelector('.ai-project-breadcrumb')`),'Closed scope keeps only the small breadcrumb: '+JSON.stringify(await run(`({scope:document.querySelector('[aria-label="AI scope"]')?.outerHTML,project:document.querySelector('.ai-engine-project')?.outerHTML,breadcrumb:document.querySelector('.ai-project-breadcrumb')?.outerHTML})`)));
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
         await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='t3';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
         assert.equal(await run('window.configuration.t3Model'),'codex/model-one');
