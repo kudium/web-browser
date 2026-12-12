@@ -95,7 +95,7 @@ export function Archive({ embedded = false }: { embedded?: boolean }) {
             >
               <div className="archive-group-header">
                 <button
-                  className="archive-group-toggle"
+                  className="archive-group-toggle library-row-primary"
                   type="button"
                   aria-expanded={open}
                   onClick={() =>
@@ -119,6 +119,7 @@ export function Archive({ embedded = false }: { embedded?: boolean }) {
                   </span>
                 </button>
                 <Button
+                  className={embedded ? 'workspace-row-action' : undefined}
                   size="1"
                   variant="soft"
                   disabled={archived.some(
@@ -160,6 +161,7 @@ export function Archive({ embedded = false }: { embedded?: boolean }) {
                         </Text>
                       </div>
                       <Button
+                        className={embedded ? 'workspace-row-action' : undefined}
                         variant="soft"
                         aria-label={embedded ? `Restore ${item.name}` : undefined}
                         disabled={lockedGroup(item)}

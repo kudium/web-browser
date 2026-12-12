@@ -35,6 +35,18 @@ const project = path.resolve(__dirname, '../..');
         ?.function.name;
       const hasTool = body.messages?.some((m) => m.role === 'tool');
       if (!hasTool && !name) {
+        const sessionId = engine.sessions.get('fixture');
+        const session = await engine.json(
+          '/session/' +
+            sessionId +
+            '?directory=' +
+            encodeURIComponent(fs.realpathSync(root)),
+        );
+        assert.equal(
+          fs.realpathSync(session.directory),
+          fs.realpathSync(root),
+          'OpenCode session uses the linked directory',
+        );
         console.log(
           'Tool names:',
           tools.map((t) => t.function?.name),
@@ -128,6 +140,11 @@ const project = path.resolve(__dirname, '../..');
     });
     assert((await engine.models()).includes('kudium-fixture/fixture'));
     const input = {
+      project: {
+        groupId: 'fixture',
+        root: fs.realpathSync(root),
+        name: 'Fixture',
+      },
       chatId: 'fixture',
       model: 'kudium-fixture/fixture',
       prompt:

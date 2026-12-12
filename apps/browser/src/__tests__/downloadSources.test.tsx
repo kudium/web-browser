@@ -1,0 +1,134 @@
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Theme } from '@radix-ui/themes';
+import { Downloads } from '../components/View/Downloads/Downloads';
+import { browser } from '../browser/client';
+import type { DownloadRecord } from '../browser/downloads';
+
+jest.mock('../browser/client', () => ({
+  browser: {
+    downloads: jest.fn(),
+    downloadThumbnail: jest.fn().mockResolvedValue(null),
+    downloadRecovery: jest
+      .fn()
+      .mockResolvedValue({ status: 'none', canReveal: false }),
+    onDownloads: jest.fn(() => () => {}),
+    onShortcut: jest.fn(() => () => {}),
+  },
+}));
+const record = (id: string, aiManaged?: boolean): DownloadRecord => ({
+  id,
+  aiManaged,
+  name: `${id}.jpg`,
+  path: `/private/${id}.jpg`,
+  mime: 'image/jpeg',
+  startedAt: Date.now(),
+  receivedBytes: 100,
+  totalBytes: 100,
+  state: 'completed',
+  paused: false,
+});
+
+it.each([true, false])(
+  'filters shared history by source and keeps live updates (embedded=%s)',
+  async (embedded) => {
+    const initial = [record('user'), record('agent', true)];
+    jest.mocked(browser.downloads).mockResolvedValue(initial);
+    render(
+      <Theme>
+        <Downloads embedded={embedded} />
+      </Theme>,
+    );
+    expect(
+      await screen.findByRole('button', { name: 'user.jpg' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'agent.jpg' })).toBeVisible();
+    expect(screen.getByText('AI download · Images · 100 B')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Download source'), {
+      target: { value: 'AI' },
+    });
+    expect(screen.queryByRole('button', { name: 'user.jpg' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Search downloads'), {
+      target: { value: 'new' },
+    });
+    expect(screen.queryByRole('button', { name: 'agent.jpg' })).toBeNull();
+    const update = jest.mocked(browser.onDownloads).mock.calls.at(-1)![0];
+    act(() =>
+      update([...initial, record('new-agent', true), record('new-user')]),
+    );
+    expect(screen.getByRole('button', { name: 'new-agent.jpg' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'new-user.jpg' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Download source'), {
+      target: { value: 'User' },
+    });
+    expect(screen.getByRole('button', { name: 'new-user.jpg' })).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Filter downloads'), {
+      target: { value: 'Documents' },
+    });
+    expect(screen.queryByRole('button', { name: 'new-user.jpg' })).toBeNull();
+  },
+);
+
+it('uses the existing file actions for AI downloads', async () => {
+  jest.mocked(browser.downloads).mockResolvedValue([record('agent', true)]);
+  render(
+    <Theme>
+      <Downloads embedded />
+    </Theme>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'agent.jpg' }));
+  expect(browser.downloads).toHaveBeenLastCalledWith('open-file', 'agent');
+});
+
+it('drags completed downloads by opaque ID and does not drag unfinished files', async () => {
+  jest
+    .mocked(browser.downloads)
+    .mockResolvedValue([
+      record('agent', true),
+      { ...record('active'), state: 'progressing', active: true },
+    ]);
+  render(
+    <Theme>
+      <Downloads embedded />
+    </Theme>,
+  );
+  const file = (
+    await screen.findByRole('button', { name: 'agent.jpg' })
+  ).closest('li')!;
+  expect(file).toHaveAttribute('draggable', 'true');
+  fireEvent.pointerEnter(file);
+  expect(browser.downloads).toHaveBeenLastCalledWith('prepare-drag', 'agent');
+  fireEvent.dragStart(file);
+  expect(browser.downloads).toHaveBeenLastCalledWith('drag', 'agent');
+  expect(
+    screen.getByRole('button', { name: 'active.jpg' }).closest('li'),
+  ).toHaveAttribute('draggable', 'false');
+});
+
+it('bounds thumbnail requests and stops queued work when filtering the list', async () => {
+  const resolve: ((value: null) => void)[] = [];
+  jest.mocked(browser.downloadThumbnail).mockClear();
+  jest
+    .mocked(browser.downloadThumbnail)
+    .mockImplementation(() => new Promise((done) => resolve.push(done)));
+  jest
+    .mocked(browser.downloads)
+    .mockResolvedValue(
+      Array.from({ length: 20 }, (_, i) => record(`file-${i}`)),
+    );
+  render(
+    <Theme>
+      <Downloads embedded />
+    </Theme>,
+  );
+  await screen.findByRole('button', { name: 'file-0.jpg' });
+  expect(browser.downloadThumbnail).toHaveBeenCalledTimes(4);
+  await act(async () => resolve[0](null));
+  expect(browser.downloadThumbnail).toHaveBeenCalledTimes(5);
+  fireEvent.change(screen.getByLabelText('Search downloads'), {
+    target: { value: 'no match' },
+  });
+  await act(async () => resolve.slice(1).forEach((done) => done(null)));
+  expect(browser.downloadThumbnail).toHaveBeenCalledTimes(5);
+  jest.mocked(browser.downloadThumbnail).mockResolvedValue(null);
+});

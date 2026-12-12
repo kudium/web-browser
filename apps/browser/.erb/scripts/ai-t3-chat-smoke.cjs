@@ -24,10 +24,29 @@ let host, view, dispose, modelServer;
   const requests = [],
     connections = new Map(),
     subscriptions = new Map(),
-    runs = new Map();
+    runs = new Map(),
+    selectedProviders = new Map();
+  let projectOverrides = { fixtureSetting: true };
+  const fakeProvider = path.join(root, 'fake-provider');
+  fs.writeFileSync(fakeProvider, '#!/bin/sh\nprintf "%s\\n" "$@"\n', {
+    mode: 0o700,
+  });
   modelServer = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ticket: 'synthetic' }));
+    res.end(
+      JSON.stringify(
+        req.url === '/api/projects'
+          ? {
+              projects: [
+                {
+                  id: 'project',
+                  workspaceRoot: path.join(root, 'linked-project'),
+                },
+              ],
+            }
+          : { ticket: 'synthetic' },
+      ),
+    );
   });
   await new Promise((r) => modelServer.listen(0, '127.0.0.1', r));
   const { WebSocketServer } = require('ws');
@@ -55,7 +74,7 @@ let host, view, dispose, modelServer;
       if (f._tag !== 'Request') return;
       requests.push(f);
       const p = f.payload,
-        c = p.command;
+        c = p;
       const reply = (value) =>
         send(ws, {
           _tag: 'Exit',
@@ -63,7 +82,15 @@ let host, view, dispose, modelServer;
           exit: { _tag: 'Success', value },
         });
       if (f.tag === 'server.getConfig') {
-        reply({settings:{mcpServers:{}},
+        reply({
+          settings: {
+            providerInstances: {
+              fixture: {
+                driver: 'codex',
+                config: { binaryPath: fakeProvider },
+              },
+            },
+          },
           providers: [
             {
               instanceId: 'fixture',
@@ -78,28 +105,45 @@ let host, view, dispose, modelServer;
         return;
       }
       if (f.tag === 'server.getSettings') {
-        reply({
-          projectSettingsOverrides: {
-            project: {
-              mcpServers: connections.get('project')
-                ? { 'kudium-browser': connections.get('project') }
-                : {},
-            },
-          },
-        });
-        return;
-      }
-      if (f.tag === 'projects.createNew') {
-        reply({ projectId: 'project' });
+        reply({ projectSettingsOverrides: { project: projectOverrides } });
         return;
       }
       if (f.tag === 'server.updateSettings') {
-        const e = p.patch.projectSettingsOverrides.project;
-        connections.set('project', e.mcpServers['kudium-browser']);
+        const mutation = p.providerInstanceMutation;
+        if (mutation?.operation === 'upsert') {
+          const argv = require('node:child_process')
+            .execFileSync(mutation.instance.config.binaryPath, ['--fixture'], {
+              encoding: 'utf8',
+            })
+            .split('\n');
+          const url = JSON.parse(
+            argv
+              .find((x) => x.startsWith('mcp_servers.kudium-browser.url='))
+              .split('=')
+              .slice(1)
+              .join('='),
+          );
+          const header = argv.find((x) =>
+            x.startsWith('mcp_servers.kudium-browser.http_headers='),
+          );
+          const authorization = JSON.parse(
+            header.match(/"Authorization"=("[^"\n]*")/)[1],
+          );
+          connections.set(mutation.instanceId, {
+            transport: {
+              url,
+              headers: [{ name: 'Authorization', value: authorization }],
+            },
+          });
+        } else if (mutation?.operation === 'remove')
+          connections.delete(mutation.instanceId);
+        if (p.patch.projectSettingsOverrides?.project)
+          projectOverrides = p.patch.projectSettingsOverrides.project;
         reply({});
         return;
       }
       if (f.tag === 'orchestration.launchThread') {
+        selectedProviders.set(p.threadId, p.modelSelection.instanceId);
         reply({ threadId: p.threadId });
         return;
       }
@@ -133,6 +177,8 @@ let host, view, dispose, modelServer;
         return;
       }
       if (f.tag === 'orchestration.dispatchCommand') {
+        if (c.type === 'thread.model-selection.set')
+          selectedProviders.set(c.threadId, c.modelSelection.instanceId);
         if (c.type === 'message.dispatch') {
           const run = {
             id: require('node:crypto').randomUUID(),
@@ -143,7 +189,7 @@ let host, view, dispose, modelServer;
           runs.set(c.threadId, run);
           publish(c.threadId, 'run.created', run);
           reply({ sequence: 1 });
-          const connection = connections.get('project');
+          const connection = connections.get(selectedProviders.get(c.threadId));
           assert(connection?.transport);
           const headers = Object.fromEntries(
             connection.transport.headers.map((h) => [h.name, h.value]),
@@ -207,7 +253,11 @@ let host, view, dispose, modelServer;
   );
   const origin = `http://127.0.0.1:${modelServer.address().port}`;
   await require('esbuild').build({
-    entryPoints: ['src/main/ai.ts'],
+    stdin: {
+      contents:
+        "export * from './src/main/ai';export {registerSiteDeveloperLibrary} from './src/main/siteDeveloperLibrary';export {linkProjectFolder} from './src/main/developerProject';",
+      resolveDir: process.cwd(),
+    },
     bundle: true,
     platform: 'node',
     external: ['electron'],
@@ -237,7 +287,7 @@ let host, view, dispose, modelServer;
   });
   fs.writeFileSync(
     path.join(root, 'preload.cjs'),
-    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
+    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{groups:p=>ipcRenderer.invoke('ai-groups',p),settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
   );
   host = new BrowserWindow({
     show: false,
@@ -261,11 +311,26 @@ let host, view, dispose, modelServer;
     sessionName: 'Work',
     url: 'https://fixture.test/',
   };
-  dispose = main.registerAI(host, {
+  const linkedFolder = path.join(root, 'linked-project');
+  fs.mkdirSync(linkedFolder);
+  const disposeProject = main.registerSiteDeveloperLibrary(
+    host,
+    () => [tab],
+    (id) => (id === tab.id ? view.webContents : undefined),
+  );
+  main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
+    name: 'Work',
+    slug: 'work',
+  });
+  const disposeAI = main.registerAI(host, {
     tabs: () => [tab],
     focused: () => tab.id,
     contents: (id) => (id === tab.id ? view.webContents : undefined),
   });
+  dispose = () => {
+    disposeAI();
+    disposeProject();
+  };
   let reviews = 0;
   dialog.showMessageBox = async () => {
     reviews++;
@@ -279,6 +344,9 @@ let host, view, dispose, modelServer;
     `test.settings({endpoint:'http://localhost:11434/v1',model:'synthetic-local',engine:'t3',t3Model:'fixture/model',groupContextPolicy:'always-allow'})`,
   );
   await evaluate(`test.permissions('full')`);
+  await evaluate(
+    `test.groups(${JSON.stringify(JSON.stringify(['work', 'default']))})`,
+  );
   await evaluate(
     `test.run('List browser tabs using list_tabs, then say Browser tabs verified.')`,
   );
@@ -325,11 +393,12 @@ let host, view, dispose, modelServer;
   console.log(
     'PASS T3 RPC + real Kudium main/preload: shared tools, Full access without dialogs, streamed response, no external duplicates, Stop and released ownership.',
   );
-  assert(requests.some((r) => r.payload.command?.type === 'run.interrupt'));
-  assert.equal(
-    connections.get('project'),
-    undefined,
-    'Temporary browser connection is removed',
+  assert(requests.some((r) => r.payload?.type === 'run.interrupt'));
+  assert.equal(connections.size, 0, 'Temporary browser connection is removed');
+  assert.deepEqual(
+    projectOverrides,
+    { fixtureSetting: true },
+    'Existing T3 project settings restored',
   );
   sockets.clients.forEach((ws) => ws.terminate());
   await new Promise((r) => sockets.close(r));

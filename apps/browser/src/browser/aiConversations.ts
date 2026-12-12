@@ -23,6 +23,7 @@ export interface AIConversationSummary {
 export interface AIConversationsState {
   undoDeletion?: { id: string; title: string; expiresAt: number };
   taskMemory?: AITaskMemory;
+  engineProject?: import('./aiEngines').AIEngineProject;
   selectedId: string;
   busy?: boolean;
   feedbackId?: string;

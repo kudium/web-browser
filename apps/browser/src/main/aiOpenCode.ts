@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { openCodeModel } from '../browser/aiEngines';
+import {
+  openCodeModel,
+  bindAIEngineProject,
+  type AIEngineProject,
+} from '../browser/aiEngines';
 
 type OpenCodeConnection = { url: string; headers: Record<string, string> };
 /** Classify provider failures without exposing response bodies, keys or URLs. */
@@ -101,6 +105,7 @@ export class AIOpenCode {
   private password = '';
   private disposed = false;
   private sessions = new Map<string, string>();
+  private projects = new Map<string, AIEngineProject>();
   private catalog?: { at: number; models: string[] };
   constructor(
     private options: {
@@ -252,6 +257,9 @@ export class AIOpenCode {
     const reader = response.body?.getReader();
     if (!reader) return undefined;
     const decoder = new TextDecoder();
+    // /provider includes metadata for every advertised provider, even those
+    // not connected. Its catalog is much larger than an assistant reply.
+    const maxBytes = (route === '/provider' ? 32 : 8) * 1024 * 1024;
     let text = '',
       bytes = 0;
     try {
@@ -259,8 +267,10 @@ export class AIOpenCode {
         const { value, done } = await reader.read();
         if (done) break;
         bytes += value.byteLength;
-        if (bytes > 8 * 1024 * 1024)
-          throw new Error('OpenCode response exceeds the size limit.');
+        if (bytes > maxBytes)
+          throw new Error(
+            `OpenCode ${route === '/provider' ? 'model catalog' : 'response'} exceeds the ${maxBytes / 1024 / 1024} MiB size limit.`,
+          );
         text += decoder.decode(value, { stream: true });
       }
       text += decoder.decode();
@@ -278,6 +288,8 @@ export class AIOpenCode {
     return [...models];
   }
   async run(input: {
+    project: AIEngineProject;
+    checkProject?: () => void;
     chatId: string;
     model: string;
     prompt: string;
@@ -289,6 +301,18 @@ export class AIOpenCode {
     onText: (text: string) => void;
     onStatus: (text: string) => void;
   }) {
+    input.checkProject?.();
+    if (!input.project)
+      throw new Error('Link a project folder to use OpenCode.');
+    const project = bindAIEngineProject(
+      this.projects.get(input.chatId),
+      input.project,
+    );
+    this.projects.set(input.chatId, project);
+    const routeFor = (route: string) =>
+      `${route}?directory=${encodeURIComponent(project.root)}`;
+    const json: typeof this.json = (route, ...args) =>
+      this.json(routeFor(route), ...args);
     const model = openCodeModel(input.model);
     const mcpName = `kudium_${createHash('sha256').update(input.chatId).digest('hex').slice(0, 16)}`;
     const controller = new AbortController();
@@ -299,13 +323,13 @@ export class AIOpenCode {
     const eventsController = new AbortController();
     const abortSession = () => {
       if (sessionId && !abortRequest)
-        abortRequest = this.json(`/session/${sessionId}/abort`, {
+        abortRequest = json(`/session/${sessionId}/abort`, {
           method: 'POST',
         }).catch(() => {});
     };
     signal.addEventListener('abort', abortSession, { once: true });
     try {
-      await this.json(
+      await json(
         '/mcp',
         {
           method: 'POST',
@@ -324,7 +348,7 @@ export class AIOpenCode {
       );
       const newSession = !sessionId;
       if (!sessionId) {
-        const session = await this.json(
+        const session = await json(
           '/session',
           {
             method: 'POST',
@@ -353,7 +377,12 @@ export class AIOpenCode {
           throw new Error('OpenCode text exceeds the size limit.');
         input.onText(text);
       };
-      const response = await this.request('/event', {}, eventsSignal, false);
+      const response = await this.request(
+        routeFor('/event'),
+        {},
+        eventsSignal,
+        false,
+      );
       events = readOpenCodeEvents(response, eventsSignal, (event) => {
         const props = event?.properties;
         if (
@@ -410,7 +439,7 @@ export class AIOpenCode {
             : [];
         }),
       ];
-      const result = await this.json(
+      const result = await json(
         `/session/${sessionId}/message`,
         {
           method: 'POST',
@@ -437,7 +466,7 @@ export class AIOpenCode {
       eventsController.abort();
       await events;
       await abortRequest;
-      await this.json(`/mcp/${mcpName}/disconnect`, { method: 'POST' }).catch(
+      await json(`/mcp/${mcpName}/disconnect`, { method: 'POST' }).catch(
         () => {},
       );
     }

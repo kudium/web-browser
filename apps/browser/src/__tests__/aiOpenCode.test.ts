@@ -84,6 +84,51 @@ test('OpenCode metadata exposes only connected model IDs, never credentials', ()
   ]);
 });
 
+test('the full provider catalog can exceed 8 MiB without exposing metadata or credentials', async () => {
+  const payload = {
+    connected: ['fixture'],
+    all: [
+      {
+        id: 'fixture',
+        models: { one: {} },
+        metadata: 'x'.repeat(9 * 1024 * 1024),
+        key: 'private',
+      },
+    ],
+  };
+  const engine = new AIOpenCode({
+    request: async () => Response.json(payload),
+  });
+  try {
+    expect(await engine.models()).toEqual(['fixture/one']);
+  } finally {
+    engine.dispose();
+  }
+});
+
+test('oversized provider catalogs are rejected with the correct limit and the stream cancelled', async () => {
+  const cancel = jest.fn();
+  const engine = new AIOpenCode({
+    request: async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array(33 * 1024 * 1024));
+          },
+          cancel,
+        }),
+      ),
+  });
+  try {
+    await expect(engine.models()).rejects.toThrow(
+      'model catalog exceeds the 32 MiB',
+    );
+    expect(cancel).toHaveBeenCalled();
+  } finally {
+    engine.dispose();
+  }
+});
+
 test('SSE handles fragmented Unicode and CRLF with bounded frames', async () => {
   const bytes = new TextEncoder().encode('data: {"text":"hello 😀"}\r\n\r\n');
   const received: any[] = [];
@@ -102,7 +147,8 @@ test('SSE handles fragmented Unicode and CRLF with bounded frames', async () => 
 });
 
 test('a managed session streams replies, disables native tools, reuses history and disconnects MCP', async () => {
-  const calls: Array<{ route: string; body: any }> = [];
+  const calls: Array<{ route: string; body: any; directory: string | null }> =
+    [];
   let stream: ReadableStreamDefaultController<Uint8Array>;
   const send = (event: unknown) =>
     stream.enqueue(
@@ -111,7 +157,11 @@ test('a managed session streams replies, disables native tools, reuses history a
   const request: any = async (url: string, init: RequestInit) => {
     const route = new URL(url).pathname;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    calls.push({ route, body });
+    calls.push({
+      route,
+      body,
+      directory: new URL(url).searchParams.get('directory'),
+    });
     if (route === '/provider')
       return Response.json({
         all: [{ id: 'fixture', key: 'private', models: { one: {} } }],
@@ -155,6 +205,7 @@ test('a managed session streams replies, disables native tools, reuses history a
   const engine = new AIOpenCode({ request });
   const text: string[] = [];
   const input = {
+    project: { groupId: 'group', root: '/linked/project', name: 'Project' },
     chatId: 'one',
     model: 'fixture/one',
     prompt: 'hello',
@@ -175,6 +226,14 @@ test('a managed session streams replies, disables native tools, reuses history a
     expect(await engine.run(input)).toBe('Hello');
     expect(await engine.run(input)).toBe('Hello');
     expect(text).toContain('Hello');
+    expect(
+      calls
+        .filter((c) => c.route !== '/provider')
+        .every((c) => c.directory === '/linked/project'),
+    ).toBe(true);
+    await expect(
+      engine.run({ ...input, project: { ...input.project, groupId: 'other' } }),
+    ).rejects.toThrow('belongs to');
     expect(calls.filter((c) => c.route === '/session')).toHaveLength(1);
     const messages = calls.filter((c) => c.route.endsWith('/message'));
     expect(messages[0].body.tools).toBeUndefined();
@@ -219,6 +278,7 @@ test('Stop aborts the OpenCode session and detaches its browser connection', asy
   const controller = new AbortController();
   try {
     const pending = engine.run({
+      project: { groupId: 'group', root: '/linked/project', name: 'Project' },
       chatId: 'stop',
       model: 'fixture/one',
       prompt: 'hello',

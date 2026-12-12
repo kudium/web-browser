@@ -30,7 +30,7 @@ import {
   downloadKind,
 } from '../../../browser/downloads';
 
-export function Downloads({ embedded = false }: { embedded?: boolean }) {
+export function Downloads({ embedded = false, recent = false }: { embedded?: boolean; recent?: boolean }) {
   const [recovery, setRecovery] = useState<DownloadRecoveryInfo>({
     status: 'none',
     canReveal: false,
@@ -38,10 +38,13 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
   const [records, setRecords] = useState<DownloadRecord[]>([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
+  const [source, setSource] = useState('All');
   const [limit, setLimit] = useState(100);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const mounted = useRef(false);
   const requested = useRef(new Set<string>());
+  const thumbnailQueue = useRef<DownloadRecord[]>([]);
+  const thumbnailWorkers = useRef(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,14 +93,16 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
       records.filter(
         (record) =>
           record.name.toLowerCase().includes(query.toLowerCase()) &&
+          (source === 'All' ||
+            (source === 'AI' ? record.aiManaged === true : !record.aiManaged)) &&
           (filter === 'All' ||
             (filter === 'Active' && record.active) ||
             (filter === 'Completed' && record.state === 'completed') ||
             downloadKind(record) === filter),
       ),
-    [records, query, filter],
+    [records, query, filter, source],
   );
-  const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+  const shown = useMemo(() => filtered.slice(0, recent ? 5 : limit), [filtered, limit, recent]);
   const groups = useMemo(() => {
     const result = new Map<string, DownloadRecord[]>();
     shown.forEach((record) => {
@@ -107,13 +112,20 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
     return [...result.entries()];
   }, [shown]);
   useEffect(() => {
-    shown
-      .filter(
-        (record) =>
-          record.state === 'completed' && !requested.current.has(record.id),
-      )
-      .forEach((record) => {
+    thumbnailQueue.current = shown.filter(
+      (record) =>
+        record.state === 'completed' && !requested.current.has(record.id),
+    );
+    const pump = () => {
+      while (
+        mounted.current &&
+        thumbnailWorkers.current < 4 &&
+        thumbnailQueue.current.length
+      ) {
+        const record = thumbnailQueue.current.shift()!;
+        if (requested.current.has(record.id)) continue;
         requested.current.add(record.id);
+        thumbnailWorkers.current += 1;
         browser
           .downloadThumbnail(record.id)
           .then((icon) => {
@@ -121,8 +133,14 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
               setIcons((previous) => ({ ...previous, [record.id]: icon }));
             return null;
           })
-          .catch(() => {});
-      });
+          .catch(() => {})
+          .finally(() => {
+            thumbnailWorkers.current -= 1;
+            pump();
+          });
+      }
+    };
+    pump();
   }, [shown]);
   const act = async (action: DownloadAction, id?: string) => {
     setBusy(true);
@@ -182,6 +200,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
           <LibraryHeader
             count={records.length}
             noun="download"
+            title={recent ? 'Recent downloads' : undefined}
             disabled={busy || !records.some((record) => !record.active)}
             onClear={() => setClearOpen(true)}
           />
@@ -229,7 +248,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
             </Button>
           </div>
         )}
-        <div className="download-library-toolbar">
+        {!recent && <div className="download-library-toolbar">
           <SearchControl
             inputRef={search}
             label="Search downloads"
@@ -238,6 +257,19 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
               setQuery(value);
               setLimit(100);
             }}
+          />
+          <SelectControl
+            label="Download source"
+            value={source}
+            onChange={(value) => {
+              setSource(value);
+              setLimit(100);
+            }}
+            options={[
+              { value: 'All', label: 'All downloads' },
+              { value: 'User', label: 'Your downloads' },
+              { value: 'AI', label: 'AI downloads' },
+            ]}
           />
           <SelectControl
             label="Filter downloads"
@@ -261,7 +293,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
               label: value === 'All' ? 'All types' : value,
             }))}
           />
-        </div>
+        </div>}
         {recovery.status !== 'none' && (
           <div className="download-recovery-notice" role="status">
             <p>
@@ -344,8 +376,25 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                   }
                   if (record.awaitingSaveLocation)
                     status = 'Choose save location';
+                  if (record.aiManaged) status = `AI download · ${status}`;
                   return (
-                    <li key={record.id} className="download-library-row">
+                    <li key={record.id} className="download-library-row"
+                      draggable={record.state === 'completed' && !record.active}
+                      onPointerEnter={() => {
+                        if (record.state === 'completed' && !record.active)
+                          void browser.downloads('prepare-drag', record.id).catch(() => {});
+                      }}
+                      onFocus={() => {
+                        if (record.state === 'completed' && !record.active)
+                          void browser.downloads('prepare-drag', record.id).catch(() => {});
+                      }}
+                      onDragStart={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void browser.downloads('drag', record.id).catch(reason => {
+                          setError((reason as Error).message || 'The file could not be dragged.');
+                        });
+                      }}>
                       <div className="download-library-preview">
                         {icons[record.id] ? (
                           <img src={icons[record.id]} alt="" />
@@ -356,7 +405,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                       <div className="download-library-copy">
                         <button
                           type="button"
-                          className="download-library-open"
+                          className="download-library-open library-row-primary"
                           title={record.name}
                           disabled={record.state !== 'completed' || busy}
                           onClick={() => act('open-file', record.id)}
@@ -383,6 +432,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                               }
                             >
                               <IconButton
+                                className="workspace-row-action"
                                 variant="ghost"
                                 aria-label={`${
                                   record.paused ||
@@ -414,6 +464,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                             </Tooltip>
                             <Tooltip content="Cancel download">
                               <IconButton
+                                className="workspace-row-action"
                                 variant="ghost"
                                 aria-label={`Cancel ${record.name}`}
                                 disabled={busy}
@@ -428,6 +479,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                             {record.resumable && (
                               <Tooltip content="Resume the remaining bytes from the saved partial file.">
                                 <IconButton
+                                  className="workspace-row-action"
                                   variant="ghost"
                                   aria-label={`Resume ${record.name}`}
                                   disabled={busy}
@@ -440,6 +492,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                             {record.retryable && (
                               <Tooltip content="Download again from the beginning. The previous file is kept.">
                                 <IconButton
+                                  className="workspace-row-action"
                                   variant="ghost"
                                   aria-label={`Download again ${record.name}`}
                                   disabled={busy}
@@ -450,12 +503,13 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                               </Tooltip>
                             )}
                             {browserDocumentPath(record.name) && <Tooltip content="Open in browser">
-                              <IconButton variant="ghost" aria-label={`Open ${record.name} in browser`} disabled={record.state !== 'completed' || busy} onClick={() => act('open-browser', record.id)}>
+                              <IconButton className="workspace-row-action" variant="ghost" aria-label={`Open ${record.name} in browser`} disabled={record.state !== 'completed' || busy} onClick={() => act('open-browser', record.id)}>
                                 <Globe size={16} />
                               </IconButton>
                             </Tooltip>}
                             <Tooltip content="Show in folder">
                               <IconButton
+                                className="workspace-row-action"
                                 variant="ghost"
                                 aria-label={`Show ${record.name} in folder`}
                                 disabled={record.state !== 'completed' || busy}
@@ -466,6 +520,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
                             </Tooltip>
                             <Tooltip content="Remove from history">
                               <IconButton
+                                className="workspace-row-action"
                                 variant="ghost"
                                 aria-label={`Remove ${record.name} from history`}
                                 disabled={busy}
@@ -483,7 +538,7 @@ export function Downloads({ embedded = false }: { embedded?: boolean }) {
               </ul>
             </section>
           ))}
-          {filtered.length > limit && (
+          {!recent && filtered.length > limit && (
             <Button
               variant="soft"
               onClick={() => setLimit((previous) => previous + 100)}

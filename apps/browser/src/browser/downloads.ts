@@ -37,7 +37,9 @@ export type DownloadAction =
   | 'cancel'
   | 'remove'
   | 'clear'
-  | 'reveal-recovery';
+  | 'reveal-recovery'
+  | 'prepare-drag'
+  | 'drag';
 export function downloadKind(record: DownloadRecord) {
   const extension = record.name.split('.').pop()?.toLowerCase() || '';
   if (

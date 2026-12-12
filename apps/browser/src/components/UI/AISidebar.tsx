@@ -1,3 +1,5 @@
+import { developerProjectStore } from '../../browser/developerProjectStore';
+import { AIEngineProjectNotice, useAIEngineProject } from './AIEngineProjectNotice';
 import { type PanelDockPosition } from '../../utils/panelDock';
 import { AIActivityLog } from './AIActivityLog';
 import type { SidebarMenuRequest, NotesScopeRequest } from '../../browser/sidebarActions';
@@ -34,7 +36,7 @@ import { aiGroupContextPolicy, type AIGroupContextPolicy } from '../../browser/a
 import { AI_PROVIDERS, isLocalAIEndpoint, isAppleAIEndpoint, providerFor } from '../../browser/aiProviders';
 import { AIProviderSelect } from './AIProviderSelect';
 import { selectAIEngine } from '../../utils/selectAIEngine';
-import { AI_ENGINES, aiEngine, type AIEngine } from '../../browser/aiEngines';
+import { AI_ENGINES, aiEngine, aiProjectSetupError, type AIEngine } from '../../browser/aiEngines';
 import { aiMessageDraft } from '../../browser/aiMessageDraft';
 import type { AIContextWindow } from '../../browser/aiContextWindow';
 import { SidebarPanelHost } from './SidebarPanelHost';
@@ -462,6 +464,8 @@ export function AISidebar({
   const projectSourceId =
     projectGroup?.tabs.find((tab) => tab.id === (focusedTabId || activeTabId))
       ?.id || projectGroup?.tabs[0]?.id;
+  const engineProject = useAIEngineProject(groupId === null ? undefined : projectSourceId, engine !== 'direct' && pageOpen('assistant'));
+  const engineProjectBlocked = engine !== 'direct' && (groupId === null || engineProject.loading || !engineProject.project?.available || !!chatState?.engineProject && (chatState.engineProject.groupId !== groupId || chatState.engineProject.root !== engineProject.project.path));
   let projectQuery = slash?.[1];
   try {
     if (projectQuery !== undefined) projectQuery = decodeURI(projectQuery);
@@ -566,6 +570,10 @@ export function AISidebar({
         (reference) => reference.split('/')[0] === group.slug
       )
   );
+  const [engineGroupPickerOpen,setEngineGroupPickerOpen]=useState(false);
+  const pendingProjectLink=useRef(false);
+  const chooseEngineProjectGroup=useCallback((link:boolean)=>{pendingProjectLink.current=link;setEngineGroupPickerOpen(true);},[]);
+  const engineGroupOpenChange=useCallback((open:boolean)=>{setEngineGroupPickerOpen(open);if(!open)pendingProjectLink.current=false;},[]);
   const changeScope = useCallback(
     async (next: string) => {
       try {
@@ -574,12 +582,25 @@ export function AISidebar({
         );
         setGroupId(value.groupId);
         setGroups(value.groups);
+        return value;
       } catch (reason) {
         showError(reason as Error);
       }
     },
     [showError]
   );
+  const changeEngineScope=async(next:string)=>{
+    const link=pendingProjectLink.current;pendingProjectLink.current=false;
+    const value=await changeScope(next);
+    if(!link || !value || value.groupId===null)return;
+    const source=value.groups.find(group=>group.id===value.groupId)?.tabs[0]?.id;
+    if(!source)return;
+    try {
+      const current=await window.electron.siteDeveloper.project(source,'get');
+      const project=current?.available?current:await window.electron.siteDeveloper.project(source,'link');
+      if(project)developerProjectStore.set(source,project);
+    }catch(reason){showError(reason as Error);}
+  };
   const thinkingChoices = thinkingOptions(settings.endpoint, settings.model);
   const selectedThinking =
     thinkingChoices.find((option) => option.id === settings.thinking) ||
@@ -1046,8 +1067,8 @@ export function AISidebar({
     const input = taskInput.current;
     if (!input) return;
     input.style.height = 'auto';
-    input.style.height = `${Math.min(feedbackId ? 96 : 160, Math.max(feedbackId ? 42 : 52, input.scrollHeight))}px`;
-  }, [prompt, pane, feedbackId]);
+    input.style.height = `${Math.min(feedbackId ? 96 : 160, Math.max(feedbackId ? 42 : engine !== 'direct' ? 36 : 52, input.scrollHeight))}px`;
+  }, [prompt, pane, feedbackId, engine]);
   const handledPromptRequest = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -1393,6 +1414,7 @@ export function AISidebar({
       attaching ||
       changingChat ||
       changingProvider ||
+      engineProjectBlocked ||
       !aiConnected ||
       unavailable ||
       blockedMention ||
@@ -1868,7 +1890,7 @@ export function AISidebar({
               .map((event, index) => (
                 <div
                   key={index}
-                  className={`ai-message ai-${event.type}${
+                  className={`ai-message ai-${event.type}${event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? ' ai-project-error' : ''}${
                     event.type === 'error' &&
                     /^(Run stopped\.|Task paused\.)/.test(event.text)
                       ? ' ai-error-neutral'
@@ -1877,7 +1899,7 @@ export function AISidebar({
                   role={event.type === 'error' ? 'alert' : undefined}
                 >
                   <AIMessage
-                    text={event.text}
+                    text={event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? 'Link a project folder to continue this chat.' : event.text}
                     rich={event.type === 'message'}
                     onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
                     followUps={event.type === 'message' && !event.feedbackId}
@@ -1932,10 +1954,10 @@ export function AISidebar({
                         !aiConnected ||
                         unavailable
                       }
-                      onClick={retryTask}
+                      onClick={engine !== 'direct' && aiProjectSetupError(event.text) && engineProjectBlocked ? ()=>groupId === null ? chooseEngineProjectGroup(true) : projectSourceId && window.electron.siteDeveloper.project(projectSourceId,'link').then(project=>{if(project)developerProjectStore.set(projectSourceId,project);}).catch(showError) : retryTask}
                     >
                       <RotateCcw size={13} aria-hidden="true" />
-                      Retry
+                      {engine !== 'direct' && aiProjectSetupError(event.text) && engineProjectBlocked ? 'Link project folder' : 'Retry'}
                     </button>
                   )}
                   {showStats &&
@@ -2097,8 +2119,9 @@ export function AISidebar({
               </details>
             </div>
           )}
+          {!feedbackId && engine !== 'direct' && <AIEngineProjectNotice breadcrumb sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : 'OpenCode'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
           <form
-            className={`ai-composer${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
+            className={`ai-composer${!feedbackId && engine !== 'direct' ? ' ai-composer-project' : ''}${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
             onSubmit={(event) => {
               event.preventDefault();
               submit();
@@ -2295,11 +2318,12 @@ export function AISidebar({
                   addFiles(files);
                 }
               }}
-              rows={feedbackId ? 1 : 2}
+              rows={feedbackId || engine !== 'direct' ? 1 : 2}
               aria-label="Task for AI"
               placeholder={
                 (feedbackId && 'Reply to the question…') ||
                 (busy && 'Write a message to queue…') ||
+                (engineProjectBlocked && 'Choose a group and link its project folder…') ||
                 'Ask anything, / for skills or files, @ for tabs…'
               }
               value={prompt}
@@ -2517,6 +2541,9 @@ export function AISidebar({
 
                 <GroupPicker
                   label="AI scope"
+                  header={engine !== 'direct' ? <AIEngineProjectNotice sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : 'OpenCode'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} /> : undefined}
+                  open={engineGroupPickerOpen}
+                  onOpenChange={engineGroupOpenChange}
                   onContextMenu={onGroupContextMenu}
                   triggerClassName="ai-group-picker"
                   placeholder="Search groups…"
@@ -2541,7 +2568,7 @@ export function AISidebar({
                     })),
                   ]}
                   value={groupId ?? 'all'}
-                  onChange={changeScope}
+                  onChange={changeEngineScope}
                 />
                 <GroupPicker
                   label="AI permissions"
@@ -2679,6 +2706,7 @@ export function AISidebar({
                 disabled={
                   changingChat ||
                   changingProvider ||
+                  (!feedbackId && engineProjectBlocked) ||
                   (!feedbackId && !aiConnected) ||
                   (!prompt.trim() && !attachments.length && !contexts.length) ||
                   attaching ||

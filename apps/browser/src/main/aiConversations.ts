@@ -17,6 +17,7 @@ import type {
 } from '../browser/aiConversations';
 
 interface Conversation {
+  engineProject?: import('../browser/aiEngines').AIEngineProject;
   taskMemory?: AITaskMemory;
   id: string;
   title: string;
@@ -342,6 +343,7 @@ export class AIConversationStore {
             }
           : undefined,
       selectedId: chat.id,
+      engineProject: chat.engineProject,
       conversations: this.chats
         .map((item) => ({
           id: item.id,

@@ -112,6 +112,7 @@ export function History({ navigate }: { navigate: (url: string) => void }) {
                 <Globe size={16} aria-hidden="true" />
                 <button
                   type="button"
+                  className="library-row-primary"
                   title={record.url}
                   onClick={() => navigate(record.url)}
                 >
@@ -130,6 +131,7 @@ export function History({ navigate }: { navigate: (url: string) => void }) {
                 </button>
                 <Tooltip content="Remove from history">
                   <IconButton
+                    className="workspace-row-action"
                     size="1"
                     variant="ghost"
                     disabled={busy}

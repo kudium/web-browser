@@ -5,17 +5,18 @@ export function LibraryHeader({
   noun,
   disabled,
   onClear,
+  title,
 }: {
   count: number;
   noun: string;
   disabled: boolean;
   onClear: () => void;
+  title?: string;
 }) {
   return (
     <header className="library-panel-header">
       <span>
-        {count} {noun}
-        {count === 1 ? '' : 's'}
+        {title || `${count} ${noun}${count === 1 ? '' : 's'}`}
       </span>
       <Button size="1" variant="ghost" disabled={disabled} onClick={onClear}>
         Clear history

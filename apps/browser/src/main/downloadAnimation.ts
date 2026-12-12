@@ -3,14 +3,14 @@ import { BrowserWindow, screen, WebContents } from 'electron';
 /** A non-interactive native overlay can cross the webpage and browser chrome. */
 export async function animateDownload(
   contents: WebContents,
-  pointer = screen.getCursorScreenPoint()
+  pointer = screen.getCursorScreenPoint(),
 ) {
   const owner = BrowserWindow.getAllWindows().find(
     (window) =>
       window.webContents === contents ||
       window.contentView.children.some(
-        (view) => 'webContents' in view && view.webContents === contents
-      )
+        (view) => 'webContents' in view && view.webContents === contents,
+      ),
   );
   if (!owner || owner.isDestroyed() || !owner.isFocused()) return;
   // Allow the download notification to render the footer button first.
@@ -28,9 +28,17 @@ export async function animateDownload(
   if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y))
     return;
   const bounds = owner.getContentBounds();
-  const x = pointer.x - bounds.x;
-  const y = pointer.y - bounds.y;
-  if (x < 0 || y < 0 || x > bounds.width || y > bounds.height) return;
+  const pointerX = pointer.x - bounds.x;
+  const pointerY = pointer.y - bounds.y;
+  const inside =
+    pointerX >= 0 &&
+    pointerY >= 0 &&
+    pointerX <= bounds.width &&
+    pointerY <= bounds.height;
+  // Automatic downloads have no click origin. Keep the same effect, starting
+  // in the page when the pointer is outside the focused browser window.
+  const x = inside ? pointerX : bounds.width / 2;
+  const y = inside ? pointerY : bounds.height / 2;
   const overlay = new BrowserWindow({
     ...bounds,
     parent: owner,
@@ -86,7 +94,7 @@ export async function animateDownload(
         { transform:'scale(.8)',opacity:.8,offset:.15 },
         { transform:'scale(1.7)',opacity:0 }
       ], { duration:450,delay:1000,fill:'forwards' });
-    `
+    `,
       )
       .catch(() => {});
     setTimeout(() => {

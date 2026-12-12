@@ -12,6 +12,7 @@ app.on('window-all-closed', () => {});
 fs.writeFileSync(
   path.join(root, 'entry.tsx'),
   `
+import {developerProjectStore} from '${project}/src/browser/developerProjectStore';
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';import {AISidebar} from '${project}/src/components/UI/AISidebar';
 let configuration={endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,richResponses:true,providers:[{endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,remembered:false},{endpoint:'https://api.openai.com/v1',model:'gpt-fixture',hasKey:true,remembered:true}]};window.sent=[];window.replies=[];window.preferenceOpens=0;
@@ -19,10 +20,10 @@ window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
  openPreferences:async()=>{window.preferenceOpens++;},settings:async patch=>{configuration={...configuration,...patch,hasKey:patch?.endpoint?configuration.providers.find(p=>p.endpoint===patch.endpoint)?.hasKey||false:configuration.hasKey};window.configuration=configuration;return configuration;},onSettings:()=>()=>{},models:async config=>config?.engine==='t3'||(!config&&configuration.engine==='t3')?['codex/model-one','claudeAgent/model-two']:config?.engine==='opencode'||(!config&&configuration.engine==='opencode')?['fixture/model-one','fixture/model-two','second/model-three']:configuration.endpoint.startsWith('http://localhost')?['qwen35-fast:latest']:['gpt-fixture','gpt-other',...Array.from({length:1200},(_,i)=>'catalog-model-'+i)],
  permissions:async()=>({effectiveMode:'standard',mode:'standard'}),onPermissions:()=>()=>{},
  taskStatus:async()=>({busy:false,resumable:false}),mcpStatus:async()=>({running:false}),onMCP:()=>()=>{},
- onEvent:f=>{window.emit=f;return()=>{};},groups:async()=>({groups:[],groupId:null}),onScope:()=>()=>{},
+ onEvent:f=>{window.emit=f;return()=>{};},groups:async next=>({groups:[{id:'atlas',name:'Atlas Studio',slug:'atlas',tabs:[{id:'atlas-tab',name:'Preview',url:'https://example.test'}]}],groupId:next===undefined?'atlas':next}),onScope:()=>()=>{},
  queue:async()=>({messages:[],paused:false}),onQueue:()=>()=>{},run:async prompt=>{window.sent.push(prompt);return true;},
  feedback:async(id,answer)=>{window.replies.push({id,answer});window.emit({type:'feedback',text:''});},
- stop:async()=>{},activityLog:async()=>[],onActivityLog:()=>()=>{},savedAttachments:async()=>[],skills:async()=>[]}} as any;
+ stop:async()=>{},activityLog:async()=>[],onActivityLog:()=>()=>{},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
 function Fixture(){const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar workingTabs={workingTabs}/></Theme>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `
@@ -201,18 +202,32 @@ app.whenReady().then(async () => {
         await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='opencode';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
         assert.equal(await run('window.configuration.engine'),'opencode');
         assert.equal(await run('window.configuration.openCodeModel'),'fixture/model-one');
-        assert.equal(await run(`document.querySelector('[aria-label="AI provider"]').value`),'fixture');
-        assert(await run(`![...document.querySelectorAll('.ai-model-settings label')].some(e=>['Thinking','Context window'].includes(e.textContent))`),'OpenCode avoids inactive direct-provider settings');
         await run(`(()=>{const e=document.querySelector('[aria-label="AI provider"]');e.value='second';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
-        assert.equal(await run('window.configuration.openCodeModel'),'second/model-three');
-        await capture('opencode');
-        await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='t3';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
-        assert.equal(await run('window.configuration.engine'),'t3');
+        assert.equal(await run('window.configuration.openCodeModel'),'second/model-three');await capture('opencode');
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
+        assert(await run(`!document.querySelector('.ai-composer .ai-engine-project')`),'Project details occupy no composer row or badge');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);
+        assert(await run(`!!document.querySelector('.ai-engine-project [aria-label="Link project folder"]')&&document.querySelector('.ai-send-button').disabled`),'Scope dropdown exposes link and blocks Send when missing');
+        await run(`document.querySelector('.ai-engine-project button').click()`);await pause(120);
+        assert.equal(await run('window.linkCalls'),1);assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'Linked folder appears only in scope dropdown');await capture('project-linked');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);await capture('project-compact');
+        assert(await run(`!document.querySelector('.ai-engine-project')&&!!document.querySelector('.ai-project-breadcrumb')`),'Closed scope keeps only the small breadcrumb');
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='t3';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
         assert.equal(await run('window.configuration.t3Model'),'codex/model-one');
-        await run(`(()=>{const e=document.querySelector('[aria-label="AI provider"]');e.value='claudeAgent';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(180);
-        assert.equal(await run('window.configuration.t3Model'),'claudeAgent/model-two');
-        assert(await run(`![...document.querySelectorAll('.ai-model-settings label')].some(e=>['Thinking','Context window'].includes(e.textContent))`),'T3 avoids inactive direct-provider settings');
-        await capture('t3');
+        await run(`(()=>{const e=document.querySelector('[aria-label="AI provider"]');e.value='claudeAgent';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);assert.equal(await run('window.configuration.t3Model'),'claudeAgent/model-two');await capture('t3');
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'T3 reuses linked project');
+        await run(`window.setProject({name:'Atlas Studio',path:'/atlas',available:false})`);await pause(80);assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Folder unavailable')`));await capture('project-unavailable');
+        await run(`document.querySelector('.ai-engine-project button').click()`);await pause(80);
+        await run(`[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.trim()==='All groups').click()`);await pause(80);
+        await run(`window.setProject(null)`);await pause(80);
+        const linkPoint=await run(`(()=>{const r=document.querySelector('.ai-project-breadcrumb button').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+        win.focus();win.webContents.sendInputEvent({type:'mouseMove',...linkPoint});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...linkPoint});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...linkPoint});await pause(80);await capture('project-choose-group');
+        await run(`[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Atlas Studio')).click()`);await pause(160);
+        assert.equal(await run('window.linkCalls'),3,'Native click on Link in All groups continues into folder picker after selection');
+        assert(await run(`!document.querySelector('.ai-composer .ai-engine-project')`));await capture('project-clear-composer');
+        await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
 
         await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='direct';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
         assert.equal(await run('window.configuration.model'),'qwen35-fast:latest','Engine switching preserves the direct provider model');

@@ -902,6 +902,15 @@ export function Main() {
   >('downloads');
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
+  const [viewedDownloads, setViewedDownloads] = useState<Set<string>>(() => new Set());
+  const markDownloadsViewed = useCallback(() => {
+    setViewedDownloads(previous => {
+      const completed = downloadRecords.filter(record => record.state === 'completed');
+      if (completed.every(record => previous.has(record.id))) return previous;
+      return new Set([...previous, ...completed.map(record => record.id)]);
+    });
+  }, [downloadRecords]);
+  useEffect(() => { if (downloadsOpen) markDownloadsViewed(); }, [downloadsOpen, markDownloadsViewed]);
   useEffect(() => {
     let alive = true;
     let updated = false;
@@ -5617,6 +5626,8 @@ export function Main() {
             {!downloadsOpen && (
               <SpaceDownloadsButton
                 records={downloadRecords}
+                unseenCount={downloadRecords.filter(record => record.state === 'completed' && !viewedDownloads.has(record.id)).length}
+                onViewed={markDownloadsViewed}
                 onOpen={() => activateSidebarPage(DOWNLOADS_PAGE)}
               />
             )}

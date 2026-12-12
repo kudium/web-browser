@@ -68,6 +68,47 @@ export class T3Rpc {
     private request: typeof fetch = fetch,
     private makeSocket = (url: string) => new WebSocket(url),
   ) {}
+  async projects(
+    signal: AbortSignal,
+  ): Promise<Array<{ id: string; workspaceRoot: string }>> {
+    const response = await this.request(`${this.access.origin}/api/projects`, {
+      headers: { Authorization: `Bearer ${this.access.token}` },
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    });
+    if (!response.ok)
+      throw new Error(
+        'T3 Code could not list its linked projects. Reconnect and retry.',
+      );
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('T3 Code returned an invalid project list.');
+    let bytes = 0,
+      text = '';
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 8 * 1024 * 1024)
+          throw new Error('T3 project list exceeds the size limit.');
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+      const data = JSON.parse(text);
+      if (!Array.isArray(data.projects))
+        throw new Error('T3 Code returned an invalid project list.');
+      return data.projects.filter(
+        (p: any) =>
+          !p.deletedAt &&
+          typeof p.id === 'string' &&
+          typeof p.workspaceRoot === 'string',
+      );
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
   private fail(error: Error) {
     this.pending.forEach((entry) => {
       entry.cleanup();

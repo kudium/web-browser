@@ -8,6 +8,75 @@ import {
 import { Theme } from '@radix-ui/themes';
 import { AIWorkingTabsBadge } from '../components/UI/AIWorkingTabsBadge';
 
+it.each([false, true])(
+  'does not restore activity focus after blur even if document focus changes to %s before dismissal',
+  async (focusedAtDismissal) => {
+    const hasFocus = jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const select = jest.fn();
+    const badge = (tabs: { id: string; name: string }[]) => (
+      <Theme>
+        <AIWorkingTabsBadge tabs={tabs} onSelect={select} />
+      </Theme>
+    );
+    const { rerender } = render(badge([{ id: 'one', name: 'Atlas' }]));
+    const trigger = screen.getByRole('button', {
+      name: 'View active AI tabs (1)',
+    });
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Open Atlas' }),
+      ),
+    );
+    const focus = jest.spyOn(trigger, 'focus');
+    // Electron's native webpage has its own document; the renderer retains its
+    // old activeElement even though it no longer owns keyboard focus.
+    hasFocus.mockReturnValue(focusedAtDismissal);
+    fireEvent.blur(window);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(focus).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    rerender(badge([]));
+    hasFocus.mockRestore();
+  },
+);
+
+it.each([false, true])(
+  'does not request trigger focus on keyboard dismissal (Chat anchor: %s)',
+  async (withChatAnchor) => {
+    const hasFocus = jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+    render(
+      <Theme>
+        <AIWorkingTabsBadge
+          tabs={[{ id: 'one', name: 'Atlas' }]}
+          onSelect={() => {}}
+        >
+          {withChatAnchor ? <button type="button">Chat</button> : undefined}
+        </AIWorkingTabsBadge>
+      </Theme>,
+    );
+    const trigger = screen.getByRole('button', {
+      name: withChatAnchor ? 'Chat' : 'View active AI tabs (1)',
+    });
+    if (withChatAnchor) fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    else fireEvent.click(trigger);
+    const open = screen.getByRole('button', { name: 'Open Atlas' });
+    await waitFor(() => expect(document.activeElement).toBe(open));
+    const focus = jest.spyOn(trigger, 'focus');
+    fireEvent.keyDown(open, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Open Atlas' })).toBeNull(),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(focus).not.toHaveBeenCalled();
+    hasFocus.mockRestore();
+  },
+);
+
 it('replaces working animations with a reply-needed indicator while waiting', () => {
   const { container, rerender } = render(
     <AIWorkingTabsBadge

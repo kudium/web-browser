@@ -22,6 +22,7 @@ function fixture(kind = 'success') {
     finishStream: () => void = () => {};
   const calls: any[] = [];
   let sequence = 0;
+  let overrides: any = { existing: true };
   const projection = () => ({
     thread: { id: 'thread' },
     runs: run ? [run] : [],
@@ -45,6 +46,12 @@ function fixture(kind = 'success') {
   const rpc: any = {
     connect: jest.fn(),
     dispose: jest.fn(),
+    projects: jest.fn(async () => [
+      {
+        id: 'project',
+        workspaceRoot: require('node:fs').realpathSync(process.cwd()),
+      },
+    ]),
     call: jest.fn(
       async (
         method: string,
@@ -56,12 +63,12 @@ function fixture(kind = 'success') {
         signal?.throwIfAborted();
         if (method === 'server.getConfig') return catalog;
         if (method === 'server.getSettings')
-          return {
-            projectSettingsOverrides: calls
-              .filter((c) => c.method === 'server.updateSettings')
-              .at(-1)?.payload.patch.projectSettingsOverrides,
-          };
-        if (method === 'projects.createNew') return { projectId: 'project' };
+          return { projectSettingsOverrides: { project: overrides } };
+        if (method === 'server.updateSettings') {
+          if (payload.patch.projectSettingsOverrides?.project)
+            overrides = payload.patch.projectSettingsOverrides.project;
+          return {};
+        }
         if (method === 'orchestration.launchThread')
           return { threadId: payload.threadId };
         if (method === 'orchestration.getThreadProjection') return projection();
@@ -105,8 +112,10 @@ function fixture(kind = 'success') {
           });
         }
         if (method === 'orchestration.dispatchCommand') {
-          const c = payload.command;
+          const c = payload;
           if (c.type === 'message.dispatch') {
+            if (c.createdBy !== 'user' || c.creationSource !== 'mcp')
+              throw new Error('Missing T3 creation provenance');
             messageId = c.messageId;
             run = {
               id: 'run',
@@ -188,6 +197,11 @@ function fixture(kind = 'success') {
     rpc: () => rpc,
   });
   const input = {
+    project: {
+      groupId: 'group',
+      root: require('node:fs').realpathSync(process.cwd()),
+      name: 'Fixture',
+    },
     chatId: 'chat',
     model: 'codex/model/one',
     prompt: 'Hello',
@@ -225,22 +239,22 @@ test.each(['success', 'instant'])(
     const f = fixture(kind);
     expect(await f.ai.run(f.input)).toBe('Hello 😀');
     expect(await f.ai.run(f.input)).toBe('Hello 😀');
-    expect(
-      f.calls.filter((c) => c.method === 'projects.createNew'),
-    ).toHaveLength(1);
+    expect(f.calls.filter((c) => c.method === 'projects.mutate')).toHaveLength(
+      0,
+    );
     expect(
       f.calls
         .filter((c) => c.method === 'orchestration.launchThread')
         .map((c) => c.payload.reuseExistingThread),
-    ).toEqual([false, true]);
+    ).toEqual([false]);
     expect(f.input.onRequest).not.toHaveBeenCalled();
-    expect(
-      f.calls.some((c) => c.payload.command?.runtimeMode === 'full-access'),
-    ).toBe(true);
+    expect(f.calls.some((c) => c.payload?.runtimeMode === 'full-access')).toBe(
+      true,
+    );
     const patches = f.calls.filter((c) => c.method === 'server.updateSettings');
     expect(
-      patches.at(-1).payload.patch.projectSettingsOverrides.project.mcpServers,
-    ).toEqual({});
+      patches.at(-1).payload.patch.projectSettingsOverrides.project,
+    ).toEqual({ existing: true });
     await f.ai.dispose();
   },
 );
@@ -249,9 +263,7 @@ test('questions from repeated stream events are answered once through the shared
   expect(await f.ai.run(f.input)).toBe('Hello 😀');
   expect(f.input.onRequest).toHaveBeenCalledTimes(1);
   expect(
-    f.calls.filter(
-      (c) => c.payload.command?.type === 'runtime-request.respond',
-    ),
+    f.calls.filter((c) => c.payload?.type === 'runtime-request.respond'),
   ).toHaveLength(1);
   await f.ai.dispose();
 });
@@ -262,15 +274,13 @@ test.each(['abort-race', 'failure', 'disconnect'])(
     await expect(f.ai.run(f.input)).rejects.toThrow();
     expect(
       f.calls.some(
-        (c) =>
-          c.payload.command?.type === 'run.interrupt' &&
-          c.payload.command.runId === 'run',
+        (c) => c.payload?.type === 'run.interrupt' && c.payload.runId === 'run',
       ),
     ).toBe(true);
     expect(
       f.calls.filter((c) => c.method === 'server.updateSettings').at(-1).payload
-        .patch.projectSettingsOverrides.project.mcpServers,
-    ).toEqual({});
+        .patch.projectSettingsOverrides.project,
+    ).toEqual({ existing: true });
     await f.ai.dispose();
   },
 );
@@ -292,13 +302,13 @@ test('image attachments are persisted into the owned thread before dispatch', as
   );
   expect(upload.payload.attachments[0].sizeBytes).toBe(5);
   expect(
-    f.calls.find((c) => c.payload.command?.type === 'message.dispatch').payload
-      .command.attachments[0].dataUrl,
+    f.calls.find((c) => c.payload?.type === 'message.dispatch').payload
+      .attachments[0].dataUrl,
   ).toBeUndefined();
   await f.ai.dispose();
 });
 
-test('older T3 builds fail clearly before creating a project or offering a broken engine', async () => {
+test('current T3 catalogs without the optional shared MCP settings still expose supported native project providers', async () => {
   const ai = new AIT3({
     access: async () => ({
       origin: 'http://localhost:3773',
@@ -314,6 +324,57 @@ test('older T3 builds fail clearly before creating a project or offering a broke
         call: async () => ({ providers: catalog.providers, settings: {} }),
       }) as any,
   });
-  await expect(ai.models()).rejects.toThrow('Update T3 Code');
+  await expect(ai.models()).resolves.toEqual(['codex/model/one']);
   await ai.dispose();
+});
+
+test('older scratch bindings migrate into the linked folder without relaunching or deleting old threads', async () => {
+  const f = fixture();
+  (f.ai as any).bindings.chat = {
+    threadId: 'old-thread',
+    projectId: 'old-project',
+    environmentId: 'env',
+  };
+  expect(await f.ai.run(f.input)).toBe('Hello 😀');
+  expect(
+    f.calls.find((c) => c.method === 'orchestration.launchThread').payload
+      .projectId,
+  ).toBe('project');
+  expect(f.calls.some((c) => c.payload?.projectId === 'old-project')).toBe(
+    false,
+  );
+  expect((f.ai as any).bindings.chat.project).toEqual(f.input.project);
+  await f.ai.dispose();
+});
+test('an existing T3 chat cannot silently switch its linked group', async () => {
+  const f = fixture();
+  await f.ai.run(f.input);
+  await expect(
+    f.ai.run({ ...f.input, project: { ...f.input.project, groupId: 'other' } }),
+  ).rejects.toThrow('belongs to Fixture');
+  expect(
+    f.calls.filter((c) => c.payload?.type === 'message.dispatch'),
+  ).toHaveLength(1);
+  await f.ai.dispose();
+});
+test('two chats sharing one T3 project retain the scope guard until both finish', async () => {
+  const f = fixture();
+  await f.ai.models();
+  const guard = (f.ai as any).guardProject.bind(f.ai);
+  const [first, second] = await Promise.all([
+    guard('project', f.input.signal),
+    guard('project', f.input.signal),
+  ]);
+  await first(f.input.signal);
+  let patches = f.calls.filter((c) => c.method === 'server.updateSettings');
+  expect(
+    patches.at(-1).payload.patch.projectSettingsOverrides.project
+      .enableAgentBrowserAccess,
+  ).toBe(false);
+  await second(f.input.signal);
+  patches = f.calls.filter((c) => c.method === 'server.updateSettings');
+  expect(patches.at(-1).payload.patch.projectSettingsOverrides.project).toEqual(
+    { existing: true },
+  );
+  await f.ai.dispose();
 });

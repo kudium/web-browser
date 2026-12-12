@@ -1,5 +1,20 @@
 # Chat engines
 
+OpenCode and T3 Code use the selected group’s linked Developer folder. Chat
+shows a small folder breadcrumb just above the composer, with no badge or
+project row inside the typing area. Clicking it opens the existing scope
+dropdown, which contains the project link/change controls. **Link project folder**
+opens the existing folder picker. In **All groups**, the same action first opens
+the existing group picker, then continues to linking after selection. Send stays
+disabled while the folder is missing, unavailable or loading. Direct API keeps
+its existing workflow.
+
+The main process resolves and authorizes the directory, not the renderer. Each
+chat stays bound to its original group and canonical folder across engine changes.
+Changing groups or relinking another folder cannot silently move that chat.
+Select its original project or start a new chat for a different one. Unlinking or
+revoking access stops active engine work through the existing project authority.
+
 Open the model picker in the chat footer. Select **OpenCode** under Engine,
 then choose a connected Provider and Model. Provider and model choices reuse
 the shared select and searchable GroupPicker. The model list is a separate,
@@ -15,11 +30,16 @@ provider's Thinking and Context window controls are omitted for this engine.
 Rich responses and Group context continue to use Kudium's settings.
 
 Kudium starts a password-protected loopback OpenCode server in a disposable
-working directory. Each chat uses its own OpenCode session and a short-lived
+working directory. Session, MCP and event requests explicitly target the linked
+project directory. Each chat uses its own OpenCode session and a short-lived
 MCP credential bound by the main process to the existing chat controller.
 Browser and project actions run through the same Kudium tool, permission,
 activity, group scope and ownership path as Direct API. Native OpenCode tools
 are denied. Managed chats are not registered as external AI sessions.
+Model discovery accepts catalogs up to 32 MiB. Other HTTP responses remain
+bounded to 8 MiB; only connected model IDs reach the renderer. The installed
+catalog was about 8 MiB, which could exceed the previous discovery limit.
+
 Stop aborts both the chat run and the OpenCode session; completion or Stop
 revokes the MCP credential and releases tab ownership. The server shuts down
 when the browser AI host is disposed. OpenCode retains its own chat history.
@@ -57,44 +77,87 @@ For Ollama, the model IDs in OpenCode's provider configuration must match the
 installed IDs reported by Ollama. Restart the engine host after editing global
 OpenCode configuration so its server and cached catalog load the new settings.
 
-
 ## T3 Code
 
-Choose **T3 Code** under Engine, then its Provider and Model. Use a T3 build with shared and project-scoped MCP support. Kudium checks this
-capability and verifies the saved project transport before dispatching any run.
-The installed T3 Code (Beta) build tested on this Mac lacks it and correctly
-shows an update message. A newer version number alone is not the compatibility
-check. Run T3 Code’s local server first, and sign in to the providers through T3 Code. Kudium discovers its
-local runtime and obtains a scoped, expiring CLI-issued credential. Existing
-provider sign-ins remain in T3 Code. `T3CODE_HOME` selects another local T3 home;
+Choose **T3 Code** under Engine, then its Provider and Model. Start T3 Code’s
+local server and sign in through T3 Code. Kudium discovers its local runtime
+and obtains a scoped, expiring CLI-issued credential. Existing sign-ins remain
+in T3 Code. `T3CODE_HOME` selects another local T3 home;
 `KUDIUM_T3_BINARY` can override the executable location.
 
-Each Kudium chat owns one T3 project and thread, retained across browser restarts.
-The separate project prevents one chat’s browser token from affecting another
-thread. Its temporary HTTP MCP server carries the existing chat-controller token.
-Browser tools use Kudium’s shared scope, permissions, activity log and ownership.
-T3’s own browser/device tools are disabled for these projects. Full Access maps
-to T3’s full-access runtime, and Standard maps to approval-required. Native
-provider requests use Kudium’s existing reply UI; native filesystem and shell
-work still follow T3’s runtime policy.
+Current T3 builds do not expose central external MCP settings. Kudium registers
+or reuses the linked folder as a T3 project and gives each run a private provider
+launcher for Codex, Claude or local OpenCode. The launcher inherits the selected
+provider’s installed executable, configuration and sign-in home. It supplies the
+scoped browser connection without editing `.mcp.json`, `.codex/config.toml`,
+OpenCode project files or authentication files. Temporary files stay outside the
+project in owner-only directories and are removed after completion or Stop.
+
+Each run has a separate temporary T3 provider instance, so rotated browser
+credentials cannot reuse a previous provider’s MCP catalog. The instance is
+removed after the provider session detaches. T3’s own browser and device tools
+are temporarily disabled for the registered project and restored afterwards;
+concurrent Kudium chats retain that guard until the last one finishes. Other
+project settings remain intact. Full Access maps to T3’s full-access runtime,
+and Standard maps to approval-required. Native provider requests use Kudium’s
+existing reply UI; native filesystem and shell work still follow T3’s runtime policy.
+
+Older scratch-project bindings migrate to the linked folder automatically on
+explicit Send. Kudium conversation history remains intact; migration creates a
+new T3 thread without deleting the old scratch project or its threads. A chat
+already bound to another linked folder requires its original project or a new chat.
+
+Commands use T3’s direct orchestration payload, including the required message
+actor and creation source. Existing threads receive follow-up messages without
+being relaunched through the empty-thread launch API.
 
 Streaming uses authenticated WebSocket tickets and orchestration protocol 2.
 Completion matches the dispatched message ID, not an earlier thread run.
 Stop revokes the browser token immediately, interrupts that run and detaches its
-provider session. Completion also removes the project MCP configuration.
+provider session. Completion also removes the private provider configuration.
 Images are persisted to the owned T3 thread before the message is dispatched.
 Direct-provider Thinking and Context window settings are omitted, because T3
 owns the model runtime. Rich responses and Group context remain in Kudium.
 
 Only ready, installed providers with known MCP injection paths are listed.
-Muse and Pi are excluded, as are OpenCode servers explicitly configured by URL.
+Only Codex, Claude and local OpenCode are supported by the private launcher.
+OpenCode servers explicitly configured by URL are excluded.
 This is not a guarantee that every ACP agent supports every browser tool.
 Protocol failures require reconnection; inference messages are never silently
 resent after a broken connection.
 
-Validation includes `aiT3.test.ts`, `aiT3Transport.test.ts`, the shared managed-MCP
-suite, `.erb/scripts/ai-t3-chat-smoke.cjs` (synthetic T3 with real Kudium
-main/preload/MCP), `.erb/scripts/ai-t3-server-smoke.cjs` (installed T3 in an
-isolated home, including older-build compatibility refusal without inference), and the production composer layout fixture.
-The user’s running T3 server also passed authenticated provider discovery.
-Real signed-in provider inference has not been exercised by these fixtures.
+Validation includes `aiT3.test.ts`, `aiT3ProjectMcp.test.ts`,
+`aiT3Transport.test.ts`, the shared managed-MCP suite,
+`.erb/scripts/ai-t3-chat-smoke.cjs` (synthetic T3 with real Kudium
+main/preload/MCP), and `.erb/scripts/ai-t3-server-smoke.cjs` (installed T3 in an
+isolated home without inference).
+
+`.erb/scripts/ai-t3-installed-chat-smoke.cjs` is an opt-in signed-in provider
+check against a synthetic browser MCP. It creates and deletes its own private
+T3 project and does not change websites. Run from `apps/browser` with:
+
+```sh
+NODE_PATH="$PWD/node_modules" node .erb/scripts/ai-t3-installed-chat-smoke.cjs
+```
+
+It defaults to `codex/gpt-6.1-sol`. Set `KUDIUM_T3_TEST_MODEL` to another ready
+provider/model, for example `claudeAgent/claude-sonnet-5-5`. This uses the
+provider’s inference allowance. Both installed Codex and Claude have passed two real signed-in turns and a
+cancelled third run against the scoped fixture MCP while preserving existing
+linked-project configuration.
+
+## Validation and migration notes
+
+`aiEngineProjectNotice.test.tsx` verifies linking through the shared Developer
+picker, All groups routing, missing folders and stale picker completions.
+Engine tests cover project binding, old T3 binding migration, concurrent scope
+guards, preserved configuration and per-project OpenCode requests. The production
+composer fixture tests both engines at 368px and 640px in light/dark, including
+native clicking of Link project folder inside the All groups scope dropdown
+and the continued folder picker after selection, with no persistent project UI
+in the composer. Run with Electron and `ELECTRON_RUN_AS_NODE` unset.
+
+This changes OpenCode and T3 chats to require a linked folder. Existing browser
+MCP tools and Direct API remain available with their existing permissions.
+Stable 1.0.49 includes this linked-folder workflow and automatic migration of
+older T3 scratch bindings on the next explicit Send.

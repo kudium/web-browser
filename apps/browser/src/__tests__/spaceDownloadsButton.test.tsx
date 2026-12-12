@@ -4,6 +4,18 @@ import { Theme } from '@radix-ui/themes';
 import { SpaceDownloadsButton } from '../components/UI/SpaceDownloadsButton';
 import type { DownloadRecord } from '../browser/downloads';
 
+jest.mock('../browser/client', () => ({
+  browser: {
+    downloads: jest.fn().mockResolvedValue([]),
+    downloadThumbnail: jest.fn().mockResolvedValue(null),
+    downloadRecovery: jest
+      .fn()
+      .mockResolvedValue({ status: 'none', canReveal: false }),
+    onDownloads: jest.fn(() => () => {}),
+    onShortcut: jest.fn(() => () => {}),
+  },
+}));
+
 const record = (values: Partial<DownloadRecord>): DownloadRecord => ({
   id: 'one',
   name: 'sample.zip',
@@ -22,7 +34,7 @@ it('hides without active or completed downloads and opens retained completed dow
   const { rerender } = render(
     <Theme>
       <SpaceDownloadsButton records={[]} onOpen={onOpen} />
-    </Theme>
+    </Theme>,
   );
   expect(screen.queryByRole('button')).toBeNull();
   rerender(
@@ -31,7 +43,7 @@ it('hides without active or completed downloads and opens retained completed dow
         records={[record({ state: 'cancelled', active: false })]}
         onOpen={onOpen}
       />
-    </Theme>
+    </Theme>,
   );
   expect(screen.queryByRole('button')).toBeNull();
   rerender(
@@ -40,11 +52,54 @@ it('hides without active or completed downloads and opens retained completed dow
         records={[record({ state: 'completed', active: false })]}
         onOpen={onOpen}
       />
-    </Theme>
+    </Theme>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Downloads' }));
   expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'View all downloads' })).toBeNull();
   expect(document.querySelector('.space-downloads-progress')).toBeNull();
+});
+it('keeps Recent downloads open after viewing clears the badge, then opens the full page on the next click', () => {
+  const onOpen = jest.fn();
+  const onViewed = jest.fn();
+  const records = [record({ state: 'completed', active: false })];
+  const button = (unseenCount: number) => (
+    <Theme>
+      <SpaceDownloadsButton
+        records={records}
+        unseenCount={unseenCount}
+        onOpen={onOpen}
+        onViewed={onViewed}
+      />
+    </Theme>
+  );
+  const { rerender } = render(button(1));
+  fireEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+  expect(onViewed).toHaveBeenCalledTimes(1);
+  expect(onOpen).not.toHaveBeenCalled();
+  rerender(button(0));
+  expect(screen.getByRole('button', { name: 'View all downloads' })).toBeVisible();
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+  expect(screen.queryByRole('button', { name: 'View all downloads' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
+it('opens the full page from View all downloads while the popup is open', () => {
+  const onOpen = jest.fn();
+  render(
+    <Theme>
+      <SpaceDownloadsButton
+        records={[record({ state: 'completed', active: false })]}
+        unseenCount={1}
+        onOpen={onOpen}
+      />
+    </Theme>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Downloads' }));
+  fireEvent.click(screen.getByRole('button', { name: 'View all downloads' }));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'View all downloads' })).toBeNull();
 });
 it('weights progress by bytes and excludes completed downloads', () => {
   render(
@@ -63,13 +118,13 @@ it('weights progress by bytes and excludes completed downloads', () => {
         ]}
         onOpen={() => {}}
       />
-    </Theme>
+    </Theme>,
   );
   expect(
-    screen.getByRole('button', { name: 'Downloads — 2 active, 50%' })
+    screen.getByRole('button', { name: 'Downloads — 2 active, 50%' }),
   ).toBeInTheDocument();
   expect(
-    document.querySelector('.space-downloads-progress circle:last-child')
+    document.querySelector('.space-downloads-progress circle:last-child'),
   ).toHaveAttribute('stroke-dasharray', '50 100');
 });
 it('uses an indeterminate arc for unknown sizes and stops motion when paused', () => {
@@ -79,11 +134,11 @@ it('uses an indeterminate arc for unknown sizes and stops motion when paused', (
         records={[record({ totalBytes: 0 })]}
         onOpen={() => {}}
       />
-    </Theme>
+    </Theme>,
   );
   expect(document.querySelector('.space-downloads-progress')).toHaveAttribute(
     'data-indeterminate',
-    'true'
+    'true',
   );
   rerender(
     <Theme>
@@ -91,12 +146,12 @@ it('uses an indeterminate arc for unknown sizes and stops motion when paused', (
         records={[record({ totalBytes: 0, paused: true })]}
         onOpen={() => {}}
       />
-    </Theme>
+    </Theme>,
   );
   expect(
-    document.querySelector('.space-downloads-progress')
+    document.querySelector('.space-downloads-progress'),
   ).not.toHaveAttribute('data-indeterminate');
   expect(
-    screen.getByRole('button', { name: 'Downloads — 1 active, paused' })
+    screen.getByRole('button', { name: 'Downloads — 1 active, paused' }),
   ).toBeInTheDocument();
 });

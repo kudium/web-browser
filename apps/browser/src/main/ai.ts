@@ -126,13 +126,13 @@ import { aiDisclosureDetail } from './aiDisclosurePresentation';
 import { aiProjectTool, requiresAIProjectApproval } from './aiProject';
 import { releaseAIProjectCommands } from './projectTerminal';
 import { aiProjectGroups, aiProjectReference } from './aiGroupProjects';
-import { aiDeveloperProjectInfo, aiLinkDeveloperProject } from './siteDeveloperLibrary';
+import { aiDeveloperProjectInfo, aiDeveloperProjectAccess, aiLinkDeveloperProject } from './siteDeveloperLibrary';
 import { aiWorkspaceTool } from './aiWorkspace';
 import { AIRunCapCounter, AIRunCaps, aiRunCaps } from '../browser/aiRunCaps';
 import { AI_AUDIT_FILE, AIAuditApproval, AIAuditLog, aiAuditSince } from './aiAudit';
 import { MCPClientContext } from './mcpClients';
 import { getBrowserPreferences } from './preferences';
-import { linkedProjectFolder } from './developerProject';
+import { linkedProjectFolder, onProjectChanged } from './developerProject';
 import { projectFileNavigation } from './projectFileNavigation';
 import { localDocumentURL } from './localDocuments';
 import { isLocalFileURL, documentTitle, sameLocalDocument } from '../utils/localFileURL';
@@ -308,7 +308,7 @@ import type { IApp } from '../types';
 import { aiNewGroupName, aiNewGroupFields } from './aiNewGroup';
 import type { DownloadRecord } from '../browser/downloads';
 import { readAIProviderCredentials, rememberedAIProviderCredentials, readAIProviderModels, type AIProviderCredentials } from './aiProviderCredentials';
-import { aiEngine, openCodeModel, type AIEngine } from '../browser/aiEngines';
+import { aiEngine, openCodeModel, bindAIEngineProject, type AIEngine } from '../browser/aiEngines';
 import { AIOpenCode } from './aiOpenCode';
 import { AIT3 } from './aiT3';
 
@@ -6962,8 +6962,29 @@ return function registerScopedAI(
       const harnessModel = harness === 't3' ? settings.t3Model : settings.openCodeModel;
       let connection: ReturnType<typeof mcp.managedConnection> | undefined;
       const owner = `chat:${currentChat.id}`;
+      let stopProjectWatch: (() => void) | undefined;
       try {
         if (!harnessModel) throw new Error(`Choose a ${harnessName} model first.`);
+        const groupId = executionState().groupId;
+        if (groupId === null) throw new Error(`Choose a group and link a project folder to use ${harnessName}.`);
+        const sourceId = scopeTab();
+        if (!sourceId) throw new Error('Choose an available group and link a project folder.');
+        const projectAccess = aiDeveloperProjectAccess(host, sourceId);
+        if (projectAccess.group !== groupId) throw new Error('Project group changed. Choose it again.');
+        const root = await fs.promises.realpath(projectAccess.folder);
+        if (!(await fs.promises.stat(root)).isDirectory()) throw new Error('The linked project folder is unavailable. Link its new location.');
+        signal.throwIfAborted(); projectAccess.check();
+        const project = bindAIEngineProject(currentChat.engineProject, {groupId,root,name:path.basename(root)});
+        currentChat.engineProject = project; conversationStore!.save();
+        const checkProject = () => {
+          signal.throwIfAborted(); projectAccess.check();
+          if (executionState().groupId !== groupId || fs.realpathSync(projectAccess.folder) !== root)
+            throw new Error('Project or group access changed.');
+        };
+        stopProjectWatch = onProjectChanged(key => {
+          if (key !== groupId) return;
+          try { checkProject(); } catch (error) { controller.abort(error); }
+        });
         if (historyContext.messages.length && currentChat.privateRecipient !== aiRecipient()) {
           const source = access.tabs().find(item => item.id === scopeTab() && !item.archived);
           await discloseData(source, 'reuse_private_context', signal, () => historyContext.messages);
@@ -6973,7 +6994,7 @@ return function registerScopedAI(
         connection = mcp.managedConnection(owner);
         const revoke = () => {connection?.dispose(); controllers.release(owner);};
         signal.addEventListener('abort', revoke, {once:true});
-        const runInput = { chatId:currentChat.id,model:harnessModel,
+        const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,
           prompt:prompt || 'Continue the current task.', attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
           system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.`,
           onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
@@ -7006,7 +7027,7 @@ return function registerScopedAI(
         emit({type:signal.aborted?'handoff':'error',text:summary});
         return {state:signal.aborted?'stopped':'failed',summary};
       } finally {
-        connection?.dispose(); controllers.release(owner);
+        stopProjectWatch?.(); connection?.dispose(); controllers.release(owner);
         await executionState().dialogs.stop();
         if (executionState().run === controller) executionState().run = undefined;
         executionState().taskAccessMode = undefined; permissionsChanged(); emit({type:'done',text:''});

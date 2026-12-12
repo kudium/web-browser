@@ -19,6 +19,38 @@ docking and retained React content.
 Right-click or Shift+F10 on a recent row opens the workspace's existing tab
 context menu on demand, with the same current-tab and group-lock validation.
 
+## System library
+
+Downloads, History and Archive share the left sidebar's library shell. Keep the
+tab panel and its content as bounded flex columns with `min-height: 0`; only the
+list scrolls, while navigation, counts and search remain visible. The standalone
+Downloads window uses the same bounded list layout.
+
+Reuse the shared compact rows, `library-row-primary` buttons and
+`workspace-row-action` controls. Titles retain their full width and fade under
+hover or keyboard actions. Primary buttons stay transparent so each row owns
+one background. Download source filtering uses the existing `aiManaged` record
+flag and does not create separate storage or permission rules.
+
+The footer download button opens Recent downloads when completed downloads have
+not yet been viewed in this window; otherwise it opens the full Downloads space.
+Recent downloads reuses the Downloads component with five rows and a View all
+downloads action. Opening the popover clears its badge without dismissing the
+popover or switching to the full space. The popover uses the shared native-overlay
+readiness path and a neutral panel surface.
+
+Completed rows in both views start Electron native file drags. The renderer
+sends only a download ID; the main process resolves its scoped record, validates
+the file and rechecks its identity and requesting document after loading the
+icon. Hover/focus prepares the icon without starting a drag. Thumbnail requests
+are limited to four per mounted list, and filtering replaces queued work.
+
+After building the production renderer, run
+`node .erb/scripts/run-browser-ui-smoke.cjs --library-ui-only` from `apps/browser`.
+It verifies native wheel scrolling with long lists, fixed headers, compact rows,
+hover and keyboard actions, full-width titles, narrow/normal layouts in both
+themes, and standalone Downloads scrolling using a disposable profile.
+
 ## React feature content
 
 Autofill is built-in React content in `SidebarPanels`, alongside Recent tabs and
@@ -869,6 +901,12 @@ developer-tool paths without loading shell profiles or bypassing repository hook
 
 ## Working-page controls
 
+Working-page indicators and background activity updates must preserve the user's
+page and keyboard focus. Closing an activity popover never requests focus:
+prevent Radix's default restoration and do not explicitly focus its trigger,
+including on keyboard dismissal and in floating panel documents. Selecting a working page is
+an explicit user action; updating or finishing activity never selects it.
+
 The Chat toolbar hover card and composer badge share `AIWorkingTabsBadge` and
 one workspace-owned Stop callback. Each row exposes Stop on hover or keyboard
 focus, with a persistent touch target. Stop uses the displayed controller IDs
@@ -958,3 +996,16 @@ animation-frame guard checks the target and actual panel bounds, repositions on
 layout/transform changes, and dismisses unsafe placement. It does no IPC or value
 loading. Close/disposal cancels the guard; viewport scrolling/resizing also closes
 the field picker, including visual-viewport changes from zoom or keyboards.
+
+## Engine project context in Chat
+
+OpenCode and T3 use `AIEngineProjectNotice` and `developerProjectStore` for a
+small folder breadcrumb just above the composer. Keep it to one muted text
+line, without a badge, card or a row inside the typing area. Clicking it opens
+the existing scope dropdown, whose compact header owns link/change actions.
+Use the existing scope GroupPicker for All groups, then the existing Developer
+folder picker. The action must remain available when no group is selected.
+Project status uses the shared store’s event subscription, not polling or a
+separate link model. Retain the draft and existing panel while linking. Ignore
+stale picker results after the source changes. Send requires an available linked
+folder, while replies to provider questions retain their existing behavior.

@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.49', date: '2026-12-12', title: 'Clearer downloads and working project chat engines',
+    highlights: [
+      ['Your AI downloads, visible', 'Show private AI downloads alongside regular downloads. Both reuse the same download animation and progress button. Click when there are unseen downloads for a recent-files popup, or open the full Downloads page when everything has been viewed.'],
+      ['Drag files into Finder', 'Drag completed downloads from the recent-files popup or Downloads page into an operating-system folder. Downloads, History and Archive have more compact layouts, reliable scrolling and clearer light-mode colors.'],
+      ['Keep typing while AI works', 'Closing AI activity no longer requests keyboard focus, so background work can continue while you fill a form elsewhere.'],
+      ['Working OpenCode and T3 connections', 'OpenCode accepts larger model catalogs. T3 uses its current project and provider APIs, supports follow-up messages and gives each run a fresh scoped browser connection.'],
+      ['One linked-project workflow', 'OpenCode and T3 chats use the selected group’s linked project. A small breadcrumb above the composer opens the existing project controls. Link a folder before sending; older T3 scratch chats migrate on their next send while retaining Kudium history.'],
+    ],
+  },
+  {
     version: '1.0.48', date: '2026-12-12', title: 'Reliable file transfer and usable linked projects',
     highlights: [
       ['Recoverable private file transfer', 'Transfer smaller files in one call, resume chunked transfers from a verified byte offset, and safely retry accepted chunks. Completed files include size and SHA-256 verification before attachment. Supported authorized file references can transfer larger files privately.'],

@@ -1,10 +1,16 @@
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { T3Rpc, t3LocalAccess, t3Revoke, type T3Access } from './aiT3Transport';
-import { openCodeModel } from '../browser/aiEngines';
+import {
+  openCodeModel,
+  bindAIEngineProject,
+  type AIEngineProject,
+} from '../browser/aiEngines';
+import { t3ProjectMcp } from './aiT3ProjectMcp';
 
 export type T3Provider = {
   id: string;
+  driver: string;
   label: string;
   models: string[];
   modes: string[];
@@ -15,6 +21,7 @@ export function t3Providers(config: any): T3Provider[] {
   return config.providers
     .filter(
       (p: any) =>
+        !String(p.instanceId).startsWith('kudium-chat-') &&
         p.enabled &&
         p.installed &&
         p.status === 'ready' &&
@@ -37,6 +44,7 @@ export function t3Providers(config: any): T3Provider[] {
     )
     .map((p: any) => ({
       id: p.instanceId,
+      driver: p.driver,
       label: String(p.displayName || p.instanceId).slice(0, 120),
       models: (p.models || [])
         .map((m: any) => m.slug)
@@ -70,6 +78,8 @@ type Binding = {
   projectId: string;
   environmentId: string;
   launched?: boolean;
+  workspaceRoot?: string;
+  project?: AIEngineProject;
 };
 export type T3NativeRequest = {
   id: string;
@@ -82,6 +92,12 @@ export type T3NativeRequest = {
     options?: Array<{ label: string; description?: string; value?: string }>;
   }>;
 };
+// Coordinate guards across browser windows connected to the same T3 environment.
+const sharedProjectGuards = new Map<
+  string,
+  { count: number; before: Record<string, unknown> }
+>();
+const sharedProjectLocks = new Map<string, Promise<void>>();
 export class AIT3 {
   private access?: T3Access;
   private rpc?: T3Rpc;
@@ -90,6 +106,9 @@ export class AIT3 {
   private environmentId = '';
   private providers: T3Provider[] = [];
   private catalogAt = 0;
+  private providerConfigs = new Map<string, any>();
+  private projectGuards = sharedProjectGuards;
+  private projectLocks = sharedProjectLocks;
   private bindings: Record<string, Binding> = {};
   constructor(
     private options: {
@@ -144,11 +163,7 @@ export class AIT3 {
       try {
         await this.rpc.connect();
         const config = await this.rpc.call('server.getConfig', {});
-        if (!config?.settings || !Object.hasOwn(config.settings, 'mcpServers'))
-          throw new Error(
-            'Your installed T3 Code lacks scoped browser MCP support. Update T3 Code before using this engine.',
-          );
-        this.providers = t3Providers(config);
+        this.readCatalog(config);
         this.catalogAt = Date.now();
         this.environmentId = access.environmentId || access.origin;
       } catch (error) {
@@ -160,40 +175,93 @@ export class AIT3 {
     });
     return this.connecting;
   }
-  private updateBrowserConnection(
-    projectId: string,
-    connection: { url: string; headers: Record<string, string> } | undefined,
-    signal?: AbortSignal,
-  ) {
-    const mcpServers = connection
-      ? {
-          'kudium-browser': {
-            enabled: true,
-            transport: {
-              type: 'http',
-              url: connection.url,
-              headers: Object.entries(connection.headers).map(
-                ([name, value]) => ({ name, value, sensitive: false }),
-              ),
-            },
-          },
-        }
-      : {};
-    return this.rpc!.call(
-      'server.updateSettings',
-      {
-        patch: {
-          projectSettingsOverrides: {
-            [projectId]: {
-              mcpServers,
-              enableAgentBrowserAccess: false,
-              enableAgentDeviceAccess: false,
+  private readCatalog(config: any) {
+    this.providers = t3Providers(config).filter((provider) =>
+      ['codex', 'claudeAgent', 'opencode'].includes(provider.driver),
+    );
+    this.providerConfigs.clear();
+    for (const provider of this.providers)
+      this.providerConfigs.set(
+        provider.id,
+        config.settings?.providerInstances?.[provider.id] || {
+          driver: provider.driver,
+          config: {},
+        },
+      );
+  }
+  private async projectLock<T>(
+    id: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.projectLocks.get(id) || Promise.resolve();
+    const result = previous.then(operation);
+    const tail = result.then(
+      () => {},
+      () => {},
+    );
+    this.projectLocks.set(id, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.projectLocks.get(id) === tail) this.projectLocks.delete(id);
+    }
+  }
+  private async guardProject(projectId: string, signal: AbortSignal) {
+    const key = this.environmentId + '\0' + projectId;
+    await this.projectLock(key, async () => {
+      const existing = this.projectGuards.get(key);
+      if (existing) {
+        existing.count++;
+        return;
+      }
+      const settings = await this.rpc!.call('server.getSettings', {}, signal);
+      const before = settings.projectSettingsOverrides?.[projectId] || {};
+      await this.rpc!.call(
+        'server.updateSettings',
+        {
+          patch: {
+            projectSettingsOverrides: {
+              [projectId]: {
+                ...before,
+                enableAgentBrowserAccess: false,
+                enableAgentDeviceAccess: false,
+              },
             },
           },
         },
-      },
-      signal,
-    );
+        signal,
+      );
+      this.projectGuards.set(key, { count: 1, before });
+    });
+    return (cleanup: AbortSignal) =>
+      this.projectLock(key, async () => {
+        const owned = this.projectGuards.get(key);
+        if (!owned || --owned.count) return;
+        try {
+          const settings = await this.rpc!.call(
+            'server.getSettings',
+            {},
+            cleanup,
+          );
+          const current = { ...settings.projectSettingsOverrides?.[projectId] };
+          for (const key of [
+            'enableAgentBrowserAccess',
+            'enableAgentDeviceAccess',
+          ]) {
+            if (current[key] !== false) continue;
+            if (Object.hasOwn(owned.before, key))
+              current[key] = owned.before[key];
+            else delete current[key];
+          }
+          await this.rpc!.call(
+            'server.updateSettings',
+            { patch: { projectSettingsOverrides: { [projectId]: current } } },
+            cleanup,
+          );
+        } finally {
+          this.projectGuards.delete(key);
+        }
+      });
   }
   cachedProviders() {
     return this.providers.map((p) => ({
@@ -205,9 +273,7 @@ export class AIT3 {
   async models() {
     await this.ensure();
     if (Date.now() - this.catalogAt > 30000) {
-      this.providers = t3Providers(
-        await this.rpc!.call('server.getConfig', {}),
-      );
+      this.readCatalog(await this.rpc!.call('server.getConfig', {}));
       this.catalogAt = Date.now();
     }
     return this.providers
@@ -217,11 +283,13 @@ export class AIT3 {
   private dispatch(command: any, signal?: AbortSignal) {
     return this.rpc!.call(
       'orchestration.dispatchCommand',
-      { command: { commandId: randomUUID(), ...command } },
+      { commandId: randomUUID(), ...command },
       signal,
     );
   }
   async run(input: {
+    project: AIEngineProject;
+    checkProject?: () => void;
     chatId: string;
     model: string;
     prompt: string;
@@ -250,22 +318,61 @@ export class AIT3 {
       throw new Error(
         `This T3 Code provider does not support ${mode}. Choose another provider.`,
       );
-    let binding = this.bindings[input.chatId];
-    const newBinding = !binding;
+    input.checkProject?.();
+    if (!input.project)
+      throw new Error('Link a project folder to use T3 Code.');
+    let binding: Binding | undefined = this.bindings[input.chatId];
     if (binding && binding.environmentId !== this.environmentId)
       throw new Error(
         'This chat belongs to another T3 Code environment. Start a new Kudium chat.',
       );
+    if (binding?.project) bindAIEngineProject(binding.project, input.project);
+    // Migrate older scratch bindings automatically, without modifying or deleting their threads.
+    if (binding && !binding.project) binding = undefined;
+    const newBinding = !binding;
     if (!binding) {
-      const created = await this.rpc!.call('projects.createNew', {
-        name: `Kudium chat ${input.chatId}`,
+      const projects = await this.rpc!.projects(input.signal);
+      input.checkProject?.();
+      let registered = projects.find((p) => {
+        try {
+          return fs.realpathSync(p.workspaceRoot) === input.project.root;
+        } catch {
+          return false;
+        }
       });
-      if (typeof created?.projectId !== 'string')
-        throw new Error('T3 Code returned an incompatible project.');
+      if (!registered) {
+        const projectId = randomUUID();
+        try {
+          await this.rpc!.call(
+            'projects.mutate',
+            {
+              type: 'project.create',
+              commandId: randomUUID(),
+              projectId,
+              title: input.project.name,
+              workspaceRoot: input.project.root,
+            },
+            input.signal,
+          );
+          registered = { id: projectId, workspaceRoot: input.project.root };
+        } catch (error) {
+          input.signal.throwIfAborted();
+          registered = (await this.rpc!.projects(input.signal)).find((p) => {
+            try {
+              return fs.realpathSync(p.workspaceRoot) === input.project.root;
+            } catch {
+              return false;
+            }
+          });
+          if (!registered) throw error;
+        }
+      }
       binding = {
         threadId: randomUUID(),
-        projectId: created.projectId,
+        projectId: registered.id,
         environmentId: this.environmentId,
+        workspaceRoot: input.project.root,
+        project: input.project,
       };
       this.bindings[input.chatId] = binding;
       this.save();
@@ -278,6 +385,10 @@ export class AIT3 {
       completed = false,
       dispatched = false,
       stream: Promise<unknown> | undefined;
+    let releaseProjectMcp: (() => void) | undefined;
+    let releaseProjectGuard:
+      ((signal: AbortSignal) => Promise<void>) | undefined;
+    let privateProviderId: string | undefined;
     let resolveDone!: (text: string) => void,
       rejectDone!: (error: Error) => void;
     const done = new Promise<string>((resolve, reject) => {
@@ -441,25 +552,50 @@ export class AIT3 {
     );
     try {
       input.signal.throwIfAborted();
-      await this.updateBrowserConnection(
-        projectId,
-        input.connection,
-        input.signal,
-      );
-      const saved = await this.rpc!.call(
-        'server.getSettings',
-        {},
-        input.signal,
-      );
-      const configured =
-        saved?.projectSettingsOverrides?.[projectId]?.mcpServers?.[mcpName];
+      input.checkProject?.();
+      releaseProjectGuard = await this.guardProject(projectId, input.signal);
+      const original = this.providerConfigs.get(provider.id);
       if (
-        !configured?.enabled ||
-        configured.transport?.url !== input.connection.url
+        (original.environment || []).some(
+          (v: any) => v.valueRedacted && !v.secret,
+        )
       )
         throw new Error(
-          'T3 Code did not apply this chat’s browser tools. Update T3 Code and reconnect.',
+          'This T3 provider uses a private environment value that cannot be inherited. Use its signed-in provider home instead.',
         );
+      const launcher = t3ProjectMcp(
+        input.project.root,
+        provider.driver,
+        input.connection,
+        original.config?.binaryPath ||
+          (provider.driver === 'claudeAgent' ? 'claude' : provider.driver),
+      );
+      releaseProjectMcp = launcher.dispose;
+      privateProviderId =
+        'kudium-chat-' +
+        createHash('sha256')
+          .update(input.chatId + '\0' + provider.id)
+          .digest('hex')
+          .slice(0, 16) +
+        '-' +
+        messageId.slice(0, 8);
+      await this.rpc!.call(
+        'server.updateSettings',
+        {
+          patch: {},
+          providerInstanceMutation: {
+            operation: 'upsert',
+            instanceId: privateProviderId,
+            instance: {
+              ...original,
+              enabled: true,
+              displayName: 'Kudium ' + input.project.name,
+              config: { ...original.config, binaryPath: launcher.binary },
+            },
+          },
+        },
+        input.signal,
+      );
       let alreadyLaunched = binding.launched === true;
       if (!newBinding && !alreadyLaunched) {
         try {
@@ -473,24 +609,26 @@ export class AIT3 {
           input.signal.throwIfAborted();
         }
       }
-      await this.rpc!.call(
-        'orchestration.launchThread',
-        {
-          commandId: randomUUID(),
-          threadId,
-          projectId,
-          reuseExistingThread: alreadyLaunched,
-          title: 'Kudium Browser chat',
-          modelSelection: {
-            instanceId: model.providerID,
-            model: model.modelID,
+      if (!alreadyLaunched)
+        await this.rpc!.call(
+          'orchestration.launchThread',
+          {
+            commandId: randomUUID(),
+            creationSource: 'mcp',
+            threadId,
+            projectId,
+            reuseExistingThread: false,
+            title: 'Kudium Browser chat',
+            modelSelection: {
+              instanceId: privateProviderId,
+              model: model.modelID,
+            },
+            runtimeMode: mode,
+            interactionMode: 'default',
+            workspaceStrategy: { type: 'root' },
           },
-          runtimeMode: mode,
-          interactionMode: 'default',
-          workspaceStrategy: { type: 'root' },
-        },
-        input.signal,
-      );
+          input.signal,
+        );
       binding.launched = true;
       this.save();
       await this.dispatch(
@@ -502,7 +640,7 @@ export class AIT3 {
           type: 'thread.model-selection.set',
           threadId,
           modelSelection: {
-            instanceId: model.providerID,
+            instanceId: privateProviderId,
             model: model.modelID,
           },
         },
@@ -584,6 +722,8 @@ export class AIT3 {
       // Once accepted, a mutation must settle even if Stop arrives, so cleanup can identify its run.
       await this.dispatch({
         type: 'message.dispatch',
+        createdBy: 'user',
+        creationSource: 'mcp',
         threadId,
         messageId,
         text: prompt,
@@ -651,8 +791,21 @@ export class AIT3 {
             cleanup,
           ),
         ),
-        this.updateBrowserConnection(projectId, undefined, cleanup),
       ]);
+      if (privateProviderId)
+        await this.rpc!.call(
+          'server.updateSettings',
+          {
+            patch: {},
+            providerInstanceMutation: {
+              operation: 'remove',
+              instanceId: privateProviderId,
+            },
+          },
+          cleanup,
+        ).catch(() => {});
+      await releaseProjectGuard?.(cleanup).catch(() => {});
+      releaseProjectMcp?.();
     }
   }
   private async close() {

@@ -1,11 +1,11 @@
-Reliable private file transfer and usable linked projects for external AI.
+Clearer downloads and working project chat engines.
 
-- Existing stage_upload gains one-call transfer, status/resume, precise Base64 errors and safe identical chunk retries. Whole Base64 files up to 512 KiB and supported authorized file references up to 64 MiB are verified before upload_files attachment.
-- Fix the MCP validation mismatch that rejected advertised nested project_files and project_scripts requests. Project files retain atomic writes and stale-version conflicts, gain larger text ranges and metadata, and protect sensitive files and destructive operations.
-- Discover approved project commands from package scripts and lockfiles. Run exact commands with structured stdout/stderr, exit status, deadlines and process-tree cancellation. Sensitive commands always require local review.
-- Development previews detect the actual loopback port, verify reachability and open through the existing group tab model. Session closure and Stop clean up owned processes.
-- Existing DOM, iframe, native input, screenshot, upload, dialog and download tools remain available.
+- Show private AI downloads alongside regular downloads, with the same download animation and progress button. Click with unseen downloads to see recent files; otherwise open the full Downloads page.
+- Drag completed files from the recent-downloads popup or Downloads page into Finder. Downloads, History and Archive have compact layouts, reliable scrolling and clearer light-mode colors.
+- Closing AI activity no longer requests keyboard focus while the user is typing on another page.
+- OpenCode accepts larger model catalogs and explicitly targets the linked project. T3 uses the current project and provider APIs, supports follow-up messages and supplies a fresh scoped browser connection for each run.
+- OpenCode and T3 share the existing linked-project workflow. A small breadcrumb above the composer opens the project controls without occupying the typing area. Project scope, access checks and Stop controls remain enforced.
 
-Migration: refresh MCP tool discovery after updating. External ChatGPT paths and file IDs are not Mac paths; supply bytes or a supported authorized file reference. Exact discovered terminal commands remain accepted, while arbitrary commands are rejected with registry guidance. User-authored shell scripts require explicit local review. Closed-session upload IDs must be recreated.
+Migration: select a group and link its project folder before using OpenCode or T3. Older T3 scratch chats migrate to that folder on the next explicit Send, retaining Kudium conversation history and the original T3 threads. Chats already bound to another linked folder need their original project or a new chat. Direct API and existing external browser MCP tools retain their existing workflow.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

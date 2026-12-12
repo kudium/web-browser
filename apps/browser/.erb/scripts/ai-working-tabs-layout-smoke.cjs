@@ -1,5 +1,5 @@
 // Production-component Chromium check for full-width labels and overlay controls.
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, WebContentsView } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-working-pages-'));
 app.setPath('userData', temporary);
 const evidence = process.env.KUDIUM_WORKING_PAGES_EVIDENCE;
+const focusOnly = process.argv.includes('--focus-only');
 const bundle = require('esbuild').buildSync({
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
     import React from 'react';
@@ -15,14 +16,21 @@ const bundle = require('esbuild').buildSync({
     import {AIWorkingTabsBadge} from './src/components/UI/AIWorkingTabsBadge';
     const c=window.fixtureConfig;
     window.selected=0; window.stopped=0; window.logsOpened=0;
-    createRoot(document.querySelector('#root')).render(<Theme appearance={c.appearance}>
+    function Fixture(){
+      const [active,setActive]=React.useState(true);
+      const [version,setVersion]=React.useState(0);
+      window.finishActivity=()=>setActive(false);
+      window.updateActivity=()=>setVersion(v=>v+1);
+      return <Theme appearance={c.appearance}>
       <AIWorkingTabsBadge activeTabId="one" onSelect={()=>window.selected++}
         onViewActivityLog={()=>window.logsOpened++}
         onStop={()=>{window.stopped++; return new Promise(resolve=>window.finishStop=resolve);}}
-        tabs={[{id:'one',name:'Bitwarden Password Manager - Chrome Web Store',
+        tabs={active?[{id:'one',name:'Bitwarden Password Manager - Chrome Web Store'+(version?' updated':''),
           agentName:'Workspace Agent with a long descriptive name',agentIds:['external-one'],active:true,
-          tab:{id:'one',name:'Bitwarden',url:'https://example.test/',icon:''}}]}/>
-    </Theme>);
+          tab:{id:'one',name:'Bitwarden',url:'https://example.test/',icon:''}}]:[]}/>
+    </Theme>;
+    }
+    createRoot(document.querySelector('#root')).render(<Fixture/>);
   ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
   define: { 'process.env.NODE_ENV': '"production"' },
 }).outputFiles[0].text;
@@ -47,6 +55,7 @@ app.whenReady().then(async () => {
       await wait(100);
       await evaluate(`document.querySelector('.ai-working-tabs-banner').click()`);
       await wait(120);
+      if (!focusOnly) {
       await evaluate(`document.activeElement.blur();document.documentElement.dataset.inputModality='pointer'`);
       await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 2, y: 418 });
       await wait(150);
@@ -108,8 +117,57 @@ app.whenReady().then(async () => {
       assert.equal(await evaluate('window.logsOpened'), 1, 'Activity log action uses the supplied shared callback');
       assert.equal(await evaluate('window.selected'), 0, 'Opening logs never selects a working tab');
       assert(await evaluate(`!document.querySelector('.ai-working-tabs-popover[data-state="open"]')`), 'Opening logs closes the popup');
+      await evaluate(
+        `document.querySelector('.ai-working-tabs-banner').click()`,
+      );
+      await wait(80);
+      }
+      const page = new WebContentsView({
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      window.contentView.addChildView(page);
+      page.setBounds({ x: 0, y: 250, width, height: 170 });
+      await page.webContents.loadURL(
+        'data:text/html,<input id="form" autofocus placeholder="Your form">',
+      );
+      window.focus();
+      page.webContents.focus();
+      await page.webContents.executeJavaScript(
+        `document.querySelector('input').focus()`,
+      );
+      await wait(100);
+      assert(
+        await page.webContents.executeJavaScript('document.hasFocus()'),
+        'Leaving Active AI keeps native form focus',
+      );
+      await evaluate('window.updateActivity();undefined');
+      await wait(50);
+      assert(
+        await page.webContents.executeJavaScript('document.hasFocus()'),
+        'Background activity updates preserve native form focus',
+      );
+      await evaluate('window.finishActivity();undefined');
+      await wait(50);
+      assert(
+        await page.webContents.executeJavaScript('document.hasFocus()'),
+        'Finishing activity preserves native form focus',
+      );
+      await page.webContents.insertText('still typing');
+      assert.equal(await evaluate('document.hasFocus()'), false, 'Activity never reclaims chrome document focus');
+      assert.equal(
+        await page.webContents.executeJavaScript(
+          `document.querySelector('input').value`,
+        ),
+        'still typing',
+      );
+      window.contentView.removeChildView(page);
+      page.webContents.close();
     }
-    console.log('PASS working-page rows at 760/360px, light/dark: full-width labels, transparent pointer focus, hover/keyboard actions and stopping state.');
+    console.log(focusOnly ? 'PASS native form focus at 760/360px, light/dark: leaving activity, background updates, completion and continued typing.' : 'PASS working-page rows at 760/360px, light/dark: full-width labels, transparent pointer focus, hover/keyboard actions, stopping state and native form focus during background activity/finish.');
   } finally {
     window.destroy();
     app.quit();

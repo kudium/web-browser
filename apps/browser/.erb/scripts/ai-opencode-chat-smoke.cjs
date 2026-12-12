@@ -83,7 +83,11 @@ let host, view, dispose, modelServer;
     },
   });
   await require('esbuild').build({
-    entryPoints: ['src/main/ai.ts'],
+    stdin: {
+      contents:
+        "export * from './src/main/ai';export {registerSiteDeveloperLibrary} from './src/main/siteDeveloperLibrary';export {linkProjectFolder} from './src/main/developerProject';",
+      resolveDir: process.cwd(),
+    },
     bundle: true,
     platform: 'node',
     external: ['electron'],
@@ -91,7 +95,7 @@ let host, view, dispose, modelServer;
   });
   fs.writeFileSync(
     path.join(root, 'preload.cjs'),
-    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
+    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{groups:p=>ipcRenderer.invoke('ai-groups',p),settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
   );
   host = new BrowserWindow({
     show: false,
@@ -115,11 +119,26 @@ let host, view, dispose, modelServer;
     sessionName: 'Work',
     url: 'https://fixture.test/',
   };
-  dispose = main.registerAI(host, {
+  const linkedFolder = path.join(root, 'linked-project');
+  fs.mkdirSync(linkedFolder);
+  const disposeProject = main.registerSiteDeveloperLibrary(
+    host,
+    () => [tab],
+    (id) => (id === tab.id ? view.webContents : undefined),
+  );
+  main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
+    name: 'Work',
+    slug: 'work',
+  });
+  const disposeAI = main.registerAI(host, {
     tabs: () => [tab],
     focused: () => tab.id,
     contents: (id) => (id === tab.id ? view.webContents : undefined),
   });
+  dispose = () => {
+    disposeAI();
+    disposeProject();
+  };
   let reviews = 0;
   dialog.showMessageBox = async () => {
     reviews++;
@@ -135,6 +154,9 @@ let host, view, dispose, modelServer;
     `test.settings({endpoint:'http://localhost:11434/v1',model:'synthetic-local',engine:'opencode',openCodeModel:'kudium-fixture/fixture',groupContextPolicy:'always-allow'})`,
   );
   await evaluate(`test.permissions('full')`);
+  await evaluate(
+    `test.groups(${JSON.stringify(JSON.stringify(['work', 'default']))})`,
+  );
   await evaluate(
     `test.run('List browser tabs using list_tabs, then say Browser tabs verified.')`,
   );

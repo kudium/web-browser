@@ -116,6 +116,10 @@ export const bindDownloadSource = (
     sessionProfiles.set(contents.session, profile);
 };
 const thumbnails = new ThumbnailCache();
+const fileDrags = new WeakMap<WebContents, {
+  id: string; file: string; dev: number; ino: number; size: number;
+  mtimeMs: number; icon: Electron.NativeImage; expires: number;
+}>();
 let records: DownloadRecord[] | undefined;
 const privateRecords = new WeakMap<Session, DownloadRecord[]>();
 let recoveryBlocked = false;
@@ -723,6 +727,50 @@ export function registerDownloadLibrary(
       const target = isPrivateSession(event.sender.session)
         ? event.sender.session
         : undefined;
+      if (action === 'prepare-drag' || action === 'drag') {
+        if (typeof id !== 'string' || !id || id.length > 128)
+          throw new Error('Invalid download request');
+        const binding = watchIPCRequest(event, isTrusted);
+        try {
+          const currentFile = () => {
+            binding.assert();
+            check(event);
+            const record = recordsFor(target).find(entry => entry.id === id);
+            if (!record || record.state !== 'completed' || items.has(id) ||
+                !path.isAbsolute(record.path) || record.path.includes('\0'))
+              throw new Error('Only completed downloads can be dragged.');
+            const stat = fs.lstatSync(record.path, {throwIfNoEntry:false});
+            if (!stat?.isFile() || stat.isSymbolicLink() || stat.size !== record.receivedBytes)
+              throw new Error('The downloaded file was moved, removed or replaced.');
+            return {record, stat, file:fs.realpathSync(record.path)};
+          };
+          const before = currentFile();
+          let prepared = fileDrags.get(event.sender);
+          if (!prepared || prepared.id !== id || prepared.expires < Date.now()) {
+            const icon = await app.getFileIcon(before.file, {size:'normal'});
+            const after = currentFile();
+            if (after.file !== before.file || after.stat.dev !== before.stat.dev ||
+                after.stat.ino !== before.stat.ino || after.stat.size !== before.stat.size ||
+                after.stat.mtimeMs !== before.stat.mtimeMs)
+              throw new Error('The downloaded file changed. Try dragging it again.');
+            prepared = {id, file:after.file, dev:after.stat.dev, ino:after.stat.ino,
+              size:after.stat.size, mtimeMs:after.stat.mtimeMs, icon, expires:Date.now()+30000};
+            fileDrags.set(event.sender, prepared);
+          }
+          const after = currentFile();
+          if (after.file !== prepared.file || after.stat.dev !== prepared.dev ||
+              after.stat.ino !== prepared.ino || after.stat.size !== prepared.size ||
+              after.stat.mtimeMs !== prepared.mtimeMs) {
+            fileDrags.delete(event.sender);
+            throw new Error('The downloaded file changed. Try dragging it again.');
+          }
+          if (action === 'drag') {
+            fileDrags.delete(event.sender);
+            event.sender.startDrag({file:prepared.file, icon:prepared.icon});
+          }
+          return getDownloadHistory(target);
+        } finally { binding.dispose(); }
+      }
       if (target && action === 'open') {
         BrowserWindow.fromWebContents(event.sender)?.webContents.send(
           'browser-shortcut',

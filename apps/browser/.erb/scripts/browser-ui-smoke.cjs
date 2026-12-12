@@ -541,8 +541,16 @@ app
       console.log('Download library passed: real download, search, clear preserves file, desktop and narrow layouts. Screenshots: ' + out);
       server.close(); app.exit(0); return;
     }
-    if (process.argv.includes('--tab-switcher-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
+    if (process.argv.includes('--tab-switcher-only') || process.argv.includes('--ai-download-ui-only') || process.argv.includes('--library-ui-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
+    if (process.argv.includes('--library-ui-only')) {
+      await require('./library-ui-acceptance.cjs')({main,evaluate,out,url,runtimeDir,create});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
+    }
+    if (process.argv.includes('--ai-download-ui-only')) {
+      await require('./ai-download-ui-acceptance.cjs')({main,evaluate,out,url,runtimeDir});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
+    }
     if (process.argv.includes('--space-unload-only')) {
       await require('./space-unload-acceptance.cjs')({main,evaluate,url,runtimeDir,nativeMenu:()=>nativeContextMenu});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;

@@ -10,7 +10,13 @@ import {
 } from 'react';
 import { Popover } from '@radix-ui/themes';
 import { Popover as PrimitivePopover } from 'radix-ui';
-import { LoaderCircle, MessageCircle, ScrollText, Sparkles, Square } from 'lucide-react';
+import {
+  LoaderCircle,
+  MessageCircle,
+  ScrollText,
+  Sparkles,
+  Square,
+} from 'lucide-react';
 import { AppIcon } from './AppIcon/AppIcon';
 import { PanelPopoverContent } from './PanelDialog';
 import { TabThumbnail } from './TabThumbnail';
@@ -53,7 +59,6 @@ export function AIWorkingTabsBadge({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pinned = useRef(false);
   const hovering = useRef(false);
-  const anchor = useRef<HTMLButtonElement | null>(null);
   const close = () => {
     clearTimeout(timer.current);
     setOpen(false);
@@ -80,7 +85,8 @@ export function AIWorkingTabsBadge({
     if (!tabs.length && !waitingForReply) close();
   }, [tabs.length, waitingForReply]);
   const working =
-    !waitingForReply && tabs.some((tab) => tab.active || tab.id === activeTabId);
+    !waitingForReply &&
+    tabs.some((tab) => tab.active || tab.id === activeTabId);
   if (!tabs.length && !waitingForReply) return children || null;
   return (
     <Popover.Root
@@ -94,7 +100,6 @@ export function AIWorkingTabsBadge({
         <PrimitivePopover.Anchor asChild>
           {cloneElement(children, {
             onPointerEnter: (event) => {
-              anchor.current = event.currentTarget;
               children.props.onPointerEnter?.(event);
               if (event.pointerType !== 'touch') enter();
             },
@@ -107,7 +112,6 @@ export function AIWorkingTabsBadge({
               children.props.onClick?.(event);
             },
             onKeyDown: (event) => {
-              anchor.current = event.currentTarget;
               children.props.onKeyDown?.(event);
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
@@ -125,7 +129,11 @@ export function AIWorkingTabsBadge({
             className="ai-working-tabs-banner"
             data-working={working || undefined}
             data-waiting={waitingForReply || undefined}
-            title={waitingForReply ? 'AI needs your reply' : `Active AI tabs (${tabs.length})`}
+            title={
+              waitingForReply
+                ? 'AI needs your reply'
+                : `Active AI tabs (${tabs.length})`
+            }
             aria-label={
               waitingForReply
                 ? 'AI needs your reply'
@@ -170,10 +178,9 @@ export function AIWorkingTabsBadge({
           if (children && !pinned.current) event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {
-          if (!children) return;
+          // Closing activity is informational and must never request focus.
+          // Disable Radix's default restoration as well as explicit restoration.
           event.preventDefault();
-          if (pinned.current && anchor.current?.isConnected)
-            anchor.current.focus();
           pinned.current = false;
         }}
       >

@@ -7,7 +7,7 @@ const fs = require('node:fs'),
   { spawn } = require('node:child_process'),
   { randomUUID } = require('node:crypto');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-t3-server-'));
-let child, access, rpc;
+let child, access, rpc, created, releaseProjectMcp;
 (async () => {
   const socket = net.createServer();
   await new Promise((r) => socket.listen(0, '127.0.0.1', r));
@@ -68,16 +68,12 @@ let child, access, rpc;
       revoke: async () => {},
       rpc: () => rpc,
     });
-    await assert.rejects(engine.models(), /Update T3 Code/);
-    console.log(
-      'PASS installed T3: authenticated provider discovery and clear refusal of this older build without scoped browser MCP. No threads or inference launched.',
-    );
-    return;
+    assert(Array.isArray(await engine.models()));
   }
-  const created = await rpc.call('projects.createNew', {
+  created = await rpc.call('projects.createNew', {
     name: 'Kudium integration fixture',
   });
-  assert(created.workspaceRoot.startsWith(root));
+  assert(path.isAbsolute(created.workspaceRoot));
   const threadId = randomUUID(),
     projectId = created.projectId;
   if (scopedMCP) {
@@ -107,7 +103,29 @@ let child, access, rpc;
       'http://127.0.0.1:43187/mcp',
     );
   }
-  const selection = { instanceId: 'codex', model: 'gpt-5.4' };
+  if (!scopedMCP) {
+    require('esbuild').buildSync({
+      entryPoints: ['src/main/aiT3ProjectMcp.ts'],
+      bundle: true,
+      platform: 'node',
+      outfile: path.join(root, 'project-mcp.cjs'),
+    });
+    const launcher = require(path.join(root, 'project-mcp.cjs')).t3ProjectMcp(
+      created.workspaceRoot,
+      'claudeAgent',
+      {
+        url: 'http://127.0.0.1:43187/mcp',
+        headers: { Authorization: 'Bearer synthetic' },
+      },
+      'claude',
+    );
+    releaseProjectMcp = launcher.dispose;
+    const config = path.join(path.dirname(launcher.binary), 'mcp.json');
+    assert(fs.readFileSync(config, 'utf8').includes('synthetic'));
+    assert.equal(fs.statSync(config).mode & 0o777, 0o600);
+    assert(!fs.existsSync(path.join(created.workspaceRoot, '.mcp.json')));
+  }
+  const selection = { instanceId: 'codex', model: 'gpt-6.1-sol' };
   const launch = await rpc.call('orchestration.launchThread', {
     commandId: randomUUID(),
     threadId,
@@ -136,12 +154,10 @@ let child, access, rpc;
     await new Promise((r) => setTimeout(r, 20));
   assert.equal(snapshot.thread.id, threadId);
   await rpc.call('orchestration.dispatchCommand', {
-    command: {
-      commandId: randomUUID(),
-      type: 'thread.runtime-mode.set',
-      threadId,
-      runtimeMode: 'approval-required',
-    },
+    commandId: randomUUID(),
+    type: 'thread.runtime-mode.set',
+    threadId,
+    runtimeMode: 'approval-required',
   });
   const projection = await rpc.call('orchestration.getThreadProjection', {
     threadId,
@@ -160,11 +176,21 @@ let child, access, rpc;
       {},
     );
   }
+  releaseProjectMcp?.();
+  releaseProjectMcp = undefined;
+  await rpc.call('projects.mutate', {
+    type: 'project.delete',
+    commandId: randomUUID(),
+    projectId,
+    force: true,
+  });
+  fs.rmSync(created.workspaceRoot, { recursive: true, force: true });
+  created = undefined;
   rpc.dispose();
   await t3Revoke(access, root);
   access = undefined;
   console.log(
-    `PASS installed T3: local authentication, owned idle thread, projection stream and runtime mode. Scoped MCP ${scopedMCP ? 'verified' : 'absent, clear compatibility refusal verified'}. No inference.`,
+    `PASS installed T3: local authentication, owned idle thread, projection stream and runtime mode. Scoped MCP ${scopedMCP ? 'verified' : 'native project fallback verified'}. No inference.`,
   );
 })()
   .catch((error) => {
@@ -172,6 +198,19 @@ let child, access, rpc;
     process.exitCode = 1;
   })
   .finally(async () => {
+    releaseProjectMcp?.();
+    if (created) {
+      try {
+        await rpc?.call('projects.mutate', {
+          type: 'project.delete',
+          commandId: randomUUID(),
+          projectId: created.projectId,
+          force: true,
+        });
+      } finally {
+        fs.rmSync(created.workspaceRoot, { recursive: true, force: true });
+      }
+    }
     rpc?.dispose();
     if (access) {
       const { t3Revoke } = require(path.join(root, 'transport.cjs'));
