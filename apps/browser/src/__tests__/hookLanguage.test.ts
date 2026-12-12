@@ -187,3 +187,12 @@ test('workspace completion exposes only supported visual APIs', async () => {
   const invalid = await query('diagnostics', 'await context.activity.create({title: "No page access"});', undefined, 'workspace');
   expect(invalid.diagnostics?.some(item => item.message.includes('activity'))).toBe(true);
 }, 15000);
+
+test('types idle checks and cancellable guarded reloads without executing source', async () => {
+  const completions = await query('completions', 'context.page.');
+  expect(completions.completions?.map(item => item.label)).toEqual(expect.arrayContaining(['getIdleState','reloadIfIdle']));
+  const valid = await query('diagnostics','const state = await context.page.getIdleState({idleMs:60000}); if(state.idle) { const result = await context.page.reloadIfIdle({idleMs:60000,signal:context.signal}); log(result.requested,result.reason); }');
+  expect(valid.diagnostics).toEqual([]);
+  const invalid = await query('diagnostics','await context.page.getIdleState({tabId:"another-tab"});');
+  expect(invalid.diagnostics?.some(item => /tabId/.test(item.message))).toBe(true);
+},15000);

@@ -464,7 +464,7 @@ export function AISidebar({
   const projectSourceId =
     projectGroup?.tabs.find((tab) => tab.id === (focusedTabId || activeTabId))
       ?.id || projectGroup?.tabs[0]?.id;
-  const engineProject = useAIEngineProject(groupId === null ? undefined : projectSourceId, engine !== 'direct' && pageOpen('assistant'));
+  const engineProject = useAIEngineProject(groupId === null ? undefined : projectSourceId, pageOpen('assistant'));
   const engineProjectBlocked = engine !== 'direct' && (groupId === null || engineProject.loading || !engineProject.project?.available || !!chatState?.engineProject && (chatState.engineProject.groupId !== groupId || chatState.engineProject.root !== engineProject.project.path));
   let projectQuery = slash?.[1];
   try {
@@ -2119,7 +2119,7 @@ export function AISidebar({
               </details>
             </div>
           )}
-          {!feedbackId && engine !== 'direct' && <AIEngineProjectNotice breadcrumb sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : 'OpenCode'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
+          {<AIEngineProjectNotice breadcrumb sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
           <form
             className={`ai-composer${!feedbackId && engine !== 'direct' ? ' ai-composer-project' : ''}${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
             onSubmit={(event) => {
@@ -2537,11 +2537,11 @@ export function AISidebar({
                 onAttach={(reference) => addContext(JSON.stringify(reference))}
                 onFiles={pickAttachments}
               />}
-              <div className="ai-context-pickers" hidden={!!feedbackId}>
+              <div className="ai-context-pickers" hidden={!!feedbackId && !engineGroupPickerOpen}>
 
                 <GroupPicker
                   label="AI scope"
-                  header={engine !== 'direct' ? <AIEngineProjectNotice sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : 'OpenCode'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} /> : undefined}
+                  header={<AIEngineProjectNotice sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
                   open={engineGroupPickerOpen}
                   onOpenChange={engineGroupOpenChange}
                   onContextMenu={onGroupContextMenu}

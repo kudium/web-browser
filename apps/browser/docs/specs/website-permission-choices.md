@@ -3,6 +3,14 @@
 Ordinary HTTP/HTTPS links, including email verification links and web redirects,
 stay in the browser. Electron's `openExternal` permission concerns a link to
 another app through a protocol such as `mailto:` or an app's registered scheme.
+Page navigations, redirects and new-window requests for app protocols use
+`externalAppLinks.ts` to reach this same permission flow before the ordinary
+navigation guard rejects them. Approval hands the link to the operating system
+without navigating the website or creating an empty tab. Duplicate pending
+requests launch once. Subframe navigation and local browser UI cannot use this
+website launch path. Launch failure gives a short explanation and keeps the
+website's browser fallback available.
+
 The website must supply the correct web callback if it intends to stay in the
 browser; allowing an app link does not turn that link into a web URL.
 
@@ -38,3 +46,8 @@ and `node_modules/.bin/electron .erb/scripts/website-permission-acceptance.cjs`
 protocol persistence, light/dark layout, cancellation and real HTTP redirects
 using a disposable profile. It never launches an external app and does not
 verify a real email provider's callback chain.
+
+`externalAppLinks.test.ts` covers approval, denial, profile-specific grants,
+duplicate launch prevention, stale documents, unsafe targets and launch failures.
+`browser.test.ts` verifies routing of navigation, redirect and new-window events.
+These tests mock the OS launch; they do not prove a particular desktop app is installed.

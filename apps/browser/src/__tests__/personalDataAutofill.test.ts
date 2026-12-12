@@ -116,9 +116,8 @@ it('saves a named password with its form account and explains a failed save befo
     await click('[aria-label="Save input for this website"]');
     expect(shadow.querySelectorAll('[role=alert]')).toHaveLength(1);
     await click('[aria-label="Save input for this website"]');
-    expect(shadow.querySelector('.save-feedback')?.textContent).toContain('Input saved for this website.');
-    expect(shadow.querySelector('.save-feedback')?.textContent).not.toContain('Back');
-    expect(shadow.querySelector('.save-feedback')?.textContent).toContain('Done');
+    expect(shadow.host.isConnected).toBe(false);
+    expect(document.activeElement).toBe(inputs[1]);
     expect(inputs[1].value).toBe('existing-secret');
   } finally {
     dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = '';
@@ -272,7 +271,7 @@ it.each(['Hide for now', 'Disable for this website', 'Close Personal Data'])('ge
     onOriginal.call(this, type, listener, options);
   });
   const callbacks: Record<string, Function> = {};
-  const bridge = { invoke: jest.fn(async (channel: string, _input?: any) => channel === 'personal-data-autofill-focus' ? false : channel.endsWith('enabled') ? true : channel === 'personal-data-autofill-secret' ? 'saved-secret-value' : [{ id: 'work', kind: 'profile', title: 'Work', fields: [{ name: 'API key', secret: true, value: '', fieldIndex: 2 }] }]), on: jest.fn((channel, callback) => { callbacks[channel] = callback; }) };
+  const bridge = { invoke: jest.fn(async (channel: string, _input?: any) => channel === 'personal-data-autofill-focus' ? false : channel.endsWith('enabled') ? true : channel === 'personal-data-autofill-secret' ? 'saved-secret-value' : channel === 'personal-data-autofill-save-password' || channel === 'personal-data-autofill-save-field' ? {saved:true} : [{ id: 'work', kind: 'profile', title: 'Work', fields: [{ name: 'API key', secret: true, value: '', fieldIndex: 2 }] }]), on: jest.fn((channel, callback) => { callbacks[channel] = callback; }) };
   document.body.innerHTML = '<form><input type="email" value="sam@example.com"><input type="password" autocomplete="new-password"><input type="password" name="confirm" autocomplete="new-password"></form>';
   const fields = Array.from(document.querySelectorAll<HTMLInputElement>('input'));
   fields.forEach((input) => { input.getClientRects = () => [{ width: 200, height: 30 }] as any; });
@@ -308,14 +307,12 @@ it.each(['Hide for now', 'Disable for this website', 'Close Personal Data'])('ge
     expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-save-password', expect.anything());
     await click('Save password');
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-save-password', { username: 'sam@example.com', password: fields[1].value });
-    expect(shadow!.querySelector('.message-success')?.textContent).toBe('Password saved.');
-    expect(shadow!.querySelector('[aria-label="Personal Data options"]')).toBeNull();
-    expect(shadow!.querySelector('.header [aria-label="Manage Personal Data"]')).not.toBeNull();
-    expect(shadow!.querySelector('.header [aria-label="Save input for this website"]')).not.toBeNull();
+    expect(shadow!.host.isConnected).toBe(false);
+    fields[0].focus(); fields[1].focus(); await settle();
+    clicks.get(shadow!.querySelector('.trigger')!)!({isTrusted:true}); await settle(); await settle();
     await click('Save input for this website');
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-save-field', { name: 'Password', aliases: [], value: fields[1].value, secret: true, username: 'sam@example.com' });
-    expect(shadow!.querySelector('.save-feedback')?.textContent).toContain('Input saved for this website.');
-    await click('Done');
+    expect(shadow!.host.isConnected).toBe(false);
     expect(document.documentElement.querySelector('div[style*="2147483647"]')).toBeNull();
     fields[0].focus(); fields[1].focus(); await settle();
     clicks.get(shadow!.querySelector('.trigger')!)!({ isTrusted: true }); await settle();
@@ -416,7 +413,7 @@ it.each([[false, 'submit'], [true, 'submit'], [false, 'click'], [false, 'enter']
       await settle(); await settle(); await settle();
       expect(bridge.invoke).toHaveBeenCalledWith('personal-data-login-save', { confirmUpdate: true });
     }
-    expect(shadow!.querySelector('.message-success')?.textContent).toBe(updating ? 'Website login updated.' : 'Login saved for this website.');
+    expect(shadow!.host.isConnected).toBe(false);
   } finally {
     dispose(); attach.mockRestore(); listener.mockRestore(); on.mockRestore(); jest.useRealTimers(); document.body.innerHTML = '';
   }
@@ -698,7 +695,7 @@ it.each(['pick', 'save', 'fill', 'save-form', 'save-page'] as const)('native For
   } else if (action === 'save') {
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-save-field', expect.objectContaining({ value: 'my value' }));
     expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-records');
-    expect(shadow.textContent).toContain('Input saved for this website.');
+    expect(shadow.host.isConnected).toBe(false);
   } else if (action === 'save-form' || action === 'save-page') {
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-save-field', { fields: [
       { name: 'unusual-field', value: 'my value', secret: false, aliases: ['unusual-field'] },
@@ -706,7 +703,7 @@ it.each(['pick', 'save', 'fill', 'save-form', 'save-page'] as const)('native For
       { name: 'Password', value: 'example-secret', secret: true, aliases: [] },
       ...(action === 'save-page' ? [{ name: 'Note', value: 'Second form', secret: false, aliases: ['Note'] }] : []),
     ] });
-    expect(shadow.textContent).toContain('Form values saved for this website.');
+    expect(shadow.host.isConnected).toBe(false);
   } else {
     expect(input.value).toBe('saved@example.com');
   }

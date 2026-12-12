@@ -1,13 +1,21 @@
 # Chat engines
 
-OpenCode and T3 Code use the selected group’s linked Developer folder. Chat
-shows a small folder breadcrumb just above the composer, with no badge or
+AI responsive checks use `set_viewport` to emulate size and optional light/dark
+appearance on the target webpage only. They never change Kudium's appearance
+preference or Electron's global theme. Each tab keeps its own color scheme across
+navigation and native input/screenshot actions. Reset, completion and Stop remove
+the emulation. A debugger opened outside this AI connection remains protected.
+Regression coverage is in `aiViewportDiff.test.ts`, `aiProtocol.test.ts` and the
+local Electron fixture `.erb/scripts/ai-page-color-scheme-smoke.cjs`.
+
+OpenCode and T3 Code use the selected group’s linked Developer folder. Every
+engine, including Direct API, shows a small folder breadcrumb just above the composer, with no badge or
 project row inside the typing area. Clicking it opens the existing scope
 dropdown, which contains the project link/change controls. **Link project folder**
 opens the existing folder picker. In **All groups**, the same action first opens
-the existing group picker, then continues to linking after selection. Send stays
-disabled while the folder is missing, unavailable or loading. Direct API keeps
-its existing workflow.
+the existing group picker, then continues to linking after selection. For OpenCode
+and T3, Send stays disabled while the folder is missing, unavailable or loading.
+Linking a folder is optional for Direct API.
 
 The main process resolves and authorizes the directory, not the renderer. Each
 chat stays bound to its original group and canonical folder across engine changes.

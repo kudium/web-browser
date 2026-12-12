@@ -1,11 +1,13 @@
-Clearer downloads and working project chat engines.
+Safer background hooks and steadier AI.
 
-- Show private AI downloads alongside regular downloads, with the same download animation and progress button. Click with unseen downloads to see recent files; otherwise open the full Downloads page.
-- Drag completed files from the recent-downloads popup or Downloads page into Finder. Downloads, History and Archive have compact layouts, reliable scrolling and clearer light-mode colors.
-- Closing AI activity no longer requests keyboard focus while the user is typing on another page.
-- OpenCode accepts larger model catalogs and explicitly targets the linked project. T3 uses the current project and provider APIs, supports follow-up messages and supplies a fresh scoped browser connection for each run.
-- OpenCode and T3 share the existing linked-project workflow. A small breadcrumb above the composer opens the project controls without occupying the typing area. Project scope, access checks and Stop controls remain enforced.
+- Add hook page.getIdleState and page.reloadIfIdle APIs. Native event tracking checks user attention, AI ownership and active work without background polling. Guarded reloads recheck scope and unsaved forms, support Stop cancellation, and never request focus or bypass beforeunload.
+- Keep AI page color-scheme previews scoped to the selected page, with cleanup on completion, failure and cancellation. Browser chrome and unrelated pages retain their appearance.
+- Replace sticky Autofill save confirmations with the shared countdown toast after confirmed login, password, form and field saves.
+- Handle website app links through the existing external-app permission dialog, with clear feedback if the registered app cannot launch.
+- Show the compact linked-project breadcrumb and Link folder action across Direct API, OpenCode and T3 Code engines.
+- Add evaluate activity receipts with intent, frame and script hash, plus optional redacted argument and script diagnostics.
+- Run native page-theme and hook-idle regression fixtures before signing both Mac installers.
 
-Migration: select a group and link its project folder before using OpenCode or T3. Older T3 scratch chats migrate to that folder on the next explicit Send, retaining Kudium conversation history and the original T3 threads. Chats already bound to another linked folder need their original project or a new chat. Direct API and existing external browser MCP tools retain their existing workflow.
+Hook migration: getIdleState and reloadIfIdle require Kudium Browser 1.0.50 or later. Hooks supporting earlier versions must feature-detect the APIs and keep a working fallback. requested:true means a reload was dispatched, not that it completed or renewed a login. Website fixed session expiry still applies. Existing browser tools and page.reload remain available.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

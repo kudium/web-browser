@@ -23,7 +23,7 @@ window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
  onEvent:f=>{window.emit=f;return()=>{};},groups:async next=>({groups:[{id:'atlas',name:'Atlas Studio',slug:'atlas',tabs:[{id:'atlas-tab',name:'Preview',url:'https://example.test'}]}],groupId:next===undefined?'atlas':next}),onScope:()=>()=>{},
  queue:async()=>({messages:[],paused:false}),onQueue:()=>()=>{},run:async prompt=>{window.sent.push(prompt);return true;},
  feedback:async(id,answer)=>{window.replies.push({id,answer});window.emit({type:'feedback',text:''});},
- stop:async()=>{},activityLog:async()=>[],onActivityLog:()=>()=>{},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
+ stop:async()=>{},activityLog:async()=>[],activityDebug:async value=>{if(value!==undefined){window.debugCapture=value;window.debugChanged?.(value);}return !!window.debugCapture;},onActivityDebug:f=>{window.debugChanged=f;return()=>{window.debugChanged=undefined;};},onActivityLog:f=>{window.logUpdate=f;return()=>{window.logUpdate=undefined;};},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
 function Fixture(){const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar workingTabs={workingTabs}/></Theme>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `
@@ -96,6 +96,7 @@ app.whenReady().then(async () => {
         const capture=async name=>{if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`${width}-${theme}-${name}.png`),(await win.webContents.capturePage()).toPNG());}};
         if(!await run(`!!document.querySelector('[aria-label="AI model"]')`)) console.log(await run('document.body.innerText'));
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Model picker missing');
+        assert(await run(`document.querySelector('.ai-project-breadcrumb button').textContent.includes('Link folder')`),'Direct API shows the existing project breadcrumb before linking');
         assert(await run(`!!document.querySelector('.ai-composer-controls [aria-label="AI permissions"]')`),'Permissions have their own footer control');
         assert(await run(`(()=>{const p=document.querySelector('[aria-label="AI permissions"]'),g=document.querySelector('[aria-label="AI scope"]'),m=document.querySelector('[aria-label="AI model"]');const bounds=[p,g,m].map(e=>e.getBoundingClientRect());return Math.max(...bounds.map(r=>r.top))-Math.min(...bounds.map(r=>r.top))<2&&bounds.every(r=>r.left>=0&&r.right<=innerWidth);})()`),'Permission, group and model controls fit the same footer row');
         await run(`document.querySelector('[aria-label="AI permissions"]').click()`);await pause(80);
@@ -155,6 +156,14 @@ app.whenReady().then(async () => {
         assert(await run(`!!document.querySelector('.ai-working-tab-row')`),'Overlapping activity pill opens the shared working-pages list');
         await run(`document.querySelector('.ai-working-tabs-log').click()`);await pause(100);
         assert(await run(`!!document.querySelector('#ai-chat-activity-log:not([hidden])')&&!document.querySelector('.ai-working-tabs-popover[data-state="open"]')`),'View Activity log closes the popup and opens the existing log');
+        await clickAction('Debug capture');
+        assert(await run(`document.querySelector('[aria-label="Debug capture"]').getAttribute('aria-pressed')==='true'`),'Native click enables explicit debug capture');
+        await run(`window.logUpdate({id:1,time:Date.now(),source:'external',agent:'Fixture',tool:'evaluate',kind:'tool',status:'completed',summary:'evaluate',debug:{arguments:'{"n":41}',script:'return args.n + 0 /* redacted */'}})`);await pause(80);
+        await run(`document.querySelector('.ai-activity-log-entry > summary').click();document.querySelector('.ai-activity-log-details details > summary').click()`);await pause(80);
+        assert(await run(`(()=>{const p=document.querySelector('.ai-activity-log-details details pre'),r=p.getBoundingClientRect(),b=document.querySelector('[aria-label="Debug capture"]').getBoundingClientRect();return p.textContent.includes('41')&&r.left>=0&&r.right<=innerWidth&&b.right<=innerWidth;})()`),'Redacted expandable inputs and debug control fit the production layout');await capture('activity-debug');
+        await clickAction('Debug capture');
+        assert(await run(`!document.querySelector('.ai-activity-log-details details')`),'Disabling removes captured inputs from retained rows');
+
         await run(`document.querySelector('[aria-label="Activity log"]').click()`);await pause(80);
         await run(`window.setWorkingTabs([])`);await pause(100);
         const modelName = await run(`document.querySelector('.ai-model-picker .group-picker-label').textContent`);
@@ -235,11 +244,17 @@ app.whenReady().then(async () => {
 
         await run(`(()=>{const e=document.querySelector('[aria-label="AI engine"]');e.value='direct';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await pause(120);
         assert.equal(await run('window.configuration.model'),'qwen35-fast:latest','Engine switching preserves the direct provider model');
+        assert(await run(`document.querySelector('.ai-project-breadcrumb').textContent.includes('Atlas Studio')`),'Direct API retains the linked folder after switching engines');
 
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(250);
         const options=['Type the email associated with the account','Enter any known username variations',"Select Send link if it appeared",'Switch to the main Email field to test again','Skip'];
         await run(`window.emit({type:'message',text:'Where did the page take you?',feedbackId:'question-1',suggestions:${JSON.stringify(options)}});window.emit({type:'feedback',text:'',feedbackId:'question-1'})`);await pause(120);
         assert(await run(`document.querySelectorAll('.ai-reply-choices button').length===5`));
+        assert(await run(`document.querySelector('.ai-project-breadcrumb').textContent.includes('Atlas Studio')`),'Project breadcrumb remains visible while replying to a question');
+        await run(`document.querySelector('.ai-project-breadcrumb button').click()`);await pause(100);
+        assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'Question reply opens the same project controls');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);
+        for(let attempt=0;attempt<40&&await run(`!!document.querySelector('.ai-engine-project')`);attempt++)await pause(25);
         assert(await run(`!document.querySelector('.ai-feedback-attention')`),'Repeated alert removed');
         assert(await run(`!document.querySelector('[aria-label="AI model"]')`),'Inactive controls hidden while replying');
         assert(await run(`document.querySelectorAll('.ai-message .ai-reply-choices').length===0`),'Choices have one home');

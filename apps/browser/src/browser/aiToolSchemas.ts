@@ -653,7 +653,7 @@ const properties: Record<string, Record<string, unknown>> = {
   colorScheme: {
     type: 'string',
     enum: ['light', 'dark'],
-    description: 'Force light or dark appearance while the viewport emulation is active (browser-wide theme, restored on reset).',
+    description: 'Emulate prefers-color-scheme on this webpage only. Browser appearance stays unchanged; reset or run completion clears it.',
   },
   reset: { type: 'boolean', description: 'set_viewport: true removes the emulation from this tab.' },
   then: {
@@ -881,7 +881,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
   read_requests:
     'Read this tab’s recent HTTP requests (method, URL, type, status, duration, errors; up to 500 kept per tab) since a timestamp, optionally filtered by URL substring or /pattern/. Bodies and headers are never captured; credential-looking URL values are redacted.',
   set_viewport:
-    'Emulate a viewport on this tab for responsive checks: width, height, mobile, deviceScale and an optional light/dark colorScheme; reset:true removes it. Agent-opened tabs change silently, the user’s tabs after approval; every emulation is removed when the run ends.',
+    'Emulate a viewport on this tab for responsive checks: width, height, mobile, deviceScale and an optional page-only light/dark colorScheme (browser appearance stays unchanged); reset:true removes it. Agent-opened tabs change silently, the user’s tabs after approval; every emulation is removed when the run ends.',
   wait_event:
     'Wait up to timeoutMs for the next download, popup tab or website dialog from this tab; returns its id so the flow can continue.',
   act: 'Run an ordered list of ordinary tool calls in one request with one receipt per step; stops at the first failure or pending dialog and returns the last output. Each step keeps its usual approvals.',

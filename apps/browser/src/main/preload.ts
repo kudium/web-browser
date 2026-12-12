@@ -544,6 +544,14 @@ const electronHandler = {
     activityLog(): Promise<AIActivityLogEntry[]> {
       return invokeWhenReady('ai-activity-log');
     },
+    activityDebug(enabled?: boolean): Promise<boolean> {
+      return invokeWhenReady('ai-activity-log', 'debug', enabled);
+    },
+    onActivityDebug(callback: (enabled: boolean) => void) {
+      const listener = (_event: IpcRendererEvent, enabled: boolean) => callback(enabled);
+      ipcRenderer.on('ai-activity-debug', listener);
+      return () => ipcRenderer.removeListener('ai-activity-debug', listener);
+    },
     clearActivityLog(): Promise<number> {
       return invokeWhenReady('ai-activity-log', 'clear');
     },

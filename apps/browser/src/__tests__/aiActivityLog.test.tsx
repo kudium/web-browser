@@ -216,3 +216,43 @@ it('keeps entries available and reports an actionable clear failure', async () =
   expect(screen.getByText('Upload 1')).toBeVisible();
   expect(screen.getByRole('button',{name:'Clear activity log'})).toBeEnabled();
 });
+
+it('enables capture explicitly, expands redacted source, exports it and removes it on disable', async () => {
+  let mode=false;
+  const debugRow={...entry(1),debug:{arguments:'{"n":41}',script:'return args.n + 0 /* redacted */'}};
+  const copy=jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copy}});
+  const ai={activityLog:jest.fn().mockResolvedValue([debugRow]),activityDebug:jest.fn(async(value?:boolean)=>{if(value!==undefined)mode=value;return mode;}),onActivityDebug:jest.fn(),onActivityLog:jest.fn()};
+  Object.assign(window,{electron:{ai}});
+  const view=render(<AIActivityLog open onClose={jest.fn()} />);
+  await waitFor(()=>expect(screen.getByText('Upload 1')).toBeInTheDocument());
+  expect(screen.queryByText('Captured inputs (redacted)')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Debug capture'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Debug capture'})).toHaveAttribute('aria-pressed','true'));
+  // Reopen to fetch captures made after the explicitly enabled setting.
+  view.rerender(<AIActivityLog open={false} onClose={jest.fn()} />);
+  view.rerender(<AIActivityLog open onClose={jest.fn()} />);
+  await waitFor(()=>expect(screen.getByText('Captured inputs (redacted)')).toBeInTheDocument());
+  expect(screen.getByText(debugRow.debug.script)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Copy activity log'}));
+  await waitFor(()=>expect(copy).toHaveBeenCalled());expect(copy.mock.calls[0][0]).toContain('return args.n');
+  fireEvent.click(screen.getByRole('button',{name:'Debug capture'}));
+  await waitFor(()=>expect(screen.queryByText('Captured inputs (redacted)')).not.toBeInTheDocument());
+  expect(ai.activityDebug).toHaveBeenCalledWith(false);
+});
+
+it('does not restore captured inputs from snapshots or live entries after disabling', async () => {
+  let modeChanged!: (enabled:boolean)=>void;
+  let live!: (value:AIActivityLogEntry)=>void;
+  let snapshot!: (value:AIActivityLogEntry[])=>void;
+  const ai={activityDebug:jest.fn().mockResolvedValue(true),activityLog:jest.fn(()=>new Promise<AIActivityLogEntry[]>(resolve=>{snapshot=resolve;})),onActivityDebug:jest.fn(callback=>{modeChanged=callback;return()=>{};}),onActivityLog:jest.fn(callback=>{live=callback;return()=>{};})};
+  Object.assign(window,{electron:{ai}});
+  render(<AIActivityLog open onClose={jest.fn()} />);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Debug capture'})).toHaveAttribute('aria-pressed','true'));
+  const captured={...entry(1),debug:{arguments:'{"n":41}',script:'return args.n'}};
+  await act(async()=>{modeChanged(false);snapshot([captured]);});
+  expect(screen.getByText('Upload 1')).toBeInTheDocument();
+  expect(screen.queryByText('Captured inputs (redacted)')).not.toBeInTheDocument();
+  await act(async()=>{live({...captured,id:2,summary:'Upload 2'});});
+  expect(screen.queryByText('Captured inputs (redacted)')).not.toBeInTheDocument();
+});

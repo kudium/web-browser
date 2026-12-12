@@ -353,3 +353,19 @@ it('starts only the selected hook when its previous runtime has stopped', () => 
   expect(event.sender.send).toHaveBeenLastCalledWith('site-developer-start-hook', 'prices');
   expect(developerState(event.sender, 'https://example.com').hookStatuses?.prices).toBe('running');
 });
+
+it('exposes fail-closed idle status only to the authorized main-frame hook', async () => {
+  expect(output(event,{token,kind:'page-idle-state',input:{idleMs:1000}})).toMatchObject({idle:false,reasons:['unavailable']});
+  expect(()=>output(event,{token:'stale',kind:'page-idle-state',input:{idleMs:1000}})).toThrow('Unauthorized');
+  expect(()=>output({...event,senderFrame:{url:event.senderFrame.url}},{token,kind:'page-idle-reload',input:{idleMs:1000,requestId:'one'}})).toThrow('Unauthorized');
+  expect(()=>output(event,{token,kind:'page-idle-state',input:{tabId:'other'}})).toThrow('idleMs');
+});
+
+it('never reloads the page from an isolated hook preview', () => {
+  registerDeveloperPage(event.sender, '@preview', jest.fn(), () => ({groupId:'group-a',scope:'scope-a'}), () => mockConfig);
+  const configure=(ipcMain.on as jest.Mock).mock.calls.find(([name])=>name==='site-developer-config')![1];
+  configure(event);
+  const previewToken=event.returnValue.token;
+  expect(output(event,{token:previewToken,kind:'page-idle-state',input:{idleMs:1000}})).toMatchObject({idle:false,reasons:['preview']});
+  expect(output(event,{token:previewToken,kind:'page-idle-reload',input:{idleMs:1000,requestId:'preview'}})).toEqual({requested:false,reason:'preview'});
+});

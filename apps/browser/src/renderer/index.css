@@ -7228,6 +7228,7 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 .ai-activity-log-toolbar select { min-width:0; max-width:100px; background:transparent; color:var(--gray-11); border:0; font:inherit; cursor:pointer; }
 .ai-activity-log-count { flex:1; color:var(--gray-10); font-variant-numeric:tabular-nums; }
 .ai-activity-log-toolbar button, .ai-activity-log-details button { display:flex; align-items:center; justify-content:center; padding:4px; border:0; border-radius:4px; background:transparent; color:var(--gray-11); cursor:pointer; font:inherit; }
+.ai-activity-log-toolbar button[aria-pressed=true] { color:var(--accent-11); background:var(--accent-a3); }
 .ai-activity-log-toolbar button:hover, .ai-activity-log-details button:hover { background:var(--gray-a4); color:var(--gray-12); }
 .ai-activity-log-list { overflow:auto; flex:1; min-height:0; scrollbar-width:thin; font-size:12px; }
 .ai-activity-log-entry summary { display:flex; align-items:center; gap:8px; padding:7px 2px; cursor:pointer; list-style:none; }

@@ -57,6 +57,7 @@ export function buildSteps(checkout, artifacts, tag) {
     ['node', ['.erb/scripts/run-window-drag-region-smoke.cjs'], browser],
     ['node', ['.erb/scripts/run-ai-working-tabs-layout-smoke.cjs'], browser],
     ['node', ['.erb/scripts/run-ai-chat-ui-smoke.cjs'], browser],
+    ['node', ['.erb/scripts/run-ai-page-safety-smoke.cjs'], browser],
   ];
   steps.push(['node', ['scripts/ci/build-macos-architectures.mjs', checkout, artifacts, tag], checkout]);
   return steps;

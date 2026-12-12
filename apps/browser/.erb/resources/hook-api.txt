@@ -124,6 +124,10 @@ interface KudiumHookContext {
     }>;
   };
   readonly page: {
+    /** Main-owned attention/work check. idleMs defaults to 60000, range 1000–1800000. Not permission to reload later. */
+    getIdleState(options?: {idleMs?:number;signal?:AbortSignal}): Promise<{idle:boolean;idleForMs:number;checkedAt:number;reasons:string[]}>;
+    /** Rechecks attention, AI claims, scope and bounded form state at dispatch. Never focuses or bypasses beforeunload. requested:true means dispatched, not confirmed loaded. One request per tab per minute. */
+    reloadIfIdle(options?: {idleMs?:number;signal?:AbortSignal}): Promise<{requested:boolean;reason:string|null}>;
     reload(): void;
     back(): void;
     forward(): void;

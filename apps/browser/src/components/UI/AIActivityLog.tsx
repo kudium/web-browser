@@ -1,6 +1,6 @@
 /* eslint-disable react/require-default-props */
 import { CSSProperties, useEffect, useRef, useState } from 'react';
-import { Copy, Trash2, X } from 'lucide-react';
+import { Bug, Copy, Trash2, X } from 'lucide-react';
 import {
   AIActivityLogEntry,
   mergeAIActivityLog,
@@ -23,6 +23,21 @@ export function AIActivityLog({
   const clearedThrough = useRef(0);
   const mounted = useRef(false);
   const [clearing, setClearing] = useState(false);
+  const [debugCapture, setDebugCapture] = useState(false);
+  const [changingDebug, setChangingDebug] = useState(false);
+  const debugEnabled = useRef(false);
+  const debugRevision = useRef(0);
+  const safeEntry = (entry: AIActivityLogEntry) => {
+    if (debugEnabled.current) return entry;
+    const {debug: _debug, ...metadata} = entry;
+    return metadata;
+  };
+  const applyDebug = (enabled: boolean) => {
+    debugRevision.current++;
+    debugEnabled.current = enabled;
+    setDebugCapture(enabled);
+    if (!enabled) setEntries(current => current.map(safeEntry));
+  };
   const applyClear = (through: number) => {
     clearedThrough.current = Math.max(clearedThrough.current, through);
     setEntries((current) => current.filter((entry) => entry.id > clearedThrough.current));
@@ -50,16 +65,21 @@ export function AIActivityLog({
     const cleanup = window.electron.ai.onActivityLog?.((entry) => {
       if (active && entry.id > clearedThrough.current) {
         if (snapshotPending) liveIds.add(entry.id);
-        setEntries((current) => mergeAIActivityLog(current, [entry]));
+        setEntries((current) => mergeAIActivityLog(current, [safeEntry(entry)]));
       }
     });
     const clearCleanup = window.electron.ai.onActivityLogCleared?.((through) => {
       if (active) applyClear(through);
     });
-    window.electron.ai
-      .activityLog?.()
-      .then((value) => {
-        if (active) setEntries((current) => mergeAIActivityLog(current.filter((entry) => liveIds.has(entry.id)), value.filter((entry) => entry.id > clearedThrough.current)));
+    const debugCleanup = window.electron.ai.onActivityDebug?.(enabled => {
+      if (active) applyDebug(enabled);
+    });
+    const initialDebugRevision = debugRevision.current;
+    const initialDebug = Promise.resolve(window.electron.ai.activityDebug?.() ?? false)
+      .then(enabled => { if (active && debugRevision.current === initialDebugRevision) applyDebug(enabled); });
+    Promise.all([window.electron.ai.activityLog?.() ?? [], initialDebug])
+      .then(([value]) => {
+        if (active) setEntries((current) => mergeAIActivityLog(current.filter((entry) => liveIds.has(entry.id)), value.filter((entry) => entry.id > clearedThrough.current).map(safeEntry)));
       })
       .catch(() => {
         if (active)
@@ -73,6 +93,7 @@ export function AIActivityLog({
       active = false;
       cleanup?.();
       clearCleanup?.();
+      debugCleanup?.();
     };
   }, [open]);
   useEffect(() => {
@@ -102,6 +123,19 @@ export function AIActivityLog({
       if (mounted.current) setError('Could not clear activity. Try again.');
     } finally {
       if (mounted.current) setClearing(false);
+    }
+  };
+  const toggleDebug = async () => {
+    const revision = debugRevision.current;
+    setChangingDebug(true);
+    setError('');
+    try {
+      const enabled = await window.electron.ai.activityDebug(!debugEnabled.current);
+      if (mounted.current && debugRevision.current <= revision + 1) applyDebug(enabled);
+    } catch {
+      if (mounted.current) setError('Could not change debug capture. Try again.');
+    } finally {
+      if (mounted.current) setChangingDebug(false);
     }
   };
   const copy = async () => {
@@ -158,6 +192,11 @@ export function AIActivityLog({
           <option value="errors">Errors</option>
         </select>
         <span className="ai-activity-log-count">{visible.length}</span>
+        <button type="button" aria-label="Debug capture" aria-pressed={debugCapture}
+          title={debugCapture ? 'Disable debug capture and remove captured inputs' : 'Capture redacted tool inputs and scripts for this window'}
+          disabled={changingDebug || !window.electron.ai.activityDebug} onClick={toggleDebug}>
+          <Bug size={14} />
+        </button>
         <button
           type="button"
           aria-label="Copy activity log"
@@ -190,6 +229,7 @@ export function AIActivityLog({
         role="log"
         aria-label="AI tool activity"
       >
+        {debugCapture && <p className="ai-activity-log-retention">Debug capture is on. Inputs and script literals are redacted. Review before copying; turning capture off removes captured inputs.</p>}
         {error && <p role="alert">{error}</p>}
         {!visible.length && !error && (
           <EmptyState
@@ -250,7 +290,11 @@ export function AIActivityLog({
                     Go to tab
                   </button>
                 )}
-                <pre>{JSON.stringify(entry, null, 2)}</pre>
+                <pre>{JSON.stringify((({debug: _debug, ...metadata}) => metadata)(entry), null, 2)}</pre>
+                {entry.debug && <details><summary>Captured inputs (redacted)</summary>
+                  <pre>{entry.debug.arguments}</pre>
+                  {entry.debug.script && <><strong>Script (literal values redacted)</strong><pre>{entry.debug.script}</pre></>}
+                </details>}
               </div>
             </details>
           ))}

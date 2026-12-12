@@ -1,5 +1,6 @@
 import { aiFormFields, verifyAIForm } from '../browser/aiForm';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
+import { aiActivityToolMetadata, aiActivityDebugCapture } from './aiActivityDebug';
 import { AIActivityLogStore, aiTransferLogMetadata } from '../browser/aiActivityLog';
 import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
@@ -261,9 +262,8 @@ import { AIActivityLayer } from './aiActivityLayer';
 import { AIRecoveryObservation } from './aiRecovery';
 import { captureAIPage, AIScreenshotFormat } from './aiScreenshot';
 import { AIPageLogs } from './aiPageLogs';
-import { AIViewports, aiViewportRequest, type AIThemeSource } from './aiViewport';
+import { AIViewports, aiViewportRequest } from './aiViewport';
 import { aiBaselinePath, aiDiffThreshold, compareAIScreenshot } from './aiScreenshotDiff';
-import { nativeTheme as aiNativeTheme } from 'electron';
 import { aiHandoffReason } from '../browser/aiHandoff';
 import { aiSelectValues, aiOptionRange } from '../browser/aiSelect';
 import { AIToolCatalog } from './aiToolCatalog';
@@ -2374,13 +2374,7 @@ return function registerScopedAI(
   let scriptRuntime: AIScriptRuntime | undefined;
   /** Console and request logs per tab, and viewport emulation per tab (spec 4.11). */
   const pageLogs = new AIPageLogs();
-  const viewportTheme: AIThemeSource = {
-    get: () => aiNativeTheme.themeSource,
-    set: (value) => {
-      aiNativeTheme.themeSource = value;
-    },
-  };
-  const viewports = new AIViewports(viewportTheme);
+  const viewports = new AIViewports();
   // Foreign page reads taint the controller until the human takes over,
   // resumes it or changes its scope (see browser/aiTaint.ts).
   const taint = new AITaintTracker();
@@ -2597,7 +2591,7 @@ return function registerScopedAI(
       if (!host.isDestroyed()) sendUI('ai-event', { type:'activity', text:'', agentId:id, agentName:state.agentName, conversationId:state.conversationId, active:false, workingTabIds:[] });
     }),
     inputAttention: new AIInputAttention(browserActivity),
-    viewports: new AIViewports(viewportTheme),
+    viewports: new AIViewports(),
     };
     if (state.conversationId) {
       const chat = conversationStore!.find(state.conversationId);
@@ -2618,7 +2612,7 @@ return function registerScopedAI(
     state.activityLayer?.dispose();
     state.scriptRuntime?.dispose();
     state.externalAccessReview.cancel();
-    state.viewports.resetAll();
+    state.viewports.resetAll().catch(() => {});
     state.dialogs.stop().catch(() => {});
     for (const input of state.privateInputs.values()) input.dispose();
     state.privateInputs.clear();
@@ -2897,6 +2891,7 @@ return function registerScopedAI(
       executionState().dialogs.stop(),
       ...controllers.values().map(state => state.dialogs.stop()),
       ...pending.map((contents) => settleAIProtocol(contents)),
+      ...[primaryExecutionState, ...controllers.values()].map(state => state.viewports.resetAll().catch(() => {})),
     ]);
   };
   const takeControl = () => {
@@ -3179,7 +3174,7 @@ return function registerScopedAI(
         recordRun('act', intent, result);
         return result;
       } finally {
-        executionState().viewports.resetAll();
+        await executionState().viewports.resetAll().catch(() => {});
         release();
       }
     }
@@ -3190,7 +3185,7 @@ return function registerScopedAI(
       if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw new Error('limit must be 1–100.');
       const owner = controllers.current()?.id || 'builtin';
       const groups = new Set(scopedAITabs(access.tabs(), executionState().groupId).map(aiGroupId));
-      const entries = activityLog.read().filter(entry => entry.controllerId === owner && entry.time >= since && (!entry.groupId || groups.has(entry.groupId)));
+      const entries = activityLog.readMetadata().filter(entry => entry.controllerId === owner && entry.time >= since && (!entry.groupId || groups.has(entry.groupId)));
       return { entries: entries.slice(-Number(limit)).map(({controllerId: _owner, ...entry}) => entry), truncated: entries.length > Number(limit) };
     }
     if (name === 'run_script') {
@@ -3244,7 +3239,7 @@ return function registerScopedAI(
         recordRun('run_script', intent, result);
         return result;
       } finally {
-        executionState().viewports.resetAll();
+        await executionState().viewports.resetAll().catch(() => {});
         release();
       }
     }
@@ -4512,7 +4507,7 @@ return function registerScopedAI(
       const contents = access.contents(id);
       if (!contents) throw new Error('Select an open tab first.');
       const request = aiViewportRequest(args);
-      if (request.reset === true) return { tabId: id, ...executionState().viewports.reset(contents) };
+      if (request.reset === true) return { tabId: id, ...await executionState().viewports.reset(contents) };
       // The user's own tabs ask; tabs this run opened change silently.
       if (!executionState().activeRun?.ownedTabs.has(id)) {
         const answer = await approve(
@@ -4537,7 +4532,7 @@ return function registerScopedAI(
         if (answer.response !== 1)
           throw new Error('User declined the viewport change. Do not retry this action.');
       }
-      return { tabId: id, ...executionState().viewports.apply(contents, request) };
+      return { tabId: id, ...await executionState().viewports.apply(contents, request, signal) };
     }
     if (name === 'handle_dialog') {
       const contents = access.contents(id);
@@ -6898,7 +6893,7 @@ return function registerScopedAI(
         ok:result.ok, ...(result.error ? {error:result.error} : {}), durationMs:result.durationMs, steps:[], approvals:[]});
     };
     const kind = name === 'set_scope' || name === 'switch_group' ? 'scope' as const : 'tool' as const;
-    const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
+    const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
     try {
       const result = await executeTool(...parameters);
       if (name === 'evaluate') recordEvaluation(result);
@@ -7028,6 +7023,7 @@ return function registerScopedAI(
         return {state:signal.aborted?'stopped':'failed',summary};
       } finally {
         stopProjectWatch?.(); connection?.dispose(); controllers.release(owner);
+        await executionState().viewports.resetAll().catch(() => {});
         await executionState().dialogs.stop();
         if (executionState().run === controller) executionState().run = undefined;
         executionState().taskAccessMode = undefined; permissionsChanged(); emit({type:'done',text:''});
@@ -7543,6 +7539,7 @@ return function registerScopedAI(
       }
       if (executionState().activeCheckpoint && taskId) executionState().activeCheckpoint!.taskId = taskId;
       saveCheckpoint();
+      await executionState().viewports.resetAll().catch(() => {});
       await executionState().dialogs.stop();
       if (executionState().run === controller) executionState().run = undefined;
       executionState().taskAccessMode = undefined;
@@ -8331,8 +8328,16 @@ return function registerScopedAI(
       request.dispose();
     }
   });
-  ipcMain.handle('ai-activity-log', (event, action) => {
+  ipcMain.handle('ai-activity-log', (event, action, enabled) => {
     trusted(event);
+    if (action === 'debug') {
+      if (enabled !== undefined) {
+        if (typeof enabled !== 'boolean') throw new Error('Debug capture must be true or false.');
+        activityLog.setDebugCapture(enabled);
+        if (!host.isDestroyed()) sendUI('ai-activity-debug', enabled);
+      }
+      return activityLog.debugCapture;
+    }
     if (action === 'clear') {
       const through = activityLog.clear();
       if (!host.isDestroyed()) sendUI('ai-activity-log-cleared', through);
@@ -8784,6 +8789,7 @@ return function registerScopedAI(
       try {
         await Promise.all([
           state.dialogs.stop(),
+          state.viewports.resetAll().catch(() => {}),
           ...pages.map(page => access.contents(page)).filter((contents): contents is WebContents => !!contents)
             .map(contents => settleAIProtocol(contents)),
         ]);
@@ -8826,6 +8832,7 @@ return function registerScopedAI(
     if (conversationId) {
       executionState().run?.abort();
       if (executionState().agentId) releaseAIDownloads(executionState().agentId!, true);
+      await executionState().viewports.resetAll().catch(() => {});
       await executionState().dialogs.stop();
     } else await stopOwnedWork();
     emit({type:'done',text:''});
@@ -9258,7 +9265,7 @@ return function registerScopedAI(
     executionState().activityLayer?.dispose();
     hookAuthoring.dispose();
     app.removeListener('web-contents-created', createdContents);
-    executionState().viewports.resetAll();
+    executionState().viewports.resetAll().catch(() => {});
     pageLogs.dispose();
     interrupts.forEach((cleanup) => cleanup());
     executionState().run?.abort();

@@ -1,4 +1,4 @@
-/** Diagnostic metadata only. Never store tool arguments, results or page content. */
+/** Metadata by default; optional debug inputs are redacted in the main process. */
 export interface AIActivityLogEntry {
   id: number;
   revision?: number;
@@ -12,6 +12,10 @@ export interface AIActivityLogEntry {
   groupName?: string;
   tabName?: string;
   tool?: string;
+  intent?: string;
+  frameId?: string;
+  sourceSha256?: string;
+  debug?: { arguments: string; script?: string };
   kind: 'tool' | 'approval' | 'scope' | 'error' | 'lifecycle' | 'inference';
   model?: string;
   toolCalls?: number;
@@ -26,11 +30,12 @@ export interface AIActivityLogEntry {
 }
 export const AI_ACTIVITY_LOG_LIMIT = 500;
 export class AIActivityLogStore {
+  debugCapture = false;
   private sequence = 0;
   clearedThrough = 0;
   private entries: AIActivityLogEntry[] = [];
   append(value: Omit<AIActivityLogEntry, 'id' | 'time'>) {
-    const entry = { ...value, id: ++this.sequence, time: Date.now() };
+    const entry = { ...value, ...(!this.debugCapture && {debug: undefined}), id: ++this.sequence, time: Date.now() };
     this.entries.push(entry);
     if (this.entries.length > AI_ACTIVITY_LOG_LIMIT)
       this.entries.splice(0, this.entries.length - AI_ACTIVITY_LOG_LIMIT);
@@ -43,12 +48,20 @@ export class AIActivityLogStore {
     const entry = {
       ...previous,
       ...value,
+      ...(!this.debugCapture && {debug: undefined}),
       id,
       time: previous.time,
       revision: (previous.revision || 0) + 1,
     };
     this.entries[index] = entry;
     return entry;
+  }
+  setDebugCapture(enabled: boolean) {
+    this.debugCapture = enabled;
+    if (!enabled) this.entries = this.entries.map(({debug: _debug, ...entry}) => ({...entry, revision:(entry.revision || 0) + 1}));
+  }
+  readMetadata() {
+    return this.entries.map(({debug: _debug, ...entry}) => entry);
   }
   clear() {
     this.entries = [];

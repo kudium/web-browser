@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.50', date: '2026-12-12', title: 'Safer background hooks and steadier AI',
+    highlights: [
+      ['Hooks know when a page is busy', 'Hooks can check native user attention, AI tab ownership and active work. Guarded background reloads recheck activity and unsaved forms before dispatch, support cancellation and keep focus on your current page. Idle tracking uses native events without background polling.'],
+      ['Your browser theme stays yours', 'AI light and dark previews affect only the selected webpage. The browser appearance and unrelated tabs remain unchanged, and temporary page overrides are cleaned up when the run ends.'],
+      ['Autofill confirmations fade away', 'Saving a login, password, form or single field closes the Autofill popup and uses the shared countdown toast after a confirmed save.'],
+      ['Continue in your desktop app', 'Website app links use the existing external-app permission dialog before opening the registered application. Failed launches give a clear message while keeping the website available.'],
+      ['One project breadcrumb for every engine', 'The compact linked-folder control is available for Direct API, OpenCode and T3. Link folder uses the same project controls when no folder is linked.'],
+      ['More useful AI activity diagnostics', 'Evaluate receipts include intent, frame and script hash. Optional debug capture shows redacted arguments and script structure while keeping file bytes and sensitive values out of diagnostics.'],
+    ],
+  },
+  {
     version: '1.0.49', date: '2026-12-12', title: 'Clearer downloads and working project chat engines',
     highlights: [
       ['Your AI downloads, visible', 'Show private AI downloads alongside regular downloads. Both reuse the same download animation and progress button. Click when there are unseen downloads for a recent-files popup, or open the full Downloads page when everything has been viewed.'],

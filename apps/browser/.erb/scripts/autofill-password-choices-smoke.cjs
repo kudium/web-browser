@@ -5,6 +5,8 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
 const directory=process.env.KUDIUM_AUTOFILL_SMOKE_DIRECTORY || fs.mkdtempSync(path.join(os.tmpdir(),'kudium-autofill-choices-'));
 app.setPath('userData',path.join(directory,'profile'));
 const preload=path.join(directory,'preload.js');
+buildSync({entryPoints:['src/main/passwordManager/saveToast.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(directory,'save-toast.cjs'),logLevel:'error'});
+const {notifyAutofillSaved}=require(path.join(directory,'save-toast.cjs'));
 buildSync({stdin:{contents:`
 const {ipcRenderer}=require('electron');
 import {installPersonalDataAutofill} from './src/browser/personalDataAutofill';
@@ -22,7 +24,7 @@ for(const suffix of ['enabled','focus','popup-position','position','records','br
  if(suffix==='records')return suggestions;
  if(suffix==='browse-passwords')return[{id:'saved',title:'Personal',username:'saved@example.com',origin:'https://other.example.com',sourceLabel:'Browser data',fields:[{name:'Password'}]}];
  if(suffix==='password'){passwordRequests++;assert.equal(request.id,'saved');return 'disposable-secret';}
- if(suffix==='save-field')return {saved:true};return null;
+ if(suffix==='save-field'){const result={saved:true};notifyAutofillSaved(_event.sender,result,'field');return result;}return null;
 });
 ipcMain.handle('personal-data-login-identity',()=>true);
 ipcMain.handle('personal-data-autofill-secret',(_event,r)=>{assert.equal(r.fieldIndex,1);return 'disposable-form-secret';});
@@ -46,8 +48,28 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
  await click('Array.from(shadow.querySelectorAll("button")).find(button=>button.textContent?.startsWith("saved@example.com"))');
  await until('document.querySelector("#password").value==="disposable-secret"');assert.equal(await query('document.querySelector("#confirmation").value'),'');assert.equal(await query('document.querySelector("input[type=email]").value'),'original@example.com');
  await click('document.querySelector("#password")');await until('!!shadow?.querySelector(".panel")');
- await click('shadow.querySelector("[aria-label=\\"Save input for this website\\"]")');await until('shadow.querySelector(".save-feedback")?.textContent.includes("Done")');assert.ok(!(await query('shadow.querySelector(".save-feedback").textContent')).includes('Back'));
- await click('Array.from(shadow.querySelectorAll("button")).find(button=>button.textContent==="Done")');await until('!shadow.host.isConnected');
+ await click('shadow.querySelector("[aria-label=\\"Save input for this website\\"]")');await until('!shadow.host.isConnected');
+ await until('document.activeElement.id==="password"');
+ const savedToast=window.getChildWindows()[0];assert(savedToast,'Save uses native countdown toast');
+ for(let turn=0;turn<100;turn++){if(await savedToast.webContents.executeJavaScript('!!document.body.classList.contains("counting")'))break;await wait(20);}
+ assert.equal(await savedToast.webContents.executeJavaScript('document.getElementById("message").textContent'),'Input saved for this website.');
+ assert.equal(await savedToast.webContents.executeJavaScript('getComputedStyle(document.querySelector(".remaining")).animationDuration'),'5s');
+ assert.ok(!(await savedToast.webContents.executeJavaScript('document.body.textContent')).includes('disposable-secret'));
+ await wait(5200);assert(savedToast.isDestroyed(),'Save confirmation expires without Done');
+ for(const [kind,updated,message] of [['login',false,'Login saved for this website.'],['login',true,'Website login updated.'],['form',false,'Form values saved for this website.'],['password',false,'Password saved.']]){
+  notifyAutofillSaved(window.webContents,{saved:true,updated},kind);
+  let toast;
+  for(let turn=0;turn<100;turn++){toast=window.getChildWindows()[0];if(toast&&await toast.webContents.executeJavaScript('document.body.classList.contains("counting")'))break;await wait(20);}
+  assert(toast,'Confirmed '+kind+' save shows toast');
+  assert.equal(await toast.webContents.executeJavaScript('document.getElementById("message").textContent'),message);
+  assert.equal(await toast.webContents.executeJavaScript('getComputedStyle(document.querySelector(".remaining")).animationDuration'),'5s');
+  assert.equal(await query('document.activeElement.id'),'password','Toast leaves input focus in page');
+  toast.destroy();
+ }
+ notifyAutofillSaved(window.webContents,{saved:false},'field');
+ assert.equal(window.getChildWindows().length,0,'Pending approval does not show success toast');
+
+
  const evidence=process.env.KUDIUM_AUTOFILL_SUGGESTIONS_EVIDENCE;if(evidence)fs.mkdirSync(evidence,{recursive:true});
  suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
  suggestions.push({id:'profile',title:'Personal Profile',kind:'profile',browserData:true,fields:[{name:'Email',value:'profile@example.test',secret:false}]});
@@ -72,6 +94,6 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
   const bounds=await query('(()=>{const e=shadow.querySelector(".panel"),r=e.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,overflow:e.scrollWidth>e.clientWidth};})()');assert.ok(bounds.left>=0&&bounds.right<=bounds.viewport);assert.equal(bounds.overflow,false);
   await click('Array.from(shadow.querySelectorAll(".suggestion-card")).find(card=>card.title.includes("Sales · @sales")).querySelector(".fill-form")');await until('document.querySelector("#email").value==="sales@example.test"');assert.equal(await query('document.querySelector("#password").value'),'disposable-form-secret');assert.equal(await query('submissions'),0);
  }
- console.log(JSON.stringify({passed:true,checks:['capture-phase password focus','reopen focused input after typing','lazy redacted password browsing','selected field only','save Done without Back'],screenshot:'/tmp/kudium-autofill-password-browser.png'}));
+ console.log(JSON.stringify({passed:true,checks:['capture-phase password focus','reopen focused input after typing','lazy redacted password browsing','selected field only','save popup closes immediately', 'shared five-second toast countdown', 'confirmation expires automatically'],screenshot:'/tmp/kudium-autofill-password-browser.png'}));
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1);});
 function finish(code){if(window&&!window.isDestroyed())window.destroy();app.exit(code);}

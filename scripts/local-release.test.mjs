@@ -156,6 +156,7 @@ test('builds both architectures with separate output, verification and collectio
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-autofill-password-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-ai-working-tabs-layout-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-ai-chat-ui-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
+  assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-ai-page-safety-smoke.cjs' && cwd === '/checkout with spaces/apps/browser'));
   assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs',
     'scripts/ci/github-release-uploads.test.mjs', 'scripts/ci/publish-browser-release.test.mjs',
     'scripts/ci/macos-architecture-jobs.test.mjs', 'scripts/native-architecture.test.cjs',

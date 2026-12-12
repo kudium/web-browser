@@ -1,3 +1,4 @@
+import { notifyAutofillSaved } from './saveToast';
 import { compareScopedAutofill } from '../../browser/autofillPriority';
 import { extensionPrivacy } from '../extensionPrivacy';
 import { isPersonalDataWebsite } from '../../browser/personalDataWebsite';
@@ -588,6 +589,7 @@ export function registerPasswordManager(
     if (result.saved) {
       pendingLogins.delete(page.id);
       loginIdentities.delete(page.id);
+      notifyAutofillSaved(page, result, 'login');
     }
     return result;
   });
@@ -861,7 +863,7 @@ export function registerPasswordManager(
       !autofillEnabled(page)
     )
       throw new Error('The target page changed.');
-    return withPersonalData((vault) => {
+    const result = withPersonalData((vault) => {
       const fields: VaultField[] = incoming.map(field => ({
         name: field.name.trim(), value: field.value, secret: field.secret, aliases: field.aliases,
       }));
@@ -884,6 +886,8 @@ export function registerPasswordManager(
         input.confirmUpdate === true,
       );
     });
+    notifyAutofillSaved(page, result, input.fields === undefined ? 'field' : 'form');
+    return result;
   });
   ipcMain.handle('personal-data-autofill-secret', (event, input) => {
     if (typeof input?.id !== 'string' || !Number.isInteger(input.fieldIndex) || input.fieldIndex < 0)
@@ -920,7 +924,7 @@ export function registerPasswordManager(
         !autofillEnabled(page)
       )
         throw new Error('The target page changed.');
-      return withPersonalData((vault) => {
+      const result = withPersonalData((vault) => {
         if (!vault.status().enabled || !vault.status().autofill)
           throw new Error('Personal Data is disabled.');
         const fields: VaultField[] = [
@@ -946,6 +950,8 @@ export function registerPasswordManager(
           input.confirmUpdate === true,
         );
       });
+      notifyAutofillSaved(page, result, 'password');
+      return result;
     },
   );
   const {

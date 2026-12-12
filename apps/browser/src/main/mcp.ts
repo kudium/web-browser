@@ -233,7 +233,7 @@ const descriptions: Record<MCPTool, string> = {
   read_requests:
     'Read this tab’s recent HTTP requests (method, URL, type, status, duration, errors; up to 500 kept) since a timestamp, filtered by URL substring or /pattern/. No bodies or headers; credential-looking URL values are redacted.',
   set_viewport:
-    'Emulate width/height, mobile, deviceScale and an optional light/dark colorScheme on this tab for responsive checks; reset:true removes it. Silent on agent-opened tabs, approval on the user’s tabs, all emulation removed when the run ends.',
+    'Emulate width/height, mobile, deviceScale and an optional page-only light/dark colorScheme on this tab for responsive checks (browser appearance stays unchanged); reset:true removes it. Silent on agent-opened tabs, approval on the user’s tabs, all emulation removed when the run ends.',
   wait_event:
     'Wait up to timeoutMs (default 5000, max 30000) for the next download started by this tab, the next child tab it opens, or a website dialog. Returns downloadId / tabId / dialog with a receipt; nothing is repeated or triggered.',
   act: 'Run an ordered list of ordinary tool calls in one request (1–64 steps, budgetMs up to 600000). Stops at the first failure or pending dialog; returns per-step receipts and the last output. Each step keeps its usual access-mode approvals; act, run_script, request_access, resume_control, set_scope cannot nest.',

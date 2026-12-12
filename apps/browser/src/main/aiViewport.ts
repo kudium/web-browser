@@ -1,11 +1,5 @@
-/**
- * Viewport and device emulation for responsive checks (spec 4.11). Size,
- * mobile mode and device scale use Electron's native device emulation and
- * persist across navigations of that tab; the colour scheme toggle is the
- * browser-wide native theme source (Electron has no per-tab switch without a
- * permanently attached debugger), so it is remembered and restored on reset.
- * Everything is reset when the run ends.
- */
+/** Per-tab device and media emulation. Never changes the browser's theme. */
+import { setAIPageColorScheme } from './aiPageColorScheme';
 import type { WebContents } from 'electron';
 
 export interface AIViewport {
@@ -48,79 +42,70 @@ export function aiViewportRequest(args: Record<string, unknown>): AIViewportRequ
   return viewport;
 }
 
-export interface AIThemeSource {
-  get(): 'system' | 'light' | 'dark';
-  set(value: 'system' | 'light' | 'dark'): void;
-}
-
-const themeLeases = new WeakMap<AIThemeSource, { previous: ReturnType<AIThemeSource['get']>; owners: Map<AIViewports, 'light' | 'dark'> }>();
-
 export class AIViewports {
-  private applied = new Map<number, { contents: WebContents; viewport: AIViewport }>();
+  private applied = new Map<
+    number,
+    { contents: WebContents; viewport: AIViewport }
+  >();
 
-  private previousTheme: 'system' | 'light' | 'dark' | undefined;
-
-  constructor(private theme: AIThemeSource) {}
-
-  apply(contents: WebContents, viewport: AIViewport) {
-    if (contents.isDestroyed()) throw new Error('Tab closed before the viewport changed.');
-    contents.enableDeviceEmulation({
-      screenPosition: viewport.mobile ? 'mobile' : 'desktop',
-      screenSize: { width: viewport.width, height: viewport.height },
-      viewPosition: { x: 0, y: 0 },
-      deviceScaleFactor: viewport.deviceScale ?? 0,
-      viewSize: { width: viewport.width, height: viewport.height },
-      scale: 1,
-    });
-    if (viewport.colorScheme) {
-      if (this.previousTheme === undefined) this.previousTheme = this.theme.get();
-      let leases = themeLeases.get(this.theme);
-      if (!leases) { leases = { previous:this.theme.get(), owners:new Map() }; themeLeases.set(this.theme, leases); }
-      leases.owners.delete(this);
-      leases.owners.set(this, viewport.colorScheme);
-      this.theme.set(viewport.colorScheme);
+  async apply(
+    contents: WebContents,
+    viewport: AIViewport,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    if (contents.isDestroyed())
+      throw new Error('Tab closed before the viewport changed.');
+    // Establish the media connection first, so a foreign debugger or failure
+    // cannot silently apply a viewport that was reported as rejected.
+    try {
+      await setAIPageColorScheme(contents, this, viewport.colorScheme, signal);
+      signal?.throwIfAborted();
+      contents.enableDeviceEmulation({
+        screenPosition: viewport.mobile ? 'mobile' : 'desktop',
+        screenSize: { width: viewport.width, height: viewport.height },
+        viewPosition: { x: 0, y: 0 },
+        deviceScaleFactor: viewport.deviceScale ?? 0,
+        viewSize: { width: viewport.width, height: viewport.height },
+        scale: 1,
+      });
+    } catch (error) {
+      await setAIPageColorScheme(contents, this).catch(() => {});
+      if (this.applied.has(contents.id) && !contents.isDestroyed())
+        contents.disableDeviceEmulation();
+      this.applied.delete(contents.id);
+      throw error;
     }
     const firstApplication = !this.applied.has(contents.id);
     this.applied.set(contents.id, { contents, viewport });
-    if (firstApplication) contents.once('destroyed', () => {
-      this.applied.delete(contents.id);
-      if (!this.applied.size) this.restoreTheme();
-    });
+    if (firstApplication)
+      contents.once('destroyed', () => this.applied.delete(contents.id));
     return this.describe(contents);
   }
 
   describe(contents: WebContents) {
     const entry = this.applied.get(contents.id);
     return entry
-      ? { emulated: true as const, ...entry.viewport, ...(this.previousTheme !== undefined ? { browserTheme: this.theme.get() } : {}) }
+      ? { emulated: true as const, ...entry.viewport }
       : { emulated: false as const };
   }
 
-  reset(contents: WebContents) {
+  async reset(contents: WebContents) {
     const entry = this.applied.get(contents.id);
     this.applied.delete(contents.id);
-    if (entry && !contents.isDestroyed()) contents.disableDeviceEmulation();
-    if (!this.applied.size) this.restoreTheme();
+    if (entry && !contents.isDestroyed()) {
+      try {
+        contents.disableDeviceEmulation();
+      } finally {
+        await setAIPageColorScheme(contents, this);
+      }
+    }
     return { emulated: false as const };
   }
 
-  /** Every emulation this controller applied, at run end or dispose. */
-  resetAll() {
-    [...this.applied.values()].forEach(({ contents }) => {
-      if (!contents.isDestroyed()) contents.disableDeviceEmulation();
-    });
-    this.applied.clear();
-    this.restoreTheme();
-  }
-
-  private restoreTheme() {
-    if (this.previousTheme === undefined) return;
-    const leases = themeLeases.get(this.theme);
-    leases?.owners.delete(this);
-    if (leases) {
-      this.theme.set([...leases.owners.values()].pop() || leases.previous);
-      if (!leases.owners.size) themeLeases.delete(this.theme);
-    }
-    this.previousTheme = undefined;
+  /** Await cleanup at run end. Disposed/closed tabs require no OS theme changes. */
+  async resetAll() {
+    const entries = [...this.applied.values()];
+    await Promise.all(entries.map(({ contents }) => this.reset(contents)));
   }
 }

@@ -59,7 +59,11 @@ fields. The list contains titles, account names, source websites and password-fi
 labels only. Selection uses the shared authentication and target freshness checks,
 fills only that field, and does not submit or change the saved website grant.
 Group boundaries and overrides still apply; unrelated API keys and payment secrets
-are excluded. Save confirmation offers **Done** rather than returning to suggestions.
+are excluded. After a confirmed save, the autofill popup closes immediately and
+the shared native success toast shows its five-second countdown. This applies to
+logins, generated passwords, single inputs and form/page values, including updates.
+No **Done** click is required. Pending update approvals and failed saves keep their
+existing controls and errors; confirmations contain no saved values or account names.
 
 Related login origins are optional suggestions below exact matches. Matching uses
 the registrable domain with private suffixes included, equal transport and port,

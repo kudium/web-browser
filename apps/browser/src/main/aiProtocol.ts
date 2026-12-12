@@ -1,3 +1,4 @@
+import { borrowAIPageColorScheme } from './aiPageColorScheme';
 import type { WebContents } from 'electron';
 
 export const AI_PROTOCOL_TIMEOUT = 15000;
@@ -74,11 +75,12 @@ export async function withAIProtocol<T>(
   signal.throwIfAborted();
   const shared = sessions.get(contents);
   if (shared && shared.signal === signal) return execute(shared.send);
-  if (contents.debugger.isAttached())
+  const releaseMedia = borrowAIPageColorScheme(contents);
+  if (contents.debugger.isAttached() && !releaseMedia)
     throw new Error(
       'This tab is being debugged. Close its debugger before protocol actions.'
     );
-  contents.debugger.attach('1.3');
+  if (!releaseMedia) contents.debugger.attach('1.3');
   let owned = true;
   let pressed: Record<string, unknown> | undefined;
   let pressedSession: string | undefined;
@@ -185,6 +187,7 @@ export async function withAIProtocol<T>(
       heldKeys.clear();
     }
     const finish = () => {
+      if (releaseMedia) { releaseMedia(); return; }
       if (
         !detached &&
         !contents.isDestroyed() &&

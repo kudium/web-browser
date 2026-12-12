@@ -1,0 +1,27 @@
+import { BrowserWindow, type WebContents } from 'electron';
+import { showAppToast } from '../appToast';
+
+/** Only confirmed vault writes notify. Never include saved values or account names. */
+export function notifyAutofillSaved(
+  page: WebContents,
+  result: { saved?: boolean; updated?: boolean },
+  kind: 'login' | 'field' | 'form' | 'password',
+) {
+  if (!result.saved || page.isDestroyed()) return;
+  const owner = BrowserWindow.fromWebContents(page);
+  if (!owner || owner.isDestroyed()) return;
+  const message = result.updated
+    ? kind === 'login' ? 'Website login updated.' : 'Website data updated.'
+    : {
+      login: 'Login saved for this website.',
+      field: 'Input saved for this website.',
+      form: 'Form values saved for this website.',
+      password: 'Password saved.',
+    }[kind];
+  void showAppToast(owner, {
+    id: `autofill-save-${page.id}`,
+    title: 'Personal Data',
+    message,
+    type: 'success',
+  }).catch(() => {});
+}

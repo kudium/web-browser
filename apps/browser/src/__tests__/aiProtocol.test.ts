@@ -1,3 +1,4 @@
+import { setAIPageColorScheme } from '../main/aiPageColorScheme';
 import { EventEmitter } from 'events';
 import {
   AI_PROTOCOL_TIMEOUT,
@@ -460,4 +461,30 @@ it('reports only trusted top-level pointer input, with isolated observers and cl
   broken();
   reportAIPointer(page, { type: 'mouseMoved', x: 1, y: 2 });
   expect(pointer).toHaveBeenCalledTimes(2);
+});
+
+
+it('borrows page-only color emulation for input and screenshots, then releases it on reset', async () => {
+  const page=contents(),owner={};
+  await setAIPageColorScheme(page,owner,'dark');
+  await expect(withAIProtocol(page,controller().signal,async send=>{
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:20});
+    return send('Page.captureScreenshot');
+  })).resolves.toEqual({ok:true});
+  expect(page.debugger.attach).toHaveBeenCalledTimes(1);
+  expect(page.debugger.isAttached()).toBe(true);expect(page.debugger.detach).not.toHaveBeenCalled();
+  await setAIPageColorScheme(page,owner);
+  expect(page.debugger.isAttached()).toBe(false);
+});
+
+it('keeps media emulation during protocol cancellation and releases held keys', async () => {
+  const page=contents(),owner={},abort=controller();
+  await setAIPageColorScheme(page,owner,'dark');
+  await expect(withAIProtocol(page,abort.signal,async send=>{
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA'});
+    abort.abort();await send('Page.captureScreenshot');
+  })).rejects.toThrow('Stopped');
+  expect(page.debugger.sendCommand).toHaveBeenCalledWith('Input.dispatchKeyEvent',expect.objectContaining({type:'keyUp'}),undefined);
+  expect(page.debugger.isAttached()).toBe(true);
+  await setAIPageColorScheme(page,owner);expect(page.debugger.isAttached()).toBe(false);
 });

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { markAIPageClaim } from './aiPageClaims';
 
 /** Execution state belongs to an authenticated controller, never a focused tab. */
 export class AIControllerSessions<T> {
@@ -161,13 +162,14 @@ export class AIControllerSessions<T> {
         {code:'tab_in_use',tabId,ownerId:previous,ownerName:state?.agentName || (previous === 'builtin' ? 'Kudium AI' : 'External AI'),retryable:true});
     }
     this.claims.set(tabId, owner);
+    markAIPageClaim(tabId, this, true);
   }
   owner(tabId: string) {
     return this.claims.get(tabId);
   }
   release(owner: string) {
     for (const [id, current] of this.claims)
-      if (current === owner) this.claims.delete(id);
+      if (current === owner) { this.claims.delete(id); markAIPageClaim(id, this, false); }
   }
   ownersForTab(
     tabId: string,

@@ -1,3 +1,4 @@
+import { handleExternalAppLink } from '../main/externalAppLinks';
 import { EventEmitter } from 'events';
 import {
   app as electronApp,
@@ -17,6 +18,8 @@ import { inspectDiscardCandidate } from '../main/tabDiscard';
 import { bindDownloadSource } from '../main/downloads';
 import { registerAI } from '../main/ai';
 import * as tabSessionTransfer from '../main/tabSessionTransfer';
+
+jest.mock('../main/externalAppLinks', () => ({ handleExternalAppLink: jest.fn(() => false) }));
 
 jest.mock('../main/faviconDecoder', () => ({
   FaviconDecoder: jest.fn(() => ({
@@ -547,6 +550,17 @@ it('restores lazily, isolates groups, retains visited hidden views and closes re
       }),
     })
   );
+  (handleExternalAppLink as jest.Mock).mockReturnValue(true);
+  const requestCount = window.webContents.send.mock.calls.length;
+  expect(open({ url: 'slack://open?team=fixture', disposition: 'foreground-tab' })).toEqual({ action: 'deny' });
+  for (const eventName of ['will-navigate', 'will-redirect']) {
+    const event = { preventDefault: jest.fn(), isMainFrame: true };
+    views[0].webContents.emit(eventName, event, 'slack://open?team=fixture');
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+  }
+  expect(handleExternalAppLink).toHaveBeenCalledWith(views[0].webContents, window, expect.any(String), 'slack://open?team=fixture', true);
+  expect(window.webContents.send.mock.calls).toHaveLength(requestCount);
+  (handleExternalAppLink as jest.Mock).mockReturnValue(false);
   const tabRequestCount = window.webContents.send.mock.calls.length;
   expect(
     open({ url: 'invalid-scheme:example', disposition: 'foreground-tab' })

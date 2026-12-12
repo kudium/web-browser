@@ -1,15 +1,23 @@
 /** @jest-environment node */
+import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-const images = new Map<string, { width: number; height: number; bitmap: Buffer }>();
+const images = new Map<
+  string,
+  { width: number; height: number; bitmap: Buffer }
+>();
 let lastBitmap: { buffer: Buffer; width: number; height: number } | undefined;
 jest.mock('electron', () => ({
   nativeImage: {
     createFromPath: (file: string) => fake(images.get(file)),
-    createFromBuffer: (buffer: Buffer) => fake(images.get(buffer.toString('utf8'))),
-    createFromBitmap: (buffer: Buffer, size: { width: number; height: number }) => {
+    createFromBuffer: (buffer: Buffer) =>
+      fake(images.get(buffer.toString('utf8'))),
+    createFromBitmap: (
+      buffer: Buffer,
+      size: { width: number; height: number },
+    ) => {
       lastBitmap = { buffer, ...size };
       return { toPNG: () => Buffer.from('png-diff') };
     },
@@ -20,7 +28,8 @@ function fake(entry?: { width: number; height: number; bitmap: Buffer }) {
     isEmpty: () => !entry,
     getSize: () => ({ width: entry!.width, height: entry!.height }),
     toBitmap: () => entry!.bitmap,
-    resize: ({ width, height }: { width: number; height: number }) => fake({ width, height, bitmap: solid(width, height, 0) }),
+    resize: ({ width, height }: { width: number; height: number }) =>
+      fake({ width, height, bitmap: solid(width, height, 0) }),
   };
 }
 function solid(width: number, height: number, value: number) {
@@ -28,28 +37,64 @@ function solid(width: number, height: number, value: number) {
 }
 
 import { aiViewportRequest, AIViewports } from '../main/aiViewport';
-import { aiBaselinePath, aiDiffThreshold, compareAIScreenshot, diffBitmaps } from '../main/aiScreenshotDiff';
+import {
+  aiBaselinePath,
+  aiDiffThreshold,
+  compareAIScreenshot,
+  diffBitmaps,
+} from '../main/aiScreenshotDiff';
 import { AIScriptAPI } from '../main/aiScriptApi';
 
 it('validates viewport requests', () => {
   expect(aiViewportRequest({ reset: true })).toEqual({ reset: true });
-  expect(aiViewportRequest({ width: 390, height: 844, mobile: true, deviceScale: 3, colorScheme: 'dark' })).toEqual({
+  expect(
+    aiViewportRequest({
+      width: 390,
+      height: 844,
+      mobile: true,
+      deviceScale: 3,
+      colorScheme: 'dark',
+    }),
+  ).toEqual({
     width: 390,
     height: 844,
     mobile: true,
     deviceScale: 3,
     colorScheme: 'dark',
   });
-  expect(aiViewportRequest({ width: 1280, height: 800 })).toEqual({ width: 1280, height: 800, mobile: false });
+  expect(aiViewportRequest({ width: 1280, height: 800 })).toEqual({
+    width: 1280,
+    height: 800,
+    mobile: false,
+  });
   expect(() => aiViewportRequest({ width: 100, height: 800 })).toThrow('width');
-  expect(() => aiViewportRequest({ width: 1280, height: 800, deviceScale: 9 })).toThrow('deviceScale');
-  expect(() => aiViewportRequest({ width: 1280, height: 800, colorScheme: 'blue' })).toThrow('colorScheme');
-  expect(() => aiViewportRequest({ width: 1280, height: 800, mobile: 'yes' })).toThrow('mobile');
+  expect(() =>
+    aiViewportRequest({ width: 1280, height: 800, deviceScale: 9 }),
+  ).toThrow('deviceScale');
+  expect(() =>
+    aiViewportRequest({ width: 1280, height: 800, colorScheme: 'blue' }),
+  ).toThrow('colorScheme');
+  expect(() =>
+    aiViewportRequest({ width: 1280, height: 800, mobile: 'yes' }),
+  ).toThrow('mobile');
 });
 
 function contents(id: number) {
   const listeners: Record<string, () => void> = {};
+  let attached = false;
+  const debuggerAPI = Object.assign(new EventEmitter(), {
+    isAttached: jest.fn(() => attached),
+    attach: jest.fn(() => {
+      attached = true;
+    }),
+    detach: jest.fn(() => {
+      attached = false;
+      debuggerAPI.emit('detach');
+    }),
+    sendCommand: jest.fn().mockResolvedValue({}),
+  });
   return {
+    debugger: debuggerAPI,
     id,
     isDestroyed: () => false,
     enableDeviceEmulation: jest.fn(),
@@ -61,20 +106,18 @@ function contents(id: number) {
   };
 }
 
-it('applies native emulation, swaps the theme once and restores everything on reset', () => {
-  let theme: 'system' | 'light' | 'dark' = 'system';
-  const viewports = new AIViewports({ get: () => theme, set: (value) => { theme = value; } });
-  const one = contents(1);
-  const two = contents(2);
-  expect(viewports.apply(one as never, { width: 390, height: 844, mobile: true, deviceScale: 3, colorScheme: 'dark' })).toEqual({
-    emulated: true,
-    width: 390,
-    height: 844,
-    mobile: true,
-    deviceScale: 3,
-    colorScheme: 'dark',
-    browserTheme: 'dark',
-  });
+it('applies page-only color schemes on two tabs and clears each independently', async () => {
+  const viewports = new AIViewports();
+  const one = contents(1),
+    two = contents(2);
+  const viewport = { width: 390, height: 844, mobile: true, deviceScale: 3 };
+  expect(
+    await viewports.apply(one as never, { ...viewport, colorScheme: 'dark' }),
+  ).toEqual({ emulated: true, ...viewport, colorScheme: 'dark' });
+  expect(one.debugger.sendCommand).toHaveBeenCalledWith(
+    'Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-color-scheme', value: 'dark' }] },
+  );
   expect(one.enableDeviceEmulation).toHaveBeenCalledWith({
     screenPosition: 'mobile',
     screenSize: { width: 390, height: 844 },
@@ -83,40 +126,112 @@ it('applies native emulation, swaps the theme once and restores everything on re
     viewSize: { width: 390, height: 844 },
     scale: 1,
   });
-  expect(theme).toBe('dark');
-  viewports.apply(two as never, { width: 1280, height: 800, mobile: false, colorScheme: 'light' });
-  expect(theme).toBe('light');
-  expect(viewports.reset(one as never)).toEqual({ emulated: false });
-  expect(one.disableDeviceEmulation).toHaveBeenCalledTimes(1);
-  expect(theme).toBe('light'); // two still emulates
-  viewports.resetAll();
+  await viewports.apply(two as never, { ...viewport, colorScheme: 'light' });
+  expect(two.debugger.sendCommand).toHaveBeenCalledWith(
+    'Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-color-scheme', value: 'light' }] },
+  );
+  expect(await viewports.reset(one as never)).toEqual({ emulated: false });
+  expect(one.debugger.sendCommand).toHaveBeenLastCalledWith(
+    'Emulation.setEmulatedMedia',
+    { features: [] },
+  );
+  expect(one.debugger.isAttached()).toBe(false);
+  expect(two.debugger.isAttached()).toBe(true);
+  await viewports.resetAll();
   expect(two.disableDeviceEmulation).toHaveBeenCalledTimes(1);
-  expect(theme).toBe('system');
+  expect(two.debugger.isAttached()).toBe(false);
+  await viewports.resetAll();
   expect(viewports.describe(two as never)).toEqual({ emulated: false });
-  viewports.resetAll(); // idempotent
-  expect(theme).toBe('system');
 });
 
-it('restores the remaining controller theme when sessions end in either order', () => {
-  let theme: 'system' | 'light' | 'dark' = 'system';
-  const source = { get: () => theme, set: (value: typeof theme) => { theme = value; } };
-  const one = new AIViewports(source);
-  const two = new AIViewports(source);
-  const first = contents(1); const second = contents(2);
-  const viewport = {width:800,height:600,mobile:false};
-  one.apply(first as never, {...viewport,colorScheme:'dark'});
-  two.apply(second as never, {...viewport,colorScheme:'light'});
-  one.resetAll();
-  expect(theme).toBe('light');
+it('keeps controllers on separate tabs independent and removes color emulation when omitted', async () => {
+  const one = new AIViewports(),
+    two = new AIViewports();
+  const first = contents(1),
+    second = contents(2),
+    viewport = { width: 800, height: 600, mobile: false };
+  await one.apply(first as never, { ...viewport, colorScheme: 'dark' });
+  await two.apply(second as never, { ...viewport, colorScheme: 'light' });
+  await one.resetAll();
   expect(second.disableDeviceEmulation).not.toHaveBeenCalled();
-  two.resetAll();
-  expect(theme).toBe('system');
-  one.apply(first as never, {...viewport,colorScheme:'dark'});
-  two.apply(second as never, {...viewport,colorScheme:'light'});
+  expect(second.debugger.isAttached()).toBe(true);
+  await two.apply(second as never, viewport);
+  expect(second.debugger.isAttached()).toBe(false);
+  expect(two.describe(second as never)).toEqual({
+    emulated: true,
+    ...viewport,
+  });
   second.listeners.destroyed();
-  expect(theme).toBe('dark');
-  one.resetAll();
-  expect(theme).toBe('system');
+  expect(two.describe(second as never)).toEqual({ emulated: false });
+  await two.resetAll();
+});
+
+it('rejects a foreign debugger before altering viewport geometry', async () => {
+  const page = contents(1);
+  page.debugger.attach();
+  const viewports = new AIViewports();
+  await expect(
+    viewports.apply(page as never, {
+      width: 800,
+      height: 600,
+      mobile: false,
+      colorScheme: 'dark',
+    }),
+  ).rejects.toThrow('being debugged');
+  expect(page.enableDeviceEmulation).not.toHaveBeenCalled();
+  expect(page.debugger.detach).not.toHaveBeenCalled();
+});
+
+it('cleans up rejected, timed-out and cancelled media commands', async () => {
+  const viewport = {
+    width: 800,
+    height: 600,
+    mobile: false,
+    colorScheme: 'dark' as const,
+  };
+  const page = contents(1),
+    viewports = new AIViewports();
+  page.debugger.sendCommand.mockRejectedValueOnce(new Error('failed'));
+  await expect(viewports.apply(page as never, viewport)).rejects.toThrow(
+    'failed',
+  );
+  expect(page.debugger.isAttached()).toBe(false);
+  expect(page.enableDeviceEmulation).not.toHaveBeenCalled();
+  page.debugger.sendCommand.mockImplementation(() => new Promise(() => {}));
+  const controller = new AbortController();
+  const pending = viewports.apply(page as never, viewport, controller.signal);
+  controller.abort();
+  await expect(pending).rejects.toThrow('Stopped');
+  expect(page.debugger.isAttached()).toBe(false);
+  jest.useFakeTimers();
+  try {
+    const timed = viewports.apply(page as never, viewport);
+    jest.advanceTimersByTime(3000);
+    await expect(timed).rejects.toThrow('timed out');
+    expect(page.debugger.isAttached()).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('clears earlier viewport state when reapplying media fails', async () => {
+  const page = contents(1),
+    viewports = new AIViewports();
+  const viewport = {
+    width: 800,
+    height: 600,
+    mobile: false,
+    colorScheme: 'dark' as const,
+  };
+  await viewports.apply(page as never, viewport);
+  page.debugger.sendCommand.mockRejectedValueOnce(new Error('disconnected'));
+  await expect(
+    viewports.apply(page as never, { ...viewport, colorScheme: 'light' }),
+  ).rejects.toThrow('disconnected');
+  expect(viewports.describe(page as never)).toEqual({ emulated: false });
+  expect(page.disableDeviceEmulation).toHaveBeenCalledTimes(1);
+  expect(page.debugger.isAttached()).toBe(false);
 });
 
 it('diffs bitmaps with a per-channel tolerance and paints changed pixels red', () => {

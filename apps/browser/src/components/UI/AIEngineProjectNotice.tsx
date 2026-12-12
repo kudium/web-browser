@@ -94,7 +94,7 @@ export function AIEngineProjectNotice({
         ? parts.length
           ? parts.join(' / ')
           : project.name
-        : 'Link project';
+        : 'Link folder';
     return (
       <div
         className="ai-project-breadcrumb"

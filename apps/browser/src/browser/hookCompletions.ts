@@ -153,9 +153,11 @@ const members: Record<string, Completion[]> = {
       info: 'Saves a Markdown note and creates an unread Activity linked to it. Use await to wait for saving.',
     }),
   ],
-  page: ['reload', 'back', 'forward', 'stop'].map((label) =>
-    snippetCompletion(`${label}()`, { label, type: 'function', detail: '()' })
-  ),
+  page: [
+    ...['reload', 'back', 'forward', 'stop'].map((label) => snippetCompletion(`${label}()`, { label, type: 'function', detail: '()' })),
+    snippetCompletion('getIdleState({idleMs:60000})', {label:'getIdleState',type:'function',info:'Browser-owned user/AI attention and active-work status for this tab. No page data or other tab identities.'}),
+    snippetCompletion('reloadIfIdle({idleMs:60000,signal:context.signal})', {label:'reloadIfIdle',type:'function',info:'Rechecks native idle state, scope and unsaved form edits immediately before dispatch. Does not focus or bypass beforeunload.'}),
+  ],
   document: [
     snippetCompletion('querySelector("${selector}")', {
       label: 'querySelector',

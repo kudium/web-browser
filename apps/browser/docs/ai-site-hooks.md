@@ -1,5 +1,45 @@
 # AI site hooks
 
+## Page idle status and guarded reloads
+
+`await context.page.getIdleState({idleMs:60000})` returns
+`{idle, idleForMs, checkedAt, reasons}` for this hook's own tab. Main checks native
+visibility/focus, recent input/navigation, AI tab claims across browser windows,
+tracked edits, loading, media/PiP, active downloads and modal dialogs. Missing or
+preview bindings return `idle:false`. Busy pages report zero idle duration. The
+default quiet interval is 60 seconds; `idleMs` accepts integers from 1000 to
+1800000. At most 60 checks per minute are allowed. No account, form value, other
+tab identity or AI controller identity is returned.
+
+An idle snapshot is informational. For automation, use
+`await context.page.reloadIfIdle({idleMs:60000,signal:context.signal})`. It checks
+native state again immediately before dispatch and performs a read-only form/file/
+editable-content probe (200-control limit, 8 ms scan budget, 100 ms deadline).
+It skips uncertain probes, unsaved values and active media. Scope, group locks,
+hook source/token, main frame, native activity and AI claims are rechecked after
+the probe. Stop or an optional per-request AbortSignal cancels a pending request.
+No tab is selected/focused, and beforeunload protections remain intact.
+
+The result is `{requested:true,reason:null}` only when reload was dispatched,
+not proof it loaded or renewed the website login. A skipped request returns
+`{requested:false,reason}` such as `ai-active`, `visible`, `unsaved-edits`,
+`page-unresponsive` or `cancelled`. Only one reload request per tab per minute
+is allowed, including across hook reruns. Existing `page.reload()` is unchanged.
+
+```js
+// The timer belongs to this hook and stops with its run.
+context.setInterval(async () => {
+  const result = await context.page.reloadIfIdle({
+    idleMs: 60000, signal: context.signal
+  });
+  if (!result.requested) context.log('Refresh skipped:', result.reason);
+}, 5 * 60 * 1000);
+```
+
+These APIs require browser 1.0.50 or later. Hooks
+supporting stable 1.0.49 must feature-detect them and retain a working fallback.
+Reloads and background requests do not override a website's fixed session expiry.
+
 Ask the Assistant to inspect the page and configure a hook, for example:
 
 > Watch price changes on this page and alert me on Telegram using my Telegram fields in Personal Data.

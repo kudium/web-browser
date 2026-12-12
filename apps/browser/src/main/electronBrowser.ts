@@ -1,3 +1,5 @@
+import { trackPageIdle } from './pageIdle';
+import { handleExternalAppLink } from './externalAppLinks';
 import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
 import {registerHookVisualWindow} from './hookVisuals';
 import { WebsiteFullscreen } from './websiteFullscreen';
@@ -532,6 +534,14 @@ export function registerElectronBrowser(
   let pendingOverlay: BrowserLayout | undefined;
   let overlayGeneration = 0;
   const playingMedia = new Set<string>();
+  const trackTabIdle = (contents: WebContents, id: string) => trackPageIdle(contents, () => {
+    const current = configurations.get(id);
+    const owner = hostFor(id);
+    if (!current || isGroupLocked(current) || views.get(id)?.webContents !== contents || owner.isDestroyed()) return undefined;
+    return {tabId:id,visible:visible.has(id) || !!windows?.visibleElsewhere(window,id),edited:edited.has(id),media:playingMedia.has(id) || !!pictureInPicture.get(id)?.state.active,
+      downloads:hasActiveDownloads(contents.session),dialog:owner.getChildWindows().some(child=>!child.isDestroyed() && child.isVisible() && child.isModal())};
+  });
+
   const sidebarMediaSessions = new Map<string, ReturnType<typeof createSidebarMediaSession>>();
   const icons = new Map<string, string>();
   const themeColors = new WeakMap<WebContents, string>();
@@ -889,6 +899,7 @@ export function registerElectronBrowser(
         allowWebsiteCertificateErrors(contents, () =>
           publish(item.id, browserView)
         );
+        if (!privateMode) trackTabIdle(contents, item.id);
         if (!privateMode)
           registerDeveloperPage(
             contents,
@@ -1073,6 +1084,7 @@ export function registerElectronBrowser(
           const window = hostFor(item.id);
           if (!privateMode && openTabReference(url, window)) return { action: 'deny' };
           if (openHookInstallLink(url, window)) return { action: 'deny' };
+          if (handleExternalAppLink(contents, window, profileId, url)) return { action: 'deny' };
           const behavior = siteRule(
             getBrowserPreferences().advanced,
             contents.getURL()
@@ -1125,6 +1137,7 @@ export function registerElectronBrowser(
               };
               const childContents = child.webContents;
               enablePagePinchZoom(childContents);
+              if (!privateMode) trackTabIdle(childContents, id);
               if (!privateMode)
                 registerDeveloperPage(
                   childContents,
@@ -1222,7 +1235,8 @@ export function registerElectronBrowser(
             return;
           }
           if (!privateMode && openTabReference(url, hostFor(item.id))) { navigation.preventDefault(); return; }
-          if (openHookInstallLink(url, hostFor(item.id))) navigation.preventDefault();
+          if (openHookInstallLink(url, hostFor(item.id))) { navigation.preventDefault(); return; }
+          if (handleExternalAppLink(contents, hostFor(item.id), profileId, url, navigation.isMainFrame !== false)) { navigation.preventDefault(); return; }
         });
         contents.on('will-navigate', (navigation, url) => {
           if (!privateMode && openTabReference(url, hostFor(item.id))) { navigation.preventDefault(); return; }
@@ -1230,6 +1244,7 @@ export function registerElectronBrowser(
             navigation.preventDefault();
             return;
           }
+          if (handleExternalAppLink(contents, hostFor(item.id), profileId, url, navigation.isMainFrame !== false)) { navigation.preventDefault(); return; }
           if (
             !validURL(url) &&
             !localDocumentNavigation(contents.getURL(), url) &&

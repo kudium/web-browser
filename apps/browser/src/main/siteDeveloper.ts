@@ -1,3 +1,4 @@
+import { cancelPageIdleRequest, getPageIdleState, pageIdleOptions, reloadPageIfIdle } from './pageIdle';
 import {setHookVisual,removeHookVisuals} from './hookVisuals';
 import {validateHookAppearance,validateHookDecoration} from '../browser/hookVisuals';
 import { createAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
@@ -123,11 +124,25 @@ if (window === window.top) {
         if (alive()) cleanups.add(cleanup); else cleanup();
       };
       const log = (...values) => { if (alive()) send('log', hook.name + ' · ' + phase + ': ' + values.map(format).join(' ').slice(0, 1800), detail); };
-      const page = Object.freeze(Object.fromEntries(['reload','back','forward','stop'].map(action => [action, () => { if (alive()) send('control', action); }])));
       const output = (kind, input) => {
         if (!alive()) return Promise.reject(new Error('This hook run has stopped'));
         return ipcRenderer.invoke('site-developer-output', {token, kind, input, hookId: hook.id, runId:detail.runId});
       };
+      let idleSequence = 0;
+      const idleCall = async (kind, options = {}) => {
+        if (!options || typeof options !== 'object' || Object.keys(options).some(key => !['idleMs','signal'].includes(key))) throw new Error('Provide idleMs and an optional signal.');
+        controller.signal.throwIfAborted();options.signal?.throwIfAborted();
+        const requestId = 'idle_' + (++idleSequence) + '_' + Date.now() + '_' + Math.random().toString(36).slice(2,10);
+        const cancel = () => {ipcRenderer.invoke('site-developer-output',{token,kind:'page-idle-cancel',hookId:hook.id,input:{requestId}}).catch(()=>{});};
+        controller.signal.addEventListener('abort',cancel,{once:true});options.signal?.addEventListener('abort',cancel,{once:true});
+        try {return await output(kind,{idleMs:options.idleMs,requestId});}
+        finally {controller.signal.removeEventListener('abort',cancel);options.signal?.removeEventListener('abort',cancel);}
+      };
+      const page = Object.freeze({
+        ...Object.fromEntries(['reload','back','forward','stop'].map(action => [action, () => { if (alive()) send('control', action); }])),
+        getIdleState: options => idleCall('page-idle-state', options),
+        reloadIfIdle: options => idleCall('page-idle-reload', options),
+      });
       const notify = (key, text) => alive() ? ipcRenderer.invoke('site-developer-notify', {token, key, text}) : Promise.reject(new Error('This hook run has stopped'));
       const toastActions = new Map();
       const toastListener = (_event, request) => {
@@ -334,6 +349,7 @@ interface ManagedPage {
   scriptHash?: string;
   outputs?: number[];
   panelOutputs?: number[];
+  idleOutputs?: number[];
   origin?: string;
   controls: number[];
   events: number[];
@@ -572,7 +588,7 @@ export function registerDeveloperPage(
       ? sidebarPanelsFor(page.owner).targetGroup || sidebarPanelsFor(page.owner).activeGroup || `hook-test-${event.sender.id}`
       : undefined;
     const identity = page?.scope() ||
-      (previewGroup && ['appearance','appearance-reset','decoration','decoration-remove','decoration-reset','panel-state-load', 'panel-state-save', 'panel-state-clear', 'panel', 'panel-close', 'panel-response', 'panel-dispose', 'toast', 'battery', 'os-power', 'os-appearance', 'os-locale', 'os-subscribe', 'os-unsubscribe'].includes(String(data?.kind))
+      (previewGroup && ['page-idle-state','page-idle-reload','page-idle-cancel','appearance','appearance-reset','decoration','decoration-remove','decoration-reset','panel-state-load', 'panel-state-save', 'panel-state-clear', 'panel', 'panel-close', 'panel-response', 'panel-dispose', 'toast', 'battery', 'os-power', 'os-appearance', 'os-locale', 'os-subscribe', 'os-unsubscribe'].includes(String(data?.kind))
         ? { groupId: previewGroup, sourceId: `hook-test-${event.sender.id}` }
         : undefined);
     const origin = siteOrigin(event.senderFrame?.url || '');
@@ -602,6 +618,30 @@ export function registerDeveloperPage(
           );
     if (data.hookId !== undefined && !hook)
       throw new Error('Hook is no longer enabled.');
+    if (['page-idle-state','page-idle-reload','page-idle-cancel'].includes(String(data.kind))) {
+      const options = pageIdleOptions(data.input);
+      if (data.kind === 'page-idle-cancel') {
+        if (options.requestId) cancelPageIdleRequest(event.sender, hook?.id || '', options.requestId);
+        return;
+      }
+      const now = Date.now();
+      page.idleOutputs = (page.idleOutputs || []).filter(time => now - time < 60000);
+      if (page.idleOutputs.length >= 60) throw new Error('Idle API limit: sixty checks per minute per page.');
+      page.idleOutputs.push(now);
+      if (page.previewConfig) return data.kind === 'page-idle-state'
+        ? {idle:false,idleForMs:0,checkedAt:now,reasons:['preview']}
+        : {requested:false,reason:'preview'};
+      if (data.kind === 'page-idle-state') return getPageIdleState(event.sender, options.idleMs);
+      if (!options.requestId) throw new Error('Provide an idle request id.');
+      const token = page.token;
+      const frame = event.senderFrame;
+      const authorized = () => {
+        if (event.sender.isDestroyed() || event.sender.mainFrame !== frame || pages.get(event.sender) !== page || page.token !== token || siteOrigin(event.sender.getURL()) !== origin || page.scope()?.groupId !== identity.groupId || getGroupLocks().locked(identity.groupId)) return false;
+        const latest = pageConfig(page,event.sender.getURL());
+        return !!latest.enabled && hookScriptHash(latest) === page.scriptHash && (!hook || !!latest.hooks?.some(candidate => candidate.id === hook.id && candidate.enabled && hookMatchesPath(candidate.path,event.sender.getURL())));
+      };
+      return reloadPageIfIdle(event.sender, options.idleMs, options.requestId, hook?.id || '', authorized);
+    }
     if (data.kind === 'suggestion-result') return suggestionResult(event.sender,data.token,hook?.id || '',data.input);
     if (data.kind === 'suggestion-dispose') return removeSuggestions(event.sender,hook?.id || '');
     if (['panel-state-load', 'panel-state-save', 'panel-state-clear'].includes(String(data.kind))) {

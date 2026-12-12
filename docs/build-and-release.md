@@ -246,6 +246,11 @@ the default-on rich-response setting and explicit reply submission in light/dark
 appearance at normal and narrow widths. Run
 `node .erb/scripts/run-ai-chat-ui-smoke.cjs` from `apps/browser`.
 
+The page-safety native fixture also runs before signing. It verifies page-only AI
+color schemes without changing the app or other pages, and hook idle checks against
+AI ownership, unsaved forms and real background reloads without focus changes.
+Run `node .erb/scripts/run-ai-page-safety-smoke.cjs` from `apps/browser`.
+
 Both signed application bundles are submitted to Apple before waiting for review.
 Uploads use the direct S3 endpoint rather than transfer acceleration, with a
 30-minute upload limit. A transport failure stops the release; it never bypasses

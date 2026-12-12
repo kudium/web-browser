@@ -31,7 +31,7 @@ function launch(after: string, before = '', hooks: any[] = [], css = '') {
   };
   const listeners = new Map<string, () => void>();
   const send = jest.fn();
-  const invoke = jest.fn(() => Promise.resolve({ id: 'activity' }));
+  const invoke = jest.fn((..._args: unknown[]) => Promise.resolve({ id: 'activity' }));
   const removeInsertedCSS = jest.fn();
   const insertCSS = jest.fn(() => Promise.resolve('css-key'));
   new Function('require', source)(() => ({
@@ -261,4 +261,16 @@ it('reads OS status, shares same-kind subscriptions and cleans up on stop', asyn
   runtime.osChange({token:'run-1',runId:'run-1:default:after',kind:'power',value:{onBattery:false}});await flush();
   expect(runtime.send).not.toHaveBeenCalled();
   expect(runtime.invoke).toHaveBeenCalledWith('site-developer-output',expect.objectContaining({kind:'os-unsubscribe'}));
+});
+
+it('routes idle APIs through the private hook output channel and cancels on Stop', async () => {
+  const runtime=launch("context.page.getIdleState({idleMs:60000}); context.page.reloadIfIdle({idleMs:60000,signal:context.signal});");
+  runtime.invoke.mockImplementation((_channel, data:any) => data?.kind === 'page-idle-reload' ? new Promise(()=>{}) : Promise.resolve({id:'activity'}));
+  await flush();
+  const requests=runtime.invoke.mock.calls.filter((call:any[])=>['page-idle-state','page-idle-reload'].includes(call[1]?.kind));
+  expect(requests.map((call:any[])=>call[1].kind)).toEqual(['page-idle-state','page-idle-reload']);
+  expect(requests[1][1]).toMatchObject({token:'run-1',input:{idleMs:60000,requestId:expect.any(String)}});
+  const reloadRequest=requests[1][1] as {input:{requestId:string}};
+  runtime.stop();
+  expect(runtime.invoke).toHaveBeenCalledWith('site-developer-output',expect.objectContaining({kind:'page-idle-cancel',input:{requestId:reloadRequest.input.requestId}}));
 });

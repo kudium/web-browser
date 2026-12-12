@@ -868,7 +868,18 @@ IDs, timestamp, tool and execution outcome/duration. Upload filenames and downlo
 IDs, filenames and progress are allowlisted. Tool completion means the tool
 returned, it does not mean an asynchronous download finished. Use get_download
 activity's transfer state to verify download completion. Raw arguments, results,
-page/file contents, credentials and full local file paths are excluded. Existing
+page/file contents, credentials and full local file paths are excluded by default.
+The Activity toolbar's Debug capture control explicitly enables redacted inputs
+for this window, held only in memory. Expand a row's Captured inputs to inspect
+them; Copy log includes the redacted captures. Turning capture off removes them
+from every retained row, and Clear log removes both metadata and captures.
+Free-text values, credentials and file data are withheld. Evaluate script
+structure is captured with literals and comments removed; invalid or oversized
+source is withheld rather than logged raw. Arguments are bounded to 8 KiB,
+scripts to 32 KiB, with the same 500-entry retention limit. Review before copying.
+The AI-readable activity tool and the existing run audit retain metadata only.
+Evaluate intent, frame ID and the original source hash are recorded independently
+of debug capture. Existing
 run-audit export remains available separately in External AI settings.
 
 Internal chat requests and each response round are also logged, with the model,
@@ -999,13 +1010,15 @@ the field picker, including visual-viewport changes from zoom or keyboards.
 
 ## Engine project context in Chat
 
-OpenCode and T3 use `AIEngineProjectNotice` and `developerProjectStore` for a
+Every chat engine uses `AIEngineProjectNotice` and `developerProjectStore` for a
 small folder breadcrumb just above the composer. Keep it to one muted text
-line, without a badge, card or a row inside the typing area. Clicking it opens
+line, without a badge, card or a row inside the typing area. Show the linked
+folder or **Link folder** for every engine and while replying to AI questions. Clicking it opens
 the existing scope dropdown, whose compact header owns link/change actions.
 Use the existing scope GroupPicker for All groups, then the existing Developer
 folder picker. The action must remain available when no group is selected.
 Project status uses the shared store’s event subscription, not polling or a
 separate link model. Retain the draft and existing panel while linking. Ignore
 stale picker results after the source changes. Send requires an available linked
-folder, while replies to provider questions retain their existing behavior.
+folder for OpenCode and T3; Direct API can send without a linked folder. Replies
+to provider questions retain their existing behavior.
