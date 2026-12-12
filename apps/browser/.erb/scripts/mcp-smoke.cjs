@@ -87,8 +87,23 @@ const views = new Map();
   require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences'],outfile:path.join(root,'downloads.js')});
   const downloadManager=require(path.join(root,'downloads.js'));downloadManager.bindDownloadSource(first.webContents,'["mcp-test","first"]');downloadManager.trackDownloads(first.webContents.session);
   await require(path.join(root,'ai.cjs')).initializeLocalStorage();
+  let fileProject;
+  if(process.argv.includes('--file-project-only')) {
+    fileProject=process.env.KUDIUM_TEST_PROJECT || path.join(root,'project');
+    if(!process.env.KUDIUM_TEST_PROJECT) {
+      fs.mkdirSync(path.join(fileProject,'src'),{recursive:true});
+      fs.writeFileSync(path.join(fileProject,'src/example.ts'),'export const example = 1;\n');
+      fs.writeFileSync(path.join(fileProject,'.env'),'SECRET=fictional');
+      fs.symlinkSync(path.join(root,'preload.cjs'),path.join(fileProject,'escape.txt'));
+      fs.writeFileSync(path.join(fileProject,'package.json'),JSON.stringify({name:'fixture',scripts:{lint:'node lint.cjs',build:'node lint.cjs',dev:'node dev.cjs','test:slow':'node slow.cjs',deploy:'node lint.cjs'}}));
+      fs.writeFileSync(path.join(fileProject,'lint.cjs'),'console.log("verified stdout");console.error("verified stderr");');
+      fs.writeFileSync(path.join(fileProject,'slow.cjs'),'setInterval(()=>{},1000)');
+      fs.writeFileSync(path.join(fileProject,'dev.cjs'),'const http=require("http");const s=http.createServer((q,r)=>r.end("<title>Project preview</title><h1>Working preview</h1>"));s.listen(0,"127.0.0.1",()=>console.log("http://127.0.0.1:"+s.address().port));');
+    }
+    fs.writeFileSync(path.join(root,'developer-projects.json'),JSON.stringify({'["mcp-test","default"]':fileProject}));
+  }
   const releaseDeveloper=require(path.join(root,'ai.cjs')).registerSiteDeveloperLibrary(host,()=>tabs,id=>views.get(id)?.webContents);
-  const releaseAI=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload});
+  const releaseAI=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload,...(fileProject?{createTab:async(item,signal)=>{signal.throwIfAborted();tabs.push(item);focused=item.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(item.id,view);host.contentView.removeChildView(first);host.contentView.addChildView(view);view.setBounds({x:0,y:0,width:600,height:400});await view.webContents.loadURL(item.url);signal.throwIfAborted();}}:{})});
   dispose=()=>{releaseAI();releaseDeveloper();};
   ipcMain.on('test-tab',async(_,request)=>{
     if(request.action==='create') { tabs.push(request.app);focused=request.app.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(focused,view);await view.webContents.loadURL(request.app.url); }
@@ -116,6 +131,11 @@ const views = new Map();
   assert.equal(listed.tools.find(tool=>tool.name==='drag_at').inputSchema.properties.path.maxItems,128);
   const guide=await client.readResource({uri:'kudiumbrowser://guide'});assert(guide.contents[0].text.includes('untrusted'));
   assert.equal(content(await client.callTool({name:'list_tabs',arguments:{}})).length,1);
+  if(process.argv.includes('--file-project-only')) {
+    await require('./ai-file-project-acceptance.cjs')({client,host,first,root,project:fileProject,actual:!!process.env.KUDIUM_TEST_PROJECT,views,content});
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
+  }
   if(process.argv.includes('--upload-control-only')) {
     await require('./ai-upload-control-acceptance.cjs')({client,host,tabs,views,first,url,connection,content});
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();

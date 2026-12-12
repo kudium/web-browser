@@ -20,7 +20,7 @@ jest.mock('../main/projectScripts', () => ({
   savedProjectScript: jest.fn(),
 }));
 let folder: string;
-const terminals = { runCommand: jest.fn(), request: jest.fn() };
+const terminals = { runCommand: jest.fn(), request: jest.fn(), runControlled: jest.fn(), controlledIds: jest.fn(), controlledResult: jest.fn() };
 const accessCheck = jest.fn();
 const script = {
   id: 'build',
@@ -44,6 +44,10 @@ beforeEach(async () => {
   jest.clearAllMocks();
   accessCheck.mockReset();
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-project-'));
+  await fs.writeFile(path.join(folder, 'package.json'), JSON.stringify({scripts:{test:'node -e \"process.exit(0)\"'}}));
+  terminals.controlledIds.mockReturnValue(['ai-terminal']);
+  terminals.controlledResult.mockReturnValue(undefined);
+  terminals.runControlled.mockReturnValue({execution:{executionId:'ai-terminal'},terminal:{selected:'ai-terminal'}});
   (aiDeveloperProjectAccess as jest.Mock).mockReturnValue({
     group: 'group',
     folder,
@@ -136,6 +140,29 @@ it('refuses paths outside the linked project', async () => {
   ).rejects.toThrow('inside the linked project');
 });
 
+it('protects sensitive files and escaping aliases, hides generated listings and forces trash consent',async()=> {
+  const {options}=fixture();
+  await fs.writeFile(path.join(folder,'.env'),'SECRET=fictional');
+  await fs.symlink(path.join(folder,'.env'),path.join(folder,'public.txt'));
+  await fs.mkdir(path.join(folder,'node_modules'));
+  for(const file of ['.env','public.txt']) await expect(aiProjectTool({...options,name:'project_files',args:{fileRequest:{action:'preview',path:file}}})).rejects.toThrow('Sensitive');
+  await aiProjectTool({...options,name:'project_files',args:{fileRequest:{action:'preview',path:'.env',sensitive:true}}});
+  expect(options.review).toHaveBeenLastCalledWith(expect.any(String),expect.any(String),false,true,undefined,true);
+  const list=await aiProjectTool({...options,name:'project_files',args:{fileRequest:{action:'list',path:''}}});
+  expect('entries' in list && list.entries!.some(entry=>entry.name==='node_modules')).toBe(false);
+  options.review.mockRejectedValue(new Error('declined'));
+  await expect(aiProjectTool({...options,name:'project_files',args:{fileRequest:{action:'trash',path:'package.json'}}})).rejects.toThrow('declined');
+  expect(options.review).toHaveBeenLastCalledWith(expect.any(String),expect.any(String),false,false,undefined,true);
+});
+it('rejects an alias swapped to sensitive content while access is reviewed',async()=> {
+  const {options}=fixture();
+  await fs.writeFile(path.join(folder,'ordinary.txt'),'ordinary');
+  await fs.writeFile(path.join(folder,'.env'),'SECRET=fictional');
+  await fs.symlink(path.join(folder,'ordinary.txt'),path.join(folder,'alias.txt'));
+  options.review.mockImplementation(async()=>{await fs.unlink(path.join(folder,'alias.txt'));await fs.symlink(path.join(folder,'.env'),path.join(folder,'alias.txt'));});
+  await expect(aiProjectTool({...options,name:'project_files',args:{fileRequest:{action:'preview',path:'alias.txt'}}})).rejects.toThrow('target changed');
+});
+
 it('does not run a declined command', async () => {
   const { options } = fixture();
   options.review.mockRejectedValue(new Error('declined'));
@@ -143,7 +170,7 @@ it('does not run a declined command', async () => {
     aiProjectTool({
       ...options,
       name: 'project_terminal',
-      args: { terminalAction: 'run', command: 'npm test' },
+      args: { terminalAction: 'run', command: 'npm run test' },
     })
   ).rejects.toThrow('declined');
   expect(terminals.runCommand).not.toHaveBeenCalled();
@@ -154,19 +181,17 @@ it('marks execution for explicit review and stops only its own terminal on cance
   await aiProjectTool({
     ...options,
     name: 'project_terminal',
-    args: { terminalAction: 'run', command: 'npm test' },
+    args: { terminalAction: 'run', command: 'npm run test' },
   });
   expect(options.review).toHaveBeenCalledWith(
     'Run command in project terminal?',
-    expect.stringContaining('npm test'),
+    expect.stringContaining('npm run test'),
     true,
+    false,
+    undefined,
     false
   );
-  expect(terminals.runCommand).toHaveBeenCalledWith(
-    'group',
-    'AI command',
-    'npm test'
-  );
+  expect(terminals.runControlled).toHaveBeenCalledWith('group', expect.objectContaining({args:['run','test']}), 'builtin', 600000);
   controller.abort();
   expect(terminals.request).toHaveBeenCalledWith('group', {
     action: 'close',
@@ -185,7 +210,7 @@ it('checks project authority again after approval before executing', async () =>
     aiProjectTool({
       ...options,
       name: 'project_terminal',
-      args: { terminalAction: 'run', command: 'npm test' },
+      args: { terminalAction: 'run', command: 'npm run test' },
     })
   ).rejects.toThrow('group locked');
   expect(terminals.runCommand).not.toHaveBeenCalled();
@@ -279,7 +304,7 @@ it('advertises narrow project tools without allowing folder relinking or raw ter
   });
   expect(
     aiToolParameters('project_terminal').properties.terminalAction
-  ).toMatchObject({ enum: ['list', 'read', 'run', 'stop'] });
+  ).toMatchObject({ enum: ['discover', 'list', 'read', 'run', 'stop', 'preview'] });
 });
 
 it.each(['ask', 'standard', 'full'] as const)(

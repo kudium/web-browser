@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.48', date: '2026-12-12', title: 'Reliable file transfer and usable linked projects',
+    highlights: [
+      ['Recoverable private file transfer', 'Transfer smaller files in one call, resume chunked transfers from a verified byte offset, and safely retry accepted chunks. Completed files include size and SHA-256 verification before attachment. Supported authorized file references can transfer larger files privately.'],
+      ['Working project files for external AI', 'The advertised nested file requests now validate correctly. Read and save source files with conflict protection, inspect larger text in ranges, and retain protections for sensitive files and project boundaries.'],
+      ['Controlled project commands', 'Discover project scripts and run exact approved commands with separate output, exit status, deadlines and cancellation. Sensitive commands and user-authored shell scripts require local review.'],
+      ['Live project previews', 'Detect the actual local development-server URL from its output, verify it is reachable, and open a preview in the owning group. Stop controls and session cleanup terminate the server process tree.'],
+    ],
+  },
+  {
     version: '1.0.47', date: '2026-12-11', title: 'More capable external AI and clearer connections',
     highlights: [
       ['Exact page access when needed', 'External AI can evaluate scripts in a selected page or iframe for editors, custom widgets and exact DOM verification. Existing group scope, script consent, timeouts and private audit receipts apply. Ordinary page tools remain available.'],

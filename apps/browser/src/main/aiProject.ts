@@ -12,6 +12,10 @@ import {
 
 import type { AIProjectTool } from '../browser/ai';
 import type { AIAccessMode } from '../browser/aiPermissions';
+import fs from 'fs/promises';
+import { realpathSync } from 'fs';
+import path from 'path';
+import { aiProjectCommands, projectPreviewURL } from './aiProjectCommands';
 
 /**
  * Shell execution is a sensitive action: reviewed in Ask first and Standard
@@ -21,7 +25,7 @@ import type { AIAccessMode } from '../browser/aiPermissions';
 export function requiresAIProjectApproval(
   mode: AIAccessMode,
   execution: boolean,
-  read: boolean
+  read: boolean,
 ) {
   if (execution) return mode !== 'full';
   return mode !== 'full' && !(read && mode === 'standard');
@@ -34,12 +38,14 @@ export async function aiProjectTool(options: {
   args: Record<string, unknown>;
   signal: AbortSignal;
   check: () => void;
+  owner?: string;
   review: (
     message: string,
     detail: string,
     execution: boolean,
     read: boolean,
-    technicalDetail?: string
+    technicalDetail?: string,
+    forceReview?: boolean,
   ) => Promise<void>;
 }) {
   const { host, sourceId, name, args, signal, review } = options;
@@ -76,6 +82,10 @@ export async function aiProjectTool(options: {
             terminals: workspace.terminals.request(workspace.group, {
               action: 'list',
             }).tabs,
+            approvedCommands: await aiProjectCommands(
+              workspace.folder,
+              options.check,
+            ),
           }
         : {}),
       capabilities: ['project_files', 'project_scripts', 'project_terminal'],
@@ -118,6 +128,27 @@ export async function aiProjectTool(options: {
     )
       throw new Error('Choose a supported project file operation.');
     const read = ['list', 'preview'].includes(request.action);
+    const root = await fs.realpath(access.folder);
+    const candidate = path.resolve(root, request.path);
+    const relative = path.relative(root, candidate);
+    if (
+      path.isAbsolute(request.path) ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`)
+    )
+      throw new Error('Use a project-relative path inside the linked project.');
+    const resolved = await fs.realpath(candidate).catch(() => candidate);
+    const sensitive =
+      /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|\.azure|credentials(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|ed25519)|[^\\/]+\.(?:pem|key|p12|pfx))$/i.test(
+        request.path,
+      ) ||
+      /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|credentials(?:\..*)?|secrets?(?:\..*)?|[^\\/]+\.(?:pem|key|p12|pfx))(?:[\\/]|$)/i.test(
+        resolved,
+      );
+    if (sensitive && !request.sensitive)
+      throw new Error(
+        'Sensitive project files are protected. Explicitly request fileRequest.sensitive:true only when the user authorized this file; local approval is required in every access mode.',
+      );
     await review(
       `${read ? 'Read' : 'Update'} project ${
         request.action === 'list' ? 'folder' : 'file'
@@ -131,11 +162,37 @@ export async function aiProjectTool(options: {
       }`,
       false,
       read,
-      request.action === 'save' ? request.text : undefined
+      request.action === 'save' ? request.text : undefined,
+      sensitive || request.action === 'trash',
     );
     check();
-    const result = await projectFiles(access.folder, request, check);
+    const fileCheck = () => {
+      check();
+      try {
+        if (realpathSync(candidate) !== resolved)
+          throw new Error('Project file target changed during access. Read it again before continuing.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        // Creating, renaming and trashing can legitimately remove the original path.
+      }
+    };
+    const result = await projectFiles(access.folder, request, fileCheck);
     check();
+    if (result.entries && !request.includeGenerated)
+      result.entries = result.entries.filter(
+        (entry) =>
+          ![
+            'node_modules',
+            '.git',
+            '.next',
+            '.nuxt',
+            'dist',
+            'build',
+            'coverage',
+            '.cache',
+            'release-artifacts',
+          ].includes(entry.name),
+      );
     return result;
   }
   if (name === 'project_scripts') {
@@ -166,13 +223,15 @@ export async function aiProjectTool(options: {
           } project action scripts?`,
       `${access.folder}\n${scriptDetail}`,
       request.action === 'run',
-      request.action === 'list'
+      request.action === 'list',
+      undefined,
+      request.action === 'run',
     );
     check();
     if (
       script &&
       JSON.stringify(
-        savedProjectScript(access.group, access.folder, script.id)
+        savedProjectScript(access.group, access.folder, script.id),
       ) !== JSON.stringify(script)
     )
       throw new Error('Script changed during approval. Review it again.');
@@ -180,7 +239,7 @@ export async function aiProjectTool(options: {
       const terminal = access.terminals.runCommand(
         access.group,
         script.name,
-        script.command
+        script.command,
       );
       stopOnAbort(terminal.selected);
       return {
@@ -191,61 +250,118 @@ export async function aiProjectTool(options: {
     return { scripts: projectScripts(access.group, access.folder, request) };
   }
   const action = args.terminalAction;
-  if (!['list', 'read', 'run', 'stop'].includes(String(action)))
-    throw new Error('Choose a terminal operation.');
-  if (action === 'run') {
-    const { command } = args;
-    if (
-      typeof command !== 'string' ||
-      !command.trim() ||
-      command.length > 4096 ||
-      Array.from(command).some(
-        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
-      )
+  const owner = options.owner || 'builtin';
+  if (
+    !['discover', 'list', 'read', 'run', 'stop', 'preview'].includes(
+      String(action),
     )
-      throw new Error('Provide a single command, up to 4096 characters.');
+  )
+    throw new Error('Choose a terminal operation.');
+  if (action === 'discover') return aiProjectCommands(access.folder, check);
+  if (action === 'run') {
+    const { commands } = await aiProjectCommands(access.folder, check);
+    const command = commands.find((entry) =>
+      args.commandId
+        ? entry.id === args.commandId
+        : entry.command === args.command,
+    );
+    if (!command)
+      throw new Error(
+        'Command is not in the approved project registry. Call project_terminal discover and pass commandId. Shell operators, arbitrary commands and extra arguments are not supported.',
+      );
+    const timeoutMs =
+      args.timeoutMs === undefined ? 600000 : Number(args.timeoutMs);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 3600000)
+      throw new Error(
+        'timeoutMs must be between 100 and 3600000. Development servers also have this deadline.',
+      );
     await review(
       'Run command in project terminal?',
-      `${access.folder}\n\n${command}`,
+      `${access.folder}\n\n${command.command}`,
       true,
-      false
+      false,
+      undefined,
+      command.requiresApproval,
     );
     check();
-    const terminal = access.terminals.runCommand(
+    const latest = (
+      await aiProjectCommands(access.folder, check)
+    ).commands.find((entry) => entry.id === command.id);
+    if (!latest)
+      throw new Error(
+        'Project command changed during approval. Discover and review it again.',
+      );
+    const result = access.terminals.runControlled(
       access.group,
-      'AI command',
-      command
+      latest,
+      owner,
+      timeoutMs,
     );
-    stopOnAbort(terminal.selected);
+    stopOnAbort(result.terminal.selected);
     return {
-      terminal,
-      next: 'Read terminal output to verify results. Commands may still be running.',
+      ...result,
+      next: 'Read with terminalId=execution.executionId for stdout/stderr/exit status. preview with this ID detects a reachable loopback URL and opens it in this group. stop terminates the process tree. A running status is not success.',
     };
   }
   await review(
     action === 'stop' ? 'Stop project terminal?' : 'Read project terminal?',
     `${access.folder}\n${String(args.terminalId || 'Terminal list')}`,
     false,
-    action !== 'stop'
+    action !== 'stop',
   );
   check();
   const state = access.terminals.request(access.group, { action: 'list' });
-  if (action === 'list') return { tabs: state.tabs, selected: state.selected };
-  if (
-    typeof args.terminalId !== 'string' ||
-    !state.tabs.some((tab) => tab.id === args.terminalId)
-  )
+  const ids = access.terminals.controlledIds(access.group, owner);
+  if (action === 'list')
+    return {
+      tabs: state.tabs.filter((tab) => ids.includes(tab.id)),
+      selected: state.selected,
+    };
+  if (typeof args.terminalId !== 'string' || !ids.includes(args.terminalId))
     throw new Error('Choose a terminal ID from this project.');
-  if (action === 'stop')
-    return access.terminals.request(access.group, {
+  const execution = access.terminals.controlledResult(
+    access.group,
+    args.terminalId,
+    owner,
+  );
+  if (action === 'stop') {
+    const terminal = access.terminals.request(access.group, {
       action: 'close',
       tab: args.terminalId,
     });
+    return {
+      terminal,
+      execution: access.terminals.controlledResult(
+        access.group,
+        args.terminalId,
+        owner,
+      ),
+      next: 'Read until running:false to confirm process termination.',
+    };
+  }
+  if (action === 'preview') {
+    if (!execution?.running)
+      throw new Error(
+        'Start an approved development script first, then preview its execution ID.',
+      );
+    const url = await projectPreviewURL(
+      `${execution.stdout}\n${execution.stderr}`,
+      check,
+    );
+    if (!url)
+      return {
+        execution,
+        ready: false,
+        next: 'No reachable loopback server URL yet. Read startup errors and retry preview after the server announces its actual port.',
+      };
+    return { execution, ready: true, url };
+  }
   const output = access.terminals.request(access.group, {
     action: 'read',
     tab: args.terminalId,
   });
   return {
+    ...(execution ? { execution } : {}),
     ...output,
     data: output.data.slice(-24000),
     truncated: output.data.length > 24000,

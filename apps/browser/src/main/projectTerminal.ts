@@ -3,6 +3,9 @@ import { app, BrowserWindow } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { spawn, type ChildProcess } from 'child_process';
+import os from 'os';
+import type { AIProjectCommand } from './aiProjectCommands';
 import type { IPty } from 'node-pty';
 import type {
   ProjectTerminalRequest,
@@ -14,9 +17,15 @@ import { projectTerminalDirectory } from './projectTerminalDirectory';
 import type { WorkspaceTerminal } from '../browser/workspaceManifest';
 
 const terminalListeners = new Set<(group: string) => void>();
+const instances = new Set<ProjectTerminals>();
+export function releaseAIProjectCommands(owner: string) {
+  instances.forEach((terminals) => terminals.releaseOwner(owner));
+}
 export function onProjectTerminalsChanged(listener: (group: string) => void) {
   terminalListeners.add(listener);
-  return () => { terminalListeners.delete(listener); };
+  return () => {
+    terminalListeners.delete(listener);
+  };
 }
 
 type Session = {
@@ -31,6 +40,17 @@ type Session = {
   pty?: IPty;
   command?: ProjectCommandReceipt;
   commandText?: string;
+  controlled?: {
+    owner: string;
+    child?: ChildProcess;
+    timeout?: ReturnType<typeof setTimeout>;
+    killTimer?: ReturnType<typeof setTimeout>;
+    stdout: string;
+    stderr: string;
+    bytes: number;
+    status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
+    text: string;
+  };
 };
 type Workspace = {
   folder: string;
@@ -63,9 +83,10 @@ export class ProjectTerminals {
     host: BrowserWindow,
     private folderFor: (group: string) => string,
     private filename?: string,
-    private readDirectory = projectTerminalDirectory
+    private readDirectory = projectTerminalDirectory,
   ) {
     this.attachHost(host);
+    instances.add(this);
   }
 
   attachHost(host: BrowserWindow) {
@@ -99,7 +120,7 @@ export class ProjectTerminals {
               tab &&
               typeof tab.id === 'string' &&
               typeof tab.name === 'string' &&
-              typeof tab.data === 'string'
+              typeof tab.data === 'string',
           )
           .map((tab) => ({
             id: tab.id.slice(0, 100),
@@ -117,7 +138,7 @@ export class ProjectTerminals {
               tab.command.id.length <= 100 &&
               Number.isFinite(tab.command.startedAt) &&
               ['running', 'completed', 'interrupted'].includes(
-                tab.command.status
+                tab.command.status,
               )
                 ? {
                     id: tab.command.id,
@@ -158,7 +179,9 @@ export class ProjectTerminals {
   }
 
   private save() {
-    this.groups.forEach((_, group) => terminalListeners.forEach((listener) => listener(group)));
+    this.groups.forEach((_, group) =>
+      terminalListeners.forEach((listener) => listener(group)),
+    );
     if (!this.filename || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -176,8 +199,8 @@ export class ProjectTerminals {
           this.emit(group, tab, {
             error:
               'Could not save terminal settings. Check available disk space.',
-          })
-        )
+          }),
+        ),
       );
     }
   }
@@ -193,10 +216,13 @@ export class ProjectTerminals {
           group,
           {
             ...workspace,
-            tabs: workspace.tabs.map(({ pty, commandText, ...tab }) => tab),
+            // AI execution output is session-private and must not reappear as a human terminal after restart.
+            tabs: workspace.tabs
+              .filter((tab) => !tab.controlled)
+              .map(({ pty, commandText, ...tab }) => tab),
           },
-        ])
-      )
+        ]),
+      ),
     );
   }
 
@@ -213,6 +239,28 @@ export class ProjectTerminals {
   }
 
   private stop(group: string, session: Session) {
+    if (session.controlled?.child) {
+      const controlled = session.controlled;
+      if (controlled.status === 'running') controlled.status = 'cancelled';
+      if (controlled.timeout) clearTimeout(controlled.timeout);
+      const child = controlled.child!;
+      const kill = (signal: NodeJS.Signals) => {
+        try {
+          if (process.platform !== 'win32' && child.pid)
+            process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch {
+          /* Already exited. */
+        }
+      };
+      kill('SIGTERM');
+      if (!controlled.killTimer) {
+        controlled.killTimer = setTimeout(() => kill('SIGKILL'), 1500);
+        controlled.killTimer.unref();
+      }
+      this.save();
+      return;
+    }
     const { pty } = session;
     this.cancelDirectoryCheck(session);
     session.pty = undefined;
@@ -223,7 +271,7 @@ export class ProjectTerminals {
     }
     session.sequence += 1;
     session.data = `${session.data}\r\nTerminal stopped.\r\n`.slice(
-      -MAX_OUTPUT
+      -MAX_OUTPUT,
     );
     this.emit(group, session, { stopped: true });
     try {
@@ -264,10 +312,11 @@ export class ProjectTerminals {
   }
 
   dispose() {
+    instances.delete(this);
     this.groups.forEach((workspace, group) =>
       workspace.tabs.forEach((tab) => {
         if (tab.running) this.stop(group, tab);
-      })
+      }),
     );
     this.persist();
   }
@@ -282,7 +331,7 @@ export class ProjectTerminals {
     group: string,
     session: Session,
     pty: IPty,
-    afterInput = false
+    afterInput = false,
   ) {
     let check = this.directoryChecks.get(session);
     if (!check || check.pty !== pty) {
@@ -350,7 +399,7 @@ export class ProjectTerminals {
               this.refreshDirectory(group, session, pty);
           });
       },
-      Math.max(200, 1000 - (Date.now() - current.lastCheck))
+      Math.max(200, 1000 - (Date.now() - current.lastCheck)),
     );
     current.timer.unref();
   }
@@ -358,7 +407,7 @@ export class ProjectTerminals {
   private start(group: string, session: Session, cols: number, rows: number) {
     const count = [...this.groups.values()].reduce(
       (total, value) => total + value.tabs.filter((tab) => tab.running).length,
-      0
+      0,
     );
     if (count >= 32)
       throw new Error('Stop an unused terminal before opening another.');
@@ -369,7 +418,7 @@ export class ProjectTerminals {
             'System32',
             'WindowsPowerShell',
             'v1.0',
-            'powershell.exe'
+            'powershell.exe',
           )
         : process.env.SHELL || '/bin/sh';
     if (
@@ -421,7 +470,7 @@ export class ProjectTerminals {
     const pty = (require('node-pty') as typeof import('node-pty')).spawn(
       shellPath,
       shellArgs,
-      { cwd, cols, rows, name: 'xterm-256color', env }
+      { cwd, cols, rows, name: 'xterm-256color', env },
     );
     session.pty = pty;
     session.commandText = undefined;
@@ -457,7 +506,7 @@ export class ProjectTerminals {
       session.sequence += 1;
       session.data =
         `${session.data}\r\nProcess exited (${exitCode}).\r\n`.slice(
-          -MAX_OUTPUT
+          -MAX_OUTPUT,
         );
       this.emit(group, session, { exitCode });
       this.save();
@@ -468,7 +517,7 @@ export class ProjectTerminals {
     group: string,
     name: string,
     command: string,
-    directory?: string
+    directory?: string,
   ): ProjectTerminalState {
     this.request(group, { action: 'list' });
     const workspace = this.groups.get(group)!;
@@ -515,9 +564,201 @@ export class ProjectTerminals {
     return this.request(group, { action: 'list' });
   }
 
+  releaseOwner(owner: string) {
+    this.groups.forEach((workspace, group) =>
+      workspace.tabs.forEach((tab) => {
+        if (tab.controlled?.owner === owner && tab.running)
+          this.stop(group, tab);
+      }),
+    );
+  }
+
+  controlledIds(group: string, owner: string) {
+    this.request(group, { action: 'list' });
+    return this.groups
+      .get(group)!
+      .tabs.filter((tab) => !tab.controlled || tab.controlled.owner === owner)
+      .map((tab) => tab.id);
+  }
+
+  controlledResult(group: string, id: string, owner: string) {
+    this.request(group, { action: 'list' });
+    const tab = this.groups.get(group)!.tabs.find((entry) => entry.id === id);
+    if (!tab || (tab.controlled && tab.controlled.owner !== owner))
+      throw new Error(
+        'Execution is unavailable in this project and AI session.',
+      );
+    if (!tab.controlled) return undefined;
+    return {
+      executionId: tab.id,
+      status: tab.controlled.status,
+      command: tab.controlled.text,
+      workingDirectory: tab.cwd || tab.folder,
+      stdout: tab.controlled.stdout,
+      stderr: tab.controlled.stderr,
+      truncated: tab.controlled.bytes > MAX_OUTPUT,
+      exitCode: tab.command?.exitCode,
+      startedAt: new Date(tab.command!.startedAt).toISOString(),
+      finishedAt: tab.command?.finishedAt
+        ? new Date(tab.command.finishedAt).toISOString()
+        : undefined,
+      running: tab.running,
+    };
+  }
+
+  runControlled(
+    group: string,
+    command: AIProjectCommand,
+    owner: string,
+    timeoutMs: number,
+  ) {
+    this.request(group, { action: 'list' });
+    const workspace = this.groups.get(group)!;
+    if (
+      workspace.tabs.length >= 8 ||
+      [...this.groups.values()]
+        .flatMap((value) => value.tabs)
+        .filter((tab) => tab.running).length >= 32
+    )
+      throw new Error(
+        'Stop and remove an unused terminal before starting another.',
+      );
+    const root = fs.realpathSync(workspace.folder);
+    if (path.isAbsolute(command.directory))
+      throw new Error('Command directory must be project-relative.');
+    const cwd = fs.realpathSync(path.resolve(root, command.directory));
+    const relative = path.relative(root, cwd);
+    if (
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative) ||
+      !fs.statSync(cwd).isDirectory()
+    )
+      throw new Error('Command directory escapes the linked project.');
+    const search = [
+      ...(process.env.PATH || '').split(path.delimiter),
+      path.join(os.homedir(), '.bun/bin'),
+      path.join(os.homedir(), '.local/share/pnpm'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+    ];
+    const executable = search
+      .filter((directory) => path.isAbsolute(directory))
+      .map((directory) => path.join(directory, command.executable))
+      .find((filename) => {
+        try {
+          fs.accessSync(filename, fs.constants.X_OK);
+          return fs.statSync(filename).isFile();
+        } catch {
+          return false;
+        }
+      });
+    if (!executable)
+      throw new Error(
+        `${command.executable} is not installed or available to Kudium. Install it locally before running this project script.`,
+      );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: search.join(path.delimiter),
+    };
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.NODE_OPTIONS;
+    const tab: Session = {
+      id: randomUUID(),
+      name: command.name.slice(0, 60),
+      cwd,
+      folder: workspace.folder,
+      data: '',
+      running: true,
+      sequence: 0,
+      restored: false,
+      command: { id: randomUUID(), status: 'running', startedAt: Date.now() },
+      controlled: {
+        owner,
+        stdout: '',
+        stderr: '',
+        bytes: 0,
+        status: 'running',
+        text: command.command,
+      },
+    };
+    const controlled = tab.controlled!;
+    const child = spawn(executable, command.args, {
+      cwd,
+      env,
+      shell: false,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    controlled.child = child;
+    workspace.tabs.push(tab);
+    workspace.selected = tab.id;
+    workspace.open = true;
+    const output = (key: 'stdout' | 'stderr', data: string) => {
+      try {
+        if (this.folderFor(group) !== tab.folder) {
+          this.invalidate(group);
+          return;
+        }
+      } catch {
+        this.invalidate(group);
+        return;
+      }
+      controlled.bytes += Buffer.byteLength(data);
+      controlled[key] = (controlled[key] + data).slice(-MAX_OUTPUT / 2);
+      tab.data = (tab.data + data).slice(-MAX_OUTPUT);
+      tab.sequence += 1;
+      this.emit(group, tab, { data });
+      this.save();
+    };
+    child
+      .stdout!.setEncoding('utf8')
+      .on('data', (data) => output('stdout', data));
+    child
+      .stderr!.setEncoding('utf8')
+      .on('data', (data) => output('stderr', data));
+    child.on('error', (error) => {
+      output('stderr', error.message);
+      controlled.status = 'failed';
+    });
+    child.on('close', (code) => {
+      if (controlled.timeout) clearTimeout(controlled.timeout);
+      // Kill descendants even if the package-manager parent exited first.
+      if (process.platform !== 'win32' && child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          /* No remaining children. */
+        }
+      }
+      if (controlled.killTimer) clearTimeout(controlled.killTimer);
+      controlled.child = undefined;
+      tab.running = false;
+      if (controlled.status === 'running')
+        controlled.status = code === 0 ? 'completed' : 'failed';
+      tab.command!.status = code === null ? 'interrupted' : 'completed';
+      tab.command!.exitCode = code === null ? undefined : code;
+      tab.command!.finishedAt = Date.now();
+      tab.sequence += 1;
+      this.emit(group, tab, { exitCode: code ?? undefined });
+      this.save();
+    });
+    controlled.timeout = setTimeout(() => {
+      controlled.status = 'timed_out';
+      this.stop(group, tab);
+    }, timeoutMs);
+    controlled.timeout.unref();
+    this.save();
+    return {
+      execution: this.controlledResult(group, tab.id, owner),
+      terminal: this.request(group, { action: 'list' }),
+    };
+  }
+
   request(
     group: string,
-    request: ProjectTerminalRequest
+    request: ProjectTerminalRequest,
   ): ProjectTerminalState {
     const folder = this.folderFor(group);
     this.load();
@@ -554,13 +795,19 @@ export class ProjectTerminals {
       if (!workspace.tabs.length) create();
     }
     if (request.action === 'create' || request.action === 'duplicate') {
-      const source = request.action === 'duplicate'
-        ? workspace.tabs.find((tab) => tab.id === request.tab)
-        : undefined;
+      const source =
+        request.action === 'duplicate'
+          ? workspace.tabs.find((tab) => tab.id === request.tab)
+          : undefined;
       if (request.action === 'duplicate' && !source)
         throw new Error('Choose a terminal tab.');
-      const directory = request.action === 'create' ? request.cwd
-        : path.relative(fs.realpathSync(folder), source!.cwd || fs.realpathSync(folder)) || '.';
+      const directory =
+        request.action === 'create'
+          ? request.cwd
+          : path.relative(
+              fs.realpathSync(folder),
+              source!.cwd || fs.realpathSync(folder),
+            ) || '.';
       let cwd: string | undefined;
       if (directory !== undefined) {
         if (path.isAbsolute(directory))
@@ -582,7 +829,9 @@ export class ProjectTerminals {
         const names = new Set(workspace.tabs.map((tab) => tab.name));
         let suffix = ' copy';
         let number = 2;
-        while (names.has(`${source.name.slice(0, 60 - suffix.length)}${suffix}`))
+        while (
+          names.has(`${source.name.slice(0, 60 - suffix.length)}${suffix}`)
+        )
           suffix = ` copy ${number++}`;
         session.name = `${source.name.slice(0, 60 - suffix.length)}${suffix}`;
         workspace.tabs.pop();
@@ -591,7 +840,9 @@ export class ProjectTerminals {
         session.name =
           Array.from(path.basename(cwd))
             .map((char) =>
-              char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? ' ' : char
+              char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+                ? ' '
+                : char,
             )
             .join('')
             .trim()
@@ -608,7 +859,7 @@ export class ProjectTerminals {
         tab.id ===
         ('tab' in request && request.action !== 'duplicate'
           ? request.tab || workspace!.selected
-          : workspace!.selected)
+          : workspace!.selected),
     );
     if (
       request.action === 'open' &&
@@ -676,15 +927,21 @@ export class ProjectTerminals {
     if (!['write', 'resize', 'list', 'attach'].includes(request.action))
       this.save();
     if (
-      ['preferences', 'rename', 'select', 'remove', 'show', 'create', 'duplicate'].includes(
-        request.action
-      )
+      [
+        'preferences',
+        'rename',
+        'select',
+        'remove',
+        'show',
+        'create',
+        'duplicate',
+      ].includes(request.action)
     ) {
       try {
         this.flush();
       } catch {
         throw new Error(
-          'Could not save terminal settings. Check available disk space.'
+          'Could not save terminal settings. Check available disk space.',
         );
       }
     }
@@ -711,11 +968,21 @@ export class ProjectTerminals {
   definitions(group: string): WorkspaceTerminal[] | undefined {
     this.load();
     const workspace = this.groups.get(group);
-    if (!workspace || workspace.folder !== this.folderFor(group)) return undefined;
+    if (!workspace || workspace.folder !== this.folderFor(group))
+      return undefined;
     return workspace.tabs.map((tab) => {
-      const relative = path.relative(workspace.folder, tab.cwd || workspace.folder);
-      const safe = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-      return { name: tab.name, cwd: safe ? relative.split(path.sep).join('/') || '.' : '.' };
+      const relative = path.relative(
+        workspace.folder,
+        tab.cwd || workspace.folder,
+      );
+      const safe =
+        relative !== '..' &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative);
+      return {
+        name: tab.name,
+        cwd: safe ? relative.split(path.sep).join('/') || '.' : '.',
+      };
     });
   }
 
@@ -727,19 +994,44 @@ export class ProjectTerminals {
     const root = fs.realpathSync(workspace.folder);
     const matched = new Set<Session>();
     for (const definition of definitions) {
-      const existing = workspace.tabs.find((tab) => tab.name === definition.name && !matched.has(tab));
+      const existing = workspace.tabs.find(
+        (tab) => tab.name === definition.name && !matched.has(tab),
+      );
       if (existing) {
         matched.add(existing);
         if (existing.running) continue;
       } else if (workspace.tabs.length >= 8) continue;
       let cwd = root;
       try {
-        const target = fs.realpathSync(path.resolve(root, definition.cwd || '.'));
+        const target = fs.realpathSync(
+          path.resolve(root, definition.cwd || '.'),
+        );
         const relative = path.relative(root, target);
-        if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && fs.statSync(target).isDirectory()) cwd = target;
-      } catch { /* Deleted directories restore at the project root. */ }
-      if (existing) { existing.cwd = cwd; existing.restored = true; continue; }
-      const tab: Session = { id: randomUUID(), name: definition.name, folder: workspace.folder, cwd, data: '', running: false, restored: true, sequence: 0 };
+        if (
+          relative !== '..' &&
+          !relative.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(relative) &&
+          fs.statSync(target).isDirectory()
+        )
+          cwd = target;
+      } catch {
+        /* Deleted directories restore at the project root. */
+      }
+      if (existing) {
+        existing.cwd = cwd;
+        existing.restored = true;
+        continue;
+      }
+      const tab: Session = {
+        id: randomUUID(),
+        name: definition.name,
+        folder: workspace.folder,
+        cwd,
+        data: '',
+        running: false,
+        restored: true,
+        sequence: 0,
+      };
       workspace.tabs.push(tab);
       matched.add(tab);
       if (!workspace.selected) workspace.selected = tab.id;
@@ -749,16 +1041,18 @@ export class ProjectTerminals {
 }
 
 let shared: ProjectTerminals | undefined;
-export function projectTerminalDefinitions(group: string) { return shared?.definitions(group); }
+export function projectTerminalDefinitions(group: string) {
+  return shared?.definitions(group);
+}
 export function sharedProjectTerminals(
   host: BrowserWindow,
-  folderFor: (group: string) => string
+  folderFor: (group: string) => string,
 ) {
   if (!shared) {
     shared = new ProjectTerminals(
       host,
       folderFor,
-      path.join(app.getPath('userData'), 'developer-terminals.json')
+      path.join(app.getPath('userData'), 'developer-terminals.json'),
     );
     app.on('before-quit', () => shared?.dispose());
   } else shared.attachHost(host);
@@ -766,7 +1060,7 @@ export function sharedProjectTerminals(
 }
 
 export function validTerminalRequest(
-  value: unknown
+  value: unknown,
 ): value is ProjectTerminalRequest {
   if (!value || typeof value !== 'object') return false;
   const request = value as ProjectTerminalRequest;
@@ -787,11 +1081,15 @@ export function validTerminalRequest(
     );
   if (
     ['list', 'show', 'create', 'close', 'remove', 'clear'].includes(
-      request.action
+      request.action,
     )
   )
     return true;
-  if (request.action === 'select' || request.action === 'read' || request.action === 'duplicate')
+  if (
+    request.action === 'select' ||
+    request.action === 'read' ||
+    request.action === 'duplicate'
+  )
     return typeof request.tab === 'string';
   if (request.action === 'rename')
     return (
@@ -800,7 +1098,7 @@ export function validTerminalRequest(
       !!request.name.trim() &&
       request.name.length <= 60 &&
       !Array.from(request.name).some(
-        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
       )
     );
   if (request.action === 'preferences')

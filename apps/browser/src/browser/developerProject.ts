@@ -126,7 +126,7 @@ export interface ProjectScriptResult {
   terminal?: ProjectTerminalState;
 }
 
-export type ProjectFilesRequest =
+export type ProjectFilesRequest = (
   | {
       action: 'list' | 'preview' | 'open-tab' | 'drag' | 'prepare-drag';
       path: string;
@@ -141,7 +141,7 @@ export type ProjectFilesRequest =
       path: string;
       name: string;
     }
-  | { action: 'save'; path: string; text: string; version: string };
+  | { action: 'save'; path: string; text: string; version: string }) & { sensitive?: boolean; includeGenerated?: boolean; offset?: number; length?: number };
 export interface ProjectFileEntry {
   name: string;
   path: string;
@@ -157,6 +157,11 @@ export interface ProjectFilesResult {
     name: string;
     path: string;
     size: number;
+    modifiedAt?: string;
+    type?: string;
+    offset?: number;
+    nextOffset?: number;
+    truncated?: boolean;
     imageURL?: string;
     media?: { type: string; url: string };
     text?: string;

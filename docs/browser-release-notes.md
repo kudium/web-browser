@@ -1,10 +1,11 @@
-More capable external AI tools and clearer browser connections.
+Reliable private file transfer and usable linked projects for external AI.
 
-- External AI can use evaluate to read or change exact DOM state in a selected frame, including about:srcdoc editors, with existing scope checks, explicit script consent, timeouts and private audit receipts.
-- File uploads resolve hidden native inputs in main frames, open shadow roots and cross-origin frames. Private staged file transfer and the Page upload API use the same consent and verified-selection checks.
-- Cloud relay drops stale sessions after local MCP credentials rotate. Connection diagnostics explain expired accounts and missing device registration, with bounded checks and recovery actions.
-- External AI settings keep MCP configuration visible and show the controls for the selected connection method. Account sign-in and relay approval reuse shared browser dialogs with clearer permission descriptions.
-- Desktop account sessions renew while encrypted sync is paused. Expired sessions request sign-in without discarding saved account data; offline failures retain the existing account.
-- Favorite tabs no longer show redundant active-tab locator controls.
+- Existing stage_upload gains one-call transfer, status/resume, precise Base64 errors and safe identical chunk retries. Whole Base64 files up to 512 KiB and supported authorized file references up to 64 MiB are verified before upload_files attachment.
+- Fix the MCP validation mismatch that rejected advertised nested project_files and project_scripts requests. Project files retain atomic writes and stale-version conflicts, gain larger text ranges and metadata, and protect sensitive files and destructive operations.
+- Discover approved project commands from package scripts and lockfiles. Run exact commands with structured stdout/stderr, exit status, deadlines and process-tree cancellation. Sensitive commands always require local review.
+- Development previews detect the actual loopback port, verify reachability and open through the existing group tab model. Session closure and Stop clean up owned processes.
+- Existing DOM, iframe, native input, screenshot, upload, dialog and download tools remain available.
+
+Migration: refresh MCP tool discovery after updating. External ChatGPT paths and file IDs are not Mac paths; supply bytes or a supported authorized file reference. Exact discovered terminal commands remain accepted, while arbitrary commands are rejected with registry guidance. User-authored shell scripts require explicit local review. Closed-session upload IDs must be recreated.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

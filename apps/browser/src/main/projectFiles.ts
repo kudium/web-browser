@@ -150,7 +150,11 @@ export function validFilesRequest(
         /^[a-f0-9]{64}$/.test(request.version))) &&
     (!('hidden' in request) ||
       request.hidden === undefined ||
-      typeof request.hidden === 'boolean')
+      typeof request.hidden === 'boolean') &&
+    (request.offset === undefined || (Number.isSafeInteger(request.offset) && request.offset >= 0 && request.offset <= 16777216)) &&
+    (request.length === undefined || (Number.isInteger(request.length) && request.length >= 1 && request.length <= MAX_PREVIEW)) &&
+    (request.sensitive === undefined || typeof request.sensitive === 'boolean') &&
+    (request.includeGenerated === undefined || typeof request.includeGenerated === 'boolean')
   );
 }
 export async function projectFiles(
@@ -380,10 +384,25 @@ export async function projectFiles(
   }
   if (!stat.isFile()) throw new Error('This item cannot be previewed.');
   await recheck();
-  const file = { name: path.basename(target), path: relative, size: stat.size };
+  const file = { name: path.basename(target), path: relative, size: stat.size, modifiedAt: stat.mtime.toISOString(), type: path.extname(target).slice(1) || 'unknown' };
   const extension = path.extname(target).toLowerCase();
   const imageType = IMAGE_TYPES[extension];
   const mediaType = MEDIA_TYPES[extension];
+  if (request.action === 'preview' && (request.offset !== undefined || request.length !== undefined)) {
+    if (imageType || mediaType || stat.size > 16 * 1024 * 1024) return { path: relative, file: { ...file, notice: 'Ranged text preview supports UTF-8 text files up to 16 MiB. Binary files return metadata.' } };
+    const bytes = await readPreview(target, stat, ensureAccess);
+    await recheck();
+    const offset = request.offset || 0;
+    if (offset > bytes.length) throw new Error(`offset exceeds file size ${bytes.length} bytes.`);
+    let end = Math.min(bytes.length, offset + (request.length || MAX_PREVIEW));
+    while (end > offset && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end -= 1;
+    if (end === offset && offset < bytes.length) throw new Error('length is too small for the next UTF-8 character. Use at least 4 bytes.');
+    try {
+      if (bytes.includes(0)) throw new Error('Binary file');
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(offset, end));
+      return { path: relative, file: { ...file, text, version: fileVersion(bytes, stat), offset, nextOffset: end, truncated: end < bytes.length } };
+    } catch { return { path: relative, file: { ...file, notice: 'Binary content or invalid UTF-8 range. Use returned nextOffset for text continuation; binary files are not decoded as text.' } }; }
+  }
   let previewLimit = MAX_PREVIEW;
   let sizeNotice = 'This file is too large to preview. Open it in your editor.';
   if (imageType) {

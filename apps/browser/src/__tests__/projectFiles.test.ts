@@ -27,6 +27,14 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }));
+it('reads larger text in byte ranges with a stable full-file version and UTF-8 continuation',async()=> {
+  const text='hello 🦊\n'.repeat(40000);fs.writeFileSync(path.join(root,'large.txt'),text);
+  const first=await projectFiles(root,{action:'preview',path:'large.txt',offset:0,length:262144},access);
+  expect(first.file).toMatchObject({offset:0,truncated:true,version:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  const next=await projectFiles(root,{action:'preview',path:'large.txt',offset:first.file!.nextOffset,length:262144},access);
+  expect(next.file!.version).toBe(first.file!.version);
+  expect(first.file!.text!+next.file!.text!).toBe(text);
+});
 it('sorts folders first, filters hidden entries and navigates internal directory links consistently', async () => {
   fs.mkdirSync(path.join(root, 'src'));
   fs.writeFileSync(path.join(root, 'file10.txt'), 'ten');

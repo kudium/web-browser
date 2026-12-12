@@ -124,6 +124,7 @@ import { AIHookAuthoring, AI_HOOK_AUTHORING_TOOLS, type AIHookAuthoringTool } fr
 import { showBrowserDialog } from './dialogs';
 import { aiDisclosureDetail } from './aiDisclosurePresentation';
 import { aiProjectTool, requiresAIProjectApproval } from './aiProject';
+import { releaseAIProjectCommands } from './projectTerminal';
 import { aiProjectGroups, aiProjectReference } from './aiGroupProjects';
 import { aiDeveloperProjectInfo, aiLinkDeveloperProject } from './siteDeveloperLibrary';
 import { aiWorkspaceTool } from './aiWorkspace';
@@ -2613,7 +2614,7 @@ return function registerScopedAI(
     state.run?.abort();
     state.composerQueue?.dispose();
     state.externalRun?.abort();
-    if (state.agentId) { releaseAIDownloads(state.agentId, true); uploadData.release(state.agentId); externalOperations.remove(state.agentId); }
+    if (state.agentId) { releaseAIProjectCommands(state.agentId); releaseAIDownloads(state.agentId, true); uploadData.release(state.agentId); externalOperations.remove(state.agentId); }
     state.activityLayer?.dispose();
     state.scriptRuntime?.dispose();
     state.externalAccessReview.cancel();
@@ -3836,7 +3837,8 @@ return function registerScopedAI(
           args,
           signal,
           check,
-          review: async (message, detail, execution, read, technicalDetail) => {
+          owner: controllers.current()?.id || 'builtin',
+          review: async (message, detail, execution, read, technicalDetail, forceReview) => {
             const mode = effectiveAccessMode();
             // Text read from a foreign page could be steering this command:
             // tainted shell, script and file writes review in every mode.
@@ -3848,7 +3850,7 @@ return function registerScopedAI(
                 manifestScripts: manifestScriptIds(),
               });
             if (
-              !taintedAction &&
+              !forceReview && !taintedAction &&
               (!requiresAIProjectApproval(mode, execution, read) ||
                 (execution && trustedGroup()) ||
                 (execution &&
@@ -3886,9 +3888,10 @@ return function registerScopedAI(
           },
         });
         if (
-          name === 'project_files' &&
+          (name === 'project_terminal' && args.terminalAction === 'preview' && (result as { ready?: boolean }).ready) ||
+          (name === 'project_files' &&
           (args.fileRequest as { action?: string } | undefined)?.action ===
-            'open-tab'
+            'open-tab')
         ) {
           const file = result as { url?: string; path: string };
           if (!file.url || !access.createTab)
@@ -3899,7 +3902,7 @@ return function registerScopedAI(
             ...tab,
             id: randomUUID(),
             url: file.url,
-            name: file.path.split(/[\\/]/).pop() || 'File',
+            name: file.path?.split(/[\\/]/).pop() || 'Project preview',
             icon: '',
             archived: false,
             favorite: false,
@@ -5092,12 +5095,13 @@ return function registerScopedAI(
       });
     }
     if (name === 'upload_chat_attachment') {
+      let chat;
+      try { chat = currentConversation(); } catch { /* External clients may have no Kudium chat. */ }
       if (
-        !currentConversation()
-          .attachmentIds.includes(String(args.attachmentId))
+        !chat?.attachmentIds.includes(String(args.attachmentId))
       )
         throw new Error(
-          'Attach this file in the current chat before uploading it.'
+          'upload_chat_attachment accepts only attachments in the current Kudium chat. External ChatGPT files require stage_upload with actual bytes or an authorized file reference, then upload_files with uploadIds. External filesystem paths are not Mac paths.'
         );
       const original = composerAttachments.original(args.attachmentId);
       return originalUploads.attach(
@@ -8740,6 +8744,7 @@ return function registerScopedAI(
       const pages = [...state.workingTabIds];
       controllers.stopSession(id, !state.conversationId);
       uploadData.release(id);
+      releaseAIProjectCommands(id);
       state.composerQueue?.pause();
       state.run?.abort();
       state.externalRun?.abort();

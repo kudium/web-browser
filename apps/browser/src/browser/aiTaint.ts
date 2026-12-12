@@ -104,7 +104,7 @@ export function aiTaintedProjectAction(request: AITaintedActionRequest): boolean
   }
   if (tool === 'project_files') {
     const file = args.fileRequest as { action?: unknown; path?: unknown } | undefined;
-    if (!file || !['save', 'create', 'rename', 'duplicate', 'delete'].includes(String(file.action)))
+    if (!file || !['save', 'create', 'create-file', 'create-folder', 'rename', 'duplicate', 'delete', 'trash'].includes(String(file.action)))
       return false;
     const path = typeof file.path === 'string' ? file.path.replace(/\\/g, '/') : '';
     return !/^docs\/[^/]/.test(path) || path.includes('..');
