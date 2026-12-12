@@ -66,7 +66,7 @@ function mockAI(
     feedback: jest.fn().mockResolvedValue(true),
     run: jest.fn(),
   };
-  Object.assign(window, { electron: { ai, ipcRenderer: { on: jest.fn(() => () => {}), sendMessage: jest.fn() }, browser: { onState: jest.fn(() => () => {}) } } });
+  Object.assign(window, { electron: { ai, ipcRenderer: { on: jest.fn(() => () => {}), sendMessage: jest.fn() }, browser: { onState: jest.fn(() => () => {}) }, siteDeveloper: {project:jest.fn().mockResolvedValue(undefined),onPagesChanged:jest.fn(() => () => {})} } });
   return {
     ai,
     event: (event: AIEvent) => listener(event),
