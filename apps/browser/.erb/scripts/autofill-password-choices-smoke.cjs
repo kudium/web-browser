@@ -71,8 +71,8 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
 
 
  const evidence=process.env.KUDIUM_AUTOFILL_SUGGESTIONS_EVIDENCE;if(evidence)fs.mkdirSync(evidence,{recursive:true});
- suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
- suggestions.push({id:'profile',title:'Personal Profile',kind:'profile',browserData:true,fields:[{name:'Email',value:'profile@example.test',secret:false}]});
+ suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false,fieldIndex:0},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
+ suggestions.push({id:'profile',title:'Personal Profile',kind:'profile',browserData:true,fields:[{name:'Email',value:'profile@example.test',secret:false,fieldIndex:0}]});
  // Include identical group copies before the shared main-process display policy.
  const raw=suggestions.map(item=>({...item,origin:item.website?'https://kuditrust.com':'',username:'',password:'',fields:item.fields.map(field=>({...field,value:field.secret?'disposable-form-secret':field.value}))}));
  raw.unshift({...raw[0],id:'duplicate',currentGroup:false,sourceGroup:{name:'Duplicate group',slug:'duplicate'}});
@@ -83,16 +83,18 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
   nativeTheme.themeSource=theme;window.setContentSize(width,560);
   await window.loadURL('data:text/html,'+encodeURIComponent('<style>body{margin:24px;background:'+ (theme==='dark'?'#202225':'#fafafa')+';color:'+ (theme==='dark'?'#eee':'#202124')+';font:15px system-ui}form{width:min(320px,100%)}input{box-sizing:border-box;width:100%;padding:10px;margin:12px 0}</style><form><label>Email<input id="email" type="email" autocomplete="email"></label><label>Password<input id="password" type="password" autocomplete="current-password"></label><button type="submit">Sign in</button></form><script>window.submits=0;document.querySelector("form").onsubmit=()=>{window.submits++;return false;};</script>'));
   app.focus({steal:true});window.focus();window.webContents.focus();await click('document.querySelector("#email")');await until('shadow?.querySelectorAll(".suggestion-card").length===4');
-  assert.ok((await query('Array.from(shadow.querySelectorAll(".suggestion-card")).map(card=>card.title).join(";")')).includes('Sales · @sales'));assert.ok(!(await query('shadow.textContent')).includes('disposable-form-secret'));assert.ok(!(await query('shadow.textContent')).includes('Duplicate group'));
+  assert.ok((await query('Array.from(shadow.querySelectorAll(".suggestion-card")).map(card=>card.querySelector(".account-source")?.textContent).join(";")')).includes('Sales · @sales'));assert.ok(!(await query('shadow.textContent')).includes('disposable-form-secret'));assert.ok(!(await query('shadow.textContent')).includes('Duplicate group'));
   const capture=async name=>{await wait(150);if(evidence)fs.writeFileSync(path.join(evidence,`${theme}-${width}-${name}.png`),(await window.webContents.capturePage()).toPNG());};
-  assert.equal(await query('shadow.querySelector(".fill-form").textContent'),'Fill form');
-  assert.equal(await query('!!shadow.querySelector(".fill-form svg")'),false);
-  await capture('normal');const geometry=await query('(()=>{const r=shadow.querySelector(".heading>span").getBoundingClientRect();return {x:r.x,width:r.width};})()');
+  assert.equal(await query('shadow.querySelector(".fill-form")'),null,'Login suggestions fill directly without a second button');
+  assert.equal(await query('shadow.querySelector(".copy-value").getAttribute("aria-label")'),'Copy value');
+  assert.equal(await query('!!shadow.querySelector(".copy-value svg")'),true);
+  assert.ok(!(await query('shadow.textContent')).includes('Personal Profile'));
+  await capture('normal');const geometry=await query('(()=>{const r=shadow.querySelector(".suggestion-value-row>button:first-child").getBoundingClientRect();return {x:r.x,width:r.width};})()');
   const point=await query('(()=>{const r=shadow.querySelector(".suggestion-card").getBoundingClientRect();return {x:Math.round(r.x+12),y:Math.round(r.y+12)};})()');window.webContents.sendInputEvent({type:'mouseMove',...point});await capture('hover');
-  assert.deepEqual(await query('(()=>{const r=shadow.querySelector(".heading>span").getBoundingClientRect();return {x:r.x,width:r.width};})()'),geometry);
-  await query('shadow.querySelector(".fill-form").focus()');await capture('focus');assert.equal(await query('getComputedStyle(shadow.querySelector(".fill-form")).opacity'),'1');
+  assert.deepEqual(await query('(()=>{const r=shadow.querySelector(".suggestion-value-row>button:first-child").getBoundingClientRect();return {x:r.x,width:r.width};})()'),geometry);
+  await query('shadow.querySelector(".copy-value").focus()');await capture('focus');assert.equal(await query('getComputedStyle(shadow.querySelector(".copy-value")).opacity'),'1');
   const bounds=await query('(()=>{const e=shadow.querySelector(".panel"),r=e.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,overflow:e.scrollWidth>e.clientWidth};})()');assert.ok(bounds.left>=0&&bounds.right<=bounds.viewport);assert.equal(bounds.overflow,false);
-  await click('Array.from(shadow.querySelectorAll(".suggestion-card")).find(card=>card.title.includes("Sales · @sales")).querySelector(".fill-form")');await until('document.querySelector("#email").value==="sales@example.test"');assert.equal(await query('document.querySelector("#password").value'),'disposable-form-secret');assert.equal(await query('submissions'),0);
+  await click('Array.from(shadow.querySelectorAll(".suggestion-card")).find(card=>card.querySelector(".account-source")?.textContent.includes("Sales · @sales")).querySelector(".saved-value")');await until('document.querySelector("#email").value==="sales@example.test"');assert.equal(await query('document.querySelector("#password").value'),'disposable-form-secret');assert.equal(await query('submissions'),0);
  }
  console.log(JSON.stringify({passed:true,checks:['capture-phase password focus','reopen focused input after typing','lazy redacted password browsing','selected field only','save popup closes immediately', 'shared five-second toast countdown', 'confirmation expires automatically'],screenshot:'/tmp/kudium-autofill-password-browser.png'}));
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1);});
