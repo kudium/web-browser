@@ -18,6 +18,7 @@ const uiStylesheetVersion = createHash("sha256").update(readFileSync(new URL("..
 const analyticsScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/analytics.js", import.meta.url))).digest("hex").slice(0, 12);
 const navigationScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/navigation.js", import.meta.url))).digest("hex").slice(0, 12);
 const githubUrl = "https://github.com/kudium/web-browser";
+const hooksGithubUrl = "https://github.com/kudium/web-browser-hooks";
 const sponsorsUrl = "https://github.com/sponsors/kudium";
 const homeShowcase = [
   {image: "developer-terminal", title: "Your terminal. Your files. Your browser.", description: "Project files and a built-in terminal beside your documentation and live preview.", guide: "developer-project", label: "Terminal"},
@@ -119,6 +120,7 @@ export function Layout({
                   <a href="/docs">Documentation</a>
                   <a href="/tutorials">Tutorials</a>
                   <a href={githubUrl}>GitHub</a>
+                  <a href={hooksGithubUrl}>Hooks on GitHub</a>
                 </div>
               </details>
             </>}
@@ -132,7 +134,7 @@ export function Layout({
             {!privatePage && <nav className="footer-navigation" aria-label="Footer navigation">
               <div><h2>Browser</h2><a href="/download">Download</a><a href="/use-cases" aria-current={canonicalPath === "/use-cases" ? "page" : undefined}>Use cases</a><a href="/whats-new">What’s new</a></div>
               <div><h2>Resources</h2><a href="/tutorials">Tutorials</a><a href="/docs">Documentation</a><a href="/releases">Release history</a></div>
-              <div><h2>Project</h2><a href={githubUrl}>GitHub</a><a href={`${githubUrl}/issues`}>Report an issue</a><a href={sponsorsUrl}>Sponsor</a></div>
+              <div><h2>Project</h2><a href={githubUrl}>GitHub</a><a href={hooksGithubUrl}>Hook repository</a><a href={`${githubUrl}/issues`}>Report an issue</a><a href={sponsorsUrl}>Sponsor</a></div>
             </nav>}
           </div>
           <div className="footer-bottom">
