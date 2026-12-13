@@ -5,7 +5,7 @@ export const whatsNew = [
       ['Autofill follows your page', 'Autofill refreshes after page navigation, route changes and cached-page restores. Suggestions lead with saved values, and choosing a login fills matching fields without an extra completion dialog. Copy a single value with its separate button.'],
       ['A compact macOS AutoFill shortcut', 'On macOS Sonoma and later, a key button before Settings opens the native field menu for AutoFill and Passwords. Apple handles credential selection and authentication; this does not import or sync the Apple Passwords vault.'],
       ['Save without repeated data', 'Identical saved data is reused, while different accounts and conflicting values stay separate. Review duplicates in Personal Data to combine selected local records with a clear choice of what to retain.'],
-      ['Pin the panels you use', 'Pin panel pages to a compact tab row for quicker switching. Panel content stays available between switches, and background customizations cover the full panel height.'],
+      ['Pin the panels you use', 'Pin panel pages to a compact tab row for quicker switching. Panel content stays available between switches, background customizations cover the full panel height, and search results include each group’s AI alias.'],
       ['Clearer copy-link choices', 'Copy Link groups the cleaned page URL and the Kudium tab reference for external AI. Website parameters needed by the page are preserved.'],
     ],
   },

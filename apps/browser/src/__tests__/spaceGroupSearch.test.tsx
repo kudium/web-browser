@@ -28,6 +28,7 @@ test('results render only the matching tabs and allow opening or managing each t
     id: 'faq',
     name: 'Trading FAQ',
     sessionName: 'Research',
+    sessionSlug: 'research',
     url: 'https://example.test/faq',
     icon: '',
   } as IApp;
@@ -39,6 +40,7 @@ test('results render only the matching tabs and allow opening or managing each t
     />
   );
   expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.getByText('Research · @research').getAttribute('title')).toBe('Research · @research');
   fireEvent.click(screen.getByRole('button', { name: 'Trading FAQ' }));
   expect(select).toHaveBeenCalledWith(tab);
   fireEvent.keyDown(screen.getByRole('button'), { key: 'F10', shiftKey: true });

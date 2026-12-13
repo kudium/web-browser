@@ -48,10 +48,12 @@ export function SpaceSearchResults({
             <AppIcon icon={tab.icon} title={tab.customName || tab.name} url={tab.url} />
             <span className="space-search-result-copy">
               <span>{tab.customName || tab.name}</span>
-              <small>{tab.sessionName || tab.url}</small>
+              <small title={[tab.sessionName || tab.url, tab.sessionSlug && `@${tab.sessionSlug}`].filter(Boolean).join(' · ')}>
+                {tab.sessionName || tab.url}{tab.sessionSlug && ` · @${tab.sessionSlug}`}
+              </small>
             </span>
           </button>
-          {onReveal && <button type="button" className="space-search-result-reveal"
+          {onReveal && <button type="button" className="chrome-icon-button workspace-row-action space-search-result-reveal"
             aria-label={`Reveal ${tab.customName || tab.name} in group`}
             title="Show tab in group" onClick={() => onReveal(tab)}>
             <LocateFixed size={14} aria-hidden="true" />
