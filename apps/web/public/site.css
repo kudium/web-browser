@@ -2171,7 +2171,8 @@ header nav > .nav-quick { display: inline-flex; align-items: center; min-height:
 .nav-github { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 36px; flex-shrink: 0; color: var(--ink); }
 .nav-download-short { display: none; }
 .nav-menu { display: none; position: relative; }
-.nav-menu summary { cursor: pointer; list-style: none; padding: 12px 0; color: var(--ink); }
+.nav-menu summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 8px; color: var(--ink); }
+.nav-menu summary:hover, .nav-menu[open] summary { background: var(--surface); }
 .nav-menu summary::-webkit-details-marker { display: none; }
 .nav-menu summary:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 4px; }
 .nav-menu-links { position: absolute; right: 0; top: calc(100% + 12px); width: 220px; padding: 12px; display: grid; background: white; border: 1px solid #e5e5e7; border-radius: 14px; box-shadow: 0 12px 32px #00000012; }
