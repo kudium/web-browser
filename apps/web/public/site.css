@@ -658,10 +658,6 @@ th {
   header nav {
     gap: 18px;
   }
-  header nav > a:first-child,
-  .account-link {
-    display: none;
-  }
   .brand {
     font-size: 20px;
   }
@@ -1596,7 +1592,7 @@ header nav a:not(.nav-button):hover { color: var(--teal-ink); text-decoration: n
 .download-primary:hover, .download-options summary:hover { background: #306d69; }
 footer { border-top: 1px solid rgb(0 0 0 / 6%); padding-top: 32px; padding-bottom: 32px; font-size: 12px; }
 .account-page { background: #fafafa; }
-.account-page header nav > a:not(.account-link) { display: none; }
+.account-page header nav > a:not(.nav-quick) { display: none; }
 .account-page footer { justify-content: center; border: 0; }
 .account-page footer .brand { font-size: 14px; }
 .device-layout { min-height: calc(100svh - 150px); display: grid; place-items: center; padding: 64px 24px; }
@@ -1785,7 +1781,7 @@ footer { border-top: 1px solid rgb(0 0 0 / 6%); padding-top: 32px; padding-botto
 /* Cloud workspace: navigation, collection, and a focused document surface. */
 body:has(.cloud-workspace) { --cloud-page-width: 1320px; --cloud-page-gutter: 40px; background: #f5f6f8; }
 body:has(.cloud-workspace) header { padding-inline: max(var(--cloud-page-gutter), calc((100% - var(--cloud-page-width)) / 2 + var(--cloud-page-gutter))); background: #f5f6f8ed; border-bottom-color: #e7e8ec; }
-body:has(.cloud-workspace) header nav a:is([href='/#highlights'], [href='/tutorials'], [href='/account']) { display: none; }
+body:has(.cloud-workspace) header nav a:is([href='/#highlights'], [href='/tutorials']) { display: none; }
 body:has(.cloud-workspace) footer { background: transparent; border-top-color: #e7e8ec; }
 .account-dashboard:has(.cloud-workspace) { max-width: var(--cloud-page-width); padding: 32px var(--cloud-page-gutter) 64px; }
 .account-dashboard:has(.cloud-workspace) .account-heading { margin-bottom: 24px; flex-wrap: wrap; gap: 16px 24px; }
@@ -2171,6 +2167,7 @@ body.account-page:has(.cloud-workspace) header nav > a[href='/docs'] { display: 
 header nav { gap: 28px; white-space: nowrap; }
 header .brand, header .nav-button { flex-shrink: 0; }
 header nav > .nav-primary { display: inline-flex; }
+header nav > .nav-quick { display: inline-flex; align-items: center; min-height: 44px; }
 .nav-github { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 36px; flex-shrink: 0; color: var(--ink); }
 .nav-download-short { display: none; }
 .nav-menu { display: none; position: relative; }
@@ -2280,8 +2277,9 @@ header nav > .nav-primary { display: inline-flex; }
 }
 @media(max-width:650px) {
   header { gap: 16px; padding-inline: 20px; }
-  header nav { gap: 20px; }
+  header nav { gap: 12px; }
   header nav > .nav-primary { display: none; }
+  header nav > .nav-github { display: none; }
   .nav-menu { display: block; }
   .nav-menu-links { position: fixed; top: 64px; left: 20px; right: 20px; width: auto; max-height: calc(100svh - 84px); overflow-y: auto; }
   header .nav-button { padding: 8px 14px; font-size: 12px; }
@@ -2294,9 +2292,14 @@ header nav > .nav-primary { display: inline-flex; }
   .footer-navigation { gap: 20px; }
   .footer-bottom > span { flex-basis: 100%; }
 }
+@media(max-width:480px) {
+  .nav-download-full { display: none; }
+  .nav-download-short { display: inline; }
+}
 @media(max-width:380px) {
   header { padding-inline: 16px; gap: 12px; }
   header nav { gap: 10px; }
+  header .brand-name { display: none; }
   .nav-download-full { display: none; }
   .nav-download-short { display: inline; }
   .footer-navigation { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 28px 20px; }

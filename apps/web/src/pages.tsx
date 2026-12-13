@@ -98,21 +98,21 @@ export function Layout({
               height="31"
               alt=""
             />{" "}
-            Kudium
+            <span className="brand-name">Kudium</span>
           </a>
           <nav aria-label="Main navigation">
-            {privatePage ? <a className="account-link" href="/account">Account</a> : <>
-              <a className="nav-primary" href="/#highlights">Features</a>
-              <a className="nav-primary" href="/hooks">Hooks</a>
-              <a className="nav-primary" href="/docs" aria-current={docs ? "page" : undefined}>Docs</a>
+            {!privatePage && <a className="nav-primary" href="/#highlights">Features</a>}
+            <a className="nav-quick" href="/hooks" aria-current={canonicalPath?.startsWith('/hooks') ? 'page' : undefined}>Hooks</a>
+            {!privatePage && <a className="nav-primary" href="/docs" aria-current={docs ? "page" : undefined}>Docs</a>}
+            <a className="nav-quick account-link" href="/account" aria-current={canonicalPath?.startsWith('/account') ? 'page' : undefined}>Account</a>
+            {!privatePage && <>
               <details className="nav-menu">
-                <summary>Menu</summary>
+                <summary>More</summary>
                 <div className="nav-menu-links">
                   <a href="/#highlights">Features</a>
-                  <a href="/hooks">Hooks</a>
                   <a href="/docs">Documentation</a>
                   <a href="/tutorials">Tutorials</a>
-                  <a href="/account">Account</a>
+                  <a href={githubUrl}>GitHub</a>
                 </div>
               </details>
               <a className="nav-github" href={githubUrl} aria-label="Kudium on GitHub">
