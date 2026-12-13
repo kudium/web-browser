@@ -51,7 +51,7 @@ app.whenReady().then(async()=>{
       return new Response(JSON.stringify({commit:window.__reviewed,changes:[{slug:'new-hook',status:'created',version:1},{slug:'updated-hook',status:'updated',version:2},{slug:'same-hook',status:'unchanged',version:3}]}));};
     document.querySelector('[data-repository-preview]').click();`);
   await wait("!document.querySelector('[data-repository-sync]').disabled");
-  assert(await read("!('commit' in window.__calls[0]) && document.querySelector('[data-repository-sync]').textContent==='Publish 2 hooks' && document.querySelector('[data-repository-changes]').children.length===2 && document.querySelector('[data-repository-unchanged-list]').children.length===1"));
+  assert(await read("!('commit' in window.__calls[0]) && !document.querySelector('[data-repository-sync]').hasAttribute('data-disabled') && document.querySelector('[data-repository-sync]').textContent==='Publish 2 hooks' && document.querySelector('[data-repository-changes]').children.length===2 && document.querySelector('[data-repository-unchanged-list]').children.length===1"));
   await capture('repository-changes-desktop');
   owner.setContentSize(390,844);
   await read("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");

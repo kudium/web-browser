@@ -84,8 +84,9 @@
     const review = repository.querySelector('.hook-repository-review');
     let reviewed;
     let busy = false;
+    const disable = (button, value) => { button.disabled = value; button.toggleAttribute('data-disabled',value); };
     const reset = () => {
-      reviewed = undefined; sync.disabled = true;
+      reviewed = undefined; disable(sync,true);
       confirm.hidden = unchanged.hidden = counts.hidden = true;
       list.replaceChildren(); unchangedList.replaceChildren(); version.replaceChildren();
     };
@@ -95,7 +96,7 @@
       const commit = dryRun ? input.value || undefined : reviewed;
       if (!dryRun && !commit) return;
       if (dryRun) reset();
-      busy = true; preview.disabled = sync.disabled = input.disabled = true;
+      busy = true; disable(preview,true); disable(sync,true); input.disabled = true;
       review.setAttribute('aria-busy', 'true');
       preview.textContent = dryRun ? 'Checking…' : 'Check for updates';
       sync.textContent = dryRun ? 'Publish changes' : 'Publishing…';
@@ -133,7 +134,7 @@
         sync.textContent = `Publish ${changed.length} ${changed.length === 1 ? 'hook' : 'hooks'}`;
         feedback(!result.changes.length ? 'No hooks belonging to your account were found in this repository version.' : !dryRun ? 'Published successfully. Installed hooks keep their usual update review.' : !changed.length ? 'Everything is up to date. There are no changes to publish.' : 'Review these changes, then publish them to the marketplace.');
       } catch (error) { reset(); feedback(error.message); }
-      finally { busy = false; review.setAttribute('aria-busy','false'); preview.textContent = 'Check for updates'; preview.disabled = input.disabled = false; sync.disabled = !reviewed; }
+      finally { busy = false; review.setAttribute('aria-busy','false'); preview.textContent = 'Check for updates'; disable(preview,false); input.disabled = false; disable(sync,!reviewed); }
     };
     repository.addEventListener('submit', event => {event.preventDefault();void run(true);});
     sync.addEventListener('click', () => {void run(false);});
