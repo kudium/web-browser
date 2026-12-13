@@ -2,7 +2,7 @@ import { createAutofillPopupPlacement, type AutofillPopupPlacement } from './aut
 import type { VaultField } from './passwordManager';
 import { compareAutofillPriority } from './autofillPriority';
 
-interface AutofillServices { addresses: boolean; cards: boolean; savePasswords: boolean }
+interface AutofillServices { addresses: boolean; cards: boolean; savePasswords: boolean; nativeAutofill?: boolean }
 
 /** Runs only in the isolated page preload; no bridge is exposed to the website. */
 export function installPersonalDataAutofill(
@@ -12,12 +12,15 @@ export function installPersonalDataAutofill(
   comparePriority = compareAutofillPriority,
 ) {
   let enabled = false;
+  let policyRevision = 0;
+  let pageURL = location.href;
   let autoOpenOnFocus = true;
   let services: AutofillServices = { addresses: true, cards: true, savePasswords: true };
   const updateServices = (next: unknown) => {
     if (!next || typeof next !== 'object' || Array.isArray(next)) return;
-    for (const key of ['addresses', 'cards', 'savePasswords'] as const) {
-      if (typeof (next as AutofillServices)[key] === 'boolean') services[key] = (next as AutofillServices)[key];
+    for (const key of ['addresses', 'cards', 'savePasswords', 'nativeAutofill'] as const) {
+      const value = (next as AutofillServices)[key];
+      if (typeof value === 'boolean') services[key] = value;
     }
   };
   const automaticFor = (input: HTMLInputElement | HTMLTextAreaElement) => {
@@ -66,10 +69,19 @@ export function installPersonalDataAutofill(
         match(field.name, field.aliases || [], info) || (control.type === 'password' && control.autocomplete !== 'new-password' && !/confirm|repeat/i.test(control.name + control.id + info.label)
           ? match(field.name, field.aliases || [], { ...info, autocomplete: 'current-password' }) : 0));
       const best = Math.max(0, ...scores);
-      return best > 0 && scores.filter((score) => score === best).length === 1;
+      const winners = record.fields.filter((_field, index) => scores[index] === best && best > 0);
+      // Passive availability omits values. Treat those candidates as distinct
+      // until actual values prove they are duplicates.
+      return best > 0 && new Set(winners.map((field, index) => field.secret || field.value === undefined ? `unknown:${index}` : field.value)).size === 1;
     });
   };
   const close = () => { cancelPopupTracking?.(); cancelPopupTracking = null; cancelPanelDrag?.(); cancelPanelDrag = null; loginPrompt = false; dragging = false; generation++; openCurrent = null; refreshQuickFill = null; updateTriggers = null; host?.remove(); host = null; root = null; };
+  const syncPage = () => {
+    if (pageURL === location.href) return false;
+    pageURL = location.href; paused = false; returningFocus = undefined;
+    close(); target = null;
+    return true;
+  };
   const position = () => {
     if (!host || !target) return;
     const rect = target.getBoundingClientRect();
@@ -211,6 +223,7 @@ export function installPersonalDataAutofill(
     // exception text that might contain website values or filesystem paths.
     const message = error instanceof Error ? error.message : '';
     const known = [
+      ['Different values match the same saved field.', 'This form has different values for the same field. Save one field at a time.'],
       ['Choose an account before saving website data.', 'Choose or fill your username first, then save the password again.'],
       ['This input is too long to save.', 'This input is too long to save. Use up to 4,096 characters.'],
       ['The target page changed.', 'The page changed while saving. Open Autofill again and retry.'],
@@ -222,25 +235,33 @@ export function installPersonalDataAutofill(
     ];
     return known.find(([match]) => message.includes(match))?.[1] || 'Unable to save to Personal Data. Try again or open Personal Data in Preferences.';
   };
-  const confirmUpdate = (panel: HTMLElement) => new Promise<boolean>((resolve) => {
+  const confirmUpdate = (panel: HTMLElement, result?: { changedFields?: string[]; addedFields?: string[]; recordTitle?: string; account?: string }) => new Promise<boolean>((resolve) => {
     const prompt = document.createElement('div'); prompt.className = 'update-confirmation';
-    prompt.append(notice('Matching fields already exist for this website. Update them with the new values?'));
+    const names = result?.changedFields?.slice(0, 5).map(name => name.slice(0, 120));
+    const additions = result?.addedFields?.slice(0, 5).map(name => name.slice(0, 120));
+    if (result?.recordTitle) prompt.append(notice(`Update ${result.recordTitle.slice(0, 120)}${result.account && !result.recordTitle.includes(result.account) ? ` (${result.account.slice(0, 120)})` : ''}`));
+    prompt.append(notice(names?.length
+      ? `Replace the saved ${names.join(', ')} for this website with the new values?`
+      : 'Matching fields already exist for this website. Update them with the new values?'));
+    if (additions?.length) prompt.append(notice(`Add: ${additions.join(', ')}.`));
+    prompt.append(notice('Other saved fields will be kept.'));
     const finish = (answer: boolean) => { prompt.remove(); resolve(answer); };
     const update = button('Update existing data', () => finish(true));
     prompt.append(update, button('Cancel', () => finish(false))); panel.append(prompt); update.focus();
   });
-  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:12px;font-weight:500;color:light-dark(#202124,#f4f4f5)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:auto;height:26px;padding:3px 7px;font-size:11px;font-weight:500;white-space:nowrap;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 78px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
+  const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:11px;font-weight:400;color:light-dark(#62656d,#b6b9c2)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:auto;height:26px;padding:3px 7px;font-size:11px;font-weight:500;white-space:nowrap;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 78px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
+  const copyStyles = `.panel.native-autofill-enabled{display:flex;flex-direction:column;overflow:hidden}.panel.native-autofill-enabled>.header{flex-shrink:0}.native-autofill-content{overflow:auto;overflow-x:hidden;min-height:0;flex:1 1 auto}.panel .header-actions button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:1px}.panel .native-autofill:disabled{opacity:.5;cursor:default}.panel .native-autofill-error{flex-shrink:0;padding:6px 8px}.update-confirmation .message{padding:4px 8px}.suggestion-value-row{position:relative}.suggestion-value-row>button:first-child{width:100%;background:transparent}.panel .copy-value{position:absolute;right:0;top:50%;transform:translateY(-50%);width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:4px;background:transparent;opacity:0;pointer-events:none}.copy-value svg{display:block;flex:0 0 14px}.suggestion-card:hover .copy-value,.suggestion-card:focus-within .copy-value,.copy-value:disabled{opacity:1;pointer-events:auto}.panel .copy-value:hover,.panel .copy-value:focus-visible{background:light-dark(#0000000c,#ffffff15)}.suggestion-card:hover .suggestion-value-row>button:first-child,.suggestion-card:focus-within .suggestion-value-row>button:first-child{mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}@media(hover:none){.panel .copy-value{opacity:1;pointer-events:auto}}`;
   const applyPanelStyles = (shadow: ShadowRoot) => {
     // Inline <style> elements remain subject to the website's CSP inside
     // a closed shadow root. Constructed sheets keep browser UI styled on
     // sites that require a nonce or disallow inline styles entirely.
     if (typeof CSSStyleSheet.prototype.replaceSync === 'function' && 'adoptedStyleSheets' in shadow) {
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(panelStyles);
+      sheet.replaceSync(panelStyles + copyStyles);
       shadow.adoptedStyleSheets = [sheet];
     } else {
       const style = document.createElement('style');
-      style.textContent = panelStyles;
+      style.textContent = panelStyles + copyStyles;
       shadow.append(style);
     }
   };
@@ -263,7 +284,7 @@ export function installPersonalDataAutofill(
       if (!event.isTrusted || !root) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishInput(input); return; }
       const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('.panel button')).filter((button) =>
-        !button.disabled && !button.closest('[hidden]') && !button.classList.contains('close'));
+        !button.disabled && !button.closest('[hidden]') && (!button.classList.contains('close') || button.classList.contains('native-autofill')));
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && buttons.length) {
         event.preventDefault(); event.stopPropagation();
         const index = buttons.indexOf(root.activeElement as HTMLButtonElement);
@@ -298,17 +319,7 @@ export function installPersonalDataAutofill(
       loading.append(spinner, loadingLabel); content.append(loading);
       const header = document.createElement('div'); header.className = 'header'; makePanelDraggable(panel, header, input);
       const title = document.createElement('span'); title.textContent = 'Personal Data';
-      const dismiss = button('Close', () => {
-        if (panel.querySelector('.dismissal')) { paused = true; close(); return; }
-        content.hidden = true;
-        const choices = document.createElement('div'); choices.className = 'dismissal';
-        const message = notice('Hide autofill until this page reloads, or disable it for this website?');
-        choices.append(message, button('Hide for now', () => { paused = true; close(); }), button('Disable for this website', async () => {
-          try { await bridge.invoke('personal-data-autofill-disable-site'); paused = true; close(); }
-          catch { if (generation === current) { message.textContent = 'Unable to update website preference. Try again.'; message.className = 'message message-error'; message.setAttribute('role', 'alert'); } }
-        }), button('Cancel', () => { choices.remove(); content.hidden = false; dismiss.focus(); }));
-        panel.append(choices); choices.querySelector('button')?.focus();
-      });
+      const dismiss = button('Close', () => { paused = true; close(); });
       dismiss.className = 'close'; dismiss.setAttribute('aria-label', 'Close Personal Data'); dismiss.title = 'Close';
       dismiss.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 16 16M20 4 4 20"/></svg>';
       const save = button('Save input for this website', async () => {
@@ -332,7 +343,7 @@ export function installPersonalDataAutofill(
           if (generation !== current) return;
           if (result?.needsUpdate) {
             content.hidden = true;
-            const confirmed = await confirmUpdate(panel);
+            const confirmed = await confirmUpdate(panel, result);
             if (generation !== current) return;
             content.hidden = false;
             if (!confirmed) return;
@@ -353,6 +364,39 @@ export function installPersonalDataAutofill(
       manage.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>';
       const headerActions = document.createElement('div'); headerActions.className = 'header-actions'; headerActions.append(save, manage, dismiss);
       header.append(title, headerActions); panel.append(header, content); root?.append(panel);
+      if (services.nativeAutofill === true) {
+        panel.classList.add('native-autofill-enabled');
+        content.className = 'native-autofill-content';
+        const native = button('macOS AutoFill…', async () => {
+          if (native.disabled || generation !== current || target !== input || !usable(input)) return;
+          panel.querySelector('.native-autofill-error')?.remove();
+          native.disabled = true; native.setAttribute('aria-busy', 'true');
+          returningFocus = document.activeElement !== input ? input : undefined;
+          input.focus();
+          const rect = input.getBoundingClientRect();
+          panel.style.visibility = 'hidden';
+          try {
+            const opened = await bridge.invoke('personal-data-autofill-native-menu', {
+              x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+            });
+            if (generation !== current) return;
+            if (opened !== true) throw new Error('Native AutoFill unavailable');
+            finishInput(input);
+          } catch {
+            if (generation === current) {
+              panel.style.visibility = '';
+              const error = notice('Unable to open macOS AutoFill. Focus the field and try again.', 'error');
+              error.classList.add('native-autofill-error'); panel.insertBefore(error, content);
+              native.disabled = false; native.focus();
+            }
+          } finally { native.disabled = false; native.removeAttribute('aria-busy'); }
+        });
+        native.className = 'close native-autofill';
+        native.setAttribute('aria-label', 'macOS AutoFill');
+        native.title = 'macOS AutoFill';
+        native.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="5"/><path d="M11.5 11.5 21 2m-4 4 3 3m-6 0 3 3"/></svg>';
+        headerActions.insertBefore(native, manage);
+      }
       trackPopup(panel, input);
       if (!panel.isConnected) return;
       if (manual === 'save' || manual === 'save-form' || manual === 'save-page') { await actions.get(save)?.(); return; }
@@ -386,7 +430,7 @@ export function installPersonalDataAutofill(
               let result = await bridge.invoke('personal-data-autofill-save-password', payload);
               if (generation !== current) return;
               if (result?.needsUpdate) {
-                if (!await confirmUpdate(panel) || generation !== current) return;
+                if (!await confirmUpdate(panel, result) || generation !== current) return;
                 result = await bridge.invoke('personal-data-autofill-save-password', { ...payload, confirmUpdate: true });
               }
               password = '';
@@ -397,7 +441,7 @@ export function installPersonalDataAutofill(
         }));
       };
 
-      type FillRecord = { sourceGroup?: {name: string; slug: string}; browserData?: boolean; currentGroup?: boolean; id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
+      type FillRecord = { origin?: string; sourceGroup?: {name: string; slug: string}; browserData?: boolean; currentGroup?: boolean; id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
       const noMatches = () => {
         content.querySelector('.no-form-matches')?.remove();
         const message = notice('No matching fields available to fill.');
@@ -405,7 +449,8 @@ export function installPersonalDataAutofill(
         content.querySelectorAll('.fill-form').forEach((entry) => entry.remove());
         refreshQuickFill?.();
       };
-      const fillForm = async (record: FillRecord, supplemental: FillRecord[] = []) => {
+      const finishFilledForm = () => finishInput(input);
+      const fillForm = async (record: FillRecord, supplemental: FillRecord[] = [], selected?: VaultField) => {
         const form = input.form;
         if (!form) return;
         const controls = Array.from(form.elements).filter(usable);
@@ -424,12 +469,21 @@ export function installPersonalDataAutofill(
           for (const control of controls) {
             if (record.kind === 'login' && control.value) continue;
             const info = descriptor(control);
+            if (control === input && selected && !selected.secret && match(selected.name, selected.aliases || [], info) > 0) {
+              values.push({ control, value: selected.value }); continue;
+            }
             const candidates = record.fields.map((field) => ({ field, score:
               control.type === 'password' && !field.secret ? 0 :
               match(field.name, field.aliases || [], info) || (control.type === 'password' && control.autocomplete !== 'new-password' && !/confirm|repeat/i.test(control.name + control.id + info.label)
                 ? match(field.name, field.aliases || [], { ...info, autocomplete: 'current-password' }) : 0) }));
             const best = Math.max(0, ...candidates.map((entry) => entry.score));
-            const winners = candidates.filter((entry) => entry.score === best && best > 0);
+            const seen = new Set<string>();
+            const winners = candidates.filter(entry => {
+              if (entry.score !== best || best <= 0) return false;
+              if (entry.field.secret) return true;
+              if (seen.has(entry.field.value)) return false;
+              seen.add(entry.field.value); return true;
+            });
             if (winners.length === 1) {
               const field = winners[0].field;
               let value = field.value;
@@ -480,8 +534,32 @@ export function installPersonalDataAutofill(
             return;
           }
           if (!filled) { noMatches(); return; }
-          finishInput(input);
+          finishFilledForm();
         } catch { if (generation === current) content.append(notice('Unable to fill this form. Unlock Personal Data and try again.', 'error')); }
+      };
+      const loginForm = !!input.form && Array.from(input.form.elements).filter(usable)
+        .some(control => control.type === 'password' && control.autocomplete !== 'new-password');
+      const valueRow = (entry: HTMLButtonElement, record: FillRecord, field?: FillRecord['fields'][number]) => {
+        const row = document.createElement('div'); row.className = 'suggestion-value-row'; row.append(entry);
+        if (field?.fieldIndex === undefined && record.kind !== 'login') return row;
+        const copy = button('Copy value', async () => {
+          if (!enabled || generation !== current || !input.isConnected || copy.disabled) return;
+          copy.disabled = true;
+          try {
+            await bridge.invoke('personal-data-autofill-copy', { id: record.id,
+              ...(field ? { fieldIndex: field.fieldIndex } : { identity: input.type === 'password' ? 'password' : 'username' }),
+              ...(record.related ? { related: true } : {}) });
+            if (generation === current && copy.isConnected) {
+              copy.title = 'Copied'; copy.setAttribute('aria-label', 'Value copied');
+            }
+          } catch {
+            if (generation === current) content.append(notice('Unable to copy this value. Unlock Personal Data and try again.', 'error'));
+          } finally { copy.disabled = false; }
+        });
+        copy.className = 'chrome-icon-button workspace-row-action copy-value';
+        copy.setAttribute('aria-label', 'Copy value'); copy.title = 'Copy value';
+        copy.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+        row.append(copy); return row;
       };
       let watchdog: ReturnType<typeof setInterval> | undefined;
       try {
@@ -526,7 +604,7 @@ export function installPersonalDataAutofill(
               const fields = record.fields.filter((field) => !field.secret && field.value &&
                 [record.title, field.name, ...(field.aliases || []), field.value].join(' ').toLocaleLowerCase().includes(query));
               if (!fields.length) continue;
-              const heading = document.createElement('div'); heading.className = 'heading'; heading.textContent = record.sourceLabel ? `${record.title} · ${record.sourceLabel}` : record.title; results.append(heading);
+              const heading = document.createElement('div'); heading.className = 'heading'; heading.textContent = record.sourceLabel && record.sourceLabel.toLowerCase() !== 'browser data' ? `${record.title} · ${record.sourceLabel}` : record.title; results.append(heading);
               for (const field of fields) {
                 const entry = button(field.name, () => {
                   if (!enabled || generation !== current || !input.isConnected) return;
@@ -581,7 +659,7 @@ export function installPersonalDataAutofill(
                     } catch { if (generation === current && search.isConnected) results.append(notice('Unable to fill this password. Unlock Personal Data and try again.', 'error')); }
                   });
                   const source = document.createElement('span'); source.className = 'value';
-                  source.textContent = [record.origin || record.title, record.fields.length > 1 ? field.name : '', record.sourceLabel].filter(Boolean).join(' · ');
+                  source.textContent = [record.origin || record.title, record.fields.length > 1 ? field.name : '', record.sourceLabel?.toLowerCase() !== 'browser data' ? record.sourceLabel : ''].filter(Boolean).join(' · ');
                   entry.append(source); results.append(entry);
                 }
               }
@@ -614,71 +692,126 @@ export function installPersonalDataAutofill(
           if (record.related && !relatedHeading) { const heading = document.createElement('div'); heading.className = 'heading'; heading.textContent = 'Related websites'; content.append(heading); relatedHeading = true; }
           const card = document.createElement('section'); card.className = 'suggestion-card';
           const appendSource = () => {
-            const label = record.sourceGroup ? `${record.sourceGroup.name} · @${record.sourceGroup.slug}` : record.browserData ? 'Browser data' : record.sourceLabel;
-            if (label) card.title = label;
+            const source = record.sourceGroup ? `${record.sourceGroup.name} · @${record.sourceGroup.slug}` :
+              record.sourceLabel && record.sourceLabel.toLowerCase() !== 'browser data' ? record.sourceLabel : '';
+            if (!source || record.kind === 'login') return;
+            let heading = card.querySelector<HTMLElement>('.heading');
+            if (!heading) { heading = document.createElement('div'); heading.className = 'heading'; card.append(heading); }
+            let name = heading.querySelector('span');
+            if (!name) { name = document.createElement('span'); heading.prepend(name); }
+            const label = name.textContent;
+            name.textContent = label && label !== record.sourceGroup?.name && label !== source ? `${label} · ${source}` : source;
+            heading.classList.add('account-source');
           };
           const appendCard = () => { if (card.querySelector('button')) content.append(card); };
+          // Saved form titles can contain the same account value as their fields.
+          // Keep the original record intact and remove only redundant display text.
+          const displayTitle = (values: string[]) => {
+            let label = record.title.trim();
+            for (const value of values) {
+              if (label === value) label = '';
+              else if (label.endsWith(` · ${value}`)) label = label.slice(0, -value.length - 3).trim();
+            }
+            return /^(personal profile|profile|personal data|browser data)$/i.test(label) ? '' : label;
+          };
+          const labelLogin = (entry: HTMLButtonElement) => {
+            entry.replaceChildren();
+            const value = document.createElement('span'); value.className = 'saved-value';
+            value.textContent = record.username || 'Saved login';
+            const label = document.createElement('span'); label.className = 'value';
+            const title = displayTitle(record.username ? [record.username] : []);
+            let website = ''; try { website = record.origin ? new URL(record.origin).hostname : ''; } catch { /* Saved metadata can be absent. */ }
+            label.textContent = website && title !== website ? `${website}${title ? ` · ${title}` : ''}` : title;
+            const source = record.sourceGroup ? `${record.sourceGroup.name} · @${record.sourceGroup.slug}` :
+              record.sourceLabel && record.sourceLabel.toLowerCase() !== 'browser data' ? record.sourceLabel : '';
+            if (source && label.textContent !== source && label.textContent !== record.sourceGroup?.name)
+              label.textContent = [label.textContent, source].filter(Boolean).join(' · ');
+            else if (source) label.textContent = source;
+            entry.append(value);
+            if (label.textContent) entry.append(label);
+          };
           if (input.type === 'password') {
             const secrets = record.fields.filter((field) => field.secret && field.fieldIndex !== undefined);
             if (secrets.length) {
-              const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); card.append(heading); appendSource();
+              const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.username || displayTitle([]); heading.append(name); if (name.textContent) card.append(heading); appendSource();
               for (const field of secrets) {
                 const fillMatchingForm = !!input.form && formMatches({ kind: 'knowledge', fields: [field] }, [input]);
-                card.append(button(fillMatchingForm ? `Fill form · ${field.name}` : `Fill ${field.name}`, async () => {
+                const entry = button(`Fill ${field.name}`, async () => {
                   if (fillMatchingForm) { await fillForm(record); return; }
                   try {
                     const value = await bridge.invoke('personal-data-autofill-secret', { id: record.id, fieldIndex: field.fieldIndex });
                     if (!enabled || generation !== current || !input.isConnected) return;
                     write(input, value); finishInput(input);
                   } catch { if (generation === current) content.append(notice('Unable to fill this secret. Unlock Personal Data and try again.', 'error')); }
-                }));
+                });
+                card.append(loginForm ? valueRow(entry, record, field) : entry);
               }
             }
           }
           if (record.kind === 'login') {
             if (input.type !== 'password' && record.username && (match('username', [], descriptor(input)) > 0 || match('email', [], descriptor(input)) > 0)) {
-              card.append(button(`${record.title} · ${record.username}`, async () => {
+              const entry = button(`${record.title} · ${record.username}`, async () => {
+                if (record.related && loginForm) {
+                  try {
+                    const result = await bridge.invoke('personal-data-autofill-login', { id: record.id, related: true });
+                    if (generation !== current || !input.isConnected) return;
+                    if (result.filled) finishFilledForm();
+                    else noMatches();
+                  } catch { if (generation === current) content.append(notice('Unlock Personal Data to fill this login.', 'error')); }
+                  return;
+                }
                 if (input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
                   await fillForm(record); return;
                 }
                 void bridge.invoke('personal-data-login-identity', { id: record.id }).catch(() => {});
                 write(input, record.username!); finishInput(input);
-              }));
+              });
+              labelLogin(entry); card.append(valueRow(entry, record));
             }
             if (input.type === 'password' && input.autocomplete !== 'new-password') {
               const entry = button(`${record.title} · ${record.username || 'Saved login'}`, async () => {
                 try {
                   const result = await bridge.invoke('personal-data-autofill-login', record.related ? { id: record.id, related: true } : record.id);
                   if (generation !== current) return;
-                  if (result.filled) { finishInput(input); }
+                  if (result.filled) { finishFilledForm(); }
                   else content.append(notice('No matching login fields.', 'error'));
                 } catch { if (generation === current) content.append(notice('Unlock Personal Data to fill this login.', 'error')); }
               });
-              card.append(entry);
+              labelLogin(entry); card.append(valueRow(entry, record));
             }
             appendSource();
             appendCard();
             continue;
           }
           if (input.type === 'password') { appendCard(); continue; }
-          const matches = record.fields.filter((field) => !field.secret && !!field.value).map((field) => ({ field, score: match(field.name, field.aliases || [], descriptor(input)) })).filter((entry) => entry.score > 0);
+          const seenValues = new Set<string>();
+          const matches = record.fields.filter((field) => !field.secret && !!field.value)
+            .map((field) => ({ field, score: match(field.name, field.aliases || [], descriptor(input)) }))
+            .filter(({ field, score }) => {
+              if (score <= 0 || seenValues.has(field.value)) return false;
+              seenValues.add(field.value); return true;
+            });
           if (!matches.length) continue;
-          const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.title; heading.append(name); card.append(heading); appendSource();
+          const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = displayTitle(matches.map(({ field }) => field.value)); heading.append(name); if (name.textContent) card.append(heading); appendSource();
           for (const { field } of matches) {
-            const entry = button(field.value, () => {
+            const entry = button(field.value, async () => {
+              if (loginForm && input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
+                await fillForm(record, [], field); return;
+              }
               if (match('username', [], descriptor(input)) > 0 || match('email', [], descriptor(input)) > 0)
                 void bridge.invoke('personal-data-login-identity', { id: record.id }).catch(() => {});
               write(input, field.value); finishInput(input);
             });
             entry.className = 'saved-value';
-            entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); card.append(entry);
+            entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); card.append(loginForm ? valueRow(entry, record, field) : entry);
           }
-          if (input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
+          if (!loginForm && input.form && formMatches(record, Array.from(input.form.elements).filter(usable))) {
             const fill = button('Fill form', () => { void fillForm(record); });
             fill.className = 'fill-form';
             fill.setAttribute('aria-label', `Fill form: ${record.title}`);
             fill.title = 'Fill this form';
             heading.append(fill);
+            if (!heading.isConnected && !card.contains(heading)) card.prepend(heading);
           }
           appendCard();
         }
@@ -760,6 +893,7 @@ export function installPersonalDataAutofill(
             if (revision !== request || root !== owner || !control.isConnected || !input.isConnected || !input.form || automaticFor(input) || !enabled || paused || disposed) return;
             const controls = Array.from(input.form.elements).filter(usable);
             if (Array.isArray(records) && records.some((record) => formMatches(record, controls))) control.append(quick);
+            return undefined;
           }).catch(() => {});
         };
         refreshQuickFill();
@@ -832,7 +966,7 @@ export function installPersonalDataAutofill(
           if (!panel.isConnected) return;
           if (result?.needsUpdate) {
             title.textContent = 'Update login?';
-            if (!await confirmUpdate(panel) || !panel.isConnected) { save.disabled = false; return; }
+            if (!await confirmUpdate(panel, result) || !panel.isConnected) { save.disabled = false; return; }
             result = await bridge.invoke('personal-data-login-save', { confirmUpdate: true });
           }
           if (!panel.isConnected) return;
@@ -899,6 +1033,7 @@ export function installPersonalDataAutofill(
   };
   document.addEventListener('submit', onSubmit, true);
   const onFocus = (event: FocusEvent) => {
+    syncPage();
     const focused = (event.composedPath()[0] || event.target) as Element;
     if (focused === returningFocus) { returningFocus = undefined; return; }
     returningFocus = undefined;
@@ -907,6 +1042,7 @@ export function installPersonalDataAutofill(
     else close();
   };
   const onPointer = (event: Event) => {
+    syncPage();
     if (loginPrompt || event.target === host) return;
     const input = (event.composedPath?.()[0] || event.target) as Element;
     const scope = input?.getRootNode?.();
@@ -934,7 +1070,14 @@ export function installPersonalDataAutofill(
   document.addEventListener('pointerdown', onPointer, true);
   document.addEventListener('keydown', onKey);
   const closeField = () => { if (!loginPrompt) close(); };
-  addEventListener('scroll', closeField, true); addEventListener('resize', closeField); addEventListener('pagehide', close);
+  const onPageHide = () => { paused = false; returningFocus = undefined; close(); target = null; };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (!event.persisted || disposed) return;
+    paused = false; returningFocus = undefined; close(); target = null;
+    void refreshPolicy();
+  };
+  addEventListener('scroll', closeField, true); addEventListener('resize', closeField); addEventListener('pagehide', onPageHide);
+  addEventListener('pageshow', onPageShow);
   window.visualViewport?.addEventListener('scroll', closeField); window.visualViewport?.addEventListener('resize', closeField);
   bridge.on('personal-data-autofill-command', (_event, command) => {
     if (!enabled || disposed || !command || typeof command !== 'object' || !['pick', 'save', 'fill', 'save-form', 'save-page'].includes(command.action)) return;
@@ -947,6 +1090,9 @@ export function installPersonalDataAutofill(
     void openCurrent?.(command.action === 'fill', false, command.action === 'fill' ? undefined : command.action);
   });
   bridge.on('personal-data-autofill-enabled', (_event, next, focus, policy) => {
+    if (disposed) return;
+    policyRevision++;
+    const pageChanged = syncPage();
     updateServices(policy);
     if (!services.savePasswords) {
       watchingLogin = false; loginAttempt++; loginObserver?.disconnect(); clearTimeout(loginTimer); clearTimeout(loginExpiry);
@@ -962,7 +1108,7 @@ export function installPersonalDataAutofill(
     enabled = next === true;
     if (enabled) void startLoginWatch();
     if (!enabled) close();
-    else if (!wasEnabled && !paused && usable(document.activeElement) && recognized(document.activeElement)) show(document.activeElement);
+    else if ((!wasEnabled || pageChanged || !host?.isConnected) && !paused && usable(document.activeElement) && recognized(document.activeElement)) show(document.activeElement);
     else updateTriggers?.();
   });
   bridge.on('personal-data-autofill-authenticating', (_event, waiting) => {
@@ -982,19 +1128,27 @@ export function installPersonalDataAutofill(
     popupPlacement = { side: saved.side, x: saved.x, y: saved.y };
     const panel = root?.querySelector<HTMLDivElement>('.panel');
     if (!loginPrompt && panel && target?.isConnected && !placePopup(panel, target)) panel.remove();
+    return undefined;
   }).catch(() => {});
   void bridge.invoke('personal-data-autofill-position').then((saved) => {
     if (disposed || movedPlacement || !saved || !['left', 'right'].includes(saved.side) || !Number.isFinite(saved.x) || !Number.isFinite(saved.y)) return;
     placement = saved; position();
+    return undefined;
   }).catch(() => {});
-  void Promise.all([bridge.invoke('personal-data-autofill-enabled'), bridge.invoke('personal-data-autofill-focus')]).then(([next, focus]) => {
-    autoOpenOnFocus = focus !== false && focus?.onFocus !== false;
-    updateServices(focus);
-    if (disposed) return;
-    enabled = next === true;
-    if (enabled) void startLoginWatch();
-    if (enabled && !paused && usable(document.activeElement) && recognized(document.activeElement)) show(document.activeElement);
-  }).catch(() => {});
+  const refreshPolicy = () => {
+    const revision = ++policyRevision;
+    const expected = location.href;
+    return Promise.all([bridge.invoke('personal-data-autofill-enabled'), bridge.invoke('personal-data-autofill-focus')]).then(([next, focus]) => {
+      if (disposed || revision !== policyRevision || expected !== location.href) return;
+      autoOpenOnFocus = focus !== false && focus?.onFocus !== false;
+      updateServices(focus);
+      enabled = next === true;
+      if (enabled) void startLoginWatch();
+      if (enabled && !paused && usable(document.activeElement) && recognized(document.activeElement)) show(document.activeElement);
+      return undefined;
+    }).catch(() => {});
+  };
+  void refreshPolicy();
   return () => {
     disposed = true; enabled = false; close();
     clearTimeout(loginTimer); clearTimeout(loginExpiry); loginObserver?.disconnect(); document.removeEventListener('submit', onSubmit, true);
@@ -1002,7 +1156,8 @@ export function installPersonalDataAutofill(
     document.removeEventListener('input', onTyping); document.removeEventListener('focusin', onFocus, true);
     document.removeEventListener('pointerdown', onPointer, true);
     document.removeEventListener('keydown', onKey);
-    removeEventListener('scroll', closeField, true); removeEventListener('resize', closeField); removeEventListener('pagehide', close);
+    removeEventListener('scroll', closeField, true); removeEventListener('resize', closeField); removeEventListener('pagehide', onPageHide);
+    removeEventListener('pageshow', onPageShow);
     window.visualViewport?.removeEventListener('scroll', closeField); window.visualViewport?.removeEventListener('resize', closeField);
   };
 }

@@ -115,7 +115,8 @@ it('browses metadata, searches and prioritizes matching items and permits explic
   fireEvent.click(
     screen.getAllByRole('button', { name: /Fill Example account/ })[0],
   );
-  await screen.findByText('Filled 2 fields.');
+  await waitFor(() => expect(screen.getAllByRole('button', {name:/Fill Example account/})[0]).toBeEnabled());
+  expect(screen.queryByText('Filled 2 fields.')).toBeNull();
   expect(api).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'fill',

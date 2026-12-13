@@ -10,6 +10,7 @@ import {
 import {
   showBrowserContextMenu,
   fillFormMenu,
+  BrowserContextMenuOptions,
 } from '../main/browserContextMenu';
 
 jest.mock('electron', () => ({
@@ -33,6 +34,7 @@ const contents = {
   removeListener: jest.fn(),
   isDestroyed: () => false,
   getURL: () => 'https://example.com/page',
+  mainFrame: {},
   focus: jest.fn(),
   copy: jest.fn(),
   paste: jest.fn(),
@@ -45,6 +47,7 @@ function menu(
   hookActions: any[] = [],
   addSelection?: (kind: 'note' | 'today' | 'append', text: string) => void,
   appendKind?: 'note' | 'todo',
+  options: BrowserContextMenuOptions = {},
 ) {
   showBrowserContextMenu(
     owner as unknown as BrowserWindow,
@@ -63,11 +66,66 @@ function menu(
     undefined,
     addSelection,
     appendKind,
+    options,
   );
-  return (Menu.buildFromTemplate as jest.Mock).mock.calls.at(-1)[0];
+  return (Menu.buildFromTemplate as jest.Mock).mock.calls.at(-1)?.[0];
 }
 
 beforeEach(() => jest.clearAllMocks());
+
+test('native OS features receive the requesting iframe instead of the main frame', () => {
+  const frame = {
+    isDestroyed: () => false,
+    detached: false,
+    top: contents.mainFrame,
+  } as ContextMenuParams['frame'];
+  menu({ frame });
+  const nativeMenu = (Menu.buildFromTemplate as jest.Mock).mock.results.at(
+    -1,
+  )!.value;
+  expect(nativeMenu.popup).toHaveBeenCalledWith({ window: owner, frame });
+});
+
+test.each(['removed', 'destroyed', 'detached', 'unrelated', 'unreadable'])(
+  'a %s requesting frame does not open a menu against another field',
+  (state) => {
+    const frame =
+      state === 'removed'
+        ? null
+        : ({
+            isDestroyed: () => state === 'destroyed',
+            detached: state === 'detached',
+            get top() {
+              if (state === 'unreadable') throw new Error('Frame was removed');
+              return state === 'unrelated' ? {} : contents.mainFrame;
+            },
+          } as ContextMenuParams['frame']);
+    menu({ frame });
+    expect(Menu.buildFromTemplate).not.toHaveBeenCalled();
+    expect(contents.focus).not.toHaveBeenCalled();
+  },
+);
+
+test('a menu without a requesting frame does not guess a native target', () => {
+  menu();
+  const nativeMenu = (Menu.buildFromTemplate as jest.Mock).mock.results.at(
+    -1,
+  )!.value;
+  expect(nativeMenu.popup).toHaveBeenCalledWith({ window: owner });
+});
+
+test('callers can explicitly omit native frame augmentation', () => {
+  const frame = {
+    isDestroyed: () => false,
+    detached: false,
+    top: contents.mainFrame,
+  } as ContextMenuParams['frame'];
+  menu({ frame }, [], undefined, undefined, { useFrame: false });
+  const nativeMenu = (Menu.buildFromTemplate as jest.Mock).mock.results.at(
+    -1,
+  )!.value;
+  expect(nativeMenu.popup).toHaveBeenCalledWith({ window: owner });
+});
 
 test('clean-link action copies the clicked link without changing its destination', () => {
   const url = 'https://example.com/path?item=42&utm_source=mail';
@@ -78,6 +136,51 @@ test('clean-link action copies the clicked link without changing its destination
   );
   items.find((entry: any) => entry.label === 'Open Link in New Tab').click();
   expect(openTab).toHaveBeenLastCalledWith(url);
+});
+
+test('Copy Link groups the page URL and AI reference without copying on menu open', () => {
+  const reference = jest.fn();
+  menu({}, [], undefined, undefined, { copyReference: reference });
+  const entries = (Menu.buildFromTemplate as jest.Mock).mock.calls.at(-1)![0];
+  const copy = entries.find((entry: any) => entry.label === 'Copy Link');
+  expect(copy.submenu.map((entry: any) => entry.label)).toEqual([
+    'Page URL',
+    'For AI',
+  ]);
+  expect(reference).not.toHaveBeenCalled();
+  expect(clipboard.writeText).not.toHaveBeenCalled();
+  copy.submenu[0].click();
+  expect(clipboard.writeText).toHaveBeenLastCalledWith(
+    'https://example.com/page',
+  );
+  copy.submenu[1].click();
+  expect(reference).toHaveBeenCalledTimes(1);
+  expect(
+    menu().find((entry: any) => entry.label === 'Copy Link').submenu,
+  ).toBeUndefined();
+});
+
+test('nested AI copy respects the menu freshness guard', () => {
+  const reference = jest.fn();
+  let current = true;
+  const entries = menu({}, [], undefined, undefined, {
+    copyReference: reference,
+    isCurrent: () => current,
+  });
+  current = false;
+  const copy = entries.find((entry: any) => entry.label === 'Copy Link');
+  copy.submenu[0].click();
+  copy.submenu[1].click();
+  expect(reference).not.toHaveBeenCalled();
+  expect(clipboard.writeText).not.toHaveBeenCalled();
+});
+
+test('a clicked link keeps the page copy action distinct from the link target', () => {
+  const entries = menu({ linkURL: 'https://other.test/target' });
+  expect(entries.some((entry: any) => entry.label === 'Copy Page Link')).toBe(
+    true,
+  );
+  expect(entries.some((entry: any) => entry.label === 'Copy Link')).toBe(false);
 });
 
 test('page menu includes navigation, saving, printing, extensions and inspection', () => {

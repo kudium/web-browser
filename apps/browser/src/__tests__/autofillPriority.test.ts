@@ -134,7 +134,7 @@ it.each([
           (button) => button.textContent || '',
         );
         const saved = labels.findIndex(
-          (label) => label === 'Fill form · Password',
+          (label) => label === 'Fill Password',
         );
         const generate = labels.indexOf('Generate strong password');
         expect(saved).toBeGreaterThanOrEqual(0);
@@ -177,7 +177,7 @@ it.each([
         expect(headings).toEqual(mode === 'group picker' ? ['Business account', 'Website account', 'Personal Profile'] : ['Website account', 'Personal Profile']);
         if (mode === 'group picker') {
           const otherAccount = [...shadow.querySelectorAll('.heading')].find(element => element.textContent?.includes('Website account'))!;
-          const fillOther = otherAccount.querySelector('button')!;
+          const fillOther = otherAccount.closest('.suggestion-card')!.querySelector('.saved-value')!;
           clicks.get(fillOther)!({ isTrusted: true } as Event);
           await flush();
           expect(fields[0].value).toBe('website@example.test');
@@ -186,9 +186,9 @@ it.each([
           return;
         }
         const fill = [...shadow.querySelectorAll('button')].find(
-          (button) => button.className === 'fill-form',
+          (button) => button.getAttribute('aria-label') === 'Fill email: website@example.test',
         )!;
-        expect(fill.textContent).toBe('Fill form');
+        expect(fill.textContent).toBe('website@example.test');
         clicks.get(fill)!({ isTrusted: true } as Event);
         await flush();
       } else if (mode === 'multiple websites') {

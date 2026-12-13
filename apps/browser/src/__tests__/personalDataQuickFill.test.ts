@@ -8,6 +8,8 @@ it.each([
   ['empty login', [{ kind: 'login', canFillLogin: false, fields: [] }], false],
   ['unrelated fields', [{ kind: 'profile', fields: [{ name: 'tel' }] }], false],
   ['ambiguous fields', [{ kind: 'profile', fields: [{ name: 'email' }, { name: 'email' }] }], false],
+  ['equal known values', [{ kind: 'profile', fields: [{ name: 'email', value: 'same@example.test' }, { name: 'email', value: 'same@example.test' }] }], true],
+  ['different known values', [{ kind: 'profile', fields: [{ name: 'email', value: 'first@example.test' }, { name: 'email', value: 'second@example.test' }] }], false],
   ['matching profile', [{ kind: 'profile', fields: [{ name: 'email' }] }], true],
   ['matching login', [{ kind: 'login', fields: [] }], true],
 ] as const)('shows the form shortcut only when usable: %s', async (_label, records, expected) => {

@@ -51,3 +51,33 @@ Apple accepted a correction submission with request ID **`XDL783F4J3`**, explici
 The correction replaces the inaccessible/incorrect GitHub reviewer links with https://browser.kudium.com/ (product and public downloads) and https://kudium.com/ (company). It states that HTTP/HTTPS scheme declaration and external URL handling are implemented, virtual-authenticator WebAuthn tests pass, and native Apple credential integration remains incomplete pending approval and signed testing.
 
 The first correction attempt was rejected because the bundle ID was not associated with the signed-in team. The developer portal did not list Kudium Browser, contrary to the old registration note. The explicit App ID `com.kudium.kudiumbrowser` was successfully registered under Kudium LTD (`79VCL28M9P`) on November 8 with iCloud / CloudKit capability selected, then the correction was accepted. Container association, provisioning and real cloud integration are separate remaining tasks.
+
+## Live status verified December 13, 2026
+
+Using the signed-in Ego Lite browser, opened Kudium LTD's explicit App ID
+`com.kudium.kudiumbrowser`, selected Capability Requests, and opened the
+Web Browser Public Key Credential Requests history. Apple's portal shows:
+
+- Request ID: `XDL783F4J3`
+- Requested at: November 8, 2026
+- Type: Bundle
+- Status: Submitted
+
+The visible history contains this request and does not show an approval,
+rejection or additional-information decision. This confirms submission status,
+not the internal stage or timing of Apple's review. No new request was sent,
+and no capability or App ID configuration was changed.
+
+## Support follow-up sent December 13, 2026
+
+Sent a message through the existing Apple Developer Support Entitlements case
+`103030780333` using Ego Lite. The message references capability requests
+`XDL783F4J3` and `3PJLSLF88K`, the current Submitted status, Kudium's team/bundle
+identity and public product links. It asks whether the request is with the
+appropriate review team, whether information or action is missing, the expected
+review timeline, and whether the correction and original requests are associated.
+
+Apple displayed “Thanks for contacting us.” and “We’ll review your message and
+get back to you as soon as possible.” This confirms receipt of the follow-up,
+not entitlement approval or a promised response deadline. No duplicate
+entitlement application was submitted.

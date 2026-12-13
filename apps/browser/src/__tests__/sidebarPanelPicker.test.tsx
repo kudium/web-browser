@@ -95,3 +95,20 @@ test('a reveal request selects Autofill in an already mounted Panels host', () =
   view.rerender(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} autofillRequest={1} />);
   expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
 });
+
+test('pinned keyboard switching retains search, recent scroll and focus across headers', () => {
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  localStorage.setItem('kudium-sidebar-panel-pins', '["autofill","builtin:recent-tabs"]');
+  const {container} = render(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} recentTabs={{read:()=>[],subscribe:()=>()=>{},getSnapshot:()=>0,onSelect:()=>{}}} />);
+  const recent = container.querySelector<HTMLElement>('.recent-tabs-panel')!;
+  recent.scrollTop = 123;
+  fireEvent.click(container.querySelector('.pinned-panel-tabs button')!);
+  fireEvent.change(screen.getByLabelText('Retained search'), {target:{value:'Atlas'}});
+  fireEvent.keyDown(container.querySelector('.pinned-panel-tabs button')!, {key:'ArrowRight'});
+  expect(document.activeElement).toHaveTextContent('Recent tabs');
+  expect(container.querySelector('.recent-tabs-panel')).toBe(recent);
+  expect(recent.scrollTop).toBe(123);
+  fireEvent.keyDown(document.activeElement!, {key:'ArrowLeft'});
+  expect(document.activeElement).toHaveTextContent('Autofill');
+  expect(screen.getByLabelText('Retained search')).toHaveValue('Atlas');
+});

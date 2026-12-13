@@ -1,5 +1,12 @@
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { useLayoutEffect, useRef, useEffect, useState, useContext, type ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useEffect,
+  useState,
+  useContext,
+  type ReactNode,
+} from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,9 +18,15 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
-import { RECENT_TABS_PANEL_ID, SIDEBAR_PANEL_SELECTION_KEY } from '../../browser/sidebarPanels';
+import {
+  RECENT_TABS_PANEL_ID,
+  SIDEBAR_PANEL_SELECTION_KEY,
+} from '../../browser/sidebarPanels';
 import { RecentTabsPanel, type RecentTabsSource } from './RecentTabsPanel';
-import { AssistantPanelWindowContext, useAssistantPanelVisible } from './AssistantPanelContext';
+import {
+  AssistantPanelWindowContext,
+  useAssistantPanelVisible,
+} from './AssistantPanelContext';
 import type { SidebarPanelState } from '../../browser/sidebarPanels';
 import { AssistantPageHeader } from './AssistantPageHeader';
 import { ChromeIconButton } from './ChromeIconButton';
@@ -32,6 +45,7 @@ import {
   hookWebsiteExclusions,
 } from '../../browser/siteDeveloper';
 import { HookIcon } from './HookIcon';
+import { PinnedPanelTabs, usePanelPins } from './PinnedPanelTabs';
 
 /** Shared slot for isolated native feature content; geometry belongs to this shell. */
 export function SidebarPanels({
@@ -51,7 +65,10 @@ export function SidebarPanels({
   layoutVersion?: string;
   panel?: SidebarPage;
   recentTabs?: RecentTabsSource;
-  renderAutofill?: (renderHeader: (children: ReactNode) => ReactNode, active: boolean) => ReactNode;
+  renderAutofill?: (
+    renderHeader: (children: ReactNode) => ReactNode,
+    active: boolean,
+  ) => ReactNode;
   /** Native columns reveal built-in content in the existing React panel host. */
   onOpenAutofill?: () => void;
   autofillRequest?: number;
@@ -63,11 +80,19 @@ export function SidebarPanels({
     try {
       const saved = localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY);
       return saved === RECENT_TABS_PANEL_ID || (!saved && !state.activeId);
-    } catch { return !state.activeId; }
+    } catch {
+      return !state.activeId;
+    }
   });
   const [autofillSelected, setAutofillSelected] = useState(() => {
-    try { return !!renderAutofill && localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY) === 'autofill'; }
-    catch { return false; }
+    try {
+      return (
+        !!renderAutofill &&
+        localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY) === 'autofill'
+      );
+    } catch {
+      return false;
+    }
   });
   const [autofillVisited, setAutofillVisited] = useState(autofillSelected);
   const lastAutofillRequest = useRef(0);
@@ -82,24 +107,40 @@ export function SidebarPanels({
   const hasRecentTabs = !!recentTabs;
   useEffect(() => {
     if (!hasRecentTabs || !recentSelected) return;
-    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID); }
-    catch { /* Optional preference. */ }
+    try {
+      localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID);
+    } catch {
+      /* Optional preference. */
+    }
   }, [hasRecentTabs, recentSelected]);
-  const showRecent = !showAutofill && !!recentTabs && (recentSelected || !state.activeId);
+  const showRecent =
+    !showAutofill && !!recentTabs && (recentSelected || !state.activeId);
   const nativeRequest = useRef(state.openRequest);
   useEffect(() => {
     if (state.openRequest > nativeRequest.current && state.activeId) {
       if (hostPlacement?.floating) hostPlacement.toggle();
       setRecentSelected(false);
       setAutofillSelected(false);
-      const choice = state.panels.find(panel => panel.id === state.activeId);
+      const choice = state.panels.find((panel) => panel.id === state.activeId);
       if (recentTabs && choice) {
-        try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, choice.key || choice.id); }
-        catch { /* Optional preference. */ }
+        try {
+          localStorage.setItem(
+            SIDEBAR_PANEL_SELECTION_KEY,
+            choice.key || choice.id,
+          );
+        } catch {
+          /* Optional preference. */
+        }
       }
     }
     nativeRequest.current = state.openRequest;
-  }, [state.openRequest, state.activeId, state.panels, recentTabs, hostPlacement]);
+  }, [
+    state.openRequest,
+    state.activeId,
+    state.panels,
+    recentTabs,
+    hostPlacement,
+  ]);
   const [pickerTab, setPickerTab] = useState<'active' | 'global'>('active');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [globalChoices, setGlobalChoices] = useState<
@@ -149,7 +190,10 @@ export function SidebarPanels({
                 hook,
                 allGroups,
                 masterEnabled: hookState.global.enabled && hook.enabled,
-                wildcardExcluded: hookWebsiteExclusions(hook.exclusions, hookState.destination.url).some(rule => rule.startsWith('*.')),
+                wildcardExcluded: hookWebsiteExclusions(
+                  hook.exclusions,
+                  hookState.destination.url,
+                ).some((rule) => rule.startsWith('*.')),
                 enabled:
                   hookState.global.enabled &&
                   hook.enabled &&
@@ -197,16 +241,27 @@ export function SidebarPanels({
     const update = () => {
       const rect = element?.getBoundingClientRect();
       let bounds =
-        active && !showRecent && !showAutofill && !state.floating && rect && rect.width > 0 && rect.height > 0
+        active &&
+        !showRecent &&
+        !showAutofill &&
+        !state.floating &&
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0
           ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
           : null;
       // Clip native content to the scrolling panel area, not just the window.
       const scroller = element?.closest('.ai-sidebar-multi');
       if (bounds && scroller) {
         const area = scroller.getBoundingClientRect();
-        const x = Math.max(bounds.x, area.left), y = Math.max(bounds.y, area.top);
-        const right = Math.min(bounds.x + bounds.width, area.right), bottom = Math.min(bounds.y + bounds.height, area.bottom);
-        bounds = right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+        const x = Math.max(bounds.x, area.left),
+          y = Math.max(bounds.y, area.top);
+        const right = Math.min(bounds.x + bounds.width, area.right),
+          bottom = Math.min(bounds.y + bounds.height, area.bottom);
+        bounds =
+          right > x && bottom > y
+            ? { x, y, width: right - x, height: bottom - y }
+            : null;
       }
       const signature = JSON.stringify(bounds);
       if (signature === lastLayout) return;
@@ -229,11 +284,14 @@ export function SidebarPanels({
     layoutUpdate.current = schedule;
     // Position-only motion does not trigger ResizeObserver. Follow ancestors
     // while they move, with a deadline if a cancelled/removed node emits no end.
-    const motionKey = (event: Event) => event.type.startsWith('transition')
-      ? `transition:${(event as TransitionEvent).propertyName || ''}`
-      : `animation:${(event as AnimationEvent).animationName || ''}`;
-    const relevantMotion = (event: Event) => event.target instanceof Element &&
-      element && event.target.contains(element);
+    const motionKey = (event: Event) =>
+      event.type.startsWith('transition')
+        ? `transition:${(event as TransitionEvent).propertyName || ''}`
+        : `animation:${(event as AnimationEvent).animationName || ''}`;
+    const relevantMotion = (event: Event) =>
+      event.target instanceof Element &&
+      element &&
+      event.target.contains(element);
     const motionStart = (event: Event) => {
       if (!relevantMotion(event)) return;
       const keys = moving.get(event.target!) || new Set<string>();
@@ -277,138 +335,266 @@ export function SidebarPanels({
         .sidebarPanels({ action: 'layout', id, bounds: null })
         .catch(() => {});
     };
-  }, [active, showRecent, showAutofill, state.activeId, state.openRequest, state.floating]);
-  useLayoutEffect(() => { layoutUpdate.current?.(); }, [layoutVersion]);
+  }, [
+    active,
+    showRecent,
+    showAutofill,
+    state.activeId,
+    state.openRequest,
+    state.floating,
+  ]);
+  useLayoutEffect(() => {
+    layoutUpdate.current?.();
+  }, [layoutVersion]);
   // Metadata refreshes can require layout, but must not hide or detach the view.
   useLayoutEffect(() => {
     layoutUpdate.current?.();
   }, [state.panels]);
+  const selectPanel = (id: string) => {
+    if (id === 'autofill' && hasAutofill) {
+      if (renderAutofill) {
+        setAutofillSelected(true);
+        setAutofillVisited(true);
+      } else onOpenAutofill?.();
+      try {
+        localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id);
+      } catch {
+        /* Optional preference. */
+      }
+      return;
+    }
+    if (!id.startsWith('global-choice:')) setAutofillSelected(false);
+    if (id === RECENT_TABS_PANEL_ID && recentTabs) {
+      setRecentSelected(true);
+      try {
+        localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id);
+      } catch {
+        /* Optional preference. */
+      }
+      return;
+    }
+    if (!id.startsWith('global-choice:')) {
+      const choice = state.panels.find((panel) => panel.id === id);
+      // Independent extensions open their own column. Keep this area's
+      // Recent tabs selection when opening one from the shared picker.
+      if (
+        !recentTabs ||
+        !state.openedPanels ||
+        (choice?.kind === 'hook' && choice.sourceId)
+      ) {
+        if (hostPlacement?.floating) hostPlacement.toggle();
+        setRecentSelected(false);
+        if (choice)
+          try {
+            localStorage.setItem(
+              SIDEBAR_PANEL_SELECTION_KEY,
+              choice.key || choice.id,
+            );
+          } catch {
+            /* Optional preference. */
+          }
+      }
+    }
+    if (id.startsWith('global-choice:') && currentPage) {
+      const choice = globalChoices.find(
+        (item) =>
+          `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` === id,
+      );
+      if (choice)
+        void window.electron.hookMarketplace
+          .request({
+            action: 'global-run',
+            id: CURRENT_HOOK_PAGE,
+            hookId: `global:${choice.allGroups ? 'all:' : ''}${choice.hook.id}`,
+            allGroups: choice.allGroups,
+          })
+          .catch((error) =>
+            setHookError(String(error).replace(/^Error: /, '')),
+          );
+      return;
+    }
+    void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
+  };
+  const choices = [
+    ...(hasAutofill
+      ? [{ id: 'autofill', key: 'autofill', title: 'Autofill' }]
+      : []),
+    ...(recentTabs
+      ? [
+          {
+            id: RECENT_TABS_PANEL_ID,
+            key: RECENT_TABS_PANEL_ID,
+            title: 'Recent tabs',
+          },
+        ]
+      : []),
+    ...state.panels.map((item) => ({
+      id: item.id,
+      key: item.key || item.id,
+      title: item.title,
+    })),
+  ];
+  const pins = usePanelPins();
+  const selectedPanel = showAutofill
+    ? 'autofill'
+    : showRecent
+      ? RECENT_TABS_PANEL_ID
+      : state.activeId || '';
+  const pinnedTabs = (
+    <PinnedPanelTabs
+      choices={choices}
+      selected={selectedPanel}
+      pins={pins}
+      onSelect={selectPanel}
+    />
+  );
   const panelPicker = (
     <GroupPicker
-          label="Sidebar panel"
-          unselectedLabel={
-            showAutofill ? 'Autofill' : showRecent ? 'Recent tabs' : state.panels.find((panel) => panel.id === state.activeId)?.title || 'Choose a panel'
-          }
-          placeholder="Search panels…"
-          header={
-            <nav className="panel-picker-tabs" aria-label="Panel picker views">
-              <button
-                type="button"
-                aria-pressed={pickerTab === 'active'}
-                onClick={() => setPickerTab('active')}
-              >
-                Active ({state.panels.length + Number(!!recentTabs) + Number(hasAutofill)})
-              </button>
-              <button
-                type="button"
-                aria-pressed={pickerTab === 'global'}
-                onClick={() => setPickerTab('global')}
-              >
-                Global hooks
-              </button>
-            </nav>
-          }
-          onOpenChange={setPickerOpen}
-          options={
-            pickerTab === 'active'
-              ? [...(hasAutofill ? [{ id: 'autofill', name: 'Autofill', detail: 'Search saved items and fill forms', leadingIcon: <KeyRound size={14} /> }] : []), ...(recentTabs ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', detail: 'Recently visited tabs', leadingIcon: <History size={14} /> }] : []), ...state.panels.map((panel) => ({
-                  id: panel.id,
-                  name: panel.title,
-                  detail: panel.detail,
-                  canManage: panel.canManage,
-                  leadingIcon:
-                    panel.kind === 'hook' ? (
-                      <HookIcon size={14} />
-                    ) : (
-                      <SquareStack size={14} />
-                    ),
-                }))]
-              : globalChoices.map(
-                  ({ hook, allGroups, enabled, masterEnabled, wildcardExcluded }) => ({
-                    id: `global-choice:${allGroups ? 'all:' : ''}${hook.id}`,
-                    name: hook.name,
-                    detail: ![hook.before, hook.after, hook.css].some(source => source.trim())
-                      ? 'Context-menu actions · Manage to use'
-                      : enabled
-                      ? 'Run on this page'
-                      : !masterEnabled
-                        ? 'Disabled globally · Manage to enable'
-                        : wildcardExcluded
-                          ? 'Excluded by a website rule · Manage to change'
-                          : 'Enable here and run',
-                    canManage: true,
-                    actionLabel: enabled ? 'Run' : 'Enable',
-                    disabled:
-                      !masterEnabled || wildcardExcluded ||
-                      ![hook.before, hook.after, hook.css].some((source) =>
-                        source.trim(),
-                      ),
-                    leadingIcon: <HookIcon size={14} />,
-                  }),
+      label="Sidebar panel"
+      unselectedLabel={
+        showAutofill
+          ? 'Autofill'
+          : showRecent
+            ? 'Recent tabs'
+            : state.panels.find((panel) => panel.id === state.activeId)
+                ?.title || 'Choose a panel'
+      }
+      placeholder="Search panels…"
+      header={
+        <nav className="panel-picker-tabs" aria-label="Panel picker views">
+          <button
+            type="button"
+            aria-pressed={pickerTab === 'active'}
+            onClick={() => setPickerTab('active')}
+          >
+            Active (
+            {state.panels.length + Number(!!recentTabs) + Number(hasAutofill)})
+          </button>
+          <button
+            type="button"
+            aria-pressed={pickerTab === 'global'}
+            onClick={() => setPickerTab('global')}
+          >
+            Global hooks
+          </button>
+        </nav>
+      }
+      onOpenChange={setPickerOpen}
+      options={
+        pickerTab === 'active'
+          ? [
+              ...(hasAutofill
+                ? [
+                    {
+                      id: 'autofill',
+                      name: 'Autofill',
+                      detail: 'Search saved items and fill forms',
+                      leadingIcon: <KeyRound size={14} />,
+                    },
+                  ]
+                : []),
+              ...(recentTabs
+                ? [
+                    {
+                      id: RECENT_TABS_PANEL_ID,
+                      name: 'Recent tabs',
+                      detail: 'Recently visited tabs',
+                      leadingIcon: <History size={14} />,
+                    },
+                  ]
+                : []),
+              ...state.panels.map((panel) => ({
+                id: panel.id,
+                name: panel.title,
+                detail: panel.detail,
+                canManage: panel.canManage,
+                leadingIcon:
+                  panel.kind === 'hook' ? (
+                    <HookIcon size={14} />
+                  ) : (
+                    <SquareStack size={14} />
+                  ),
+              })),
+            ]
+          : globalChoices.map(
+              ({
+                hook,
+                allGroups,
+                enabled,
+                masterEnabled,
+                wildcardExcluded,
+              }) => ({
+                id: `global-choice:${allGroups ? 'all:' : ''}${hook.id}`,
+                name: hook.name,
+                detail: ![hook.before, hook.after, hook.css].some((source) =>
+                  source.trim(),
                 )
-          }
-          onManage={(panel) => {
-            if (pickerTab === 'global' && currentPage) {
-              const choice = globalChoices.find(item => `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` === panel.id);
-              if (!choice) return;
-              void window.electron.hookMarketplace.request({ action:'global-editor-open', id:CURRENT_HOOK_PAGE, hookId:choice.hook.id, allGroups:choice.allGroups }).then(() => setHookError('')).catch(error => setHookError(String(error)));
-            } else
-              void browser
-                .sidebarPanels({ action: 'manage', id: panel.id })
-                .catch(() => {});
-          }}
-          value={showAutofill ? 'autofill' : showRecent ? RECENT_TABS_PANEL_ID : state.activeId || ''}
-          disabled={!hasAutofill && !recentTabs && !state.panels.length && !currentPage}
-          triggerClassName="sidebar-feature-panel-picker"
-          onChange={(id) => {
-            if (id === 'autofill' && hasAutofill) {
-              if (renderAutofill) {
-                setAutofillSelected(true);
-                setAutofillVisited(true);
-              } else onOpenAutofill?.();
-              try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
-              return;
+                  ? 'Context-menu actions · Manage to use'
+                  : enabled
+                    ? 'Run on this page'
+                    : !masterEnabled
+                      ? 'Disabled globally · Manage to enable'
+                      : wildcardExcluded
+                        ? 'Excluded by a website rule · Manage to change'
+                        : 'Enable here and run',
+                canManage: true,
+                actionLabel: enabled ? 'Run' : 'Enable',
+                disabled:
+                  !masterEnabled ||
+                  wildcardExcluded ||
+                  ![hook.before, hook.after, hook.css].some((source) =>
+                    source.trim(),
+                  ),
+                leadingIcon: <HookIcon size={14} />,
+              }),
+            )
+      }
+      pinnedIds={choices
+        .filter((choice) => pins.ids.includes(choice.key))
+        .map((choice) => choice.id)}
+      onPin={
+        pickerTab === 'active'
+          ? (option) => {
+              const choice = choices.find((item) => item.id === option.id);
+              if (choice) pins.toggle(choice.key);
             }
-            if (!id.startsWith('global-choice:')) setAutofillSelected(false);
-            if (id === RECENT_TABS_PANEL_ID && recentTabs) {
-              setRecentSelected(true);
-              try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
-              return;
-            }
-            if (!id.startsWith('global-choice:')) {
-              const choice = state.panels.find(panel => panel.id === id);
-              // Independent extensions open their own column. Keep this area's
-              // Recent tabs selection when opening one from the shared picker.
-              if (!recentTabs || !state.openedPanels || (choice?.kind === 'hook' && choice.sourceId)) {
-                if (hostPlacement?.floating) hostPlacement.toggle();
-                setRecentSelected(false);
-                if (choice) try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, choice.key || choice.id); } catch { /* Optional preference. */ }
-              }
-            }
-            if (id.startsWith('global-choice:') && currentPage) {
-              const choice = globalChoices.find(
-                (item) =>
-                  `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` ===
-                  id,
-              );
-              if (choice)
-                void window.electron.hookMarketplace
-                  .request({
-                    action: 'global-run',
-                    id: CURRENT_HOOK_PAGE,
-                    hookId: `global:${choice.allGroups ? 'all:' : ''}${choice.hook.id}`,
-                    allGroups: choice.allGroups,
-                  })
-                  .catch((error) =>
-                    setHookError(String(error).replace(/^Error: /, '')),
-                  );
-              return;
-            }
-            void browser
-              .sidebarPanels({ action: 'activate', id })
-              .catch(() => {});
-          }}
-        />
+          : undefined
+      }
+      onManage={(panel) => {
+        if (pickerTab === 'global' && currentPage) {
+          const choice = globalChoices.find(
+            (item) =>
+              `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` ===
+              panel.id,
+          );
+          if (!choice) return;
+          void window.electron.hookMarketplace
+            .request({
+              action: 'global-editor-open',
+              id: CURRENT_HOOK_PAGE,
+              hookId: choice.hook.id,
+              allGroups: choice.allGroups,
+            })
+            .then(() => setHookError(''))
+            .catch((error) => setHookError(String(error)));
+        } else
+          void browser
+            .sidebarPanels({ action: 'manage', id: panel.id })
+            .catch(() => {});
+      }}
+      value={
+        showAutofill
+          ? 'autofill'
+          : showRecent
+            ? RECENT_TABS_PANEL_ID
+            : state.activeId || ''
+      }
+      disabled={
+        !hasAutofill && !recentTabs && !state.panels.length && !currentPage
+      }
+      triggerClassName="sidebar-feature-panel-picker"
+      onChange={selectPanel}
+    />
   );
   return (
     <section
@@ -416,71 +602,125 @@ export function SidebarPanels({
       hidden={!active && !hostPlacement?.floating}
       aria-label="Sidebar panels"
     >
-      {!showAutofill && <AssistantPageHeader
-        edgeToEdge
-        closeAction={showRecent && hostPlacement ? undefined : { label: 'Close sidebar panel', onClick: onClose }}
-        windowAction={showRecent && hostPlacement ? undefined : {
-          floating: Boolean(state.floating),
-          disabled: showRecent || !state.activeId || Boolean(state.error),
-          onToggle: () => {
-            void browser
-              .sidebarPanels({ action: state.floating ? 'dock' : 'undock', id: state.activeId })
-              .catch(() => {});
-          },
-        }}
-      >
-        {!showRecent && (state.canGoBack || state.canGoForward) && (
-          <>
-        <ChromeIconButton
-          icon={ChevronLeft}
-          label="Previous panel"
-          disabled={!state.canGoBack}
-          onClick={() => { void browser.sidebarPanels({ action: 'back' }).catch(() => {}); }}
+      {!showAutofill && (
+        <AssistantPageHeader
+          edgeToEdge
+          closeAction={
+            showRecent && hostPlacement
+              ? undefined
+              : { label: 'Close sidebar panel', onClick: onClose }
+          }
+          windowAction={
+            showRecent && hostPlacement
+              ? undefined
+              : {
+                  floating: Boolean(state.floating),
+                  disabled:
+                    showRecent || !state.activeId || Boolean(state.error),
+                  onToggle: () => {
+                    void browser
+                      .sidebarPanels({
+                        action: state.floating ? 'dock' : 'undock',
+                        id: state.activeId,
+                      })
+                      .catch(() => {});
+                  },
+                }
+          }
+        >
+          {!showRecent && (state.canGoBack || state.canGoForward) && (
+            <>
+              <ChromeIconButton
+                icon={ChevronLeft}
+                label="Previous panel"
+                disabled={!state.canGoBack}
+                onClick={() => {
+                  void browser
+                    .sidebarPanels({ action: 'back' })
+                    .catch(() => {});
+                }}
+              />
+              <ChromeIconButton
+                icon={ChevronRight}
+                label="Next panel"
+                disabled={!state.canGoForward}
+                onClick={() => {
+                  void browser
+                    .sidebarPanels({ action: 'forward' })
+                    .catch(() => {});
+                }}
+              />
+            </>
+          )}
+          {panelPicker}
+          <GroupPicker
+            label="Panel tab group"
+            value={state.targetGroup || ''}
+            disabled={!state.targets?.length}
+            options={[
+              {
+                id: '',
+                name: showRecent ? 'All groups' : 'Auto · current group',
+                leadingIcon: <LocateFixed size={14} />,
+              },
+              ...(state.targets || []).map((target) => ({
+                id: target.id,
+                name: target.title,
+              })),
+            ]}
+            triggerClassName="sidebar-feature-group-picker"
+            onChange={(id) => {
+              const groupId = id || undefined;
+              try {
+                groupId
+                  ? localStorage.setItem('kudium-sidebar-panel-target', groupId)
+                  : localStorage.removeItem('kudium-sidebar-panel-target');
+              } catch {
+                /* Optional preference. */
+              }
+              void browser
+                .sidebarPanels({ action: 'target', groupId })
+                .catch(() => {});
+            }}
+          />
+        </AssistantPageHeader>
+      )}
+      {!showAutofill && pinnedTabs}
+      {autofillVisited && renderAutofill && (
+        <div hidden={!showAutofill} className="sidebar-feature-react-content">
+          {renderAutofill(
+            (children) => (
+              <>
+                <AssistantPageHeader
+                  edgeToEdge
+                  closeAction={
+                    hostPlacement
+                      ? undefined
+                      : { label: 'Close sidebar panel', onClick: onClose }
+                  }
+                >
+                  {panelPicker}
+                  {children}
+                </AssistantPageHeader>
+                {showAutofill && pinnedTabs}
+              </>
+            ),
+            showAutofill &&
+              (active || !!hostPlacement?.floating) &&
+              hostVisible,
+          )}
+        </div>
+      )}
+      {recentTabs && (
+        <RecentTabsPanel
+          source={recentTabs}
+          active={
+            showRecent && (active || !!hostPlacement?.floating) && hostVisible
+          }
+          groupId={state.targetGroup}
         />
-        <ChromeIconButton
-          icon={ChevronRight}
-          label="Next panel"
-          disabled={!state.canGoForward}
-          onClick={() => { void browser.sidebarPanels({ action: 'forward' }).catch(() => {}); }}
-        />
-          </>
-        )}
-        {panelPicker}
-        <GroupPicker
-          label="Panel tab group"
-          value={state.targetGroup || ''}
-          disabled={!state.targets?.length}
-          options={[
-            {
-              id: '',
-              name: showRecent ? 'All groups' : 'Auto · current group',
-              leadingIcon: <LocateFixed size={14} />,
-            },
-            ...(state.targets || []).map((target) => ({
-              id: target.id,
-              name: target.title,
-            })),
-          ]}
-          triggerClassName="sidebar-feature-group-picker"
-          onChange={(id) => {
-            const groupId = id || undefined;
-            try {
-              groupId
-                ? localStorage.setItem('kudium-sidebar-panel-target', groupId)
-                : localStorage.removeItem('kudium-sidebar-panel-target');
-            } catch {
-              /* Optional preference. */
-            }
-            void browser
-              .sidebarPanels({ action: 'target', groupId })
-              .catch(() => {});
-          }}
-        />
-      </AssistantPageHeader>}
-      {autofillVisited && renderAutofill && <div hidden={!showAutofill} className="sidebar-feature-react-content">
-        {renderAutofill(children => <AssistantPageHeader edgeToEdge closeAction={hostPlacement ? undefined : {label: 'Close sidebar panel', onClick: onClose}}>{panelPicker}{children}</AssistantPageHeader>, showAutofill && (active || !!hostPlacement?.floating) && hostVisible)}
-      </div>}
-      {showAutofill ? null : showRecent ? <RecentTabsPanel source={recentTabs!} active={(active || !!hostPlacement?.floating) && hostVisible} groupId={state.targetGroup} /> : state.error ? (
+      )}
+      {showAutofill || showRecent ? null : state.error ? (
         <div role="alert">
           <EmptyState
             icon={<CircleAlert size={24} />}
@@ -538,7 +778,9 @@ export function SidebarPanels({
           action={{
             label: 'Dock panel back',
             onClick: () => {
-              void browser.sidebarPanels({ action: 'dock', id: state.activeId }).catch(() => {});
+              void browser
+                .sidebarPanels({ action: 'dock', id: state.activeId })
+                .catch(() => {});
             },
           }}
         />

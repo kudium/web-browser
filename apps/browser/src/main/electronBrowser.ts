@@ -49,6 +49,7 @@ import {
 import { effectiveHookConfig, enableGlobalHookForRun } from './globalHooks';
 import { registerHookMarketplace, openHookInstallLink } from './hookMarketplace';
 import { registerTabReferences, openTabReference } from './tabReferences';
+import { tabDeepLink } from '../browser/tabReferences';
 import { aiGroupId } from '../browser/aiGroups';
 import { projectFileNavigation } from './projectFileNavigation';
 import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
@@ -1348,7 +1349,13 @@ export function registerElectronBrowser(
               }
             },
             appendTarget?.kind,
-            { passwordGenerationAvailable: () => {
+            { copyReference: !privateMode && !isGroupLocked(configurations.get(item.id) || item) ? () => {
+              const current = configurations.get(item.id);
+              if (!current || revision !== contextMenuRevision || isGroupLocked(current) ||
+                !visible.has(item.id) || suspended || contents.isDestroyed() ||
+                contents.getURL() !== menuURL || hostFor(item.id) !== window) return;
+              clipboard.writeText(tabDeepLink(current));
+            } : undefined, passwordGenerationAvailable: () => {
               const current = configurations.get(item.id);
               return revision === contextMenuRevision && !!current && !isGroupLocked(current) &&
                 visible.has(item.id) && !suspended && !contents.isDestroyed() && contents.getURL() === menuURL;

@@ -224,11 +224,7 @@ export function AutofillPanel({
         tabId: target.tabId,
       })) as { filled: number };
       if (current.current === context && version === fillEpoch.current)
-        setNotice(
-          result.filled
-            ? `Filled ${result.filled} ${result.filled === 1 ? 'field' : 'fields'}.`
-            : 'No fields were filled.',
-        );
+        setNotice(result.filled ? '' : 'No fields were filled.');
     } catch (reason) {
       if (current.current === context && version === fillEpoch.current)
         setError(cleanError(reason));

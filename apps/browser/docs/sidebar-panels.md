@@ -111,8 +111,11 @@ tabs, navigating, replacing the document or locking its group invalidates the
 target. Floating panels retain the same owning browser window checks.
 
 Suggestion lists in the isolated page picker use readable compact borderless account rows, with
-source group names and canonical AI slugs in tooltips, supplied by the existing
-cached tab reference registry. Rows keep full-width labels, one background and the shared
+one secondary line for useful website/group identity, supplied by the existing
+cached tab reference registry. Omit generic profile and Browser data labels.
+Successful fills dismiss the picker without completion dialogs or toasts, even
+when only some fields match. Close hides it until reload without another question;
+website controls remain in Site Settings. Rows keep full-width labels, one background and the shared
 26px form-fill action on hover and keyboard focus. Text and values remain
 assigned with `textContent`; the website never receives the preload bridge.
 
@@ -1022,3 +1025,31 @@ separate link model. Retain the draft and existing panel while linking. Ignore
 stale picker results after the source changes. Send requires an available linked
 folder for OpenCode and T3; Direct API can send without a linked folder. Replies
 to provider questions retain their existing behavior.
+
+
+## Full-height native hook backgrounds
+
+Hook panel documents keep the root at least the viewport height and the body at
+least 100dvh (with a 100vh fallback). Appearance backgrounds applied to the body
+must cover empty space beneath short content, while long content scrolls naturally.
+Do not stretch the content itself to fill the panel. Verify docked-size and tall
+window layouts with `.erb/scripts/hook-panel-height-smoke.cjs`; set
+KUDIUM_HOOK_PANEL_HEIGHT_EVIDENCE to retain light/dark captures at 760/360px.
+
+## Pinned panel pages
+
+Pin available pages with the quiet Pin control in the existing Active picker.
+Pinned pages use one horizontally scrolling navigation row beneath the shared
+header. Group targeting stays in that header. Left/Right, Home and End move
+between pins, with visible keyboard focus. Right-click or Shift+F10 offers Unpin
+and Move left/right through the shared lazy native menu. No work runs when a
+menu opens. Pinning does not activate a panel or load its values.
+
+Stable catalog keys and order are saved in `kudium-sidebar-panel-pins`, shared
+across retained and floating hosts. Unavailable page-owned panels are omitted
+from the strip without erasing their pins. Selection uses the existing panel
+path, including independent extension columns. Autofill and Recent tabs retain
+React content while hidden and pause subscriptions; native views remain retained.
+Run `.erb/scripts/pinned-panel-tabs-smoke.cjs` with Electron for production-style
+light/dark and narrow-layout review, setting `KUDIUM_PANEL_PINS_EVIDENCE` to retain
+screenshots. Full extension startup and live providers require separate testing.

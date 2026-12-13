@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { History } from 'lucide-react';
 import type { IApp } from '../../types';
 import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
@@ -30,7 +30,9 @@ export function RecentTabsPanel({
     active ? source.subscribe : noSubscription,
     source.getSnapshot,
   );
-  const tabs = active ? source.read(groupId) : [];
+  const retained = useRef<IApp[]>([]);
+  if (active) retained.current = source.read(groupId);
+  const tabs = retained.current;
   return (
     <div className="recent-tabs-panel" hidden={!active}>
       {tabs.length ? (

@@ -41,7 +41,10 @@ export interface BrowserContextMenuOptions {
   sharing?: boolean;
   /** Rechecked on selection, including nested and extension-provided actions. */
   isCurrent?: () => boolean;
+  /** Bind native OS features to the requesting frame. Enabled by default. */
   useFrame?: boolean;
+  /** Browser-owned tab reference for connected external AI. Omitted in private views. */
+  copyReference?: () => void;
   passwordGenerationAvailable?: () => boolean;
 }
 
@@ -94,6 +97,22 @@ export function showBrowserContextMenu(
   appendKind?: 'note' | 'todo',
   options: BrowserContextMenuOptions = {},
 ) {
+  // Never substitute the main frame for a removed or unrelated requesting frame.
+  // Besides Writing Tools, macOS can add its own AutoFill submenu to this menu.
+  let frame: ContextMenuParams['frame'];
+  try {
+    frame = params.frame;
+    if (
+      frame === null ||
+      (frame &&
+        (frame.isDestroyed() ||
+          frame.detached ||
+          frame.top !== contents.mainFrame))
+    )
+      return undefined;
+  } catch {
+    return undefined;
+  }
   const items: (MenuItemConstructorOptions | MenuItem)[] = [];
   const group = (entries: (MenuItemConstructorOptions | MenuItem)[]) => {
     if (!entries.length) return;
@@ -366,6 +385,11 @@ export function showBrowserContextMenu(
       { label: 'Reload', click: () => contents.reload() },
     ]);
   }
+  const pageLink = {
+    label: 'Page URL',
+    enabled: canOpen(contents.getURL()),
+    click: () => clipboard.writeText(cleanLink(contents.getURL())),
+  };
   group([
     ...(!params.isEditable && params.selectionText
       ? [{ label: 'Copy', click: () => contents.copy() }]
@@ -402,9 +426,15 @@ export function showBrowserContextMenu(
           },
           { label: nativeMenuLabels.print, click: () => contents.print() },
           {
-            label: 'Copy Clean Page Link',
-            enabled: canOpen(contents.getURL()),
-            click: () => clipboard.writeText(cleanLink(contents.getURL())),
+            label: params.linkURL ? 'Copy Page Link' : 'Copy Link',
+            ...(options.copyReference
+              ? {
+                  submenu: [
+                    pageLink,
+                    { label: 'For AI', click: options.copyReference },
+                  ],
+                }
+              : { enabled: pageLink.enabled, click: pageLink.click }),
           },
         ]),
     ...translationActions,
@@ -454,7 +484,7 @@ export function showBrowserContextMenu(
   );
   menu.popup({
     window,
-    ...(options.useFrame && { frame: contents.mainFrame }),
+    ...(options.useFrame !== false && frame && { frame }),
   });
   return menu;
 }

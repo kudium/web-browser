@@ -96,6 +96,7 @@ type VaultOperation =
       initialNote?: VaultItem;
     }
   | { action: 'moveNote'; id: string; destination?: string }
+  | { action: 'reviewDuplicates' }
   | { action: 'status' | 'lock' | 'authenticate' | 'createOS' }
   | { action: 'migrateOS'; password: string }
   | { action: 'unlock' | 'create'; password: string }

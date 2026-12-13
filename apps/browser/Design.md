@@ -1,5 +1,10 @@
 # Preferences design
 
+All UI work must be intentionally re-reviewed in rendered production styles.
+Low-effort design is unacceptable. Prefer Apple-inspired restraint: clear hierarchy,
+quiet secondary controls, consistent spacing and progressive disclosure. Remove
+visual overload and competing primary actions before reporting completion.
+
 ## List rows and hover actions
 
 This contract applies to tabs, nested tabs, groups, collections, search results,
@@ -1084,3 +1089,57 @@ competing Allow buttons. Selection descriptions reserve stable space and respond
 accessibly without resizing the dialog. Preserve explicit lower modes, cancellation,
 closed-browser checks and permission ceilings. Verify the real modal with
 `.erb/scripts/relay-approval-ui-smoke.cjs` in both themes at 440px and 320px.
+
+## Personal Data duplicate review and Autofill interactions
+
+Review duplicates is an on-demand action beside Add item and Import in the shared
+Personal Data toolbar. It reviews only locally owned records in the selected scope.
+Reuse showBrowserDialog for record and repeated-field choices. Keep both and Finish
+review preserve data; choosing a retained record combines additional fields and
+notes while retaining its conflicting values. Never expose passwords in the review.
+Exclude documents, payment records and records referenced by group customizations
+or notification grants. Recheck the reviewed snapshot and scope before applying a
+merge, and persist both record replacement and removal atomically.
+
+Autofill suggestions lead with the saved value. Keep useful website and group
+identity in one secondary line; omit generic profile and Browser data labels. Clicking a login suggestion fills matching fields without submission;
+the sibling Copy value control uses the shared row-action geometry and retains
+full-width labels. Update prompts name the account, replacement fields and added
+fields. Successful fills dismiss immediately, including partial fills. Never add
+a completion dialog, Done action or success toast for visibly filled fields.
+Keep actionable errors and genuine choices between conflicting values. Close
+hides the picker until reload without asking another question; website Autofill
+controls stay in the shared Site Settings dialog.
+
+Run `.erb/scripts/duplicate-review-ui-smoke.cjs` for the production toolbar and
+shared dialogs at 620/360px in light/dark. Set KUDIUM_DUPLICATE_REVIEW_EVIDENCE to
+retain captures. `.erb/scripts/autofill-popup-placement-smoke.cjs` checks suggestion
+hover/focus, pending copy, update prompts, simple profile labels and immediate dismissal at 700/360px, plus popup
+geometry. Both fixtures use disposable records and simulated authentication.
+
+## Pinned Panels navigation
+
+The Panels host offers opt-in pinned page navigation beneath its existing header.
+Keep one restrained horizontal row with neutral selected material, readable
+labels and visible keyboard focus. Scroll horizontally at narrow widths; never
+wrap or shrink labels to fit. Keep the panel picker and group picker together.
+Pin controls reuse the shared row overlay and appear on hover or keyboard focus.
+Unpin and reorder actions live in the lazy native context menu, avoiding repeated
+close controls. Pinning must not load data or activate a panel. Preserve hidden
+content and saved pin order when catalogs change.
+
+Validation: 22 focused tests and TypeScript pass. The production-component
+Electron fixture passes eight layouts at 260px/368px in light/dark appearance,
+with empty and extension catalogs. A second rendered review verified quiet pin
+controls, full-width row labels, focus outlines, horizontal scrolling, saved
+order and reload restoration. Integration tests retain Autofill search and Recent
+tabs scroll across switching. Targeted ESLint reports only the existing
+`currentPage` effect dependency warning. Full installed-profile startup and live
+extension providers were not tested; the installed app was not rebuilt.
+
+Autofill simplicity review: 88 focused tests, TypeScript and targeted ESLint pass.
+Production popup renders at 700px/360px in light/dark were reviewed twice for
+simple profile rows, one-line group identity, hover/focus, pending Copy, immediate
+partial-fill dismissal and update prompts. Close dismisses with one click;
+website controls reuse Site Settings. Native authentication and installed-profile
+startup were not exercised. The installed application has not been rebuilt.

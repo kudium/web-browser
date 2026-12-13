@@ -8,6 +8,65 @@ it('defaults the field picker to enabled', () => {
   expect(defaultPreferences.personalDataAutofill).toBe(true);
 });
 
+it.each(['open', 'unavailable', 'changed field', 'unsupported'])(
+  'keeps the native AutoFill shortcut local and handles %s', async mode => {
+    let shadow!: ShadowRoot;
+    const attachOriginal = HTMLElement.prototype.attachShadow;
+    const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function(this: HTMLElement, init) {
+      shadow = attachOriginal.call(this, init); return shadow;
+    });
+    const clicks = new Map<EventTarget, Function>();
+    const onOriginal = HTMLButtonElement.prototype.addEventListener;
+    const on = jest.spyOn(HTMLButtonElement.prototype, 'addEventListener').mockImplementation(function(this: HTMLButtonElement, type, callback: any, options) {
+      if (type === 'click') clicks.set(this, callback);
+      onOriginal.call(this, type, callback, options);
+    });
+    let finish!: (result: boolean) => void;
+    const bridge = { invoke: jest.fn(async (channel: string) => {
+      if (channel.endsWith('enabled')) return true;
+      if (channel.endsWith('focus')) return { nativeAutofill: mode !== 'unsupported' };
+      if (channel === 'personal-data-autofill-native-menu') return new Promise<boolean>(resolve => { finish = resolve; });
+      if (channel.endsWith('records')) return [];
+      return null;
+    }), on: jest.fn() };
+    document.body.innerHTML = '<input type="email"><input type="password">';
+    const [input, other] = Array.from(document.querySelectorAll('input'));
+    for (const field of [input, other]) field.getClientRects = () => [{}] as any;
+    input.getBoundingClientRect = () => ({ left: 20, top: 30, width: 200, height: 32, right: 220, bottom: 62 }) as DOMRect;
+    const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+    try {
+      await settle(); input.focus(); await settle();
+      const native = shadow.querySelector<HTMLButtonElement>('.native-autofill');
+      if (mode === 'unsupported') { expect(native).toBeNull(); return; }
+      expect(native).not.toBeNull();
+      expect(native!.getAttribute('aria-label')).toBe('macOS AutoFill');
+      expect(native!.parentElement?.className).toBe('header-actions');
+      expect(native!.nextElementSibling?.getAttribute('aria-label')).toBe('Manage Personal Data');
+      expect(shadow.querySelector('.panel > .native-autofill')).toBeNull();
+      expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-native-menu', expect.anything());
+      clicks.get(native!)!({ isTrusted: false }); await settle();
+      expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-native-menu', expect.anything());
+      native!.focus(); clicks.get(native!)!({ isTrusted: true }); await settle();
+      expect(document.activeElement).toBe(input);
+      expect(native!.disabled).toBe(true);
+      clicks.get(native!)!({ isTrusted: true }); await settle();
+      expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'personal-data-autofill-native-menu')).toHaveLength(1);
+      expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-native-menu', { x: 120, y: 46 });
+      if (mode === 'changed field') other.focus();
+      finish(mode !== 'unavailable'); await settle();
+      expect(input.value).toBe(''); expect(other.value).toBe('');
+      if (mode === 'open') expect(shadow.host.isConnected).toBe(false);
+      if (mode === 'unavailable') {
+        expect(shadow.querySelector('.panel')?.textContent).toContain('Unable to open macOS AutoFill');
+        expect((shadow.querySelector('.panel') as HTMLElement).style.visibility).toBe('');
+        expect(native!.disabled).toBe(false);
+        expect(shadow.activeElement).toBe(native);
+      }
+      if (mode === 'changed field') { expect(document.activeElement).toBe(other); expect(shadow.host.isConnected).toBe(true); }
+    } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
+  },
+);
+
 it.each(['fill', 'changed field'])('browses redacted passwords lazily and handles %s without filling another field', async mode => {
   let shadow!: ShadowRoot;
   const nativeAttach = HTMLElement.prototype.attachShadow;
@@ -232,8 +291,8 @@ it.each(['picker', 'quick', 'chooser', 'timeout', 'suggestion', 'password sugges
     await opening; for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     if (mode !== 'quick' && mode !== 'timeout') {
       expect(email.value).toBe('');
-      const fill = Array.from(shadow!.querySelectorAll<HTMLButtonElement>('.panel button')).find((button) => mode === 'suggestion' ? button.getAttribute('aria-label') === 'Fill email: work@example.com' : button.textContent === (mode === 'chooser' ? 'Work' : mode === 'password suggestion' ? 'Fill form · Password' : 'Fill form'))!;
-      if (mode === 'picker') expect(fill.parentElement?.className).toBe('heading');
+      const fill = Array.from(shadow!.querySelectorAll<HTMLButtonElement>('.panel button')).find((button) => ['suggestion', 'picker'].includes(mode) ? button.getAttribute('aria-label') === 'Fill email: work@example.com' : button.textContent === (mode === 'chooser' ? 'Work' : mode === 'password suggestion' ? 'Fill Password' : 'Fill form'))!;
+      if (mode === 'picker') expect(fill.parentElement?.className).toBe('suggestion-value-row');
       if (mode === 'picker') {
         const key = (value: string) => hostKey!({ isTrusted: true, key: value, preventDefault: jest.fn(), stopPropagation: jest.fn() });
         key('Home');
@@ -245,10 +304,9 @@ it.each(['picker', 'quick', 'chooser', 'timeout', 'suggestion', 'password sugges
       await settle(); await settle(); await settle();
     }
     expect(email.value).toBe('work@example.com');
-    expect(name.value).toBe(mode === 'suggestion' ? '' : 'Sam');
-    expect(password.value).toBe(mode === 'suggestion' ? '' : 'protected-password');
-    if (mode === 'suggestion') expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-secret', expect.anything());
-    else expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-secret', { id: 'work', fieldIndex: 2 });
+    expect(name.value).toBe('Sam');
+    expect(password.value).toBe('protected-password');
+    expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-secret', { id: 'work', fieldIndex: 2 });
     expect(submit).not.toHaveBeenCalled();
   } finally {
     dispose(); attach.mockRestore(); on.mockRestore(); hostOn.mockRestore(); delete (HTMLDivElement.prototype as any).addEventListener;
@@ -258,7 +316,7 @@ it.each(['picker', 'quick', 'chooser', 'timeout', 'suggestion', 'password sugges
   }
 });
 
-it.each(['Hide for now', 'Disable for this website', 'Close Personal Data'])('generates and explicitly saves a password, then supports %s', async (action) => {
+it('generates and explicitly saves a password, then closes without another question', async () => {
   let shadow: ShadowRoot | undefined;
   const attachOriginal = HTMLElement.prototype.attachShadow;
   const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
@@ -317,15 +375,10 @@ it.each(['Hide for now', 'Disable for this website', 'Close Personal Data'])('ge
     fields[0].focus(); fields[1].focus(); await settle();
     clicks.get(shadow!.querySelector('.trigger')!)!({ isTrusted: true }); await settle();
     expect(shadow!.querySelector('.header .close')).not.toBeNull();
-    if (action !== 'Close Personal Data') expect(Array.from(shadow!.querySelectorAll('button')).some((entry) => entry.textContent === action)).toBe(false);
     await click('Close Personal Data');
-    expect(shadow!.querySelector('.dismissal')).not.toBeNull();
-    await click('Cancel');
+    expect(shadow!.host.isConnected).toBe(false);
     expect(shadow!.querySelector('.dismissal')).toBeNull();
-    expect(shadow!.querySelector('.panel')?.textContent).toContain('Generate strong password');
-    await click('Close Personal Data');
-    await click(action);
-    if (action === 'Disable for this website') expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-disable-site');
+    expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-disable-site');
     fields[0].focus(); fields[1].focus();
     expect(document.documentElement.querySelector('div[style*="2147483647"]')).toBeNull();
     callbacks['personal-data-autofill-enabled']({}, true);
@@ -358,7 +411,7 @@ it.each([[false, 'submit'], [true, 'submit'], [false, 'click'], [false, 'enter']
     buttonOn.call(this, type, callback, options);
   });
   const bridge = { invoke: jest.fn(async (channel: string, input?: any) => channel === 'personal-data-autofill-focus' ? false : channel === 'personal-data-login-save'
-    ? updating && !input?.confirmUpdate ? { needsUpdate: true } : { saved: true, updated: updating }
+    ? updating && !input?.confirmUpdate ? { needsUpdate: true, changedFields: ['Password'] } : { saved: true, updated: updating }
     : channel === 'personal-data-login-pending' ? { pending: true, navigated: method === 'redirect' } : true), on: jest.fn() };
   document.body.innerHTML = '<form><input type="email" value="sam@example.com"><input type="password" value="existing-password"></form>';
   const form = document.querySelector('form')!;
@@ -407,6 +460,8 @@ it.each([[false, 'submit'], [true, 'submit'], [false, 'click'], [false, 'enter']
     clicks.get(save)!({ isTrusted: true }); await settle(); await settle();
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-login-save');
     if (updating) {
+      expect(shadow!.querySelector('.update-confirmation')?.textContent).toContain('Replace the saved Password');
+      expect(shadow!.querySelector('.update-confirmation')?.textContent).not.toContain('existing-password');
       expect(shadow!.querySelector('.message-success')).toBeNull();
       const update = Array.from(shadow!.querySelectorAll('button')).find((button) => button.textContent === 'Update existing data')!;
       clicks.get(update)!({ isTrusted: true });
@@ -894,4 +949,111 @@ it('keeps an open popup clear of moving fields, closes when space disappears, an
     input.blur(); field = { left: 80, right: 380, top: 200, bottom: 240 }; input.focus(); await settle();
     expect(frames.size).toBe(1); dispose(); expect(frames.size).toBe(0);
   } finally { dispose(); bounds.mockRestore(); raf.mockRestore(); caf.mockRestore(); attach.mockRestore(); document.body.innerHTML = ''; }
+});
+
+it('deduplicates matching values and removes redundant account text from site labels', async () => {
+  let shadow!: ShadowRoot;
+  const original = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = original.call(this, init); return shadow;
+  });
+  const records = [{ id: 'profile', kind: 'knowledge', title: 'example.test · demo@example.test', fields: [
+    { name: 'Email', value: 'demo@example.test', secret: false },
+    { name: 'Username', aliases: ['email'], value: 'demo@example.test', secret: false },
+    { name: 'Email', value: 'other@example.test', secret: false },
+  ] }, { id: 'login', kind: 'login', title: 'example.test · account@example.test', username: 'account@example.test', fields: [] }];
+  const before = JSON.stringify(records);
+  const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? records : null), on: jest.fn() };
+  document.body.innerHTML = '<input type="email" autocomplete="email">';
+  const input = document.querySelector('input')!;
+  input.getClientRects = () => [{ width: 200, height: 30 }] as any;
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  try {
+    await settle(); input.focus(); await settle(); await settle();
+    const cards = shadow.querySelectorAll('.suggestion-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].querySelector('.heading')?.textContent).toBe('example.test');
+    expect(Array.from(cards[0].querySelectorAll('.saved-value'), entry => entry.textContent)).toEqual(['demo@example.test', 'other@example.test']);
+    expect(cards[1].querySelector('.saved-value')?.textContent).toBe('account@example.test');
+    expect(cards[1].querySelector('.value')?.textContent).toBe('example.test');
+    expect(JSON.stringify(records)).toBe(before);
+    expect(input.value).toBe('');
+  } finally { dispose(); attach.mockRestore(); document.body.innerHTML = ''; }
+});
+
+it.each(['email', 'password'])('copies one %s suggestion without filling or submitting the form', async type => {
+  let shadow!: ShadowRoot;
+  const original = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = original.call(this, init); return shadow;
+  });
+  const clicks = new Map<EventTarget, Function>();
+  const originalOn = HTMLButtonElement.prototype.addEventListener;
+  const on = jest.spyOn(HTMLButtonElement.prototype, 'addEventListener').mockImplementation(function (this: HTMLButtonElement, event, listener: any, options) {
+    if (event === 'click') clicks.set(this, listener);
+    originalOn.call(this, event, listener, options);
+  });
+  const records = [{ id: 'account', kind: 'knowledge', title: 'Example', fields: [
+    { name: 'Email', value: 'demo@example.test', secret: false, fieldIndex: 0 },
+    { name: 'Password', value: '', secret: true, fieldIndex: 1 },
+  ] }];
+  const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? records : true), on: jest.fn() };
+  document.body.innerHTML = '<form><input type="email"><input type="password"></form>';
+  const inputs = Array.from(document.querySelectorAll('input'));
+  inputs.forEach(input => { input.getClientRects = () => [{ width: 200, height: 30 }] as any; });
+  const submit = jest.fn(); document.querySelector('form')!.addEventListener('submit', submit);
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  try {
+    await settle(); inputs[type === 'email' ? 0 : 1].focus(); await settle(); await settle();
+    expect(shadow.querySelector('.fill-form')).toBeNull();
+    const copy = shadow.querySelector<HTMLButtonElement>('.copy-value')!;
+    expect(copy.parentElement?.querySelector('button button')).toBeNull();
+    clicks.get(copy)!({ isTrusted: true }); await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-copy', { id: 'account', fieldIndex: type === 'email' ? 0 : 1 });
+    expect(inputs.map(input => input.value)).toEqual(['', '']);
+    expect(submit).not.toHaveBeenCalled();
+    expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-secret', expect.anything());
+    expect(shadow.querySelector('.panel')?.isConnected).toBe(true);
+    expect(copy.getAttribute('aria-label')).toBe('Value copied');
+  } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
+});
+
+it.each(['profile only', 'saved password', 'complete form'])('dismisses a successful %s fill without another dialog or feedback request', async mode => {
+  let shadow!: ShadowRoot;
+  const original = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+    shadow = original.call(this, init); return shadow;
+  });
+  const clicks = new Map<EventTarget, Function>();
+  const originalOn = HTMLButtonElement.prototype.addEventListener;
+  const on = jest.spyOn(HTMLButtonElement.prototype, 'addEventListener').mockImplementation(function (this: HTMLButtonElement, type, listener: any, options) {
+    if (type === 'click') clicks.set(this, listener); originalOn.call(this, type, listener, options);
+  });
+  const record = { id: 'account', kind: 'knowledge', title: mode === 'profile only' ? 'Personal Profile' : 'Work', origin: 'https://example.test',
+    ...(mode === 'profile only' ? {browserData:true, sourceLabel:'Browser data'} : {sourceGroup: {name:'Work',slug:'work'}}),
+    fields: [{ name: 'Email', value: 'demo@example.test', secret: false, fieldIndex: 0 },
+      ...(mode === 'profile only' ? [] : [{name:'Password',value:'',secret:true,fieldIndex:1}])] };
+  const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? [record] : channel.endsWith('secret') ? 'protected-secret' : true), on: jest.fn() };
+  document.body.innerHTML = `<form><input type="email"><input type="password">${mode === 'complete form' ? '' : '<input autocomplete="given-name" aria-label="First name">'}</form>`;
+  const inputs = Array.from(document.querySelectorAll('input')); inputs.forEach(input => { input.getClientRects = () => [{ width: 200, height: 30 }] as any; });
+  const submit = jest.fn(); document.querySelector('form')!.addEventListener('submit', submit);
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  try {
+    await settle(); inputs[0].focus(); await settle(); await settle();
+    if (mode === 'profile only') {
+      expect(shadow.querySelector('.suggestion-card')?.textContent).not.toMatch(/Personal Profile|Browser data/);
+      expect(shadow.querySelector('.suggestion-card')?.getAttribute('title')).toBeNull();
+      expect(shadow.querySelector('.heading')).toBeNull();
+    } else {
+      expect(shadow.querySelector('.account-source')?.textContent).toBe('Work · @work');
+      expect(shadow.querySelectorAll('.heading, .account-source')).toHaveLength(1);
+    }
+    clicks.get(shadow.querySelector('.saved-value')!)!({ isTrusted: true }); await settle(); await settle();
+    expect(inputs.map(input => input.value)).toEqual(['demo@example.test', mode === 'profile only' ? '' : 'protected-secret', ...(mode === 'complete form' ? [] : [''])]);
+    expect(shadow.host.isConnected).toBe(false);
+    expect(shadow.querySelector('.panel')?.textContent).not.toMatch(/Filled|No saved match|Done/);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-feedback', expect.anything());
+    expect(submit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(inputs[0]);
+  } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
 });

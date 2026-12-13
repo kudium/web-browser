@@ -1,7 +1,14 @@
 /* Optional interaction callbacks use parameter defaults. */
-/* eslint-disable react/require-default-props */
 import { Button, Popover, TextField } from '@radix-ui/themes';
-import { Search, ChevronDown, Check, Settings2, Play } from 'lucide-react';
+import {
+  Search,
+  ChevronDown,
+  Check,
+  Settings2,
+  Play,
+  Pin,
+  PinOff,
+} from 'lucide-react';
 import {
   ReactNode,
   MouseEvent,
@@ -52,6 +59,8 @@ export function GroupPicker({
   triggerContent,
   trigger,
   onManage,
+  onPin,
+  pinnedIds = [],
   header,
   unselectedLabel = 'Choose a group',
   values,
@@ -62,6 +71,8 @@ export function GroupPicker({
   open?: boolean;
   header?: ReactNode;
   onManage?: (option: GroupOption) => void;
+  onPin?: (option: GroupOption) => void;
+  pinnedIds?: readonly string[];
   options: GroupOption[];
   value: string;
   onChange: (id: string) => void;
@@ -108,7 +119,10 @@ export function GroupPicker({
   const selected = options.find((option) => option.id === value);
   const [internalOpen, setOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
-  const selectedIds = useMemo(() => new Set(values || [value]), [values, value]);
+  const selectedIds = useMemo(
+    () => new Set(values || [value]),
+    [values, value],
+  );
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -144,7 +158,7 @@ export function GroupPicker({
     return () => cancelAnimationFrame(frame);
   }, [open, active, id]);
   const choose = (next: string) => {
-    if (options.find(option => option.id === next)?.disabled) return;
+    if (options.find((option) => option.id === next)?.disabled) return;
     onChange(next);
     if (values) return;
     setOpen(false);
@@ -176,30 +190,32 @@ export function GroupPicker({
       }}
     >
       <Popover.Trigger>
-        {trigger || (<Button
-          type="button"
-          variant="soft"
-          disabled={disabled}
-          aria-label={label}
-          onContextMenu={(event) => showContext(event, selected?.id)}
-          onKeyDown={(event) => contextKey(event, selected?.id)}
-          className={`group-picker-trigger ${triggerClassName}`}
-          title={`${label}: ${selected?.name || value}`}
-        >
-          {triggerContent ||
-            (selected && showTriggerIcon && renderIcon(selected))}
-          {!triggerContent && (
-            <>
-              <span className="group-picker-label">
-                {selected?.name || (allowCustom && value) || unselectedLabel}
-              </span>
-              {triggerDetail && (
-                <span className="group-picker-detail">{triggerDetail}</span>
-              )}
-              <ChevronDown size={14} />
-            </>
-          )}
-        </Button>)}
+        {trigger || (
+          <Button
+            type="button"
+            variant="soft"
+            disabled={disabled}
+            aria-label={label}
+            onContextMenu={(event) => showContext(event, selected?.id)}
+            onKeyDown={(event) => contextKey(event, selected?.id)}
+            className={`group-picker-trigger ${triggerClassName}`}
+            title={`${label}: ${selected?.name || value}`}
+          >
+            {triggerContent ||
+              (selected && showTriggerIcon && renderIcon(selected))}
+            {!triggerContent && (
+              <>
+                <span className="group-picker-label">
+                  {selected?.name || (allowCustom && value) || unselectedLabel}
+                </span>
+                {triggerDetail && (
+                  <span className="group-picker-detail">{triggerDetail}</span>
+                )}
+                <ChevronDown size={14} />
+              </>
+            )}
+          </Button>
+        )}
       </Popover.Trigger>
       <PanelPopoverContent
         className={`group-picker ${contentClassName}`}
@@ -242,74 +258,98 @@ export function GroupPicker({
             </TextField.Slot>
           </TextField.Root>
         )}
-        {showOptions && <div
-          id={`${id}-list`}
-          role="listbox"
-          aria-multiselectable={values ? true : undefined}
-          aria-label={label}
-          className="group-picker-results"
-        >
-          {visible.map((option, index) => {
-            const choice = (
-              <button
-                key={option.id}
-                type="button"
-                role="option"
-                disabled={option.disabled}
-                id={`${id}-${index}`}
-                tabIndex={searchable ? -1 : 0}
-                aria-selected={selectedIds.has(option.id)}
-                title={option.hint || option.name}
-                data-active={index === active || undefined}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => choose(option.id)}
-                onContextMenu={(event) => showContext(event, option.id)}
-                onKeyDown={(event) => contextKey(event, option.id)}
-              >
-                {renderIcon(option)}
-                <span>
-                  <strong>{option.name}</strong>
-                  {option.detail && <small>{option.detail}</small>}
-                </span>
-                {selectedIds.has(option.id) && <Check size={14} />}
-              </button>
-            );
-            if (!onManage && !option.actionLabel) return choice;
-            return (
-              <div className="group-picker-option-row" data-has-action={option.actionLabel ? true : undefined} key={option.id}>
-                {choice}
-                {option.actionLabel && (
-                  <button
-                    type="button"
-                    className="group-picker-manage group-picker-action"
-                    disabled={option.disabled}
-                    aria-label={`${option.actionLabel} ${option.name}`}
-                    title={`${option.actionLabel} on this website`}
-                    onClick={() => choose(option.id)}
-                  >
-                    <Play size={12} aria-hidden="true" />
-                  </button>
-                )}
-                {option.canManage && onManage && (
-                  <button
-                    type="button"
-                    className="group-picker-manage"
-                    aria-label={`Manage ${option.name}`}
-                    title={`Manage ${option.name}`}
-                    onClick={() => {
-                      setOpen(false);
-                      onOpenChange?.(false);
-                      onManage(option);
-                    }}
-                  >
-                    <Settings2 size={14} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>}
-        {showOptions && allowCustom &&
+        {showOptions && (
+          <div
+            id={`${id}-list`}
+            role="listbox"
+            aria-multiselectable={values ? true : undefined}
+            aria-label={label}
+            className="group-picker-results"
+          >
+            {visible.map((option, index) => {
+              const choice = (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="option"
+                  disabled={option.disabled}
+                  id={`${id}-${index}`}
+                  tabIndex={searchable ? -1 : 0}
+                  aria-selected={selectedIds.has(option.id)}
+                  title={option.hint || option.name}
+                  data-active={index === active || undefined}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => choose(option.id)}
+                  onContextMenu={(event) => showContext(event, option.id)}
+                  onKeyDown={(event) => contextKey(event, option.id)}
+                >
+                  {renderIcon(option)}
+                  <span>
+                    <strong>{option.name}</strong>
+                    {option.detail && <small>{option.detail}</small>}
+                  </span>
+                  {selectedIds.has(option.id) && <Check size={14} />}
+                </button>
+              );
+              if (!onManage && !onPin && !option.actionLabel) return choice;
+              return (
+                <div
+                  className="group-picker-option-row"
+                  data-has-pin={!!onPin || undefined}
+                  data-has-action={option.actionLabel ? true : undefined}
+                  key={option.id}
+                >
+                  {choice}
+                  {onPin && (
+                    <button
+                      type="button"
+                      className="chrome-icon-button workspace-row-action group-picker-pin"
+                      aria-label={`${pinnedIds.includes(option.id) ? 'Unpin' : 'Pin'} ${option.name}`}
+                      title={`${pinnedIds.includes(option.id) ? 'Unpin' : 'Pin'} ${option.name}`}
+                      aria-pressed={pinnedIds.includes(option.id)}
+                      onClick={() => onPin(option)}
+                    >
+                      {pinnedIds.includes(option.id) ? (
+                        <PinOff size={14} strokeWidth={2.5} />
+                      ) : (
+                        <Pin size={14} strokeWidth={2.5} />
+                      )}
+                    </button>
+                  )}
+                  {option.actionLabel && (
+                    <button
+                      type="button"
+                      className="group-picker-manage group-picker-action"
+                      disabled={option.disabled}
+                      aria-label={`${option.actionLabel} ${option.name}`}
+                      title={`${option.actionLabel} on this website`}
+                      onClick={() => choose(option.id)}
+                    >
+                      <Play size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  {option.canManage && onManage && (
+                    <button
+                      type="button"
+                      className="group-picker-manage"
+                      aria-label={`Manage ${option.name}`}
+                      title={`Manage ${option.name}`}
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenChange?.(false);
+                        onManage(option);
+                      }}
+                    >
+                      <Settings2 size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {showOptions &&
+          allowCustom &&
           query.trim() &&
           !options.some((option) => option.id === query.trim()) && (
             <Button

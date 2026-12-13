@@ -1,3 +1,4 @@
+import { duplicatePairs, mergeDuplicateRecords } from './duplicates';
 import { autofillIdentity } from './autofillIdentity';
 import { compareScopedAutofill, deduplicateAutofill } from '../../browser/autofillPriority';
 import { personalDataWebsiteOrigin } from '../../browser/personalDataWebsite';
@@ -768,6 +769,27 @@ export class PasswordVault {
       throw error;
     }
     this.changed();
+  }
+
+  duplicateReview(scope?: string) {
+    this.assertScopeWritable(scope);
+    const data = this.requireData();
+    const referenced = new Set([...(data.overrides || []).map(entry => entry.recordId),
+      ...(data.hookNotifications || []).map(entry => entry.recordId)]);
+    return duplicatePairs(data.items.filter(item => item.scope === scope && !referenced.has(item.id)));
+  }
+
+  mergeDuplicate(keepId: string, removeId: string, snapshot: string, scope?: string) {
+    this.assertScopeWritable(scope);
+    const data = this.requireData();
+    const keep = data.items.find(item => item.id === keepId && item.scope === scope);
+    const remove = data.items.find(item => item.id === removeId && item.scope === scope);
+    if (!keep || !remove || JSON.stringify([this.edit(keepId, scope), this.edit(removeId, scope)]) !== snapshot ||
+      !this.duplicateReview(scope).some(pair => [pair.left, pair.right].includes(keepId) && [pair.left, pair.right].includes(removeId)))
+      throw new Error('Saved data changed. Review duplicates again.');
+    const merged = mergeDuplicateRecords(keep, remove);
+    this.mutate(() => { data.items = data.items.filter(item => keepId === removeId || item.id !== removeId)
+      .map(item => item.id === keepId ? merged : item); });
   }
 
   /** Raw saved records, including group-local information, without inherited duplicates. */

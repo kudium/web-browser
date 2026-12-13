@@ -2,6 +2,18 @@
 This project is linked to Kudium Browser. Read `kudium.workspace.json` and use the Kudium MCP tools; if the server is missing, run `npx @kudiumbrowser/mcp setup`.
 <!-- kudium:browser-reference:end -->
 
+## User design standard
+
+Low-effort design is unacceptable. Every UI change must receive a deliberate
+second design review before completion, using rendered production styles.
+Aim for an Apple-inspired clean, calm interface: clear hierarchy, restrained
+color, consistent spacing, readable typography and familiar controls. Reduce
+visual overload, repeated explanations, competing primary actions and needless
+cards or badges. Use progressive disclosure for secondary details. Verify normal
+and narrow layouts, light/dark appearance, hover and keyboard focus, and relevant
+loading, error and pending states. Fix issues found in the review before claiming
+completion; report any states that could not be checked.
+
 ## Browser UI design
 
 Read [apps/browser/Design.md](apps/browser/Design.md) before changing browser UI.

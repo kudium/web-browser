@@ -177,7 +177,7 @@ it('saves separate website accounts and updates only the matching identity after
   expect(vault.matching(url)).toHaveLength(2);
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'first', 'first-secret')).toBe(true);
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'second', 'second-secret')).toBe(true);
-  expect(saveWebsiteFields(vault, url, undefined, fields('second', 'changed'))).toEqual({ needsUpdate: true, saved: false });
+  expect(saveWebsiteFields(vault, url, undefined, fields('second', 'changed'))).toMatchObject({ needsUpdate: true, saved: false });
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'second', 'second-secret')).toBe(true);
   expect(saveWebsiteFields(vault, url, undefined, fields('second', 'changed'), true)).toEqual({ saved: true, updated: true });
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'first', 'first-secret')).toBe(true);
@@ -190,7 +190,7 @@ it('updates a legacy saved login without creating another record or silently rep
   const url = 'https://fixture.example';
   vault.save({ ...record, kind: 'login', origin: url, username: 'sam', password: 'old', fields: [] });
   const incoming = [{ name: 'Username', value: 'sam', secret: false }, { name: 'Password', value: 'new', secret: true }];
-  expect(saveWebsiteFields(vault, url, undefined, incoming)).toEqual({ needsUpdate: true, saved: false });
+  expect(saveWebsiteFields(vault, url, undefined, incoming)).toMatchObject({ needsUpdate: true, saved: false });
   expect(vault.edit(record.id).password).toBe('old');
   saveWebsiteFields(vault, url, undefined, incoming, true);
   expect(vault.edit(record.id).password).toBe('new');
@@ -201,7 +201,7 @@ it('updates a password-only save for a single imported login after confirmation'
   const url = 'https://fixture.example';
   vault.save({ ...record, kind: 'login', origin: url, username: 'sam', password: 'old', fields: [] });
   const incoming = [{ name: 'Password', value: 'replacement', secret: true }];
-  expect(saveWebsiteFields(vault, url, undefined, incoming)).toEqual({ needsUpdate: true, saved: false });
+  expect(saveWebsiteFields(vault, url, undefined, incoming)).toMatchObject({ needsUpdate: true, saved: false });
   expect(vault.edit(record.id).password).toBe('old');
   saveWebsiteFields(vault, url, undefined, incoming, true);
   expect(vault.edit(record.id).password).toBe('replacement');
@@ -214,7 +214,7 @@ it('updates a custom password alias rather than adding a second password field',
     { name: 'Account secret', aliases: ['current-password'], value: 'old', secret: true },
   ] });
   const incoming = [{ name: 'Password', value: 'replacement', secret: true }];
-  expect(saveWebsiteFields(vault, url, undefined, incoming)).toEqual({ needsUpdate: true, saved: false });
+  expect(saveWebsiteFields(vault, url, undefined, incoming)).toMatchObject({ needsUpdate: true, saved: false });
   saveWebsiteFields(vault, url, undefined, incoming, true);
   expect(vault.forFill(record.id, url).fields).toHaveLength(1);
   expect(vault.forFill(record.id, url).fields[0].value).toBe('replacement');
@@ -276,4 +276,112 @@ it('saves HTTP website records with strict scheme, port and group scope', () => 
   expect(() => vault.forFill(record.id, 'https://localhost:8989', true, 'local-group')).toThrow();
   expect(() => vault.forFill(record.id, 'http://localhost:8990', true, 'local-group')).toThrow();
   expect(() => vault.forFill(record.id, 'http://localhost:8989', true, 'other-group')).toThrow();
+});
+
+it('deduplicates equivalent group form fields and skips writes on unchanged repeated saves', () => {
+  const url = 'https://fixture.example';
+  const scope = 'group:work';
+  const fields = [
+    { name: 'Email', value: 'demo@example.test', secret: false },
+    { name: 'Username', value: 'demo@example.test', secret: false },
+  ];
+  expect(saveWebsiteFields(vault, url, scope, fields).saved).toBe(true);
+  const item = vault.matching(url, false, scope)[0];
+  expect(vault.forFill(item.id, url, false, scope).fields).toHaveLength(1);
+  const save = jest.spyOn(vault, 'save');
+  expect(saveWebsiteFields(vault, url, scope, fields)).toMatchObject({ saved: true, unchanged: true });
+  expect(save).not.toHaveBeenCalled();
+  expect(vault.matching(url, false, scope)).toHaveLength(1);
+  expect(vault.matching(url)).toHaveLength(0);
+});
+
+it('recognizes alternate field labels and asks only before replacing changed group data', () => {
+  const url = 'https://fixture.example';
+  const scope = 'group:work';
+  saveWebsiteFields(vault, url, scope, [
+    { name: 'Email address', value: 'demo@example.test', secret: false },
+    { name: 'Phone number', value: '111', secret: false },
+    { name: 'City', value: 'Toronto', secret: false },
+  ]);
+  const id = vault.matching(url, false, scope)[0].id;
+  const incoming = [
+    { name: 'email', value: 'demo@example.test', secret: false },
+    { name: 'tel', value: '222', secret: false },
+  ];
+  const save = jest.spyOn(vault, 'save');
+  expect(saveWebsiteFields(vault, url, scope, incoming)).toMatchObject({ needsUpdate: true, saved: false, changedFields: ['Phone number'] });
+  expect(save).not.toHaveBeenCalled();
+  expect(vault.forFill(id, url, false, scope).fields[1].value).toBe('111');
+  saveWebsiteFields(vault, url, scope, incoming, true);
+  expect(vault.forFill(id, url, false, scope).fields.map(field => field.value)).toEqual(['demo@example.test', '222', 'Toronto']);
+  expect(vault.matching(url, false, scope)).toHaveLength(1);
+});
+
+it('does not collapse unrelated values, distinct identities or conflicting form inputs', () => {
+  const url = 'https://fixture.example';
+  const scope = 'group:work';
+  saveWebsiteFields(vault, url, scope, [
+    { name: 'Email', value: 'demo@example.test', secret: false },
+    { name: 'City', value: 'same', secret: false },
+    { name: 'Company', value: 'same', secret: false },
+  ]);
+  saveWebsiteFields(vault, url, scope, [{ name: 'Email', value: 'other@example.test', secret: false }]);
+  expect(vault.matching(url, false, scope)).toHaveLength(2);
+  const save = jest.spyOn(vault, 'save');
+  expect(() => saveWebsiteFields(vault, url, scope, [
+    { name: 'Email', value: 'demo@example.test', secret: false },
+    { name: 'email address', value: 'different@example.test', secret: false },
+  ], true)).toThrow('Different values match the same saved field');
+  expect(save).not.toHaveBeenCalled();
+  expect(vault.forFill(vault.matching(url, false, scope)[0].id, url, false, scope).fields).toHaveLength(3);
+});
+
+it('keeps browser data intact when group data changes and avoids unchanged inherited overrides', () => {
+  const url = 'https://fixture.example';
+  const fields = [{ name: 'Email', value: 'demo@example.test', secret: false }, { name: 'Phone', value: '111', secret: false }];
+  saveWebsiteFields(vault, url, undefined, fields);
+  const id = vault.matching(url)[0].id;
+  const save = jest.spyOn(vault, 'save');
+  expect(saveWebsiteFields(vault, url, 'group:work', fields)).toMatchObject({ unchanged: true });
+  expect(save).not.toHaveBeenCalled();
+  const changed = [fields[0], { ...fields[1], value: '222' }];
+  expect(saveWebsiteFields(vault, url, 'group:work', changed)).toMatchObject({ needsUpdate: true });
+  saveWebsiteFields(vault, url, 'group:work', changed, true);
+  expect(vault.forFill(id, url).fields[1].value).toBe('111');
+  expect(vault.forFill(id, url, false, 'group:work').fields[1].value).toBe('222');
+  expect(vault.forFill(id, url, false, 'group:other').fields[1].value).toBe('111');
+});
+
+it('reuses a group record when its email and username are different account identifiers', () => {
+  const url = 'https://fixture.example';
+  const scope = 'group:work';
+  saveWebsiteFields(vault, url, scope, [
+    { name: 'Username', value: 'demo-user', secret: false },
+    { name: 'Email', value: 'demo@example.test', secret: false },
+  ]);
+  saveWebsiteFields(vault, url, scope, [{ name: 'Email', value: 'demo@example.test', secret: false }]);
+  const records = vault.matching(url, false, scope);
+  expect(records).toHaveLength(1);
+  expect(vault.forFill(records[0].id, url, false, scope).fields.map(field => field.value)).toEqual(['demo-user', 'demo@example.test']);
+});
+
+it('selects one copy value under the existing website and group boundaries', () => {
+  const { selectedAutofillCopy } = require('../main/passwordManager/autofillChoices');
+  const url = 'https://fixture.example';
+  vault.save({ ...record, kind: 'login', origin: url, username: 'demo', password: 'protected-secret', fields: [{ name: 'Password', value: 'protected-secret', secret: true }] }, 'group:work');
+  expect(selectedAutofillCopy(vault, { id: record.id, identity: 'username' }, url, 'group:work')).toBe('demo');
+  expect(selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:work')).toBe('protected-secret');
+  expect(selectedAutofillCopy(vault, { id: record.id, fieldIndex: 0 }, url, 'group:work')).toBe('protected-secret');
+  expect(() => selectedAutofillCopy(vault, { id: record.id, fieldIndex: 99 }, url, 'group:work')).toThrow();
+  expect(() => selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, 'https://other.example', 'group:work')).toThrow();
+  expect(() => selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:other')).toThrow();
+});
+
+it('identifies the affected account and separates replacement from added fields in update review', () => {
+  const url = 'https://fixture.example';
+  const scope = 'group:work';
+  saveWebsiteFields(vault, url, scope, [{ name: 'Email', value: 'demo@example.test', secret: false }, { name: 'Phone', value: '111', secret: false }]);
+  const result = saveWebsiteFields(vault, url, scope, [{ name: 'Email', value: 'demo@example.test', secret: false }, { name: 'Phone', value: '222', secret: false }, { name: 'City', value: 'Toronto', secret: false }]);
+  expect(result).toMatchObject({ saved: false, needsUpdate: true, changedFields: ['Phone'], addedFields: ['City'], account: 'demo@example.test', recordTitle: 'fixture.example' });
+  expect(JSON.stringify(result)).not.toContain('222'); expect(JSON.stringify(result)).not.toContain('Toronto');
 });

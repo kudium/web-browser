@@ -1,7 +1,7 @@
 import { browser } from '../../../browser/client';
 import { personalDataMatching } from '../../../browser/personalDataMatching';
 /* Radix TextField and Switch render native labeled controls. */
-/* eslint-disable jsx-a11y/label-has-associated-control, react/require-default-props */
+/* eslint-disable jsx-a11y/label-has-associated-control */
 import { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Button,
@@ -23,6 +23,7 @@ import {
   Pencil,
   EyeOff,
   RotateCcw,
+  CopyCheck,
   UserRound,
   FileText,
   CreditCard,
@@ -181,6 +182,8 @@ function PersonalDataRecords({
         );
       else if (request.action === 'import' && failure instanceof Error)
         setError(`Couldn’t import document: ${failure.message.slice(0, 500)}`);
+      else if (request.action === 'reviewDuplicates')
+        setError('Duplicate review could not finish. Unlock Personal Data and try again.');
       else if (request.action === 'unlock')
         setError('Couldn’t unlock. Check your master password and try again.');
       else
@@ -551,6 +554,10 @@ function PersonalDataRecords({
         >
           <Download size={15} />
           Import
+        </Button>
+        <Button variant="ghost" color="gray" disabled={busy || !status.initialized}
+          onClick={() => run({ action: 'reviewDuplicates' })}>
+          <CopyCheck size={15} />Review duplicates
         </Button>
       </div>
       <div

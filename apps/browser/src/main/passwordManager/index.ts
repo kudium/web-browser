@@ -1,6 +1,9 @@
+import { duplicateReviewOptions } from './duplicates';
 import { notifyAutofillSaved } from './saveToast';
 import { compareScopedAutofill } from '../../browser/autofillPriority';
 import { extensionPrivacy } from '../extensionPrivacy';
+import { nativeAutofillAvailable, openNativeAutofillMenu } from '../nativeAutofillMenu';
+import { watchAutofillNavigation } from '../autofillPageLifecycle';
 import { isPersonalDataWebsite } from '../../browser/personalDataWebsite';
 import { aiGroups } from '../../browser/aiGroups';
 import { personalDataScope } from '../../utils/groups';
@@ -21,6 +24,7 @@ import {
 import {
   app,
   ipcMain,
+  clipboard,
   powerMonitor,
   BrowserWindow,
   WebContents,
@@ -46,7 +50,7 @@ import { PasswordVault } from './vault';
 import { hasSavedWebsiteLogin } from './websiteLogin';
 import { saveWebsiteFields } from './websiteFields';
 import { browseSavedData } from './browse';
-import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, selectedAutofillRecord, browsePasswords, selectedPassword } from './autofillChoices';
+import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, selectedAutofillCopy, selectedAutofillRecord, browsePasswords, selectedPassword } from './autofillChoices';
 import { fillDocumentScript } from './fill';
 import * as nativeAuthentication from './authentication';
 import { safeStorage } from '../localStorage';
@@ -174,6 +178,7 @@ export async function authenticatePersonalData(page?: WebContents) {
   }
   // This only prepares a local operation; it never grants an AI secret-reading API.
 }
+let refreshAutofillPage: (page: WebContents) => void = () => {};
 export function registerPasswordPage(
   contents: WebContents,
   scope: () => string | undefined = () => undefined,
@@ -185,6 +190,7 @@ export function registerPasswordPage(
   pageActive.set(contents.id, active);
   if (pages.has(contents.id)) return;
   pages.set(contents.id, contents);
+  watchAutofillNavigation(contents, () => refreshAutofillPage(contents));
   contents.once('destroyed', () => {
     pages.delete(contents.id);
     pageScopes.delete(contents.id);
@@ -339,24 +345,24 @@ export function registerPasswordManager(
     }
   };
   const autofillServices = (page: WebContents) => ({
+    nativeAutofill: nativeAutofillAvailable(),
     addresses: extensionPrivacy.effective(page.session, 'autofillAddressEnabled'),
     cards: extensionPrivacy.effective(page.session, 'autofillCreditCardEnabled'),
     savePasswords: extensionPrivacy.effective(page.session, 'passwordSavingEnabled'),
   });
-  const refreshAutofill = () => {
-    pages.forEach((page) => {
-      if (!page.isDestroyed())
-        page.send(
-          'personal-data-autofill-enabled',
-          autofillEnabled(page) &&
-            !getGroupLocks().locked(
-              (pageScopes.get(page.id)?.() || '').replace(/^group:/, ''),
-            ),
-          getBrowserPreferences().personalDataAutofillOnFocus !== false,
-          autofillServices(page),
-        );
-    });
+  refreshAutofillPage = (page) => {
+    if (!page.isDestroyed())
+      page.send(
+        'personal-data-autofill-enabled',
+        autofillEnabled(page) &&
+          !getGroupLocks().locked(
+            (pageScopes.get(page.id)?.() || '').replace(/^group:/, ''),
+          ),
+        getBrowserPreferences().personalDataAutofillOnFocus !== false,
+        autofillServices(page),
+      );
   };
+  const refreshAutofill = () => pages.forEach(refreshAutofillPage);
   onBrowserPreferencesChanged(refreshAutofill);
   extensionPrivacy.subscribe(refreshAutofill);
   getGroupLocks().subscribe(refreshAutofill);
@@ -597,6 +603,14 @@ export function registerPasswordManager(
     const page = autofillPage(event);
     return { onFocus: getBrowserPreferences().personalDataAutofillOnFocus !== false, ...autofillServices(page) };
   });
+  ipcMain.handle('personal-data-autofill-native-menu', (event, point) => {
+    const page = autofillPage(event);
+    const scope = pageScopes.get(page.id)?.();
+    return openNativeAutofillMenu(page, event.senderFrame!, point, () =>
+      autofillEnabled(page) && pageScopes.get(page.id)?.() === scope &&
+      !getGroupLocks().locked((scope || '').replace(/^group:/, '')),
+    );
+  });
   ipcMain.handle('personal-data-autofill-enabled', (event) => {
     try {
       return autofillEnabled(autofillPage(event));
@@ -727,6 +741,7 @@ export function registerPasswordManager(
           const saved = record;
           return {
             id: saved.id,
+            origin: saved.origin,
             kind: saved.kind,
             canFillLogin: saved.kind === 'login' && !!saved.password,
             website: record.origin === new URL(expected).origin,
@@ -779,15 +794,6 @@ export function registerPasswordManager(
       throw new Error('The target page changed.');
     return withPersonalData((vault) => browseSavedData(vault, scope, autofillScopeAvailable));
   });
-  ipcMain.handle('personal-data-autofill-disable-site', (event) => {
-    const page = autofillPage(event);
-    updateBrowserPreferences({
-      personalDataAutofillExcludedSites: [
-        ...getBrowserPreferences().personalDataAutofillExcludedSites,
-        new URL(page.getURL()).origin,
-      ],
-    });
-  });
   // Shared authentication and freshness checks for human-selected protected data.
   const authenticatedAutofill = async <T>(event: Electron.IpcMainInvokeEvent,
     run: (vault: PasswordVault, page: WebContents, url: string, scope?: string) => T | Promise<T>) => {
@@ -803,6 +809,16 @@ export function registerPasswordManager(
       throw new Error('The target page changed.');
     return withPersonalData(vault => run(vault, page, expected, scope));
   };
+  ipcMain.handle('personal-data-autofill-copy', (event, request) => {
+    if (typeof request?.id !== 'string' ||
+      (request.identity !== undefined && !['username', 'password'].includes(request.identity)) ||
+      (request.identity === undefined && (!Number.isInteger(request.fieldIndex) || request.fieldIndex < 0)))
+      throw new Error('Choose a saved value.');
+    return authenticatedAutofill(event, (vault, _page, url, scope) => {
+      clipboard.writeText(selectedAutofillCopy(vault, request, url, scope, autofillScopeAvailable));
+      return true;
+    });
+  });
   ipcMain.handle('personal-data-autofill-login', (event, request) => {
     const id = typeof request === 'string' ? request : request?.id;
     if (typeof id !== 'string' || (typeof request !== 'string' && request?.related !== true))
@@ -1218,6 +1234,33 @@ export function registerPasswordManager(
         if (!vault.isOrdinaryNote(request.id)) await authenticate();
         vault.moveNote(request.id, request.destination);
         return vault.noteSummaries();
+      case 'reviewDuplicates': {
+        await authenticate();
+        const owner = BrowserWindow.fromWebContents(event.sender);
+        if (!owner) throw new Error('Open Preferences first.');
+        const skipped = new Set<string>();
+        let merged = 0;
+        while (!owner.isDestroyed()) {
+          const pair = vault.duplicateReview(request.scope).find(candidate =>
+            !skipped.has([candidate.left, candidate.right].sort().join(':')));
+          if (!pair) break;
+          const left = vault.edit(pair.left, request.scope), right = vault.edit(pair.right, request.scope);
+          const snapshot = JSON.stringify([left, right]);
+          const answer = await showBrowserDialog(owner, duplicateReviewOptions(left, right, pair));
+          if (answer.response === 0) break;
+          if (answer.response === 3 || (pair.fieldsOnly && answer.response === 2)) { skipped.add([pair.left, pair.right].sort().join(':')); continue; }
+          if (![1, 2].includes(answer.response)) break;
+          if (owner.isDestroyed() || !isTrusted(event.sender) || authEpoch !== epoch || (revisions.get(event.sender) || 0) !== revision)
+            throw new Error('Window changed during duplicate review.');
+          vault.mergeDuplicate(answer.response === 1 ? pair.left : pair.right,
+            answer.response === 1 ? pair.right : pair.left,
+            answer.response === 1 ? snapshot : JSON.stringify([right, left]), request.scope);
+          merged++;
+        }
+        if (!owner.isDestroyed()) await showAppToast(owner, { id: 'personal-data-duplicates', title: 'Personal Data',
+          message: merged ? `${merged} duplicate records merged.` : 'Duplicate review finished. No records were changed.', type: 'success' });
+        break;
+      }
       case 'save': {
         const placement = Object.prototype.hasOwnProperty.call(
           request,

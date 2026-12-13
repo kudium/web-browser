@@ -175,3 +175,17 @@ export function selectedAutofillRecord(
     throw new Error('This account is not authorized for this website.');
   return { ...item, origin };
 }
+
+/** Values remain in the main process when the human chooses Copy value. */
+export function selectedAutofillCopy(vault: PasswordVault, request: { id: string; fieldIndex?: number; identity?: 'username' | 'password'; related?: boolean }, url: string, scope?: string, available?: (scope: string) => boolean) {
+  const item = request.identity
+    ? selectedAutofillLogin(vault, request.id, url, scope, request.related === true, available)
+    : selectedAutofillRecord(vault, request.id, url, scope, false, available);
+  if (request.identity) {
+    if (item.kind !== 'login') throw new Error('Choose a saved login.');
+    return request.identity === 'password' ? item.password : item.username;
+  }
+  const field = request.fieldIndex === undefined ? undefined : item.fields[request.fieldIndex];
+  if (!field) throw new Error('Choose a saved field.');
+  return field.value;
+}
