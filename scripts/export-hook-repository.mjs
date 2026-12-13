@@ -40,7 +40,7 @@ do {
       await writeFile(resolve(folder,file),Buffer.from(await response.arrayBuffer()));
       screenshots.push(`![Screenshot ${index+1}](${file})`);
     }
-    await writeFile(resolve(folder,'README.md'),`# ${hook.name}\n\n${hook.description}\n\nPublisher: @${author.username}. License: ${release.package.license}.\n\n[Marketplace](${origin}/hooks/${hook.id}) · [Install](kudium://install-hook?url=${encodeURIComponent(`https://raw.githubusercontent.com/kudium/web-browser-hooks/main/hooks/${slug}/package.json`)})\n\n${screenshots.join('\n\n')}\n`);
+    await writeFile(resolve(folder,'README.md'),`# ${hook.name}\n\n${hook.description}\n\nPublisher: @${author.username}. License: ${release.package.license}.\n\n[Marketplace](${origin}/hooks/${hook.id}) · [Install](kudium://install-hook?url=${encodeURIComponent(`${origin}/v1/hooks/${hook.id}/package`)})\n\n${screenshots.join('\n\n')}\n`);
     catalog.hooks.push({slug,marketplaceId:hook.id,publisher:author.username,version:hook.version,path:`hooks/${slug}/package.json`,sha256:createHash('sha256').update(bytes).digest('hex')});
     console.log(`Exported ${slug} v${hook.version}, ${detail.versions.filter(v=>v.status==='approved').length} versions`);
   }
