@@ -2,7 +2,7 @@ import {beforeAll,afterAll,describe,expect,test} from 'bun:test';
 import {createHash,randomUUID} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {migrate} from 'drizzle-orm/postgres-js/migrator';
-import {parseHookCatalog,fetchHookCatalog,repositoryChange,type RepositoryHook} from '../src/hook-repository';
+import {parseHookCatalog,fetchHookCatalog,latestHookCommit,repositoryChange,type RepositoryHook} from '../src/hook-repository';
 import {parseHookPackage} from '../../../packages/hooks/package';
 import {connect} from '../src/db';
 import {marketplaceStore,packageHash} from '../src/hook-marketplace';
@@ -11,6 +11,25 @@ const pkg = parseHookPackage({schemaVersion:1,minimumBrowserVersion:'1.0.0',name
 const bytes = JSON.stringify(pkg);
 const item = {slug:'reader',publisher:'kudium',version:1,path:'hooks/reader/package.json',sha256:createHash('sha256').update(bytes).digest('hex')};
 const commit = 'a'.repeat(40);
+test('latest version uses the fixed GitHub ref, then catalog reads stay pinned to its commit',async()=>{
+  const calls:string[]=[];
+  const fetcher=async(url:string,init?:RequestInit)=>{
+    calls.push(url);
+    expect(init?.redirect).toBe('error');
+    expect(init?.signal).toBeTruthy();
+    return new Response(JSON.stringify(url.includes('api.github.com')?{object:{type:'commit',sha:commit}}:{schemaVersion:1,hooks:[]}));
+  };
+  const resolved=await latestHookCommit(fetcher);
+  await fetchHookCatalog(resolved,fetcher);
+  expect(calls).toEqual(['https://api.github.com/repos/kudium/web-browser-hooks/git/ref/heads/main',`https://raw.githubusercontent.com/kudium/web-browser-hooks/${commit}/catalog.json`]);
+});
+test('latest version rejects rate limits, invalid refs, empty and oversized responses',async()=>{
+  await expect(latestHookCommit(async()=>new Response('{}',{status:403}))).rejects.toThrow('Try again');
+  for(const object of [{type:'tag',sha:commit},{type:'commit',sha:'main'},{}])
+    await expect(latestHookCommit(async()=>new Response(JSON.stringify({object})))).rejects.toThrow('valid repository version');
+  await expect(latestHookCommit(async()=>new Response(null))).rejects.toThrow('empty');
+  await expect(latestHookCommit(async()=>new Response(' '.repeat(16385)))).rejects.toThrow('size limit');
+});
 test('catalog rejects traversal, unknown settings, duplicate identities and mismatched paths',()=>{
   expect(parseHookCatalog({schemaVersion:1,hooks:[item]}).hooks).toHaveLength(1);
   for(const hooks of [[{...item,path:'../../secret'}],[item,item],[{...item,path:'hooks/other/package.json'}],[{...item,token:'secret'}]])

@@ -30,12 +30,20 @@ source sync retains them, along with likes, comments, authors and history.
 
 ## Sync
 
-Sign in and open `/hooks/repository`, or choose **Sync GitHub** in the publish
-editor. Enter a merged commit's complete 40-character SHA. Preview changes,
-then choose **Sync these changes**. Changing the SHA invalidates the preview.
+Sign in and open `/hooks/repository`, or choose **From GitHub** in the publish
+editor. Choose **Check for updates** to load the latest `main` version automatically.
+Review the new and updated hooks, then choose **Publish hooks**. Unchanged hooks
+are collapsed and an up-to-date catalog needs no publication. No Git knowledge
+or copied commit ID is required. The optional **Use a specific repository version**
+section accepts a full commit SHA and explains what it means. Changing that value
+invalidates the review. Confirmation publishes exactly the reviewed version, even
+if GitHub changes in the meantime.
 
 The authenticated API is `POST /api/hooks/repository-sync`, with JSON
-`{"commit":"<full SHA>","dryRun":true}` for preview and `dryRun:false` for sync.
+`{"dryRun":true}` for latest-version preview, or an optional `commit` to choose
+a specific full SHA. Confirmation requires `{"commit":"<reviewed SHA>","dryRun":false}`.
+Publishing without a reviewed commit is rejected. The default ref lookup is a
+fixed GitHub API request, capped at 16 KiB and 10 seconds; it sends no credentials.
 Existing bearer and same-origin cookie authentication, ownership checks and
 rate limits apply. Publishers sync their own entries. Administrators may sync
 the entire catalog. No untrusted repository URL or publisher account ID is
@@ -105,3 +113,11 @@ Its fixture authentication is local only and must never be deployed. Preview
 and sync the commit, repeat, and confirm source mappings and versions remain
 unchanged. Normal web edits and transactional conflict recovery are covered
 by the PostgreSQL integration tests.
+
+With that fixture running, from `apps/browser` run
+`env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .erb/scripts/hook-authoring-ui-smoke.cjs`.
+This checks production publishing/review layouts at desktop and mobile sizes,
+real latest-version lookup and unchanged-state handling. Stubbed API responses
+then test exact-version confirmation, edited-input invalidation and conflict
+recovery without publishing any real marketplace hook. It saves screenshots
+in a disposable temporary directory.

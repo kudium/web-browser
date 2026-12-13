@@ -742,7 +742,7 @@ export function hookPublishPage(
       </a>
       <div className="hook-publish-heading">
         <h1>{detail ? "Publish an update" : "Publish a hook"}</h1>
-        <a href="/hooks/repository">Sync GitHub</a>
+        <a className="hook-publish-link" href="/hooks/repository">From GitHub ↗</a>
         <label className="hook-import-file">
           Import JSON
           <Input
@@ -754,7 +754,7 @@ export function hookPublishPage(
           />
         </label>
       </div>
-      <p>Add your hook’s details, choose where it runs, and review the code.</p>
+      <p className="hook-publish-intro">Share a hook with the community. Add details, choose its websites, then review the code.</p>
       <form
         id="hook-publish-form"
         data-hook-publish
@@ -762,24 +762,6 @@ export function hookPublishPage(
         data-id={detail?.hook.id || ""}
         data-version={detail?.hook.version || ""}
       >
-        <fieldset className="hook-form-section">
-          <legend>Screenshots</legend>
-          <label>
-            Add screenshots
-            <Input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-              data-hook-images
-            />
-            <span>
-              Up to 3 screenshots, 5 MB each. Images are compressed to WebP;
-              originals and metadata are discarded.
-            </span>
-          </label>
-          <div data-image-previews className="hook-image-previews"></div>
-          <p data-image-feedback role="status" aria-live="polite"></p>
-        </fieldset>
         <fieldset className="hook-form-section">
           <legend>Details</legend>
           <label>
@@ -795,8 +777,7 @@ export function hookPublishPage(
               autoComplete="username"
             />
             <span>
-              Your unique @username appears on all your hooks. Use 3–30 letters,
-              numbers or underscores, starting with a letter.
+              Your public @username. 3–30 letters, numbers or underscores.
             </span>
           </label>
           <div className="hook-form-grid">
@@ -887,6 +868,22 @@ export function hookPublishPage(
             </label>
           </div>
         </fieldset>
+        <fieldset className="hook-form-section hook-screenshots-section">
+          <legend>Screenshots</legend>
+          <label className="hook-screenshot-picker">
+            <span className="hook-screenshot-icon" aria-hidden="true">＋</span>
+            <span><strong>Add screenshots</strong><small>PNG, JPG or WebP · Up to 3 images · 5 MB each</small></span>
+            <Input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              data-hook-images
+              className="visually-hidden"
+            />
+          </label>
+          <div data-image-previews className="hook-image-previews"></div>
+          <p data-image-feedback role="status" aria-live="polite"></p>
+        </fieldset>
         <fieldset
           className="hook-form-section hook-code-fields"
           data-code-stages
@@ -917,12 +914,13 @@ export function hookPublishPage(
             </details>
           ))}
         </fieldset>
-        <fieldset
-          className="hook-form-section"
+        <details
+          className="hook-form-section hook-actions-section"
           data-hook-actions
           data-action-templates={JSON.stringify(actionTemplates)}
+          open={!!pkg?.actions?.length}
         >
-          <legend>Context menu actions</legend>
+          <summary>Context menu actions <span>Optional</span></summary>
           <p>Actions run when you choose them from the right-click menu.</p>
           <div data-action-list>
             {pkg?.actions?.map((action) => (
@@ -948,7 +946,7 @@ export function hookPublishPage(
               Add action
             </Button>
           </div>
-        </fieldset>
+        </details>
         <label className="hook-license-confirm">
           <Input type="checkbox" required /> I have the right to publish this
           code under the selected license.
@@ -969,20 +967,29 @@ export function hookPublishPage(
 }
 
 export function hookRepositoryPage() {
-  return render(<main className="hooks-marketplace hooks-library hook-publish">
+  return render(<main className="hooks-marketplace hooks-library hook-publish hook-repository">
     <a className="hook-back" href="/account/hooks">← Your hooks</a>
-    <h1>Sync hooks from GitHub</h1>
-    <p>Normal web publishing stays available. Preview a merged commit before syncing your hooks.</p>
-    <p><a href="https://github.com/kudium/web-browser-hooks">kudium/web-browser-hooks</a></p>
+    <div className="hook-publish-heading"><h1>Publish from GitHub</h1><a className="hook-publish-link" href="/hooks/new">Use the editor ↗</a></div>
+    <p className="hook-publish-intro">Bring repository changes to the marketplace. Check what changed before publishing.</p>
     <form data-hook-repository>
-      <label>Commit SHA<Input name="commit" required pattern="[a-f0-9]{40}" maxLength={40} placeholder="Full 40-character commit SHA" /></label>
-      <p>Existing IDs, authors, screenshots and version history are retained. Conflicting web edits must be reconciled first.</p>
-      <div className="hook-publish-actions">
-        <Button type="submit" data-repository-preview>Preview changes</Button>
-        <Button type="button" data-repository-sync disabled>Sync these changes</Button>
-      </div>
-      <p data-hook-feedback role="status" />
-      <ul data-repository-changes />
+      <section className="hook-repository-source" aria-label="Repository source">
+        <div><span className="hook-repository-label">SOURCE REPOSITORY</span><a href="https://github.com/kudium/web-browser-hooks" target="_blank" rel="noreferrer">kudium / web-browser-hooks ↗</a><p>Latest version on <strong>main</strong>. Only hooks you own are published.</p></div>
+        <Button type="submit" data-repository-preview className="hook-primary">Check for updates</Button>
+      </section>
+      <details className="hook-repository-advanced">
+        <summary>Use a specific repository version</summary>
+        <p>Optional. A commit SHA identifies one saved version in GitHub’s commit history. Leave this blank to use the latest version.</p>
+        <label>Commit SHA<Input name="commit" pattern="[a-f0-9]{40}" maxLength={40} placeholder="Optional 40-character commit SHA" autoComplete="off" spellCheck={false} /></label>
+      </details>
+      <section className="hook-repository-review" aria-label="Review changes" aria-busy="false">
+        <div className="hook-repository-review-heading"><h2>Changes to publish</h2><span data-repository-version /></div>
+        <p data-hook-feedback role="status" aria-live="polite">Check for updates to see new and changed hooks. Nothing is published until you confirm.</p>
+        <div className="hook-repository-counts" data-repository-counts hidden />
+        <ul data-repository-changes className="hook-repository-changes" />
+        <details data-repository-unchanged hidden><summary>Unchanged hooks</summary><ul data-repository-unchanged-list className="hook-repository-changes" /></details>
+        <div className="hook-repository-confirm" hidden data-repository-confirm><p>Existing links, authors, screenshots and version history are kept.</p><Button type="button" className="hook-primary" data-repository-sync disabled>Publish changes</Button></div>
+      </section>
+      <div className="hook-repository-help"><span>1. Update the hooks in GitHub.</span><span>2. Check and review changes here.</span><span>3. Publish to the marketplace.</span></div>
     </form>
   </main>,'Sync hooks from GitHub','/hooks/repository',true);
 }

@@ -744,25 +744,25 @@ body:has(.hooks-library) footer { background: transparent; border-top-color: #e7
 }
 
 /* Publishing is a focused form within the same account surface. */
-.hooks-library.hook-publish { max-width: 860px; }
-.hooks-library.hook-publish > .hook-back { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+.hooks-library.hook-publish { max-width: 960px; padding-top: 28px; }
+.hooks-library.hook-publish > .hook-back { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
 .hooks-library .hook-publish-heading { margin-bottom: 10px; }
 .hooks-library .hook-publish-heading h1 { margin: 0; }
 .hooks-library.hook-publish > p { font-size: 14px; }
 .hooks-library .hook-publish-heading .hook-import-file { min-height: 40px; background: #fff; border-color: #dedfe4; font-size: 12px; font-weight: 500; color: var(--ink); padding: 10px 14px; }
 .hooks-library .hook-publish-heading .hook-import-file:hover { background: #eeeef1; }
 .hooks-library .hook-publish-heading .hook-import-file:focus-within { outline: 2px solid var(--teal-ink); outline-offset: 3px; }
-.hooks-library.hook-publish > form { margin-top: 30px; gap: 20px; }
-.hooks-library .hook-form-section { border: 1px solid #e0e3e8; border-radius: 14px; padding: 24px; background: #fff; min-width: 0; margin: 0; display: grid; gap: 20px; }
+.hooks-library.hook-publish > form { margin-top: 24px; gap: 16px; }
+.hooks-library .hook-form-section { border: 1px solid #e0e3e8; border-radius: 12px; padding: 18px 20px; background: #fff; min-width: 0; margin: 0; display: grid; gap: 14px; }
 .hooks-library .hook-form-section legend { float: left; width: 100%; padding: 0; font-size: 15px; font-weight: 600; letter-spacing: -.015em; }
-.hooks-library .hook-form-grid { gap: 20px; }
-.hooks-library.hook-publish label { color: var(--ink); font-size: 12px; font-weight: 500; gap: 8px; }
+.hooks-library .hook-form-grid { gap: 14px 18px; }
+.hooks-library.hook-publish label { color: var(--ink); font-size: 12px; font-weight: 500; gap: 6px; }
 .hooks-library.hook-publish textarea:not(.rt-TextAreaInput) { border-color: #dedfe4; border-radius: 9px; color: var(--ink); background: #fff; font-size: 13px; padding: 12px; }
 .hooks-library.hook-publish small { color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; }
 .hooks-library .hook-code-fields { gap: 12px; }
 .hooks-library .hook-code-fields legend { margin-bottom: 8px; }
 .hooks-library .hook-source-stage { border-color: #e0e3e8; border-radius: 9px; }
-.hooks-library .hook-source-stage summary { background: #f8f9fb; font-size: 12px; font-weight: 500; padding: 14px 16px; }
+.hooks-library .hook-source-stage summary { background: #f8f9fb; font-size: 12px; font-weight: 500; padding: 11px 14px; }
 .hooks-library .hook-source-stage > label { padding: 12px; }
 .hooks-library .hook-source-label textarea:not(.rt-TextAreaInput) { font-size: 12px; line-height: 1.7; background: #fafbfc; }
 .hooks-library .hook-license-confirm { align-items: flex-start; font-weight: 400; color: var(--muted); line-height: 1.5; padding-inline: 4px; }
@@ -778,10 +778,77 @@ body:has(.hooks-library) footer { background: transparent; border-top-color: #e7
 @media (max-width: 650px) {
   .hook-action-toolbar { flex-direction: column; align-items: stretch; }
   .hook-action-toolbar > label { max-width: none; }
-  .hooks-library .hook-form-section { padding: 20px; }
+  .hooks-library .hook-form-section { padding: 16px; }
   .hooks-library .hook-publish-heading { align-items: center; }
   .hooks-library .hook-publish-heading .hook-import-file { min-height: 44px; }
   .hooks-library .hook-publish-actions { gap: 12px; }
+}
+
+/* Authoring and repository review share one compact surface. */
+.hook-publish .hook-publish-heading { gap: 12px; }
+.hook-publish .hook-publish-heading h1 { flex: 1; font-size: 28px; letter-spacing: -.035em; }
+.hook-publish .hook-publish-link { font-size: 12px; font-weight: 500; text-decoration: none; color: var(--muted); }
+.hook-publish .hook-publish-link:hover { color: var(--ink); }
+.hooks-library.hook-publish > .hook-publish-intro { margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.hook-publish .hook-form-section :is([data-image-feedback],[data-hook-feedback]):empty,
+.hook-publish .hook-image-previews:empty { display: none; }
+.hooks-library.hook-publish .hook-screenshot-picker { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 14px; border: 1px dashed #c9ced7; border-radius: 8px; background: #fafbfc; cursor: pointer; }
+.hook-screenshot-picker > span:last-of-type { display: grid; gap: 4px; }
+.hook-screenshot-picker strong { font-size: 13px; font-weight: 500; }
+.hook-screenshot-icon { display: grid; place-items: center; width: 32px; height: 32px; font-size: 22px; color: var(--muted); background: #eef0f3; border-radius: 7px; flex-shrink: 0; }
+.hook-screenshot-picker:hover { border-color: var(--teal-ink); }
+.hook-screenshot-picker:focus-within { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
+.hook-publish #hook-publish-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+.hook-publish #hook-publish-form > .hook-screenshots-section { grid-column: 1 / -1; }
+.hook-publish #hook-publish-form > .hook-form-section:first-child { align-content: start; }
+.hook-publish input.visually-hidden { width: 1px !important; height: 1px !important; min-height: 0 !important; }
+.hook-publish #hook-publish-form > .hook-code-fields,
+.hook-publish #hook-publish-form > [data-hook-actions],
+.hook-publish #hook-publish-form > .hook-license-confirm,
+.hook-publish #hook-publish-form > .hook-publish-actions { grid-column: 1 / -1; }
+.hook-publish #hook-publish-form > .hook-publish-actions .rt-Button { min-width: 160px; margin-left: auto; }
+.hook-publish .hook-actions-section:not([open]) { display: block; }
+.hook-actions-section > summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+.hook-actions-section > summary > span { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+.hook-publish .hook-code-editor .cm-scroller { min-height: 200px; }
+.hooks-library.hook-repository { max-width: 860px; }
+.hook-repository-source { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px; border: 1px solid #e0e3e8; border-radius: 12px; background: #fff; }
+.hook-repository-source > div { min-width: 0; }
+.hook-repository-label { display: block; font-size: 10px; font-weight: 600; letter-spacing: .07em; color: var(--muted); margin-bottom: 8px; }
+.hook-repository-source a { font-size: 15px; font-weight: 500; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.hook-repository-source p { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.hook-repository-source .rt-Button { flex-shrink: 0; }
+.hook-repository-advanced { font-size: 12px; color: var(--muted); }
+.hook-repository-advanced summary { cursor: pointer; padding: 4px 0; }
+.hook-repository-advanced p { font-size: 12px; max-width: 560px; line-height: 1.6; }
+.hook-repository-advanced label { max-width: 480px; }
+.hook-repository-review { background: #fff; border: 1px solid #e0e3e8; border-radius: 12px; overflow: hidden; }
+.hook-repository-review-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 18px 20px 0; }
+.hook-repository-review h2 { font-size: 15px; margin: 0; letter-spacing: -.02em; }
+.hook-repository-review-heading a { font-size: 11px; color: var(--muted); text-decoration: none; }
+.hook-repository-review > p { font-size: 13px; line-height: 1.6; color: var(--muted); padding: 0 20px; margin: 12px 0 18px; }
+.hook-repository-counts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 16px; }
+.hook-repository-counts span { background: #f1f3f5; border-radius: 5px; padding: 5px 8px; font-size: 11px; color: var(--muted); }
+.hook-repository-changes { list-style: none; padding: 0; margin: 0; }
+.hook-repository-changes:empty { display: none; }
+.hook-repository-changes li { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 11px 20px; border-top: 1px solid #eceef1; font-size: 13px; }
+.hook-repository-changes li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hook-repository-row-meta { display: flex; align-items: center; flex-shrink: 0; gap: 12px; color: var(--muted); font-size: 11px; }
+.hook-repository-status { min-width: 58px; text-align: center; padding: 3px 6px; border-radius: 5px; background: #f1f3f5; }
+.hook-repository-status.created { background: #e9f5ee; color: #256443; }
+.hook-repository-status.updated { background: #edf2fc; color: #385c95; }
+.hook-repository-review > details { border-top: 1px solid #eceef1; }
+.hook-repository-review > details > summary { cursor: pointer; padding: 13px 20px; font-size: 12px; color: var(--muted); }
+.hook-repository-confirm { border-top: 1px solid #eceef1; background: #fafbfc; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.hook-repository-confirm p { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.6; max-width: 320px; }
+.hook-repository-help { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 11px; color: var(--muted); padding: 0 4px; }
+.hook-repository [hidden] { display: none !important; }
+@media (max-width: 700px) {
+  .hook-publish #hook-publish-form { grid-template-columns: minmax(0, 1fr); }
+  .hook-publish #hook-publish-form > .hook-form-section { grid-column: 1; grid-row: auto; }
+  .hook-publish .hook-publish-heading h1 { flex-basis: 100%; }
+  .hook-repository-source, .hook-repository-confirm { align-items: stretch; flex-direction: column; gap: 14px; }
+  .hook-repository-source .rt-Button, .hook-repository-confirm .rt-Button { width: 100%; }
 }
 
 /* Detail, installation and discussion follow the collection's neutral palette. */

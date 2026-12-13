@@ -18,7 +18,7 @@
 .hooks-library .rt-Button[hidden] { display: none; }
 .hooks-library .hook-action-toolbar .rt-Button { height: var(--space-7); }
 .hooks-library .hook-license-confirm { display: flex; flex-direction: row; align-items: flex-start; }
-.hooks-library .hook-import-file input[type=file] { display: none; }
+.hooks-library .hook-import-file input[type=file] { display: block; }
 
 .hooks-library .hook-publish-actions > .rt-Button { margin-left: auto; flex-shrink: 0; }
 .hooks-library .hook-install-card > .rt-Button { width: 100%; }

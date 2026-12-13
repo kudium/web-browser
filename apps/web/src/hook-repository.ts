@@ -5,6 +5,31 @@ import { hookSourceValidator } from './hook-validation';
 import {parseHookManifest} from '../../../packages/hooks/manifest';
 
 export const hookRepository = 'kudium/web-browser-hooks';
+/** Resolve the default branch once. Confirmation always uses the reviewed commit. */
+export async function latestHookCommit(fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch) {
+  const response = await fetcher(`https://api.github.com/repos/${hookRepository}/git/ref/heads/main`, {
+    signal: AbortSignal.timeout(10000), redirect: 'error',
+    headers: {Accept: 'application/vnd.github+json', 'User-Agent': 'Kudium-Hook-Marketplace'},
+  });
+  if (!response.ok) throw new Error(`Could not check GitHub for updates (HTTP ${response.status}). Try again shortly, or choose a specific repository version.`);
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('GitHub returned an empty version response. Try again.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 16384) throw new Error('GitHub version response exceeds the size limit. Try again.');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel(); }
+  const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (data?.object?.type !== 'commit' || typeof data.object.sha !== 'string' || !/^[a-f0-9]{40}$/.test(data.object.sha))
+    throw new Error('GitHub did not return a valid repository version. Try again.');
+  return data.object.sha as string;
+}
 const path = z.string().regex(/^hooks\/[a-z0-9]+(?:-[a-z0-9]+)*\/(manifest|package)\.json$/);
 const entry = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100),

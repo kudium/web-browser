@@ -76,26 +76,64 @@
     const preview = repository.querySelector('[data-repository-preview]');
     const sync = repository.querySelector('[data-repository-sync]');
     const list = repository.querySelector('[data-repository-changes]');
+    const unchanged = repository.querySelector('[data-repository-unchanged]');
+    const unchangedList = repository.querySelector('[data-repository-unchanged-list]');
+    const counts = repository.querySelector('[data-repository-counts]');
+    const version = repository.querySelector('[data-repository-version]');
+    const confirm = repository.querySelector('[data-repository-confirm]');
+    const review = repository.querySelector('.hook-repository-review');
     let reviewed;
     let busy = false;
-    input.addEventListener('input', () => { reviewed = undefined; sync.disabled = true; list.replaceChildren(); });
+    const reset = () => {
+      reviewed = undefined; sync.disabled = true;
+      confirm.hidden = unchanged.hidden = counts.hidden = true;
+      list.replaceChildren(); unchangedList.replaceChildren(); version.replaceChildren();
+    };
+    input.addEventListener('input', () => { reset(); feedback('Repository version changed. Check for updates again before publishing.'); });
     const run = async dryRun => {
       if (busy || !repository.reportValidity()) return;
-      const commit = input.value;
-      if (!dryRun && reviewed !== commit) return;
+      const commit = dryRun ? input.value || undefined : reviewed;
+      if (!dryRun && !commit) return;
+      if (dryRun) reset();
       busy = true; preview.disabled = sync.disabled = input.disabled = true;
-      feedback(dryRun ? 'Checking packages and versions…' : 'Syncing reviewed changes…');
+      review.setAttribute('aria-busy', 'true');
+      preview.textContent = dryRun ? 'Checking…' : 'Check for updates';
+      sync.textContent = dryRun ? 'Publish changes' : 'Publishing…';
+      feedback(dryRun ? 'Checking GitHub and comparing hook versions…' : 'Publishing the changes you reviewed…');
       try {
         const result = await api('/api/hooks/repository-sync', 'POST', {commit,dryRun});
-        list.replaceChildren(...result.changes.map(change => {
+        const changed = result.changes.filter(change => change.status !== 'unchanged');
+        const same = result.changes.filter(change => change.status === 'unchanged');
+        const row = change => {
           const item = document.createElement('li');
-          item.textContent = `${change.slug}: ${change.status}, v${change.version}`;
+          const name = document.createElement('span'); name.textContent = change.slug;
+          const detail = document.createElement('span'); detail.className = 'hook-repository-row-meta';
+          const label = document.createElement('span'); label.textContent = `v${change.version}`;
+          const badge = document.createElement('span'); badge.className = `hook-repository-status ${change.status}`;
+          badge.textContent = {created:'New',updated:'Updated',unchanged:'Unchanged'}[change.status];
+          detail.append(label,badge); item.append(name,detail);
           return item;
+        };
+        list.replaceChildren(...changed.map(row));
+        unchangedList.replaceChildren(...same.map(row));
+        unchanged.hidden = !same.length;
+        unchanged.querySelector('summary').textContent = `${same.length} unchanged ${same.length === 1 ? 'hook' : 'hooks'}`;
+        counts.replaceChildren(...['created','updated','unchanged'].map(status => {
+          const count = document.createElement('span');
+          count.textContent = `${result.changes.filter(change=>change.status===status).length} ${status==='created'?'new':status}`;
+          return count;
         }));
-        reviewed = dryRun && result.changes.length ? commit : undefined;
-        feedback(!result.changes.length ? 'This commit contains no hooks owned by your account.' : dryRun ? 'Review the changes, then sync.' : 'Hooks synced. Existing installations keep their normal update review.');
-      } catch (error) { reviewed = undefined; feedback(error.message); }
-      finally { busy = false; preview.disabled = input.disabled = false; sync.disabled = !reviewed; }
+        counts.hidden = !result.changes.length;
+        const link = document.createElement('a');
+        link.href = `https://github.com/kudium/web-browser-hooks/commit/${result.commit}`;
+        link.target = '_blank'; link.rel = 'noreferrer'; link.textContent = `Version ${result.commit.slice(0,7)} ↗`;
+        version.replaceChildren(link);
+        reviewed = dryRun && changed.length ? result.commit : undefined;
+        confirm.hidden = !reviewed;
+        sync.textContent = `Publish ${changed.length} ${changed.length === 1 ? 'hook' : 'hooks'}`;
+        feedback(!result.changes.length ? 'No hooks belonging to your account were found in this repository version.' : !dryRun ? 'Published successfully. Installed hooks keep their usual update review.' : !changed.length ? 'Everything is up to date. There are no changes to publish.' : 'Review these changes, then publish them to the marketplace.');
+      } catch (error) { reset(); feedback(error.message); }
+      finally { busy = false; review.setAttribute('aria-busy','false'); preview.textContent = 'Check for updates'; preview.disabled = input.disabled = false; sync.disabled = !reviewed; }
     };
     repository.addEventListener('submit', event => {event.preventDefault();void run(true);});
     sync.addEventListener('click', () => {void run(false);});
@@ -523,6 +561,7 @@
           actionList.querySelectorAll("[data-code-editor]").forEach(field => field.dispatchEvent(new Event("hook-editor-destroy")));
           actionList.replaceChildren();
           (pkg.actions || []).forEach(addAction);
+          actionsSection.open = !!pkg.actions?.length;
           updateTargets();
           feedback(raw.manifestVersion === 1 ? "Manifest loaded. Review it before publishing under your account." : "Package loaded. Review it before publishing.");
         } catch (e) {

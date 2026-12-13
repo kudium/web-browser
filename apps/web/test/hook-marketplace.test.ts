@@ -208,6 +208,13 @@ describe.skipIf(!url)(
         image.key,
       );
     });
+    test('repository publication requires a reviewed version and keeps authentication',async()=>{
+      expect((await request('/api/hooks/repository-sync','POST',undefined,{dryRun:true},{Origin:'http://localhost:3000'})).status).toBe(401);
+      const unreviewed=await request('/api/hooks/repository-sync','POST',alice,{dryRun:false});
+      expect(unreviewed.status).toBe(400);
+      expect(await unreviewed.text()).toContain('Check for updates first');
+      expect((await request('/api/hooks/repository-sync','POST',alice,{commit:'main',dryRun:true})).status).toBe(400);
+    });
     test("chosen publisher handles are unique, public and atomic with publication", async () => {
       const handle = "atlas_" + suffix.replaceAll("-", "").slice(0, 12);
       const published = await store.publish(
