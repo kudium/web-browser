@@ -8,9 +8,12 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import nodemailer from 'nodemailer';
 import { authEmail } from './auth-email';
 import type { Database } from './db';
+import type { Context } from 'hono';
 import { smtpTransportOptions, type AuthConfig } from './config';
 import { authUser, authSession, authAccount, authVerification, authRateLimit, authDeviceCode, authPasskey } from './schema';
 export type Authenticate = (token: string) => Promise<string>;
+// Chromium caps persistent cookies at 400 days. Active sessions renew daily.
+export const persistentSessionLifetime = 400 * 24 * 60 * 60;
 export function syncAccountId(userId: string) {
   return createHash('sha256').update(`better-auth\0${userId}`).digest('hex');
 }
@@ -53,7 +56,7 @@ export function createAuth(db: Database, config: AuthConfig, delivery?: MailDeli
         await sendMail!({ from: config.smtpFrom, to: user.email, ...authEmail('verification', url) });
       },
     } } : {}),
-    session: { expiresIn: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60, cookieCache: { enabled: false } },
+    session: { expiresIn: persistentSessionLifetime, updateAge: 24 * 60 * 60, cookieCache: { enabled: false } },
     advanced: { useSecureCookies: new URL(config.baseURL).protocol === 'https:', cookiePrefix: 'kudium', defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' } },
     plugins: [
       passkey({ rpID: new URL(config.baseURL).hostname, rpName: 'Kudium Browser', origin: config.baseURL, authenticatorSelection: { residentKey: 'required', userVerification: 'required' } }),
@@ -67,6 +70,20 @@ export function createAuth(db: Database, config: AuthConfig, delivery?: MailDeli
   return auth;
 }
 export type Auth = ReturnType<typeof createAuth>;
+const webSessions = new WeakMap<Context, Map<Headers, ReturnType<typeof loadWebSession>>>();
+/** Forward renewal cookies on page/API responses, not just /api/auth/get-session. */
+export function webSession(auth: Auth, c: Context, headers = c.req.raw.headers) {
+  let requests = webSessions.get(c);
+  if (!requests) { requests = new Map(); webSessions.set(c, requests); }
+  let pending = requests.get(headers);
+  if (!pending) { pending = loadWebSession(auth, c, headers); requests.set(headers, pending); }
+  return pending;
+}
+async function loadWebSession(auth: Auth, c: Context, headers: Headers) {
+  const result = await auth.api.getSession({ headers, query: { disableCookieCache: true }, returnHeaders: true });
+  if (headers.has('cookie')) for (const cookie of result.headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true });
+  return result.response;
+}
 export function authenticateSession(auth: Auth): Authenticate {
   return async token => {
     // Only the explicit signed desktop credential is considered; browser cookies cannot override it.

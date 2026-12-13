@@ -52,7 +52,7 @@ if (form) form.addEventListener('submit', async event => {
       const result = await authRequest('sign-up/email', { name: String(fields.get('name') || '').trim(), email, password, callbackURL });
       if (!result.token) { showEmailConfirmation(email); return; }
     } else if (mode === 'sign-in') {
-      await authRequest('sign-in/email', { email, password, callbackURL });
+      await authRequest('sign-in/email', { email, password, callbackURL, rememberMe: true });
     } else if (mode === 'forgot-password') {
       await authRequest('request-password-reset', { email, redirectTo: `${location.origin}/reset-password` });
       showEmailConfirmation(email, true); return;

@@ -19,7 +19,7 @@ for(const hook of catalog.hooks){
   await db.insert(hookListings).values({id:hook.marketplaceId,authorId:owner,name:hook.package.name,description:hook.package.description,applicability:hook.package.applicability,version:hook.version}).onConflictDoNothing();
   await db.insert(hookVersions).values({hookId:hook.marketplaceId,version:hook.version,package:hook.package,contentHash:packageHash(hook.package)}).onConflictDoNothing();
 }
-const auth={options:{baseURL:'http://localhost:4317'},api:{getSession:async()=>({user:{id:owner,name:'Atlas Studio'}})},handler:async()=>new Response('{}')} as unknown as Auth;
+const auth={options:{baseURL:'http://localhost:4317'},api:{getSession:async({returnHeaders}: {returnHeaders?:boolean})=>{const response={user:{id:owner,name:'Atlas Studio'}};return returnHeaders?{response,headers:new Headers()}:response;}},handler:async()=>new Response('{}')} as unknown as Auth;
 const app=createApp({db,auth,assetOrigins:[]});
 Bun.serve({hostname:'127.0.0.1',port:4317,fetch:app.fetch});
 console.log(`Fixture ready: http://localhost:4317/hooks/repository (${catalog.hooks.length} hooks, ${commit})`);

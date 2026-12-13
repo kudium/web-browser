@@ -15,7 +15,7 @@ import { stringify } from 'yaml';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from './db';
-import { authenticateSession, syncAccountId, type Authenticate, type Auth } from './auth';
+import { authenticateSession, syncAccountId, webSession, type Authenticate, type Auth } from './auth';
 import { envelopeSchema, opaqueId, targetSchema } from './validation';
 import { expectedRevision, syncStore } from './sync';
 import { latestRelease, updateAvailable, updaterManifest, releaseHistory } from './releases';
@@ -50,6 +50,17 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
       baseUri: ["'none'"], formAction: ["'self'"],
     },
   })(c, next);
+  });
+  // Renew remembered browser sessions on page visits, without polling or asset probes.
+  const sessionPages = new Set(['/', '/download', '/privacy', '/docs', '/tutorials', '/use-cases', '/whats-new', '/releases', '/open', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/device', '/account', '/hooks']);
+  app.use('*', async (c, next) => {
+    if (auth && c.req.method === 'GET' &&
+        (sessionPages.has(c.req.path) || /^\/(?:account|hooks|docs|tutorials)\//.test(c.req.path)) &&
+        /(?:^|;\s*)(?:__Secure-)?kudium\.session_token=/.test(c.req.header('Cookie') || '')) {
+      await webSession(auth, c);
+      c.header('Cache-Control', 'private, no-store');
+    }
+    await next();
   });
   app.onError((error, c) => {
     if (error instanceof HTTPException) {
@@ -203,7 +214,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     if (!auth) throw new HTTPException(503, {message: 'auth_not_configured'});
     const code = c.req.query('user_code');
     if (!code || !/^[A-Za-z0-9-]{4,32}$/.test(code)) throw new HTTPException(400, {message: 'invalid_device_code'});
-    const session = await auth.api.getSession({headers: c.req.raw.headers, query: {disableCookieCache:true}});
+    const session = await webSession(auth, c);
     if (!session) return c.redirect(`/sign-in?next=${encodeURIComponent(`/device?user_code=${code}`)}`);
     return c.html(devicePage());
   });
@@ -212,7 +223,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/account/settings', async c => {
     c.header('Cache-Control', 'no-store');
     if (!auth) return c.redirect('/sign-in');
-    const session = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableCookieCache: true } });
+    const session = await webSession(auth, c);
     if (!session) return c.redirect('/sign-in');
     const linkedAccounts = await auth.api.listUserAccounts({ headers: c.req.raw.headers });
     return c.html(accountSettingsPage(session.user.name, session.user.email, Boolean(auth.options.emailAndPassword?.sendResetPassword), linkedAccounts.some(account => account.providerId === 'credential'), (await marketplaceStore(db).publisher(session.user.id)).username));
@@ -220,7 +231,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/account', async c => {
     c.header('Cache-Control', 'no-store');
     if (!auth) return c.redirect('/sign-in');
-    const session = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableCookieCache: true } });
+    const session = await webSession(auth, c);
     if (!session) return c.redirect('/sign-in');
     return c.html(accountPage(session.user.name, session.user.email, await store.status(syncAccountId(session.user.id))));
   });
@@ -232,7 +243,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     if (!auth) throw new HTTPException(401,{message:'unauthorized'});
     if (!managed) throw new HTTPException(503,{message:'managed_sync_not_configured'});
     if (c.req.method !== 'GET' && c.req.header('Origin') !== new URL(String(auth.options.baseURL)).origin) throw new HTTPException(403,{message:'untrusted_origin'});
-    const session=await auth.api.getSession({headers:c.req.raw.headers,query:{disableCookieCache:true}});
+    const session=await webSession(auth, c);
     if(!session)throw new HTTPException(401,{message:'unauthorized'});
     c.set('account',syncAccountId(session.user.id)); await next();
   });

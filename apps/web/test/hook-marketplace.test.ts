@@ -103,13 +103,14 @@ describe.skipIf(!url)(
     const auth = {
       options: { baseURL: "http://localhost:3000" },
       api: {
-        getSession: async ({ headers }: { headers: Headers }) => {
+        getSession: async ({ headers, returnHeaders }: { headers: Headers; returnHeaders?: boolean }) => {
           const identity =
             headers.get("Authorization")?.replace("Bearer ", "") ||
             headers.get("Cookie")?.replace("test_user=", "");
-          return [alice, bob, admin].includes(identity || "")
+          const response = [alice, bob, admin].includes(identity || "")
             ? { user: { id: identity, name: identity } }
             : null;
+          return returnHeaders ? {response,headers:new Headers()} : response;
         },
       },
       handler: async () => new Response("{}"),

@@ -4,11 +4,11 @@ import {
   imageKeyPattern,
   imageOwner,
 } from "./hook-images";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import type { Auth } from "./auth";
+import { webSession, type Auth } from "./auth";
 import type { Database } from "./db";
 import { marketplaceStore, hookQuery } from "./hook-marketplace";
 import { hookIndexPage, hookDetailPage, hookPublishPage, hookRepositoryPage } from "./hook-pages";
@@ -19,8 +19,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
   }>();
   const store = marketplaceStore(db);
   const images = hookImageStore(imageRoot());
-  const session = async (headers: Headers) =>
-    auth?.api.getSession({ headers, query: { disableCookieCache: true } });
+  const session = async (c: Context, headers = c.req.raw.headers) => auth ? webSession(auth, c, headers) : undefined;
   const admins = new Set(adminIds);
   const buckets = new Map<string, { count: number; until: number }>();
   app.use("*", async (c, next) => {
@@ -65,7 +64,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       throw new HTTPException(404, { message: "image_not_found" });
     const publicImage = await store.imageReferenced(key, undefined, true);
     if (!publicImage) {
-      const viewer = await session(c.req.raw.headers);
+      const viewer = await session(c);
       if (!viewer || imageOwner(viewer.user.id) !== c.req.param("owner"))
         throw new HTTPException(404, { message: "image_not_found" });
     }
@@ -89,7 +88,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
   );
   for (const route of ["/account/hooks", "/hooks/admin"])
     app.get(route, async (c) => {
-      const viewer = await session(c.req.raw.headers);
+      const viewer = await session(c);
       if (!viewer)
         return c.redirect(`/sign-in?next=${encodeURIComponent(route)}`);
       const admin = route.endsWith("/admin");
@@ -111,7 +110,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       );
     });
   app.get("/hooks/new", async (c) => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     return viewer
       ? c.html(
           hookPublishPage(
@@ -123,11 +122,11 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       : c.redirect("/sign-in?next=%2Fhooks%2Fnew");
   });
   app.get('/hooks/repository', async c => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     return viewer ? c.html(hookRepositoryPage()) : c.redirect('/sign-in?next=%2Fhooks%2Frepository');
   });
   app.get("/hooks/:id/edit", async (c) => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     if (!viewer)
       return c.redirect(`/sign-in?next=${encodeURIComponent(c.req.path)}`);
     const detail = await store.detail(c.req.param("id"), viewer.user.id);
@@ -138,7 +137,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
     );
   });
   app.get("/hooks/:id", async (c) => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     const admin = !!viewer && admins.has(viewer.user.id);
     const detail = await store.detail(c.req.param("id"), viewer?.user.id, admin);
     const related = await store.related(detail);
@@ -148,7 +147,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
     c.json(await store.list(hookQuery(c.req.query()), c.req.query("cursor"))),
   );
   app.get("/v1/hooks/:id", async (c) => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     return c.json(
       await store.detail(
         c.req.param("id"),
@@ -167,7 +166,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
     return c.json(await store.package(c.req.param("id"), version));
   });
   app.get("/v1/hooks/:id/comments", async (c) => {
-    const viewer = await session(c.req.raw.headers);
+    const viewer = await session(c);
     return c.json(
       await store.comments(
         c.req.param("id"),
@@ -196,7 +195,7 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
     const headers = bearer
       ? new Headers({ Authorization: bearer })
       : c.req.raw.headers;
-    const viewer = await session(headers);
+    const viewer = await session(c, headers);
     if (!viewer) throw new HTTPException(401, { message: "sign_in_required" });
     if (c.req.method !== "GET") {
       if (
