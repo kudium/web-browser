@@ -19,6 +19,13 @@ export const hookVersions = pgTable('hook_versions', {
 export const hookTargets = pgTable('hook_targets', {
   hookId: text('hook_id').notNull().references(() => hookListings.id, { onDelete: 'cascade' }), host: text('host').notNull(), includeSubdomains: boolean('include_subdomains').notNull(),
 }, t => [primaryKey({ columns: [t.hookId, t.host] }), index('hook_target_host').on(t.host, t.hookId)]);
+export const hookRepositorySources = pgTable('hook_repository_sources', {
+  slug: text('slug').primaryKey(),
+  hookId: text('hook_id').notNull().references(() => hookListings.id, {onDelete:'cascade'}).unique(),
+  commit: text('commit').notNull(),
+  syncedBy: text('synced_by').notNull(),
+  syncedAt: timestamp('synced_at', {withTimezone:true}).notNull().defaultNow(),
+});
 export const hookLikes = pgTable('hook_likes', {
   hookId: text('hook_id').notNull().references(() => hookListings.id, { onDelete: 'cascade' }), userId: text('user_id').notNull().references(() => authUser.id, { onDelete: 'cascade' }),
 }, t => [primaryKey({ columns: [t.hookId, t.userId] })]);

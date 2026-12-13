@@ -12,7 +12,9 @@ import {
   hookComments,
   hookReports,
   hookModeration,
+  hookRepositorySources,
 } from './schema';
+import { repositoryChange, type RepositoryHook } from './hook-repository';
 import {
   parseHookPackage,
   type HookPackage,
@@ -123,6 +125,41 @@ export function marketplaceStore(db: Database) {
     return row;
   };
   return {
+    async syncRepository(commit: string, incoming: RepositoryHook[], actor: string, dryRun = false, admin = false) {
+      if (!/^[a-f0-9]{40}$/.test(commit)) throw new HTTPException(400, {message:'invalid_commit'});
+      // One transaction covers the whole catalog. A failed entry cannot partially publish it.
+      return db.transaction(async tx => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('kudium-hook-repository'))`);
+        const changes: {slug:string; id:string; version:number; status:string}[] = [];
+        for (const item of incoming) {
+          const [source] = await tx.select().from(hookRepositorySources).where(eq(hookRepositorySources.slug,item.slug));
+          if (source && item.marketplaceId && source.hookId !== item.marketplaceId)
+            throw new HTTPException(409, {message:`Listing identity conflict for ${item.slug}.`});
+          let id = source?.hookId || item.marketplaceId;
+          const [owner] = await tx.select().from(authUser).where(eq(authUser.username,item.publisher));
+          if (!owner) throw new HTTPException(400, {message:`Unknown publisher @${item.publisher}.`});
+          if (!admin && owner.id !== actor) throw new HTTPException(403,{message:'You can only sync your own hooks.'});
+          let status = 'created';
+          let previousVersion: number | undefined;
+          if (id) {
+            const [listing] = await tx.select().from(hookListings).where(eq(hookListings.id,id)).for('update');
+            if (!listing || listing.authorId !== owner.id) throw new HTTPException(409, {message:`Publisher or listing conflict for ${item.slug}.`});
+            const [release] = await tx.select().from(hookVersions).where(and(eq(hookVersions.hookId,id),eq(hookVersions.version,listing.version)));
+            previousVersion = listing.version;
+            try { status = repositoryChange(listing.version,release.contentHash,item); }
+            catch (error) { throw new HTTPException(409,{message:(error as Error).message}); }
+          } else if (item.version !== 1) throw new HTTPException(409,{message:`New hook ${item.slug} must start at version 1.`});
+          if (!dryRun && status !== 'unchanged') {
+            const result = await marketplaceStore(tx as unknown as Database).publish(owner.id,item.package,id,previousVersion);
+            id = result.id;
+          }
+          if (!dryRun) await tx.insert(hookRepositorySources).values({slug:item.slug,hookId:id!,commit,syncedBy:actor})
+            .onConflictDoUpdate({target:hookRepositorySources.slug,set:{commit,syncedBy:actor,syncedAt:new Date()}});
+          changes.push({slug:item.slug,id:id || '',version:item.version,status});
+        }
+        return {commit,dryRun,changes};
+      });
+    },
     async imageReferenced(key: string, viewer?: string, onlyPublic = false) {
       const conditions = [sql`${hookListings.images} @> ${JSON.stringify([key])}::jsonb`];
       if(onlyPublic) conditions.push(viewer ? or(eq(hookListings.status,'approved'),eq(hookListings.authorId,viewer))! : eq(hookListings.status,'approved'));

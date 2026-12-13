@@ -70,6 +70,36 @@
     if (!response.ok) throw new Error(result.error || "Request failed");
     return result;
   }
+  const repository = document.querySelector('[data-hook-repository]');
+  if (repository) {
+    const input = repository.querySelector('input[name=commit]');
+    const preview = repository.querySelector('[data-repository-preview]');
+    const sync = repository.querySelector('[data-repository-sync]');
+    const list = repository.querySelector('[data-repository-changes]');
+    let reviewed;
+    let busy = false;
+    input.addEventListener('input', () => { reviewed = undefined; sync.disabled = true; list.replaceChildren(); });
+    const run = async dryRun => {
+      if (busy || !repository.reportValidity()) return;
+      const commit = input.value;
+      if (!dryRun && reviewed !== commit) return;
+      busy = true; preview.disabled = sync.disabled = input.disabled = true;
+      feedback(dryRun ? 'Checking packages and versions…' : 'Syncing reviewed changes…');
+      try {
+        const result = await api('/api/hooks/repository-sync', 'POST', {commit,dryRun});
+        list.replaceChildren(...result.changes.map(change => {
+          const item = document.createElement('li');
+          item.textContent = `${change.slug}: ${change.status}, v${change.version}`;
+          return item;
+        }));
+        reviewed = dryRun && result.changes.length ? commit : undefined;
+        feedback(!result.changes.length ? 'This commit contains no hooks owned by your account.' : dryRun ? 'Review the changes, then sync.' : 'Hooks synced. Existing installations keep their normal update review.');
+      } catch (error) { reviewed = undefined; feedback(error.message); }
+      finally { busy = false; preview.disabled = input.disabled = false; sync.disabled = !reviewed; }
+    };
+    repository.addEventListener('submit', event => {event.preventDefault();void run(true);});
+    sync.addEventListener('click', () => {void run(false);});
+  }
   let loadingHooks = false;
   const more = document.querySelector("[data-hook-more]");
   if (more)

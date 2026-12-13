@@ -11,7 +11,8 @@ import { z } from "zod";
 import type { Auth } from "./auth";
 import type { Database } from "./db";
 import { marketplaceStore, hookQuery } from "./hook-marketplace";
-import { hookIndexPage, hookDetailPage, hookPublishPage } from "./hook-pages";
+import { hookIndexPage, hookDetailPage, hookPublishPage, hookRepositoryPage } from "./hook-pages";
+import { fetchHookCatalog, hookRepository } from './hook-repository';
 export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
   const app = new Hono<{
     Variables: { user: string; admin: boolean; styleNonce: string };
@@ -120,6 +121,10 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
           ),
         )
       : c.redirect("/sign-in?next=%2Fhooks%2Fnew");
+  });
+  app.get('/hooks/repository', async c => {
+    const viewer = await session(c.req.raw.headers);
+    return viewer ? c.html(hookRepositoryPage()) : c.redirect('/sign-in?next=%2Fhooks%2Frepository');
   });
   app.get("/hooks/:id/edit", async (c) => {
     const viewer = await session(c.req.raw.headers);
@@ -332,6 +337,16 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       data.commentId,
     );
     return c.json({ ok: true });
+  });
+  app.post('/api/hooks/repository-sync', async c => {
+    const data = await input(c,z.object({commit:z.string().regex(/^[a-f0-9]{40}$/),dryRun:z.boolean().optional()}).strict());
+    let catalog;
+    try { catalog = await fetchHookCatalog(data.commit); }
+    catch (error) { throw new HTTPException(400,{message:(error as Error).message}); }
+    // Publishers sync their own entries; administrators may sync the entire catalog.
+    const publisher = await store.publisher(c.get('user'));
+    const hooks = c.get('admin') ? catalog.hooks : catalog.hooks.filter(item => item.publisher === publisher.username);
+    return c.json({repository:hookRepository,...await store.syncRepository(catalog.commit,hooks,c.get('user'),data.dryRun,c.get('admin'))});
   });
   app.use("/api/hooks/admin/*", async (c, next) => {
     if (!c.get("admin"))

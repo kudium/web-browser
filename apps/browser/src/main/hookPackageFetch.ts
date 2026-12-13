@@ -10,6 +10,7 @@ import {
   browserSupportsPackage,
 } from '../../../../packages/hooks/package';
 import { publicWebhookAddress } from './hookWebhook';
+import { hookSourceURL } from '../../../../packages/hooks/source-url';
 
 export const hookPackageHash = (pkg: unknown) =>
   createHash('sha256').update(JSON.stringify(pkg)).digest('hex');
@@ -35,10 +36,12 @@ export function hookPackageURL(value: string) {
     throw new Error(
       'Use a public HTTPS URL without credentials or a custom port.'
     );
-  return url;
+  return hookSourceURL(url);
 }
 export async function fetchHookPackage(value: string, browserVersion: string) {
   const initial = hookPackageURL(value);
+  const githubRelease = initial.hostname === 'github.com' &&
+    /^\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/.+\.json$/.test(initial.pathname);
   const signal = AbortSignal.timeout(15000);
   const load = async (
     url: URL,
@@ -101,7 +104,10 @@ export async function fetchHookPackage(value: string, browserVersion: string) {
             if (
               !/^application\/(json|[a-z0-9.+-]+\+json)(;|$)/i.test(
                 response.headers['content-type'] || ''
-              )
+              ) && !(url.hostname === 'raw.githubusercontent.com' &&
+                /^text\/plain(;|$)/i.test(response.headers['content-type'] || '')) &&
+              !(githubRelease && url.hostname === 'release-assets.githubusercontent.com' &&
+                /^application\/octet-stream(;|$)/i.test(response.headers['content-type'] || ''))
             ) {
               response.resume();
               reject(new Error('The URL must return a JSON hook package.'));
@@ -177,5 +183,6 @@ export async function fetchHookPackage(value: string, browserVersion: string) {
       contentHash: hash,
     };
   }
-  return { source: response.url.href, package: pkg, verified, publication };
+  // Release asset redirects carry expiring signatures. Retain the durable link for updates.
+  return { source: githubRelease ? initial.href : response.url.href, package: pkg, verified, publication };
 }

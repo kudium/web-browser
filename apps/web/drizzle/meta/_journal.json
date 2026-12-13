@@ -113,6 +113,13 @@
       "when": 1797000712127,
       "tag": "0015_pink_sway",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797137294426,
+      "tag": "0016_rare_outlaw_kid",
+      "breakpoints": true
     }
   ]
 }

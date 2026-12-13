@@ -742,6 +742,7 @@ export function hookPublishPage(
       </a>
       <div className="hook-publish-heading">
         <h1>{detail ? "Publish an update" : "Publish a hook"}</h1>
+        <a href="/hooks/repository">Sync GitHub</a>
         <label className="hook-import-file">
           Import JSON
           <Input
@@ -965,4 +966,23 @@ export function hookPublishPage(
     true,
     editorNonce,
   );
+}
+
+export function hookRepositoryPage() {
+  return render(<main className="hooks-marketplace hooks-library hook-publish">
+    <a className="hook-back" href="/account/hooks">← Your hooks</a>
+    <h1>Sync hooks from GitHub</h1>
+    <p>Normal web publishing stays available. Preview a merged commit before syncing your hooks.</p>
+    <p><a href="https://github.com/kudium/web-browser-hooks">kudium/web-browser-hooks</a></p>
+    <form data-hook-repository>
+      <label>Commit SHA<Input name="commit" required pattern="[a-f0-9]{40}" maxLength={40} placeholder="Full 40-character commit SHA" /></label>
+      <p>Existing IDs, authors, screenshots and version history are retained. Conflicting web edits must be reconciled first.</p>
+      <div className="hook-publish-actions">
+        <Button type="submit" data-repository-preview>Preview changes</Button>
+        <Button type="button" data-repository-sync disabled>Sync these changes</Button>
+      </div>
+      <p data-hook-feedback role="status" />
+      <ul data-repository-changes />
+    </form>
+  </main>,'Sync hooks from GitHub','/hooks/repository',true);
 }

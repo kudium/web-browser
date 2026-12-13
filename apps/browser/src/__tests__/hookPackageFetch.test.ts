@@ -85,6 +85,29 @@ it('pins public DNS results and imports source without sending account credentia
   options.lookup('example.com', { all: false }, callback);
   expect(callback).toHaveBeenCalledWith(null, '93.184.216.34', 4);
 });
+it('installs GitHub file links through the same validated, unverified preview', async () => {
+  const url = 'https://github.com/kudium/web-browser-hooks/blob/main/hooks/reader/package.json';
+  expect(hookPackageURL(url).href).toBe('https://raw.githubusercontent.com/kudium/web-browser-hooks/main/hooks/reader/package.json');
+  mockReplies.push({status:200,type:'text/plain; charset=utf-8',body:JSON.stringify(pkg)});
+  const result = await fetchHookPackage(url,'1.0.0');
+  expect(result.package).toEqual(pkg);
+  expect(result.verified).toBe(false);
+  expect(result.source).toBe(hookPackageURL(url).href);
+  expect(hookPackageURL(`kudium://install-hook?url=${encodeURIComponent(url)}`).href).toBe(result.source);
+  expect(() => hookPackageURL('https://github.com/kudium/web-browser-hooks')).toThrow('JSON file');
+});
+it('normalizes marketplace listing links and does not accept arbitrary plain text hosts', async () => {
+  expect(hookPackageURL('https://browser.kudium.com/hooks/one').href).toBe('https://browser.kudium.com/v1/hooks/one/package');
+  mockReplies.push({status:200,type:'text/plain',body:JSON.stringify(pkg)});
+  await expect(fetchHookPackage('https://example.com/package.json','1.0.0')).rejects.toThrow('JSON');
+});
+it('accepts GitHub JSON release assets and retains the durable update URL', async () => {
+  const url='https://github.com/kudium/web-browser-hooks/releases/download/v1/reader.json';
+  mockReplies.push({status:302,location:'https://release-assets.githubusercontent.com/asset?signature=temporary'},
+    {status:200,type:'application/octet-stream',body:JSON.stringify(pkg)});
+  const result=await fetchHookPackage(url,'1.0.0');
+  expect(result.source).toBe(url);expect(result.verified).toBe(false);
+});
 it('validates redirected destinations and bounds redirects, MIME and package size', async () => {
   mockReplies.push({ status: 302, location: 'https://127.0.0.1/package' });
   await expect(
