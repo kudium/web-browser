@@ -174,7 +174,12 @@ it.each([
         const headings = [...shadow.querySelectorAll('.heading > span')].map(
           (element) => element.textContent,
         );
-        expect(headings).toEqual(mode === 'group picker' ? ['Business account', 'Website account', 'Personal Profile'] : ['Website account', 'Personal Profile']);
+        expect(headings).toEqual(mode === 'group picker' ? ['Business account', 'Website account'] : ['Website account']);
+        const emails = [...shadow.querySelectorAll('.saved-value')]
+          .map(element => element.textContent).filter(value => value?.includes('@'));
+        expect(emails).toEqual(mode === 'group picker'
+          ? ['business@example.test', 'website@example.test', 'global@example.test']
+          : ['website@example.test', 'global@example.test']);
         if (mode === 'group picker') {
           const otherAccount = [...shadow.querySelectorAll('.heading')].find(element => element.textContent?.includes('Website account'))!;
           const fillOther = otherAccount.closest('.suggestion-card')!.querySelector('.saved-value')!;
