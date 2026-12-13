@@ -1,13 +1,11 @@
-Safer background hooks and steadier AI.
+Simpler Autofill and quicker panel navigation.
 
-- Add hook page.getIdleState and page.reloadIfIdle APIs. Native event tracking checks user attention, AI ownership and active work without background polling. Guarded reloads recheck scope and unsaved forms, support Stop cancellation, and never request focus or bypass beforeunload.
-- Keep AI page color-scheme previews scoped to the selected page, with cleanup on completion, failure and cancellation. Browser chrome and unrelated pages retain their appearance.
-- Replace sticky Autofill save confirmations with the shared countdown toast after confirmed login, password, form and field saves.
-- Handle website app links through the existing external-app permission dialog, with clear feedback if the registered app cannot launch.
-- Show the compact linked-project breadcrumb and Link folder action across Direct API, OpenCode and T3 Code engines.
-- Add evaluate activity receipts with intent, frame and script hash, plus optional redacted argument and script diagnostics.
-- Run native page-theme and hook-idle regression fixtures before signing both Mac installers.
-
-Hook migration: getIdleState and reloadIfIdle require Kudium Browser 1.0.50 or later. Hooks supporting earlier versions must feature-detect the APIs and keep a working fallback. requested:true means a reload was dispatched, not that it completed or renewed a login. Website fixed session expiry still applies. Existing browser tools and page.reload remain available.
+- Refresh Autofill after full navigation, same-document route changes and cached-page restores. Ignore late startup policy replies and preserve blocked-site and locked-group protections.
+- Show saved values with one useful source label. Clicking a login fills matching fields, while a separate Copy value button copies one value. Successful fills dismiss without a redundant completion dialog.
+- Add a compact macOS AutoFill key button before Settings on macOS Sonoma and later. It opens the native field menu for AutoFill and Passwords, with credential selection and authentication handled by Apple. It does not import or continuously sync Apple Passwords data.
+- Reuse identical saved data, preserve separate accounts and conflicting values, and add an on-demand duplicate review for selected local Personal Data records.
+- Pin panel pages to a compact tab row, retain panel content between switches, and extend background customizations to the full panel height.
+- Group the cleaned page URL and external-AI Kudium tab reference under Copy Link. Keep required website parameters and existing scope protections.
+- Review production styles at normal and narrow widths in light and dark appearance, including hover, keyboard focus, pending and error states.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.
