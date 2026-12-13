@@ -23,9 +23,11 @@ do {
     await mkdir(resolve(folder,'versions'),{recursive:true});
     const detail = await json(`/v1/hooks/${hook.id}`);
     const release = await json(`/v1/hooks/${hook.id}/versions/${hook.version}/package`);
-    const bytes = JSON.stringify(release.package,null,2)+'\n';
-    await writeFile(resolve(folder,'package.json'),bytes);
-    await writeFile(resolve(folder,'marketplace.json'),JSON.stringify({id:hook.id,publisher:release.publisher,version:hook.version,images:hook.images},null,2)+'\n');
+    const manifest = {manifestVersion:1,version:hook.version,marketplaceId:hook.id,
+      author:{name:release.publisher.name,username:release.publisher.username,url:`${origin}/hooks?q=${encodeURIComponent('@'+release.publisher.username)}`},
+      screenshots:hook.images.map((_,index)=>`screenshots/${index+1}.webp`),hook:release.package};
+    const bytes = JSON.stringify(manifest,null,2)+'\n';
+    await writeFile(resolve(folder,'manifest.json'),bytes);
     for (const version of detail.versions.filter(item=>item.status==='approved')) {
       const historical = await json(`/v1/hooks/${hook.id}/versions/${version.version}/package`);
       await writeFile(resolve(folder,'versions',`${version.version}.json`),JSON.stringify(historical.package,null,2)+'\n');
@@ -41,7 +43,7 @@ do {
       screenshots.push(`![Screenshot ${index+1}](${file})`);
     }
     await writeFile(resolve(folder,'README.md'),`# ${hook.name}\n\n${hook.description}\n\nPublisher: @${author.username}. License: ${release.package.license}.\n\n[Marketplace](${origin}/hooks/${hook.id}) · [Install](kudium://install-hook?url=${encodeURIComponent(`${origin}/v1/hooks/${hook.id}/package`)})\n\n${screenshots.join('\n\n')}\n`);
-    catalog.hooks.push({slug,marketplaceId:hook.id,publisher:author.username,version:hook.version,path:`hooks/${slug}/package.json`,sha256:createHash('sha256').update(bytes).digest('hex')});
+    catalog.hooks.push({slug,path:`hooks/${slug}/manifest.json`,sha256:createHash('sha256').update(bytes).digest('hex')});
     console.log(`Exported ${slug} v${hook.version}, ${detail.versions.filter(v=>v.status==='approved').length} versions`);
   }
   cursor = page.nextCursor;

@@ -34,6 +34,15 @@ test('same version is immutable, retries are idempotent and web changes require 
   expect(()=>repositoryChange(1,'0'.repeat(64),incoming)).toThrow('conflict');
   expect(repositoryChange(1,packageHash(pkg),{...incoming,version:2})).toBe('updated');
 });
+test('manifest holds author, identity and version while the catalog only indexes its checksum',async()=>{
+  const manifest={manifestVersion:1,version:3,marketplaceId:'existing',author:{name:'Kudium',username:'kudium'},hook:pkg};
+  const body=JSON.stringify(manifest);
+  const index={schemaVersion:1,hooks:[{slug:'reader',path:'hooks/reader/manifest.json',sha256:createHash('sha256').update(body).digest('hex')}]};
+  const result=await fetchHookCatalog(commit,async url=>new Response(url.endsWith('catalog.json')?JSON.stringify(index):body));
+  expect(result.hooks[0]).toMatchObject({publisher:'kudium',version:3,marketplaceId:'existing',package:pkg});
+  const conflicting={...index,hooks:[{...index.hooks[0],publisher:'other'}]};
+  await expect(fetchHookCatalog(commit,async url=>new Response(url.endsWith('catalog.json')?JSON.stringify(conflicting):body))).rejects.toThrow('disagree');
+});
 describe.skipIf(!process.env.TEST_DATABASE_URL)('repository to marketplace PostgreSQL integration',()=>{
   const {db,client}=connect(process.env.TEST_DATABASE_URL!);
   const store=marketplaceStore(db);

@@ -108,6 +108,17 @@ it('accepts GitHub JSON release assets and retains the durable update URL', asyn
   const result=await fetchHookPackage(url,'1.0.0');
   expect(result.source).toBe(url);expect(result.verified).toBe(false);
 });
+it('reads one hook manifest with author metadata without treating it as a verified publisher', async () => {
+  const manifest={manifestVersion:1,version:3,marketplaceId:'existing',author:{name:'Atlas Studio',username:'atlas_studio',url:'https://atlas.example'},screenshots:['screenshots/1.webp'],hook:pkg};
+  mockReplies.push({status:200,type:'text/plain',body:JSON.stringify(manifest)});
+  const result=await fetchHookPackage('https://github.com/atlas/hooks/blob/main/hooks/reader/manifest.json','1.0.0');
+  expect(result.package).toEqual(pkg);expect(result.author).toEqual(manifest.author);expect(result.version).toBe(3);
+  expect(result.verified).toBe(false);expect(result.publication).toBeUndefined();
+  for(const invalid of [{...manifest,author:{name:'',username:'atlas_studio'}},{...manifest,author:{name:'Atlas',url:'javascript:alert(1)'}},{...manifest,screenshots:['../../secret']},{...manifest,publisher:{id:'spoofed'}},{...manifest,version:0}]){
+    mockReplies.push({status:200,type:'application/json',body:JSON.stringify(invalid)});
+    await expect(fetchHookPackage('https://example.com/manifest.json','1.0.0')).rejects.toThrow();
+  }
+});
 it('validates redirected destinations and bounds redirects, MIME and package size', async () => {
   mockReplies.push({ status: 302, location: 'https://127.0.0.1/package' });
   await expect(

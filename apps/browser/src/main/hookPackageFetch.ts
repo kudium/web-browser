@@ -11,6 +11,7 @@ import {
 } from '../../../../packages/hooks/package';
 import { publicWebhookAddress } from './hookWebhook';
 import { hookSourceURL } from '../../../../packages/hooks/source-url';
+import { parseHookManifest } from '../../../../packages/hooks/manifest';
 
 export const hookPackageHash = (pkg: unknown) =>
   createHash('sha256').update(JSON.stringify(pkg)).digest('hex');
@@ -151,7 +152,8 @@ export async function fetchHookPackage(value: string, browserVersion: string) {
   };
   const response = await load(initial, 0);
   const envelope = response.data as any;
-  const pkg = parseHookPackage(envelope?.package || envelope);
+  const manifest = envelope?.manifestVersion !== undefined ? parseHookManifest(envelope) : undefined;
+  const pkg = manifest?.hook || parseHookPackage(envelope?.package || envelope);
   hookSourceValidator.assert({ ...pkg.lifecycle, actions: pkg.actions });
   if (!browserSupportsPackage(pkg, browserVersion))
     throw new Error(
@@ -184,5 +186,6 @@ export async function fetchHookPackage(value: string, browserVersion: string) {
     };
   }
   // Release asset redirects carry expiring signatures. Retain the durable link for updates.
-  return { source: githubRelease ? initial.href : response.url.href, package: pkg, verified, publication };
+  return { source: githubRelease ? initial.href : response.url.href, package: pkg, verified, publication,
+    ...(manifest ? {author:manifest.author,version:manifest.version} : {}) };
 }

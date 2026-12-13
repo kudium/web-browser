@@ -1080,7 +1080,9 @@ export function HookMarketplaceDialog() {
               <span>
                 {preview.verified
                   ? `By ${preview.publication?.publisher.name}${preview.publication?.publisher.username ? ` · @${preview.publication.publisher.username}` : ''} · v${preview.publication?.version}`
-                  : 'External source · publisher unverified'}
+                  : preview.author
+                    ? `By ${preview.author.name}${preview.author.username ? ` · @${preview.author.username}` : ''}${preview.version ? ` · v${preview.version}` : ''} · source-provided`
+                    : 'External source · publisher unverified'}
               </span>
             </div>
             <p>{preview.package.description}</p>
@@ -1135,6 +1137,7 @@ export function HookMarketplaceDialog() {
               </span>
             </div>
               <p className="hook-preview-source">Source: {preview.source}</p>
+              {preview.author?.url && <p className="hook-preview-source">Author website: {preview.author.url}</p>}
               {!!preview.package.actions?.length && (
                 <p>Actions ask for permission when run. Updates do not carry permission grants.</p>
               )}

@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseHookPackage, type HookPackage } from '../../../packages/hooks/package';
 import { hookSourceValidator } from './hook-validation';
+import {parseHookManifest} from '../../../packages/hooks/manifest';
 
 export const hookRepository = 'kudium/web-browser-hooks';
-const path = z.string().regex(/^hooks\/[a-z0-9]+(?:-[a-z0-9]+)*\/package\.json$/);
+const path = z.string().regex(/^hooks\/[a-z0-9]+(?:-[a-z0-9]+)*\/(manifest|package)\.json$/);
 const entry = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(100),
   marketplaceId: z.string().min(1).max(100).optional(),
-  publisher: z.string().regex(/^[a-z][a-z0-9_]{2,29}$/),
-  version: z.number().int().positive(),
+  publisher: z.string().regex(/^[a-z][a-z0-9_]{2,29}$/).optional(),
+  version: z.number().int().positive().optional(),
   path,
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 export const hookCatalog = z.object({schemaVersion: z.literal(1), hooks: z.array(entry).max(100)}).strict();
-export type RepositoryHook = z.infer<typeof entry> & { package: HookPackage };
+export type RepositoryHook = z.infer<typeof entry> & { package: HookPackage; publisher: string; version: number };
 export function parseHookCatalog(value: unknown) {
   const catalog = hookCatalog.parse(value);
   for (const key of ['slug', 'marketplaceId', 'path'] as const) {
@@ -22,7 +23,7 @@ export function parseHookCatalog(value: unknown) {
     if (new Set(values).size !== values.length) throw new Error(`Duplicate catalog ${key}.`);
   }
   for (const item of catalog.hooks)
-    if (item.path !== `hooks/${item.slug}/package.json`) throw new Error('Package path must match hook slug.');
+    if (![ `hooks/${item.slug}/package.json`, `hooks/${item.slug}/manifest.json` ].includes(item.path)) throw new Error('Manifest path must match hook slug.');
   return catalog;
 }
 export function repositoryChange(version: number, hash: string, incoming: RepositoryHook) {
@@ -61,9 +62,19 @@ export async function fetchHookCatalog(commit: string, fetcher: (url: string, in
   for (const item of catalog.hooks) {
     const bytes = await read(item.path);
     if (createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw new Error(`Checksum mismatch for ${item.slug}.`);
-    const pkg = parseHookPackage(JSON.parse(bytes.toString('utf8')));
+    const data = JSON.parse(bytes.toString('utf8'));
+    const manifest = data?.manifestVersion !== undefined ? parseHookManifest(data) : undefined;
+    const pkg = manifest?.hook || parseHookPackage(data);
+    if (manifest && ((item.publisher && item.publisher !== manifest.author.username) ||
+        (item.version && item.version !== manifest.version) || (item.marketplaceId && item.marketplaceId !== manifest.marketplaceId)))
+      throw new Error(`Catalog and manifest metadata disagree for ${item.slug}.`);
+    const publisher = manifest?.author.username || item.publisher;
+    const version = manifest?.version || item.version;
+    if (!publisher || !version) throw new Error(`Add author.username and version to ${item.slug}'s manifest.`);
     hookSourceValidator.assert({...pkg.lifecycle, actions:pkg.actions});
-    hooks.push({...item, package:pkg});
+    hooks.push({...item, publisher, version, marketplaceId:manifest?.marketplaceId || item.marketplaceId, package:pkg});
   }
+  const identities = hooks.map(item=>item.marketplaceId).filter(Boolean);
+  if(new Set(identities).size !== identities.length) throw new Error('Duplicate marketplace identity in hook manifests.');
   return {commit, hooks};
 }

@@ -8,10 +8,20 @@ handling, not a replacement marketplace or a second execution-permission model.
 ## Repository contract
 
 `catalog.json` has `schemaVersion: 1` and up to 100 hooks. Each entry contains
-`slug`, `publisher` (existing username), positive integer `version`,
-`path: hooks/<slug>/package.json`, the file's raw-byte SHA-256, and optional
-`marketplaceId`. Keep the existing ID when migrating a listing. Packages use
-the existing portable HookPackage schema, with no local grants or settings.
+`slug`, `path: hooks/<slug>/manifest.json` and the manifest's raw-byte SHA-256.
+Each manifest has `manifestVersion: 1`, a positive integer `version`, an
+`author` object (`name`, optional `username` and HTTPS `url`), optional
+`marketplaceId`, optional relative `screenshots`, and `hook` containing the
+existing portable HookPackage. Marketplace sync requires `author.username`
+to match an existing publisher account. Keep the existing ID when migrating.
+Author details, version and identity belong in the manifest, not a separate
+`marketplace.json`. The repository's root Node `package.json` is only tooling.
+
+Legacy raw hook JSON and old catalog entries remain readable. Local grants and
+settings never belong in the manifest. The browser shows direct-source author
+details and version, and stores them with the installed source. This metadata
+does not establish a verified publisher. Marketplace verification still uses
+the existing authenticated marketplace envelope and content hash.
 
 The initial repository import includes all 31 public listings, their approved
 historical package versions, original publisher metadata and public screenshots.
@@ -57,7 +67,7 @@ kudium://install-hook?url=<URL-encoded public package URL>
 ```
 
 Example package:
-`https://github.com/kudium/web-browser-hooks/blob/main/hooks/session-keeper/package.json`.
+`https://github.com/kudium/web-browser-hooks/blob/main/hooks/session-keeper/manifest.json`.
 Use a full commit in place of `main` to pin source. Repository root URLs and
 GitHub HTML pages are not packages; select the actual JSON file. GitHub Raw
 responses may be `text/plain`; only that exact host gets this MIME exception.
@@ -77,6 +87,8 @@ The native main-process install check is
 from `apps/browser`. It fetches a real GitHub package and exercises preview,
 renderer ownership, installation, persisted source and one-use receipts in a
 disposable profile without executing the hook against a website.
+`hook-manifest-preview-smoke.cjs <manifest-file>` checks the production install
+component and stylesheet with author metadata in light/dark and narrow layouts.
 PostgreSQL integration requires a dedicated localhost `TEST_DATABASE_URL`.
 Apply migration 0016 through the existing deployment migration command.
 

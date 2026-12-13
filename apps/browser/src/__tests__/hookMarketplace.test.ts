@@ -190,6 +190,14 @@ it('imports a disabled hook with a fresh local ID while preserving existing hook
     })
   ).rejects.toThrow('expired');
 });
+it('persists manifest author and version without adopting a claimed marketplace identity', async () => {
+  (fetchHookPackage as jest.Mock).mockResolvedValueOnce({source:'https://example.org/manifest.json',package:pkg,verified:false,author:{name:'Atlas Studio',username:'atlas_studio'},version:3});
+  const preview=await handler(event,{action:'preview',url:'https://example.org/manifest.json'});
+  await handler(event,{action:'install',id:'tab',receipt:preview.receipt,global:false});
+  const hook=getSiteSettings('profile-one','https://example.com').developer!.hooks![0];
+  expect(hook.installed?.author).toEqual({name:'Atlas Studio',username:'atlas_studio'});
+  expect(hook.installed?.version).toBe(3);expect(hook.installed?.packageId).toBeUndefined();
+});
 it('rejects site mismatches and installs individual global hooks enabled', async () => {
   (fetchHookPackage as jest.Mock).mockResolvedValueOnce({
     source: 'https://example.org/package',

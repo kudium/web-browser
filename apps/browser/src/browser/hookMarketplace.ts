@@ -7,6 +7,7 @@ import type {
 // eslint-disable-next-line import/no-relative-packages
 import { parseHookPackage } from '../../../../packages/hooks/package';
 import { hookWebsiteExclusions, type SiteHook } from './siteDeveloper';
+import { parseHookAuthor, type HookAuthor } from '../../../../packages/hooks/manifest';
 
 export const CURRENT_HOOK_PAGE = '@current-page';
 
@@ -21,6 +22,7 @@ export interface InstalledHookSource {
   version?: number;
   contentHash: string;
   package: HookPackage;
+  author?: HookAuthor;
 }
 export interface GlobalHook extends SiteHook {
   exclusions: string[];
@@ -49,6 +51,8 @@ export interface HookImportPreview {
   verified: boolean;
   publication?: Omit<PublishedHookPackage, 'package'>;
   package: HookPackage;
+  author?: HookAuthor;
+  version?: number;
 }
 export const ALL_GROUPS_HOOK_SCOPE = '@all-groups';
 type ScopedHookMarketplaceRequest =
@@ -131,7 +135,7 @@ export function validInstalledHookSource(
     if (
       Object.keys(item).some(
         (key) =>
-          !['url', 'packageId', 'version', 'contentHash', 'package'].includes(
+          !['url', 'packageId', 'version', 'contentHash', 'package', 'author'].includes(
             key
           )
       )
@@ -159,6 +163,7 @@ export function validInstalledHookSource(
     )
       return false;
     parseHookPackage(item.package);
+    if (item.author !== undefined) parseHookAuthor(item.author);
     return true;
   } catch {
     return false;

@@ -604,7 +604,8 @@ export function registerHookMarketplace(
           installed: {
             url: item.source,
             packageId: item.publication?.id,
-            version: item.publication?.version,
+            version: item.publication?.version || item.version,
+            ...(item.author ? {author:item.author} : {}),
             contentHash: hookPackageHash(pkg),
             package: pkg,
           },

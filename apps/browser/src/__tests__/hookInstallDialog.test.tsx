@@ -97,6 +97,18 @@ async function open(allGroups = true) {
     expect(screen.getByRole('button', { name: 'Install hook' })).toBeEnabled()
   );
 }
+it('shows source-provided author details for a manifest without claiming marketplace verification', async () => {
+  request.mockImplementation(async input=>{
+    if(input.action==='destinations')return[target];
+    if(input.action==='state')return state;
+    if(input.action==='preview')return{...preview,verified:false,publication:undefined,author:{name:'Atlas Studio',username:'atlas_studio',url:'https://atlas.example'},version:3};
+    return null;
+  });
+  await open();
+  expect(screen.getByText('By Atlas Studio · @atlas_studio · v3 · source-provided')).toBeInTheDocument();
+  expect(screen.getByText('Author website: https://atlas.example')).toBeInTheDocument();
+  expect(screen.getByText('Details and source code').closest('details')).not.toHaveAttribute('open');
+});
 it('keeps technical metadata collapsed and confirms installation before opening the exact global hook', async () => {
   await open();
   expect(

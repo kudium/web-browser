@@ -497,7 +497,7 @@
           if (!file) return;
           if (file.size > 256 * 1024) throw new Error("Package is too large.");
           const raw = JSON.parse(await file.text());
-          const pkg = raw.package || raw;
+          const pkg = raw.manifestVersion === 1 ? raw.hook : raw.package || raw;
           if (![1, 2].includes(pkg.schemaVersion) || !pkg.lifecycle)
             throw new Error("Unsupported hook package.");
           for (const key of [
@@ -524,7 +524,7 @@
           actionList.replaceChildren();
           (pkg.actions || []).forEach(addAction);
           updateTargets();
-          feedback("Package loaded. Review it before publishing.");
+          feedback(raw.manifestVersion === 1 ? "Manifest loaded. Review it before publishing under your account." : "Package loaded. Review it before publishing.");
         } catch (e) {
           feedback(e.message);
         } finally {
