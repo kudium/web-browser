@@ -4693,6 +4693,9 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 .hook-preview-heading > span {
   font-size: 11px;
   color: var(--gray-11);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .hook-preview-source {
   font-size: 11px !important;
