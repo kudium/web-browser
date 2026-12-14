@@ -127,6 +127,13 @@ hover and check the transparent primary button. Functional tests alone cannot
 detect a nested focus background or a shortened label. See `AIWorkingTabsBadge`
 and the shared row-action rules in `src/renderer/index.css` for the current pattern.
 
+The space Suggestions widget owns one native no-drag boundary on its visible
+surface. Its layout-only native menu wrapper cannot provide that boundary.
+Preserve this exclusion when resetting descendant drag metadata, and keep the
+Complete overlay visible and disabled while a save is pending. Verify native
+hover, mouse and keyboard completion, save-error recovery and narrow/light/dark
+layouts with `.erb/scripts/suggestions-widget-interaction-smoke.cjs --os-mouse`.
+
 The stable/beta release gate runs `node .erb/scripts/run-ai-working-tabs-layout-smoke.cjs`
 from `apps/browser`. It checks production markup and CSS for full-width labels,
 transparent pointer focus, hover/keyboard controls and disabled Stop behavior at

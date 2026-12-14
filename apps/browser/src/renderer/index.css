@@ -305,7 +305,7 @@ html[data-input-modality="pointer"] .radix-themes .horizontal-tab-select:focus {
 /* Electron exports descendant exclusions without clipping them to scrollports.
    Exclude sidebar content once, so offscreen row actions cannot block headers.
    Nested space headers retain their own drag surfaces and interactive controls. */
-.workspace-sidebar > :not(.sidebar-navigation):not(.space-heading) :not(:where(.space-heading, .space-heading *)) { -webkit-app-region:initial; }
+.workspace-sidebar > :not(.sidebar-navigation):not(.space-heading) :not(:where(.space-heading, .space-heading *, .suggestions-widget)) { -webkit-app-region:initial; }
 .assistant-page-header { -webkit-app-region:drag; }
 .assistant-page-header :is(button, input, select, textarea, a, [role='button'], [draggable='true'], [contenteditable='true']) { -webkit-app-region:no-drag; }
 .space-heading { -webkit-app-region:drag; }
@@ -6498,7 +6498,8 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
 /* Reveal completion over the task icon, preserving title and navigation space. */
 .action-suggestions .suggestion-task-actions > .suggestion-complete-overlay { position:absolute; left:7px; top:50%; transform:translateY(-50%); background:var(--color-panel-solid); opacity:0; pointer-events:none; }
 .action-suggestions .recommendation-card:hover .suggestion-complete-overlay,
-.action-suggestions .recommendation-card:focus-within .suggestion-complete-overlay { opacity:1; pointer-events:auto; }
+.action-suggestions .recommendation-card:focus-within .suggestion-complete-overlay,
+.action-suggestions .suggestion-task-actions > .suggestion-complete-overlay:disabled { opacity:1; pointer-events:auto; }
 @media (hover:none) { .action-suggestions .suggestion-task-actions > .suggestion-complete-overlay { opacity:1; pointer-events:auto; } }
 
 /* Task text shares the Notes typeface, including when captured links wrap it. */
@@ -6520,7 +6521,9 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
 .todo-rich-text .ai-markdown a { color:var(--accent-11); text-decoration:underline; text-underline-offset:2px; }
 .todo-row[data-completed=true] .todo-rich-text .ai-markdown { color:var(--gray-11); text-decoration:line-through; }
 
-.suggestions-widget { position:relative; flex-shrink:0; min-width:0; padding:0; }
+/* The native menu root uses display:contents, so this visible surface must own
+   its exclusion rather than relying on the sidebar's direct-child boundary. */
+.suggestions-widget { position:relative; flex-shrink:0; min-width:0; padding:0; -webkit-app-region:no-drag; }
 .suggestions-reveal { display:grid; grid-template-rows:0fr; transition:grid-template-rows 220ms cubic-bezier(.2,.8,.2,1); }
 .suggestions-widget[data-open=true] .suggestions-reveal { grid-template-rows:1fr; }
 .suggestions-body { min-height:0; overflow:hidden; opacity:0; transform:translateY(6px); transition:opacity 160ms ease,transform 220ms cubic-bezier(.2,.8,.2,1); }

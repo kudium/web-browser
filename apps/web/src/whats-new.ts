@@ -1,5 +1,12 @@
 export const whatsNew = [
   {
+    version: '1.0.53', date: '2026-12-13', title: 'Reliable todo actions in the sidebar',
+    highlights: [
+      ['Complete tasks from Suggestions', 'Hovering a todo in the space sidebar reveals its Complete button again. Click it or use the keyboard to complete the task and move to the next one.'],
+      ['Clear feedback while saving', 'The completion control stays visible while the task saves. If saving fails, the task remains available to retry. Blank window headers remain draggable.'],
+    ],
+  },
+  {
     version: '1.0.52', date: '2026-12-13', title: 'Favorites that work your way',
     highlights: [
       ['Favorites, in a readable list', 'Choose Icons or List from the Favorites menu. The vertical list sits beside your current space on wider windows and stacks neatly in narrower ones. Favorite a single tab or a whole group, drag to reorder, or use Alt with the arrow keys.'],
