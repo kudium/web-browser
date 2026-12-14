@@ -49,6 +49,11 @@ export interface IApp {
   tabPinned?: boolean;
   tabDefaultURL?: string;
   favorite?: boolean;
+  /** A shortcut to this tab in Favorites, independent of its group. */
+  tabFavorite?: boolean;
+  /** Saved mixed Favorites ordering, separate from group/tab positions. */
+  favoriteOrder?: number;
+  tabFavoriteOrder?: number;
   archived?: boolean;
   archivedAt?: number;
   customName?: string;

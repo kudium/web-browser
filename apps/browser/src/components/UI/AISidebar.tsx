@@ -90,6 +90,7 @@ import {
 import { AppIcon } from './AppIcon/AppIcon';
 import { AIAccessStatus, AI_ACCESS_MODES } from '../../browser/aiPermissions';
 import { AIGroup, aiGroupId, promptAIReferences } from '../../browser/aiGroups';
+import { parseCollectionReference } from '../../browser/tabReferences';
 import { eventBus } from '../../utils/EventBus';
 import { EVENT_KEY } from '../../utils/constant';
 import { AIReferencePicker } from './AIReferencePicker';
@@ -333,8 +334,9 @@ export function AISidebar({
     (group) =>
       groupAccess.ready && !groupAccess.error && !lockedGroupIds.has(group.id)
   );
-  const blockedContext =
-    groupId !== null && contexts.some((ref) => ref.groupId !== groupId);
+  const collectionScope = groupId && parseCollectionReference(groupId);
+  const collectionGroups = collectionScope ? new Set(contextTabs.filter(tab => tab.folderId === collectionScope.collection && (tab.spaceId || 'default') === collectionScope.space).map(aiGroupId)) : undefined;
+  const blockedContext = groupId !== null && contexts.some(ref => collectionGroups ? !collectionGroups.has(ref.groupId) : ref.groupId !== groupId);
   const [attaching, setAttaching] = useState(false);
   const [dragging, setDragging] = useState(false);
   const attachmentRef = useRef<AIComposerAttachment[]>([]);
@@ -565,7 +567,7 @@ export function AISidebar({
   const blockedMention = groups.find(
     (group) =>
       groupId !== null &&
-      group.id !== groupId &&
+      (collectionGroups ? !collectionGroups.has(group.id) : group.id !== groupId) &&
       promptAIReferences(prompt).some(
         (reference) => reference.split('/')[0] === group.slug
       )
@@ -2546,6 +2548,7 @@ export function AISidebar({
                   onOpenChange={engineGroupOpenChange}
                   onContextMenu={onGroupContextMenu}
                   triggerClassName="ai-group-picker"
+                  contentClassName="ai-scope-options"
                   placeholder="Search groups…"
                   disabled={
                     changingChat ||
@@ -2563,8 +2566,9 @@ export function AISidebar({
                     ...groups.map((group) => ({
                       id: group.id,
                       name: group.name,
-                      detail: `@${group.slug}`,
+                      detail: group.slug ? `@${group.slug}` : 'Collection',
                       icon: group.tabs[0]?.icon,
+                      leadingIcon: parseCollectionReference(group.id) ? <Layers size={14} /> : undefined,
                     })),
                   ]}
                   value={groupId ?? 'all'}

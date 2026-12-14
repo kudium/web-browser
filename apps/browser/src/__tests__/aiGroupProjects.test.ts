@@ -3,7 +3,7 @@ import { aiProjectGroups, aiProjectReference } from '../main/aiGroupProjects';
 import { linkedProjectFolder } from '../main/developerProject';
 import { isGroupLocked } from '../main/groupLocks';
 import { aiGroupId } from '../browser/aiGroups';
-import { tabDeepLink } from '../browser/tabReferences';
+import { tabDeepLink, collectionDeepLink } from '../browser/tabReferences';
 import type { IApp } from '../types';
 
 jest.mock('../main/developerProject', () => ({
@@ -42,6 +42,19 @@ beforeEach(() => {
   (linkedProjectFolder as jest.Mock).mockImplementation((id) =>
     id === aiGroupId(tabs[0]) ? '/path/to/user/project' : undefined
   );
+});
+it('returns collection group metadata within current scope and preserves locked project protections', () => {
+  const members = tabs.map(tab => ({ ...tab, folderId: 'studio', collectionName: 'Studio' }));
+  const scope = collectionDeepLink('studio');
+  const result = aiProjectReference(members, scope, aiGroupId(members[0]));
+  expect(result).toMatchObject({ scopeRequired: true, groupCount: 1, tabCount: 1, groups: [expect.objectContaining({ id: aiGroupId(members[0]) })] });
+  const full = aiProjectReference(members, scope, scope);
+  if (!('groups' in full)) throw new Error('Expected collection groups');
+  expect(full.groups).toHaveLength(2);
+  (isGroupLocked as jest.Mock).mockReturnValue(true);
+  const locked = aiProjectReference(members, scope, scope);
+  if (!('groups' in locked)) throw new Error('Expected collection groups');
+  expect(locked.groups.every(group => group.locked && group.project === null)).toBe(true);
 });
 it('resolves deep links through the shared scope and project path, while rejecting locked or moved tabs', () => {
   const link = tabDeepLink(tabs[0]);

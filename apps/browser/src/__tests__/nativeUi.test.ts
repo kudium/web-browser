@@ -10,9 +10,11 @@ import {
 import { showBrowserDialog } from '../main/dialogs';
 import { registerNativeUi } from '../main/nativeUi';
 import { loadLocalIcon } from '../main/localImage';
+import { showCopyForAIToast } from '../main/appToast';
 
 jest.mock('../main/localImage', () => ({ loadLocalIcon: jest.fn() }));
 jest.mock('../main/dialogs', () => ({ showBrowserDialog: jest.fn() }));
+jest.mock('../main/appToast', () => ({ showCopyForAIToast: jest.fn(async () => {}) }));
 jest.mock('electron', () => ({
   app: { showEmojiPanel: jest.fn() },
   ipcMain: { handle: jest.fn() },
@@ -246,4 +248,18 @@ it('validates selected image paths, file type and size before decoding and resiz
   } finally {
     load.mockReset();
   }
+});
+
+it('routes copy feedback only from trusted main-frame requests to their owner', async () => {
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {} }) as any;
+  const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as any;
+  (BrowserWindow.fromWebContents as jest.Mock).mockReturnValue(owner);
+  (BrowserWindow.getFocusedWindow as jest.Mock).mockReturnValue(undefined);
+  registerNativeUi(contents => contents === sender);
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(call => call[0] === 'browser-copy-for-ai-feedback').at(-1)[1];
+  await handler({ sender, senderFrame: sender.mainFrame });
+  expect(showCopyForAIToast).toHaveBeenLastCalledWith(owner);
+  const count = (showCopyForAIToast as jest.Mock).mock.calls.length;
+  expect(() => handler({ sender, senderFrame: {} })).toThrow('Untrusted');
+  expect((showCopyForAIToast as jest.Mock).mock.calls.length).toBe(count);
 });

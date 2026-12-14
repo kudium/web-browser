@@ -20,8 +20,11 @@ const fixtureBundle = require('esbuild').buildSync({
       const [value,setValue]=useState(config.searching ? 'work' : null);
       const [drop,setDrop]=useState(false);
       useEffect(()=>{window.fixtureSetGroupDrop=setDrop;window.fixtureReady=true;},[]);
-      return <aside className="workspace-sidebar" style={{width:config.width}}>
+      return <aside className="workspace-sidebar" style={{width:config.width,height:700}}>
         <div className="sidebar-navigation" />
+        <div className="favorites-layout-container"><div className="favorites-space-layout" data-layout={config.layout}>
+          <div className="favorites-column"><div className="favorites-list-heading">Favorites</div></div>
+          <div className="current-space-column">
         <SpaceHeading groupDropActive={drop} search={<SpaceGroupSearch name={config.name}
           scopeLabel={config.focus ? config.name : undefined} value={value}
           onChange={next=>{window.searched=true;setValue(next);}} />}>
@@ -30,6 +33,8 @@ const fixtureBundle = require('esbuild').buildSync({
           <button className="space-title-action rt-IconButton">G</button>
           <button className="space-title-menu rt-IconButton" onClick={()=>{window.options=true;}}>…</button>
         </SpaceHeading>
+        <div className="sidebar-apps">{Array.from({length:60},(_,i)=><div key={i} style={{height:34,flexShrink:0,display:'flex',justifyContent:'space-between'}}><span>Group {i}</span><button className="chrome-icon-button" onClick={()=>{window.rowClicked=true;}}>…</button></div>)}</div>
+          </div></div></div>
       </aside>;
     }
     createRoot(document.querySelector('#root')).render(<Fixture/>);
@@ -39,9 +44,9 @@ const fixtureBundle = require('esbuild').buildSync({
 fs.writeFileSync(path.join(temporary,'fixture.js'), fixtureBundle);
 fs.writeFileSync(path.join(temporary,'fixture.css'), css);
 async function checkSpaceHeaders(window, mouse) {
-  for (const width of [240, 360]) for (const name of ['Personal', 'A very long collection and group name']) for (const searching of [false, true]) {
+  for (const layout of ['icons', 'list']) for (const width of [240, 440]) for (const name of ['Personal', 'A very long collection and group name']) for (const searching of [false, true]) {
     window.setContentSize(700, 700);
-    fs.writeFileSync(path.join(temporary,'fixture.html'), `<link rel="stylesheet" href="fixture.css"><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({width,name,searching,focus:name!=='Personal'})}</script><script src="fixture.js"></script>`);
+    fs.writeFileSync(path.join(temporary,'fixture.html'), `<link rel="stylesheet" href="fixture.css"><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({width,name,searching,layout,focus:name!=='Personal'})}</script><script src="fixture.js"></script>`);
     await window.loadFile(path.join(temporary,'fixture.html'));
     const evaluate = script => window.webContents.executeJavaScript(script);
     const deadline=Date.now()+5000;
@@ -54,24 +59,42 @@ async function checkSpaceHeaders(window, mouse) {
     assert.equal(result.header, 'drag');
     assert.equal(result.region, 'drag');
     assert(result.controls.every(value=>value==='no-drag'), 'Search and header actions must remain interactive');
+    if (!searching) assert.equal(await evaluate("getComputedStyle(document.querySelector('.space-title-search')).webkitAppRegion"), 'no-drag', 'Entire labeled search area is clickable');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-apps .chrome-icon-button')).webkitAppRegion"), 'none', 'Scrolled row controls export no separate native exclusion');
     if (mouse) {
+      for (const scroll of [0, 136, 680, 0]) {
+        await evaluate(`document.querySelector('.sidebar-apps').scrollTop=${scroll};undefined`);
+        await new Promise(resolve=>setTimeout(resolve,80));
+        window.setPosition(160,160);
+        const point = result;
+        await mouse(point.x,point.y,'drag');
+        const moved=window.getPosition();
+        assert(moved[0]>=195&&moved[1]>=175, `Whole space header moves window after scrolling: ${width}/${name}/${searching}/${scroll}: ${moved}`);
+      }
       window.setPosition(160, 160);
       await mouse(result.x,result.y,'drag');
       const position=window.getPosition();
       assert(position[0]>=195&&position[1]>=175, `Space header must move native window: ${position}`);
-      const target=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(searching ? '.space-group-search input' : '.space-title-search')}),r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      const target=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(searching ? '.space-group-search input' : '.space-title-name')}),r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       await mouse(target.x,target.y,'click');
       assert(await evaluate(searching ? `document.activeElement===document.querySelector('.space-group-search input')` : 'window.searched===true'), 'Search receives real mouse clicks');
+      assert(await evaluate('document.activeElement===document.querySelector(".space-group-search input")'), 'Clicking search text focuses its input');
+      await window.webContents.insertText('test');
+      assert(await evaluate('document.querySelector(".space-group-search input").value.includes("test")'), 'Search accepts typed text after a native click');
+      await new Promise(resolve=>setTimeout(resolve,150));
       const menu=await evaluate(`(()=>{const r=document.querySelector('.space-title-menu').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       await mouse(menu.x,menu.y,'click');
-      assert(await evaluate('window.options===true'),'Options receives real mouse clicks');
+      assert(await evaluate('window.options===true'),'Options receives real mouse clicks: '+JSON.stringify({width,name,searching,menu,position}));
       assert.deepEqual(window.getPosition(),position,'Clicking controls must not move the window');
+      const row=await evaluate("(()=>{const r=document.querySelector('.sidebar-apps .chrome-icon-button').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()");
+      await mouse(row.x,row.y,'click');
+      assert(await evaluate('window.rowClicked===true'), 'Sidebar controls remain clickable within the excluded viewport');
     }
     await evaluate(`window.fixtureSetGroupDrop(true);undefined`);
     await new Promise(resolve=>setTimeout(resolve,40));
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('.space-heading-drag-handle')).webkitAppRegion`),'no-drag','Group drag/drop keeps its DOM event target');
   }
-  console.log('PASS eight space-header layouts: reserved drag area, short/long names, active search, clickable controls and group drop targets.');
+  console.log('PASS sixteen nested Favorites space-header layouts: reserved drag area, short/long names, active search, clickable controls and group drop targets.');
 }
 app.whenReady().then(async () => {
   const nativeMouse = process.argv.includes('--os-mouse');
@@ -94,7 +117,7 @@ app.whenReady().then(async () => {
       }
     }
     console.log('PASS six Chromium layouts: visible reserved drag area, no overlapping element, controls remain no-drag.');
-    await checkSpaceHeaders(window);
+    if (!process.argv.includes('--sidebar-scroll-only')) await checkSpaceHeaders(window);
     if (nativeMouse) {
       assert.equal(process.platform, 'darwin', 'Native drag acceptance uses macOS mouse events');
       const source = path.join(temporary, 'mouse.swift');
@@ -129,6 +152,20 @@ post(.leftMouseUp, dragging ? 40 : 0, dragging ? 20 : 0)
         await new Promise((resolve, reject) => execFile(executable, [String(bounds.x+x), String(bounds.y+y), mode], error => error ? reject(error) : resolve()));
         await wait(80);
       };
+      fs.writeFileSync(path.join(temporary,'fixture.html'), '<link rel="stylesheet" href="fixture.css"><div id="root"></div><script>window.fixtureConfig={width:240,name:"Personal",searching:false}</script><script src="fixture.js"></script>');
+      window.setContentSize(700,700);
+      await window.loadFile(path.join(temporary,'fixture.html'));
+      await wait(150);
+      for (const scroll of [0,136,680,0]) {
+        await window.webContents.executeJavaScript(`document.querySelector('.sidebar-apps').scrollTop=${scroll};undefined`);
+        await wait(100);
+        window.setPosition(160,160);
+        await mouse(230,26,'drag');
+        const position=window.getPosition();
+        assert(position[0]>=195&&position[1]>=175, `Top space header must drag after sidebar scroll ${scroll}: ${position}`);
+      }
+      console.log('PASS native top space-header dragging at four sidebar scroll positions.');
+      if (process.argv.includes('--sidebar-scroll-only')) return;
       window.setContentSize(1000, 700);
       await window.loadURL('data:text/html,' + encodeURIComponent(`<style>${css}</style><div data-platform="darwin"><div class="workspace"><aside class="workspace-sidebar"><div class="sidebar-navigation"><div class="navigation-history" hidden></div><div class="space-widget-header-slot"></div></div><div class="favorites-grid"><button>Favorite</button></div></aside><main class="browser-shell"><div class="browser-chrome"><div class="pane-tab-strips"><div class="session-tab-strip"><div class="horizontal-tabs">${Array.from({length:15},(_,index)=>`<div class="horizontal-tab"><button class="horizontal-tab-select" onclick="window.selected=${index}">Tab ${index}</button><button class="horizontal-tab-close" onclick="window.closed=${index}">×</button></div>`).join('')}</div></div></div><div class="browser-window-drag-handle"></div></div></main></div></div>`));
       const evaluate = script => window.webContents.executeJavaScript(script);

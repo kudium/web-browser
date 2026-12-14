@@ -1,6 +1,6 @@
 import { AppIcon } from './AppIcon/AppIcon';
 import type { IApp } from '../../types';
-import { LocateFixed } from 'lucide-react';
+import { ShowTabInGroupButton } from './ShowTabInGroupButton';
 
 export function SpaceSearchResults({
   tabs,
@@ -53,11 +53,8 @@ export function SpaceSearchResults({
               </small>
             </span>
           </button>
-          {onReveal && <button type="button" className="chrome-icon-button workspace-row-action space-search-result-reveal"
-            aria-label={`Reveal ${tab.customName || tab.name} in group`}
-            title="Show tab in group" onClick={() => onReveal(tab)}>
-            <LocateFixed size={14} aria-hidden="true" />
-          </button>}
+          {onReveal && <ShowTabInGroupButton title={tab.customName || tab.name}
+            className="space-search-result-reveal" onReveal={() => onReveal(tab)} />}
         </div>
       ))}
     </div>

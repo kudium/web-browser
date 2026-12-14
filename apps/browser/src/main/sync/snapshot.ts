@@ -97,6 +97,9 @@ export function buildSyncSnapshot(input: {
             sessionSlug: app.sessionSlug ? portableLabel(app.sessionSlug) : undefined,
             customName: app.customName ? portableLabel(app.customName) : undefined,
             tabPinned: app.tabPinned === true,
+            tabFavorite: app.tabFavorite === true,
+            favoriteOrder: app.favoriteOrder,
+            tabFavoriteOrder: app.tabFavoriteOrder,
             parentTabId: app.parentTabId === undefined ? app.openerTabId : app.parentTabId,
             tabLinksCollapsed: app.tabLinksCollapsed,
             groupDisplay: app.groupDisplay,
@@ -181,6 +184,9 @@ export interface IncomingSnapshot {
       sessionSlug?: string;
       customName?: string;
       tabPinned?: boolean;
+      tabFavorite?: boolean;
+      favoriteOrder?: number;
+      tabFavoriteOrder?: number;
       parentTabId?: string | null;
       tabLinksCollapsed?: boolean;
       groupDisplay?: IApp['groupDisplay'];
@@ -281,7 +287,7 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         'name',
         'sessionName',
         'sessionSlug', 'customName', 'tabPinned', 'groupDisplay', 'sessionMode', 'tabDefaultURL', 'sessionHomeURL',
-        'parentTabId', 'tabLinksCollapsed',
+        'parentTabId', 'tabLinksCollapsed', 'tabFavorite', 'favoriteOrder', 'tabFavoriteOrder',
         'homeUrl',
         'favorite',
         'pinned',
@@ -295,9 +301,13 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
       if (app.sessionName) label(app.sessionName);
       if (app.sessionSlug !== undefined) label(app.sessionSlug);
       if (app.customName !== undefined) label(app.customName);
+      for (const key of ['favoriteOrder', 'tabFavoriteOrder'] as const)
+        if (app[key] !== undefined && (!Number.isSafeInteger(app[key]) || app[key]! < 0))
+          throw new Error('Invalid synced Favorites order');
       if (app.parentTabId !== undefined && app.parentTabId !== null) id(app.parentTabId);
       if (app.tabLinksCollapsed !== undefined && typeof app.tabLinksCollapsed !== 'boolean') throw new Error('Invalid synced tab settings');
       if ((app.tabPinned !== undefined && typeof app.tabPinned !== 'boolean') ||
+          (app.tabFavorite !== undefined && typeof app.tabFavorite !== 'boolean') ||
           (app.groupDisplay !== undefined && !['stack', 'folder'].includes(app.groupDisplay)) ||
           (app.sessionMode !== undefined && !['separate', 'collection'].includes(app.sessionMode)) ||
           (app.tabDefaultURL !== undefined && !webUrl(app.tabDefaultURL)) ||

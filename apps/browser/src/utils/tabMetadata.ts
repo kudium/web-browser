@@ -18,6 +18,9 @@ export function newPageTab(source: IApp, url: string, id: string): IApp {
     position: undefined,
     extensionInstallTarget: undefined,
     favorite: false,
+    tabFavorite: false,
+    tabFavoriteOrder: undefined,
+    favoriteOrder: undefined,
     pinned: false,
     archived: false,
   };

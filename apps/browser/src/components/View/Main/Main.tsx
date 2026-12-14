@@ -1,7 +1,7 @@
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
 import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
-import { parseTabReference, resolveTabReference, tabDeepLink } from '../../../browser/tabReferences';
+import { parseTabReference, resolveTabReference, tabDeepLink, collectionDeepLink } from '../../../browser/tabReferences';
 import {
   shouldShowOnboarding,
   type OnboardingAction,
@@ -33,6 +33,9 @@ import { focusColorStyle, itemFocusColor } from '../../../utils/focusColor';
 import { TabIcon } from '../../UI/TabIcon';
 import { TabThumbnail } from '../../UI/TabThumbnail';
 import { TabHoverPreview } from '../../UI/TabHoverPreview';
+import { FavoriteTab } from '../../UI/FavoriteTab';
+import { FavoriteRemoveButton } from '../../UI/FavoriteRemoveButton';
+import { singleFavoriteTabs, setTabFavorite, orderedFavoriteItems, reorderFavorites, favoriteKey } from '../../../utils/tabFavorites';
 import { useTabThumbnails } from '../../../utils/hooks/useTabThumbnails';
 import {
   defaultPreferences,
@@ -187,6 +190,7 @@ import {
 import { SpaceIcon } from '../../UI/SpaceIcon';
 import { SpaceGroupSearch } from '../../UI/SpaceGroupSearch';
 import { SpaceHeading } from '../../UI/SpaceHeading';
+import { FavoritesLayout } from '../../UI/FavoritesLayout';
 import { SpaceSearchResults } from '../../UI/SpaceSearchResults';
 import {
   filterSpaceGroups,
@@ -514,6 +518,7 @@ export function Main() {
   const scopeScroll = useRef(new Map<string, number>());
   const [revealRequest, setRevealRequest] = useState<{
     tabId: string; groupId: string; spaceId: string; favorite: boolean;
+    inGroup?: boolean; initialize?: boolean;
   }>();
   const [groupSearch, setGroupSearch] = useState<{
     spaceId: string;
@@ -645,6 +650,8 @@ export function Main() {
       ),
     [appList]
   );
+  const favoriteTabs = useMemo(() => singleFavoriteTabs(appList), [appList]);
+  const favoriteItems = useMemo(() => orderedFavoriteItems(appList), [appList]);
   const spaceApps = useMemo(
     () =>
       appList.filter(
@@ -794,6 +801,7 @@ export function Main() {
     axis: 'vertical' | 'horizontal';
   }>();
   const [collectionDrag, setCollectionDrag] = useState<{ id: string; spaceId: string }>();
+  const favoriteDrag = useRef<string | undefined>(undefined);
   const [collectionDrop, setCollectionDrop] = useState<{ id: string; after: boolean }>();
   const [dropTarget, setDropTarget] = useState<string>();
   const [moveMessage, setMoveMessage] = useState('');
@@ -2583,6 +2591,7 @@ export function Main() {
       sessionProfileId: share ? item.sessionProfileId : undefined,
       spaceId: active.id,
       favorite: false,
+      tabFavorite: false,
       archived: false,
       sessionName: share
         ? item.sessionName || item.name
@@ -2778,6 +2787,11 @@ export function Main() {
       return;
     }
     event.dataTransfer.setData('application/x-kudiumbrowser-tab', item.id);
+    favoriteDrag.current = event.currentTarget.closest('.favorites-grid')
+      ? event.currentTarget.closest<HTMLElement>('[data-favorite-key]')?.dataset.favoriteKey : undefined;
+    if (favoriteDrag.current)
+      event.dataTransfer.setData('application/x-kudium-favorite', favoriteDrag.current);
+    setDropTarget(favoriteDrag.current ? 'section-favorites' : undefined);
     const token = crypto.randomUUID();
     windowDrag.current = { token, handled: false, cancelled: false };
     event.dataTransfer.setData(WINDOW_DRAG_MIME, token);
@@ -2812,6 +2826,7 @@ export function Main() {
     setMoveMessage('');
   };
   const finishDrag = () => {
+    favoriteDrag.current = undefined;
     if (windowDrag.current) windowDrag.current.handled = true;
     dragPreview.current?.remove();
     dragPreview.current = undefined;
@@ -2990,7 +3005,9 @@ export function Main() {
             dragged.id
         ) {
           AppManager.set(
-            moveGroupToSection(
+            section === 'favorites' && dragged.axis === 'horizontal'
+              ? setTabFavorite(AppManager.getAll(), dragged.id, true)
+              : moveGroupToSection(
               AppManager.getAll(),
               dragged.id,
               section,
@@ -3004,6 +3021,65 @@ export function Main() {
       finishDrag();
     },
   });
+  const favoritePlacement = (key: string): 'before' | 'after' | undefined =>
+    dropTarget === `favorite-before:${key}` ? 'before'
+      : dropTarget === `favorite-after:${key}` ? 'after' : undefined;
+  const reorderingFavorites = !!favoriteDrag.current &&
+    (dropTarget === 'section-favorites' || !!dropTarget?.startsWith('favorite-'));
+  const favoriteDestination = (event: DragEvent) => {
+    const row = (event.target as Element).closest<HTMLElement>('[data-favorite-key]');
+    if (!row) return { key: favoriteItems.at(-1)?.key, after: true };
+    const bounds = row.getBoundingClientRect();
+    const vertical = row.closest('.favorites-space-layout')?.getAttribute('data-layout') === 'list';
+    return { key: row.dataset.favoriteKey, after: vertical
+      ? event.clientY >= bounds.top + bounds.height / 2
+      : event.clientX >= bounds.left + bounds.width / 2 };
+  };
+  const favoriteDropHandlers = {
+    onDragOver: (event: DragEvent) => {
+      if (!favoriteDrag.current || !event.dataTransfer.types.includes('application/x-kudium-favorite')) {
+        sectionDropProps('favorites').onDragOver(event); return;
+      }
+      event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move';
+      const target = favoriteDestination(event);
+      setDropTarget(target.key && target.key !== favoriteDrag.current
+        ? `favorite-${target.after ? 'after' : 'before'}:${target.key}` : 'section-favorites');
+    },
+    onDrop: (event: DragEvent) => {
+      if (!favoriteDrag.current) { sectionDropProps('favorites').onDrop(event); return; }
+      event.preventDefault(); event.stopPropagation();
+      const source = favoriteDrag.current;
+      const target = favoriteDestination(event);
+      try {
+        const apps = AppManager.getAll();
+        const current = apps.find(tab => tab.id === dragged?.id && !tab.archived);
+        if (target.key && dragged && event.dataTransfer.getData('application/x-kudium-favorite') === source &&
+          event.dataTransfer.getData('application/x-kudiumbrowser-tab') === dragged.id && current && !lockedGroup(current) &&
+          favoriteKey(current, dragged.axis === 'vertical' ? 'group' : 'tab') === source)
+          AppManager.set(reorderFavorites(apps, source, target.key, target.after));
+      } catch (error) { setMoveMessage(String(error)); }
+      finishDrag();
+    },
+  };
+  const removeFavorite = (item: IApp, kind: 'group' | 'tab') => {
+    try {
+      const apps = AppManager.getAll();
+      const current = apps.find(tab => tab.id === item.id);
+      if (!current || lockedGroup(current)) return;
+      const index = orderedFavoriteItems(apps).findIndex(entry => entry.key === favoriteKey(current, kind));
+      const next = kind === 'tab' ? setTabFavorite(apps, current.id, false)
+        : apps.map(tab => groupKey(tab) === groupKey(current)
+          ? { ...tab, favorite: false, favoriteOrder: undefined } : tab);
+      const remaining = orderedFavoriteItems(next);
+      const neighbor = remaining[Math.min(index, remaining.length - 1)];
+      closePreview(); AppManager.set(next);
+      requestAnimationFrame(() => {
+        const row = neighbor && document.querySelector<HTMLElement>(`.favorites-grid [data-favorite-key="${CSS.escape(neighbor.key)}"]`);
+        const target = row?.matches('button') ? row : row?.querySelector<HTMLButtonElement>('.sidebar-app');
+        (target || document.querySelector<HTMLButtonElement>('.favorites-list-heading button, .space-search-trigger'))?.focus();
+      });
+    } catch (error) { setMoveMessage(String(error)); }
+  };
   const dropTab = (
     event: DragEvent,
     target?: IApp,
@@ -3092,7 +3168,7 @@ export function Main() {
         ) : (
           <>
             <ContextMenu.Item onSelect={() => addToAI({ kind: 'group', id: aiGroupId(item) })}>Add to chat</ContextMenu.Item>
-            <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item, true)).catch(error => setMoveMessage(String(error))); }}>Copy link for external AI</ContextMenu.Item>
+            <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void browser.copyForAI(tabDeepLink(item, true)).catch(error => setMoveMessage(String(error))); }}>Copy for AI</ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => {
                 openGroupTab(item);
@@ -3289,14 +3365,19 @@ export function Main() {
   };
   const rapidRename = useRapidDoubleClick();
   const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)));
-  const revealSearchTab = (result: IApp) => {
+  const revealSearchTab = (result: IApp, inGroup = false) => {
     const current = AppManager.getAll();
     const tab = current.find(item => item.id === result.id);
-    if (!tab || tab.archived || lockedGroup(tab) || (tab.spaceId || 'default') !== active.id) return;
+    if (!tab || tab.archived || lockedGroup(tab) || (!inGroup && (tab.spaceId || 'default') !== active.id)) return;
     const members = groupTabs(current, tab);
     const group = members[0];
-    const favorite = members.some(item => item.favorite);
-    if (scopeActive && !resolvedScope.included.has(groupKey(tab))) changeScope(EMPTY_SPACE_SCOPE);
+    const favorite = members.some(item => item.favorite) || (!inGroup && !!tab.tabFavorite);
+    if (inGroup && !favorite && (tab.spaceId || 'default') !== active.id) {
+      closePreview(); select(tab);
+      setRevealRequest({ tabId: tab.id, groupId: groupKey(tab), spaceId: tab.spaceId || 'default', favorite, inGroup, initialize: true });
+      return;
+    }
+    if (scopeActive && (favorite || !resolvedScope.included.has(groupKey(tab)))) changeScope(EMPTY_SPACE_SCOPE);
     if (group.pinned === false && !showUnpinnedGroups) setShowUnpinnedGroups(true);
     closePreview();
     if (!favorite) {
@@ -3316,16 +3397,25 @@ export function Main() {
     }
     setGroupSearch({ spaceId: active.id, value: null });
     select(tab);
-    setRevealRequest({ tabId: tab.id, groupId: groupKey(tab), spaceId: active.id, favorite });
+    setRevealRequest({ tabId: tab.id, groupId: groupKey(tab), spaceId: active.id, favorite, inGroup });
   };
   useLayoutEffect(() => {
     if (!revealRequest || filteringGroups) return;
+    if (revealRequest.inGroup && revealRequest.spaceId !== active.id && SpaceManager.activeId() === revealRequest.spaceId) return;
     if (revealRequest.spaceId !== active.id || revealRequest.tabId !== selected?.id) {
       setRevealRequest(undefined);
       return;
     }
+    if (revealRequest.initialize) {
+      const tab = appList.find(item => item.id === revealRequest.tabId);
+      setRevealRequest(undefined);
+      if (tab) revealSearchTab(tab, true);
+      return;
+    }
     const selector = revealRequest.favorite
-      ? `.favorites-grid [data-sidebar-group-id="${CSS.escape(revealRequest.groupId)}"]`
+      ? !revealRequest.inGroup && favoriteTabs.some(tab => tab.id === revealRequest.tabId)
+        ? `.favorites-grid [data-favorite-tab-id="${CSS.escape(revealRequest.tabId)}"]`
+        : `.favorites-grid [data-sidebar-group-id="${CSS.escape(revealRequest.groupId)}"]`
       : `.sidebar-group-tab-select[data-sidebar-tab-id="${CSS.escape(revealRequest.tabId)}"]`;
     const element = document.querySelector<HTMLElement>(selector);
     if (!element || !element.offsetHeight || element.closest('[inert]')) return;
@@ -3334,7 +3424,7 @@ export function Main() {
     browser.command({ id: '', action: 'focus-chrome' });
     element.focus({ preventScroll: true });
     setRevealRequest(undefined);
-  }, [revealRequest, filteringGroups, selected?.id, active.id, appList]);
+  }, [revealRequest, filteringGroups, selected?.id, active.id, appList, favoriteTabs]);
   const renderApp = (item: IApp) => {
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
@@ -3490,6 +3580,8 @@ export function Main() {
       <ContextMenu.Root key={item.id} menu={() => renderGroupMenu(item)} onOpenChange={setMenuOpen}>
         <div
           className="sidebar-group"
+          data-favorite-key={item.favorite ? favoriteKey(item, 'group') : undefined}
+          data-favorite-placement={item.favorite ? favoritePlacement(favoriteKey(item, 'group')) : undefined}
           data-folder-view={folderView || undefined}
           data-expanded={
             (folderView && expanded && !locked && !item.favorite) || undefined
@@ -3497,7 +3589,7 @@ export function Main() {
         >
           <ContextMenu.Trigger>
             <div
-              className={item.favorite ? undefined : 'sidebar-app-row'}
+              className={item.favorite ? 'favorite-row' : 'sidebar-app-row'}
               data-tab-motion={`sidebar-${item.id}`}
               data-dragging={dragged?.id === item.id || undefined}
               onMouseEnter={(event) => {
@@ -3521,7 +3613,7 @@ export function Main() {
                   ...focusColorStyle(itemFocusColor(item)),
                 }}
                 data-background-color={!!itemFocusColor(item) || undefined}
-                title={tooltip}
+                title={dragged ? undefined : tooltip}
                 aria-haspopup={hasPreview ? 'dialog' : undefined}
                 aria-expanded={ariaExpanded}
                 aria-controls={folderView && !compact ? `group-tabs-${item.id}` : undefined}
@@ -3633,6 +3725,8 @@ export function Main() {
                   )}
                 </span>
               </Row>
+              {item.favorite && !renaming && !locked && <FavoriteRemoveButton
+                title={displayName} onFocus={closePreview} onRemove={() => removeFavorite(item, 'group')} />}
               {!item.favorite && !renaming && !locked && (
                 <button
                   type="button"
@@ -4014,7 +4108,7 @@ export function Main() {
         if (selected) navigator.clipboard.writeText(state?.url || selected.url);
       }}
       onCopyReference={windowWorkspace.state()?.private ? undefined : () => {
-        if (selected) void navigator.clipboard.writeText(tabDeepLink(selected)).catch(error => setMoveMessage(String(error)));
+        if (selected) void browser.copyForAI(tabDeepLink(selected)).catch(error => setMoveMessage(String(error)));
       }}
       onSiteSettings={() => setSiteSettingsOpen(true)}
       onSubmit={(event) => {
@@ -4163,7 +4257,16 @@ export function Main() {
         </>
       )}
       <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>Add to chat</ContextMenu.Item>
-      <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void navigator.clipboard.writeText(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy link for external AI</ContextMenu.Item>
+      <ContextMenu.Item onSelect={() => {
+        const current = AppManager.getAll();
+        const tab = current.find(entry => entry.id === item.id && !entry.archived);
+        if (!tab || lockedGroup(tab)) return;
+        try { AppManager.set(setTabFavorite(current, tab.id, !tab.tabFavorite)); }
+        catch (error) { setMoveMessage(String(error)); }
+      }}>
+        {item.tabFavorite ? 'Remove tab from Favorites' : 'Add tab to Favorites'}
+      </ContextMenu.Item>
+      <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void browser.copyForAI(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy for AI</ContextMenu.Item>
       <ContextMenu.Item
         disabled={!/^https?:\/\//i.test(item.url)}
         onSelect={() =>
@@ -4752,7 +4855,12 @@ export function Main() {
         onDrop={(event) => dropTab(event)}
       >
         {fileDragging && <SidebarFileDropHint />}
-        {dragged?.axis === 'horizontal' && (
+        {dragged?.axis === 'horizontal' && !reorderingFavorites && (
+          dropTarget === 'section-favorites' || dropTarget?.startsWith('favorite-') ? (
+            <div className="session-drop-zone" data-feedback="true" role="status">
+              {favoriteDrag.current ? 'Drop to reorder Favorites' : 'Drop to add to Favorites'}
+            </div>
+          ) : (
           <div
             className="session-drop-zone"
             data-active={dropTarget === 'new-session'}
@@ -4765,6 +4873,7 @@ export function Main() {
           >
             Drop here to open in a new group
           </div>
+          )
         )}
         <div className="sidebar-navigation">
           <div
@@ -4906,21 +5015,55 @@ export function Main() {
           ) : (
             <>
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
-              <nav
+              <FavoritesLayout enabled={!scopeActive && !compact} dropHandlers={{
+                onDragOver: event => { if (dragged) favoriteDropHandlers.onDragOver(event); },
+                onDrop: event => { if (dragged) favoriteDropHandlers.onDrop(event); },
+              }} onListMode={() => {
+                setSidebarWidth(width => Math.max(width, Math.min(440, window.innerWidth - 360)));
+              }} favorites={<nav
                 className="favorites-grid"
                 data-focus-hidden={scopeActive || undefined}
-                aria-label="Favorite groups"
-                hidden={scopeActive || favorites.length === 0}
+                aria-label="Favorites"
+                aria-description="Use Alt and arrow keys to reorder a focused favorite."
+                hidden={scopeActive || (favorites.length === 0 && favoriteTabs.length === 0)}
                 data-drop-target={
-                  dropTarget === 'section-favorites' || undefined
+                  (!favoriteDrag.current && dropTarget === 'section-favorites') || undefined
                 }
-                onDragOver={sectionDropProps('favorites').onDragOver}
-                onDrop={sectionDropProps('favorites').onDrop}
+                onDragOverCapture={favoriteDropHandlers.onDragOver}
+                onDropCapture={(event) => {
+                  if (dragged) favoriteDropHandlers.onDrop(event);
+                }}
+                onKeyDown={(event) => {
+                  if (!event.altKey || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+                  const row = (event.target as Element).closest<HTMLElement>('[data-favorite-key]');
+                  const items = orderedFavoriteItems(AppManager.getAll());
+                  const index = items.findIndex(item => item.key === row?.dataset.favoriteKey);
+                  if (index < 0 || lockedGroup(items[index].tab)) return;
+                  event.preventDefault(); event.stopPropagation();
+                  const after = event.key === 'ArrowDown' || event.key === 'ArrowRight';
+                  const target = items[index + (after ? 1 : -1)];
+                  if (target) AppManager.set(reorderFavorites(AppManager.getAll(), items[index].key, target.key, after));
+                }}
               >
-                {!scopeActive && favorites.map(renderApp)}
-              </nav>
+                {!scopeActive && favoriteItems.map(({ tab, kind }) => kind === 'group' ? renderApp(tab) : (
+                  <FavoriteTab key={`tab:${tab.id}`} tab={tab}
+                    selected={focusedTab?.id === tab.id} locked={lockedGroup(tab)}
+                    hoverPreview={hoverTabPreviews}
+                    placement={favoritePlacement(favoriteKey(tab, 'tab'))}
+                    dragging={!!dragged}
+                    isDragging={!!dragged && favoriteDrag.current === favoriteKey(tab, 'tab')}
+                    onDragStart={event => { event.stopPropagation(); closePreview(); startDrag(event, tab, 'horizontal'); }}
+                    onDragEnd={endWindowDrag}
+                    style={focusedTab?.id === tab.id ? websiteThemeStyle(spaceThemeColor) : undefined}
+                    onSelect={() => { closePreview(); select(tab); }}
+                    onRemove={() => removeFavorite(tab, 'tab')}
+                    onReveal={() => revealSearchTab(tab, true)}
+                    onContextMenu={() => showTabContextMenu(tab.id, false)} />
+                ))}
+              </nav>}>
               <SpaceHeading
-                groupDropActive={dragged?.axis === 'vertical'}
+                groupDropActive={!!dragged}
+                data-empty-favorite-drop={dragged?.axis === 'horizontal' && !scopeActive && favorites.length === 0 && favoriteTabs.length === 0 || undefined}
                 search={
                   <SpaceGroupSearch
                     key={active.id}
@@ -4937,11 +5080,11 @@ export function Main() {
                   dropTarget === 'section-favorites' || undefined
                 }
                 onDragOver={(event) => {
-                  if (dragged?.axis === 'vertical')
+                  if (dragged)
                     sectionDropProps('favorites').onDragOver(event);
                 }}
                 onDrop={(event) => {
-                  if (dragged?.axis === 'vertical')
+                  if (dragged)
                     sectionDropProps('favorites').onDrop(event);
                 }}
                 onContextMenu={(event) => {
@@ -5162,6 +5305,11 @@ export function Main() {
                           <ContextMenu.Root menu={() => (
                             <ContextMenu.Content>
                               <ContextMenu.Item onSelect={() => focusCollection(folder.id)}>Focus collection</ContextMenu.Item>
+                              <ContextMenu.Item disabled={!!windowWorkspace.state()?.private || !appList.some(item => !item.archived && item.folderId === folder.id && (item.spaceId || 'default') === active.id)} onSelect={() => {
+                                void browser.copyForAI(collectionDeepLink(folder.id, active.id))
+                                  .then(() => setFolderFeedback(previous => previous?.id === folder.id ? undefined : previous))
+                                  .catch(() => setFolderFeedback({ id: folder.id, text: 'Could not copy link' }));
+                              }}>Copy for AI</ContextMenu.Item>
                               {[
                                 'Copy all links',
                                 'Copy all links as Markdown',
@@ -5566,13 +5714,14 @@ export function Main() {
                   )}
                 </div>
               </nav>
-              {!compact && selected && !selected.archived && !lockedGroup(selected) &&
+              {!compact && selected && !selected.archived && !selected.tabFavorite && !lockedGroup(selected) &&
                 !favorites.some(item => groupKey(item) === groupKey(selected)) &&
                 (selected.spaceId || 'default') === active.id && (
                 <ActiveTabLocator tab={selected} groupId={groupKey(selected)} list={scopeList}
                   onReveal={() => revealSearchTab(selected)} />
               )}
               </div>
+              </FavoritesLayout>
             </>
           )}
         </SidebarPager>
@@ -5936,7 +6085,7 @@ export function Main() {
                   </div>
                 );
               })}
-            {dragged && (
+            {dragged && !reorderingFavorites && (
               <div className="split-drop-targets">
                 {(['left', 'right'] as const).map((side) => (
                   <div

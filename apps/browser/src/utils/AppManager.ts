@@ -113,6 +113,9 @@ export const AppManager = {
       };
       if (next.parentTabId !== null && typeof next.parentTabId !== 'string') delete next.parentTabId;
       if (typeof next.tabLinksCollapsed !== 'boolean') delete next.tabLinksCollapsed;
+      if (typeof next.tabFavorite !== 'boolean') delete next.tabFavorite;
+      for (const key of ['favoriteOrder', 'tabFavoriteOrder'] as const)
+        if (!Number.isSafeInteger(next[key]) || next[key]! < 0) delete next[key];
       (
         [
           'sessionId',

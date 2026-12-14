@@ -11,6 +11,7 @@ const runtimeDir = fs.mkdtempSync(
 );
 const out = path.resolve('../web/public/product/demo');
 const designOnly = process.env.KUDIUM_PHOTO_DESIGN_ONLY === '1';
+const favoritesOnly = process.env.KUDIUM_PHOTO_FAVORITES_ONLY === '1';
 fs.mkdirSync(out, { recursive: true });
 for (const [source, target] of [
   ['src/main/browser.ts', 'browser.js'],
@@ -266,8 +267,8 @@ fs.writeFileSync(
   path.join(runtimeDir, 'demo.html'),
   '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="demo.css"><body><div id="root"></div><script src="demo.js"></script></body></html>'
 );
-const featuresOnly=process.env.KUDIUM_PHOTO_FEATURES_ONLY==='1' || designOnly;
-const featureImages=designOnly ? ['appearance-aurora.png','appearance-dusk.png','appearance-sand.png','horizontal-previews.png','developer-git.png'] : ['focus-workspace.png','today-workspace.png','email-workspace.png','custom-panels-workspace.png','external-ai-workspace.png'];
+const featuresOnly=process.env.KUDIUM_PHOTO_FEATURES_ONLY==='1' || designOnly || favoritesOnly;
+const featureImages=favoritesOnly ? ['favorites-list-light.png','favorites-list-dark.png'] : designOnly ? ['appearance-aurora.png','appearance-dusk.png','appearance-sand.png','horizontal-previews.png','developer-git.png'] : ['focus-workspace.png','today-workspace.png','email-workspace.png','custom-panels-workspace.png','external-ai-workspace.png'];
 const previous=featuresOnly?JSON.parse(fs.readFileSync(path.join(out,'manifest.json'),'utf8')):undefined;
 if(previous && (!previous.checks?.length || previous.checks.some(check=>!check.verified)))throw Error('Feature refresh requires a verified full capture manifest.');
 const checks = previous ? previous.checks.filter(check=>!featureImages.includes(check.image)).map(check=>({...check,retainedCaptureAt:check.retainedCaptureAt||previous.createdAt})) : [];
@@ -564,6 +565,18 @@ app
         verified: true,
       });
     };
+    if (favoritesOnly) {
+      await evaluate(main, "window.electron.browser.preferences('update',{showSpaceSuggestions:false})");
+      const favorites = tabs.map(tab => ({...tab, ...(tab.id === 'demo-13' || tab.id === 'demo-11' ? {tabFavorite:true} : {})}));
+      await evaluate(main, `localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(favorites))});localStorage.setItem('kudiumbrowser-favorites-layout','list');localStorage.setItem('kudiumbrowser-sidebar-width','440');localStorage.setItem('kudiumbrowser-ai-page-open','false');undefined`);
+      for (const appearance of ['light','dark']) {
+        await evaluate(main, `localStorage.setItem('kudiumbrowser-appearance',${JSON.stringify(appearance)});undefined`);
+        await reloadMain();await wait(3500);
+        await capture(main, 'favorites-list-'+appearance, 'Favorites');
+        if (!await evaluate(main, "document.querySelector('.favorites-space-layout')?.dataset.layout==='list'&&document.querySelectorAll('[data-favorite-tab-id]').length===2")) throw Error('Favorites list capture must include individual tabs');
+        checks.at(-1).favorites={layout:'list',individualTabs:2,groups:true};
+      }
+    }
     let component;
     if(!featuresOnly){
     await wait(6500);
@@ -794,7 +807,7 @@ app
     );
     await wait(600);
     await capture(main, 'address-group-picker', 'Search switch group');
-    } else if (!designOnly) {component=createComponent();component.setContentSize(1100,620);}
+    } else if (!designOnly && !favoritesOnly) {component=createComponent();component.setContentSize(1100,620);}
     if (designOnly) {
       const until = async expression => {for(let i=0;i<200;i++){if(await evaluate(main,expression))return;await wait(50)}throw Error('Design capture timeout: '+expression);};
       const prefs = require(path.join(runtimeDir,'preferences.js'));
@@ -859,7 +872,7 @@ app
       await evaluate(main,"(()=>{const el=document.querySelector('[aria-label=\"Commit message\"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'feat(collection): show launch progress');el.dispatchEvent(new Event('input',{bubbles:true}));})();undefined");
       await wait(500);await capture(main,'developer-git','Unstaged');
       checks.at(-1).git={branch:'main',staged:['src/app.ts'],unstaged:['docs/launch-plan.md','docs/accessibility-review.md'],diff:'split',draftOnly:true};
-    } else {
+    } else if (!favoritesOnly) {
     await evaluate(main, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");
     await evaluate(main, "localStorage.setItem('user_last_app_id','demo-13');localStorage.setItem('kudiumbrowser-ai-page-open','false');localStorage.setItem('kudiumbrowser-sidebar-hidden','false');const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-13';localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined");
     await reloadMain();await wait(2500);

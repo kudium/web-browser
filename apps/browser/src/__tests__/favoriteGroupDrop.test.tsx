@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { moveGroupToSection } from '../utils/tabMoves';
 import { IApp } from '../types';
 import { SpaceHeading } from '../components/UI/SpaceHeading';
+import { setTabFavorite, reorderFavorites, favoriteKey } from '../utils/tabFavorites';
 
 // Exercise Main's real drop handlers and target without mounting native views.
 const source = fs.readFileSync(
@@ -22,9 +23,11 @@ const tree = ts.createSourceFile(
   ts.ScriptKind.TSX
 );
 let handler: ts.VariableDeclaration;
+const favoriteHandlers: ts.VariableDeclaration[] = [];
 let target: ts.JsxElement;
 let heading: ts.JsxElement;
 const visit = (node: ts.Node) => {
+  if (ts.isVariableDeclaration(node) && ['favoritePlacement', 'favoriteDestination', 'favoriteDropHandlers'].includes(node.name.getText(tree))) favoriteHandlers.push(node);
   if (
     ts.isVariableDeclaration(node) &&
     node.name.getText(tree) === 'sectionDropProps'
@@ -80,6 +83,7 @@ function fixture(favorites: IApp[] = []) {
   const finishDrag = jest.fn();
   const setMoveMessage = jest.fn();
   const setDropTarget = jest.fn();
+  const childDrop = jest.fn();
   const context = vm.createContext({
     React,
     SpaceHeading,
@@ -89,12 +93,18 @@ function fixture(favorites: IApp[] = []) {
     quickAccessOpen: false,
     Error,
     favorites,
+    favoriteTabs: [],
+    favoriteItems: favorites.map(tab => ({ key: favoriteKey(tab, 'group'), kind: 'group', tab })),
+    favoriteDrag: { current: undefined },
+    reorderFavorites,
+    favoriteKey,
     dragged: undefined,
     dropTarget: undefined,
-    renderApp: (item: IApp) => <button key={item.id}>{item.name}</button>,
+    renderApp: (item: IApp) => <button key={item.id} onDrop={childDrop}>{item.name}</button>,
     active: { id: 'default' },
     AppManager: { getAll: () => tabs, set },
     moveGroupToSection,
+    setTabFavorite,
     finishDrag,
     setMoveMessage,
     setDropTarget,
@@ -103,7 +113,7 @@ function fixture(favorites: IApp[] = []) {
     ts.transpileModule(
       `const ${handler.getText(
         tree
-      )}; function Target() { return (<>${target.getText(
+      )}; ${favoriteHandlers.map(node => `const ${node.getText(tree)};`).join('\n')} function Target() { return (<>${target.getText(
         tree
       )}${heading.openingElement.getText(
         tree
@@ -131,18 +141,19 @@ function fixture(favorites: IApp[] = []) {
     setDropTarget,
     start,
     dataTransfer,
+    childDrop,
   };
 }
 
 it('keeps empty Favorites hidden without inserting a placeholder during dragging', () => {
   const { start } = fixture();
   expect(
-    screen.queryByRole('navigation', { name: 'Favorite groups' })
+    screen.queryByRole('navigation', { name: 'Favorites' })
   ).toBeNull();
   const header = screen.getByText('Space header');
   start();
   expect(
-    screen.queryByRole('navigation', { name: 'Favorite groups' })
+    screen.queryByRole('navigation', { name: 'Favorites' })
   ).toBeNull();
   expect(screen.getByText('Space header')).toBe(header);
   expect(screen.queryByText(/Drag groups|Drop to favorite/)).toBeNull();
@@ -189,18 +200,34 @@ it('reports a rejected drop and ends the drag', () => {
 it('still accepts drops directly into existing Favorites', () => {
   const { start, dataTransfer, set } = fixture([tabs[2]]);
   start();
-  fireEvent.drop(screen.getByRole('navigation', { name: 'Favorite groups' }), {
+  fireEvent.drop(screen.getByRole('navigation', { name: 'Favorites' }), {
     dataTransfer,
   });
   expect(set.mock.calls[0][0][0].favorite).toBe(true);
 });
 
-it('does not favorite a whole group when an individual tab crosses the header', () => {
+it('drops an individual tab into existing Favorites without moving its group', () => {
+  const { start, dataTransfer, set } = fixture([tabs[2]]);
+  start('horizontal');
+  fireEvent.drop(screen.getByRole('navigation', { name: 'Favorites' }), { dataTransfer });
+  expect(set.mock.calls[0][0]).toEqual([{ ...tabs[0], tabFavorite: true }, tabs[1], tabs[2]]);
+});
+
+it('captures drops over favorite group tiles before their move-into-group handler', () => {
+  const { start, dataTransfer, set, childDrop } = fixture([tabs[2]]);
+  start('horizontal');
+  fireEvent.drop(screen.getByRole('button', { name: 'Personal' }), { dataTransfer });
+  expect(set.mock.calls[0][0]).toEqual([{ ...tabs[0], tabFavorite: true }, tabs[1], tabs[2]]);
+  expect(childDrop).not.toHaveBeenCalled();
+});
+
+it('drops one tab on the empty favorite target without favoriting its folder', () => {
   const { start, dataTransfer, set, setDropTarget } = fixture();
   start('horizontal');
   const header = screen.getByText('Space header');
   fireEvent.dragOver(header, { dataTransfer });
   fireEvent.drop(header, { dataTransfer });
-  expect(setDropTarget).not.toHaveBeenCalled();
-  expect(set).not.toHaveBeenCalled();
+  expect(setDropTarget).toHaveBeenCalledWith('section-favorites');
+  expect(set.mock.calls[0][0]).toEqual([{ ...tabs[0], tabFavorite: true }, tabs[1], tabs[2]]);
+  expect(header.closest('.space-heading')).toHaveAttribute('data-empty-favorite-drop', 'true');
 });

@@ -25,6 +25,11 @@ export const browser: BrowserClient = {
   onDownloads: (callback) => window.electron.browser.onDownloads(callback),
   tooltip: (request) => window.electron.browser.tooltip(request),
   nativeMenu: (items) => window.electron.browser.nativeMenu(items),
+  copyForAI: async reference => {
+    await navigator.clipboard.writeText(reference);
+    // Copy remains successful if its optional feedback cannot be displayed.
+    await (window.electron?.browser?.copyForAIFeedback?.() ?? Promise.resolve()).catch(() => {});
+  },
   confirm: (prompt) => window.electron.browser.confirm(prompt),
   showEmojiPicker: () => window.electron.browser.showEmojiPicker(),
   chooseSpaceIcon: () => window.electron.browser.chooseSpaceIcon(),

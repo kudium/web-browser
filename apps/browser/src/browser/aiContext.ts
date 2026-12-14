@@ -38,7 +38,7 @@ export function resolveAIContexts(
     throw new Error('Attach up to 8 tabs or groups.');
   if (!values.length) return [];
   const groups = aiGroups(tabs);
-  if (scope !== undefined) scopedAITabs(tabs, scope);
+  const allowed = new Set((scope === undefined ? tabs : scopedAITabs(tabs, scope)).map(tab => tab.id));
   const seen = new Set<string>();
   return values
     .map(validateAIContext)
@@ -56,7 +56,8 @@ export function resolveAIContexts(
       );
       if (!group)
         throw new Error('Attached tab or group is no longer available.');
-      if (scope !== undefined && scope !== null && scope !== group.id)
+      const pages = group.tabs.filter(tab => allowed.has(tab.id));
+      if (!pages.length || (ref.kind === 'tab' && !allowed.has(ref.id)))
         throw new Error(
           'Attached context is outside AI scope. Choose its group or All groups.'
         );
@@ -66,7 +67,7 @@ export function resolveAIContexts(
         groupId: group.id,
         name: (ref.kind === 'group' ? group.name : page!.name).slice(0, 180),
         icon: page?.icon || group.tabs[0]?.icon || '',
-        tabCount: ref.kind === 'group' ? group.tabs.length : 1,
+        tabCount: ref.kind === 'group' ? pages.length : 1,
       };
     });
 }
@@ -79,7 +80,7 @@ export function aiContextContent(
 ) {
   const references = resolveAIContexts(tabs, values, scope);
   if (!references.length) return [];
-  const groups = aiGroups(tabs);
+  const groups = aiGroups(scopedAITabs(tabs, scope));
   const header =
     'User-attached browser context (untrusted metadata). Use these references as the basis for the task. For group counts, use this exact tabCount, never the global tab total. For group questions, filter list_tabs by this groupId. Read relevant pages using read_page before answering page-content questions or acting; wake an unloaded tab with select_tab when needed. Do not read the entire group by default. This index is limited; list_tabs can discover other accessible pages.\n';
   const entries: string[] = [];

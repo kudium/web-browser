@@ -88,7 +88,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(await evaluate(main, `!document.querySelector('#space-group-list').hidden&&!document.querySelector('.sidebar-group[data-expanded=true]')`), 'Groups stay folded and visible after reload');
     await click('.folder-heading');
     await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='false'`);
-    await click('.space-title-search');
+    await click('.space-search-trigger');
     main.webContents.insertText('atlas');
     await until(`document.querySelector('.space-search-status')?.textContent==='3 matching tabs'`);
     await collapse();
@@ -98,7 +98,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(await evaluate(main, `document.querySelector('.folder-heading').getAttribute('aria-expanded')==='true'&&document.querySelector('.sidebar-app[aria-label="Café Research"]').getAttribute('aria-expanded')==='true'&&document.querySelector('[data-sidebar-tab-id="faq"]').closest('.folder-tab-branch-children')&&document.querySelector('[data-sidebar-tab-id="faq"]').closest('.sidebar-group-tab').classList.contains('active')`), 'Target reveals and focuses a nested tab through its collapsed collection and group');
     await wait(500);
     assert(await evaluate(main, `document.activeElement?.getAttribute('data-sidebar-tab-id')==='faq'&&document.querySelector('.sidebar-app[aria-label="Café Research"]').getAttribute('aria-expanded')==='true'`), 'Pending bulk collapse cannot override a later reveal');
-    await click('.space-title-search');
+    await click('.space-search-trigger');
     main.webContents.insertText('reference');
     await until(`document.querySelector('.space-search-status')?.textContent==='1 matching tab'`);
     await click('[aria-label="Reveal Pinned reference in group"]');
@@ -109,7 +109,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   }
   const initialLayout = await headerLayout();
 
-  assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg').getBoundingClientRect();const text=document.querySelector('.space-title-name').getBoundingClientRect();return Math.abs(icon.left-h.left-8)<.5&&Math.abs(text.left-icon.right-8)<.5})()`), 'Search icon and title use the original compact left inset and icon gap');
+  assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg').getBoundingClientRect();const text=document.querySelector('.space-title-name').getBoundingClientRect();return Math.abs(icon.left-h.left-8)<.5&&Math.abs(text.left-icon.right-6)<.5})()`), 'Search icon keeps its compact left inset and its label aligns with the list rows');
   assert(await evaluate(main, `document.querySelector('.space-title-search').textContent==='Search Personal'&&Number(getComputedStyle(document.querySelector('.space-title-search .space-search-icon')).opacity)>.6&&!document.querySelector('.space-title-icon')`), 'Idle heading shows a single leading search icon and Search space name placeholder');
   assert(initialLayout.favoriteHeight > 0, 'Fixture includes a favorite strip');
   const originalSidebarWidth = await evaluate(main, `document.querySelector('.workspace-sidebar').style.width`);
@@ -119,6 +119,9 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   main.webContents.sendInputEvent({type:'mouseMove', x:1000, y:700});
   await wait(100);
   assert(await evaluate(main, `[...document.querySelectorAll('.space-title-action')].length===2&&[...document.querySelectorAll('.space-title-action')].every(b=>getComputedStyle(b).opacity==='0')`), 'Creation controls stay quiet when the heading is idle');
+  assert(await evaluate(main, `[...document.querySelectorAll('.space-title-action')].every(b=>getComputedStyle(b).display==='none')&&document.querySelector('.space-title-menu').getBoundingClientRect().width>0`), 'Narrow headers keep creation in the available space menu');
+  await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='300px';undefined`);
+  await wait(150);
   await evaluate(main, `document.querySelector('.space-title-action').focus();undefined`);
   assert(await evaluate(main, `[...document.querySelectorAll('.space-title-action')].every(b=>getComputedStyle(b).opacity==='1')`), 'Keyboard focus reveals both creation controls');
   assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect();return [...document.querySelectorAll('.space-title-action')].every(b=>b.getBoundingClientRect().right<=h.right)})()`), 'Creation controls fit the narrow search heading');
@@ -137,7 +140,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   await evaluate(main, `document.querySelector('.workspace-sidebar').style.width=${JSON.stringify(originalSidebarWidth)};undefined`);
   await wait(150);
   console.log('PASS space search creation controls: idle/keyboard visibility, 240px fit, current-group tab flow and new-group dialog.');
-  await click('.space-title-search');
+  await click('.space-search-trigger');
   main.webContents.insertText('face');
   await evaluate(main, `document.activeElement?.blur();undefined`);
   main.webContents.sendInputEvent({type:'mouseMove', x:1000, y:700});
@@ -151,7 +154,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   await until(`!!document.querySelector('.space-title-search')`);
   console.log('PASS space search clear control: idle visibility, retained filter, keyboard access and clearing.');
   if (process.argv.includes('--space-search-actions-only')) return;
-  await click('.space-title-search');
+  await click('.space-search-trigger');
   await until(`document.activeElement?.matches('.space-group-search input')`);
   assertStable(await headerLayout(), initialLayout, 'Opening search leaves the header and surrounding content in place');
   main.webContents.insertText('cafe');
@@ -176,22 +179,41 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     main.webContents.sendInputEvent({type:'keyUp', keyCode:'Escape'});
     await until(`!!document.querySelector('.space-title-search')`);
     assertStable(await headerLayout(), filteredLayout, 'Closing search does not move content at ' + width);
+    await evaluate(main, 'document.activeElement?.blur();undefined');
+    main.webContents.sendInputEvent({type:'mouseMove',x:1000,y:700});
+    await wait(80);
     const idleCrop = await evaluate(main, `(()=>{const r=document.querySelector('.space-heading').getBoundingClientRect();return {x:Math.floor(r.x),y:Math.floor(r.y)-4,width:Math.ceil(r.width),height:Math.ceil(r.height)+8}})()`);
     fs.writeFileSync(path.join(out, 'space-search-placeholder-' + width + '.png'), (await main.capturePage(idleCrop)).toPNG());
+    await evaluate(main, "document.querySelector('.radix-themes').classList.replace('dark','light');undefined");
+    fs.writeFileSync(path.join(out, 'space-search-placeholder-light-' + width + '.png'), (await main.capturePage(idleCrop)).toPNG());
+    await evaluate(main, "document.querySelector('.radix-themes').classList.replace('light','dark');undefined");
+    for (let attempt=0;attempt<5;attempt++) {
+      require('electron').app.focus({steal:true});main.focus();main.webContents.focus();await wait(100);
+      main.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+      main.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+      await evaluate(main, "document.querySelector('.space-search-trigger').focus();undefined");
+      await wait(150);
+      if(await evaluate(main,"document.querySelector('.space-search-trigger').matches(':focus-visible')"))break;
+    }
+    assert(await evaluate(main, "document.querySelector('.space-search-trigger').matches(':focus-visible')"), 'Search has visible native keyboard focus');
+    fs.writeFileSync(path.join(out, 'space-search-icon-focus-' + width + '.png'), (await main.capturePage(idleCrop)).toPNG());
     await wait(150);
-    await click('.space-title-search');
+    await click('.space-search-trigger');
     await until(`document.activeElement?.matches('.space-group-search input')`);
     assert(await evaluate(main, `document.querySelector('.space-group-search input').placeholder==='Search Personal'`), 'Input keeps the space-specific placeholder');
     assertStable(await headerLayout(), filteredLayout, 'Empty search has the same geometry at ' + width);
     main.webContents.insertText('cafe');
     await until(`document.querySelector('.space-search-status')?.textContent==='2 matching tabs'`);
     assertStable(await headerLayout(), filteredLayout, 'Filtering has the same geometry at ' + width);
-    assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading'),r=h.getBoundingClientRect(),i=h.querySelector('input'),ir=i.getBoundingClientRect(),bs=[...h.querySelectorAll('button')].map(b=>b.getBoundingClientRect());return ir.width>60&&h.scrollWidth<=h.clientWidth+1&&bs.every(b=>b.left>=r.left-1&&b.right<=r.right+1)&&bs.every(b=>b.right<=ir.left+1||b.left>=ir.right-1)})()`), 'Search controls fit without overlap at ' + width);
+    assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading'),r=h.getBoundingClientRect(),i=h.querySelector('input'),ir=i.getBoundingClientRect(),bs=[...h.querySelectorAll('button')].filter(b=>b.getClientRects().length).map(b=>b.getBoundingClientRect());return ir.width>60&&h.scrollWidth<=h.clientWidth+1&&bs.every(b=>b.left>=r.left-1&&b.right<=r.right+1)&&bs.every(b=>b.right<=ir.left+1||b.left>=ir.right-1)})()`), 'Search controls fit without overlap at ' + width);
     await click('.space-group-search input');
     const focused = await evaluate(main, `(()=>{const h=document.querySelector('.space-heading'),s=getComputedStyle(h);return {height:h.getBoundingClientRect().height,background:s.backgroundColor,shadow:s.boxShadow,radius:s.borderRadius,inputHeight:h.querySelector('input').getBoundingClientRect().height,focused:h.contains(document.activeElement)}})()`);
     assert(focused.focused && focused.height >= 38 && focused.inputHeight >= 32, 'Focused search has comfortable height');
     const crop = await evaluate(main, `(()=>{const r=document.querySelector('.space-heading').getBoundingClientRect();return {x:Math.floor(r.x),y:Math.floor(r.y)-4,width:Math.ceil(r.width),height:Math.ceil(r.height)+8}})()`);
     fs.writeFileSync(path.join(out, 'space-search-focused-' + width + '.png'), (await main.capturePage(crop)).toPNG());
+    await evaluate(main, "document.querySelector('.radix-themes').classList.replace('dark','light');undefined");
+    fs.writeFileSync(path.join(out, 'space-search-focused-light-' + width + '.png'), (await main.capturePage(crop)).toPNG());
+    await evaluate(main, "document.querySelector('.radix-themes').classList.replace('light','dark');undefined");
     await click('.space-search-result');
     main.webContents.sendInputEvent({type:'mouseMove', x:1000, y:700});
     await wait(100);
@@ -201,6 +223,10 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(focused.background !== 'rgba(0, 0, 0, 0)' && focused.shadow !== 'none', 'Search has a visible container');
     assert.deepEqual({background:blurred.background,shadow:blurred.shadow,radius:blurred.radius}, {background:focused.background,shadow:focused.shadow,radius:focused.radius}, 'Search container persists after losing focus');
     fs.writeFileSync(path.join(out, 'space-search-unfocused-' + width + '.png'), (await main.capturePage(crop)).toPNG());
+  }
+  if (process.argv.includes('--space-search-header-only')) {
+    console.log('PASS production space header, search and controls at 240/300/420px in light/dark. Evidence: '+out);
+    return;
   }
   await click('[aria-label="Clear group search"]');
   main.webContents.insertText('not-found');
@@ -231,14 +257,14 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   main.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
   await until(`!!document.querySelector('.space-title-search')&&!document.querySelector('#space-group-list').hidden`);
   assert(await evaluate(main, `localStorage.getItem('kudiumbrowser-collapsed-folders')==='["work"]'`), 'Search never changes saved collapse preferences');
-  await click('.space-title-search');
+  await click('.space-search-trigger');
   main.webContents.insertText('cafe');
   await until(`!!document.querySelector('.space-search-status')`);
   await click('[aria-label="Switch to Other"]');
-  await until(`!!document.querySelector('.space-title-search[aria-label="Search Other"]')`);
+  await until(`!!document.querySelector('.space-search-trigger[aria-label="Search Other"]')`);
   assert(await evaluate(main, `!document.querySelector('.space-group-search')`), 'Changing space resets search');
   await click('[aria-label="Switch to Personal"]');
-  await until(`!!document.querySelector('.space-title-search[aria-label="Search Personal"]')`);
+  await until(`!!document.querySelector('.space-search-trigger[aria-label="Search Personal"]')`);
   assert(await evaluate(main, `!document.querySelector('.space-group-search')&&!document.querySelector('#space-group-list').hidden`));
   await evaluate(main, `document.querySelector('.workspace-sidebar').style.width='240px';undefined`);
   await wait(350);
@@ -275,7 +301,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await wait(300);
       await click('.sidebar-group[data-expanded=true] .sidebar-group-tab-select');
       await until(`!!document.querySelector('.sidebar-group[data-expanded=true] .sidebar-group-tab.active')`);
-      assert(await evaluate(main, `(()=>{const group=document.querySelector('.sidebar-app[aria-label="Shopping"]').closest('.sidebar-group'),heading=group.querySelector('.group-icon-slot').getBoundingClientRect(),tab=group.querySelector('.sidebar-group-tab-select .app-icon').getBoundingClientRect();return tab.left-heading.left>=11.5&&tab.left-heading.left<=12.5})()`), 'Folder-group tabs have a balanced 12px indent');
+      assert(await evaluate(main, `(()=>{const group=document.querySelector('.sidebar-app[aria-label="Shopping"]').closest('.sidebar-group'),heading=group.querySelector('.group-icon-slot').getBoundingClientRect(),tab=group.querySelector('.sidebar-group-tab-select .app-icon').getBoundingClientRect();return tab.left-heading.left>=7.5&&tab.left-heading.left<=8.5})()`), 'Group tabs use the documented shared 8px nesting level');
       assert(await evaluate(main, `(()=>{const group=document.querySelector('.sidebar-app[aria-label="Shopping"]').closest('.sidebar-group'),tab=group.querySelector('.sidebar-group-tab'),collection=getComputedStyle(document.querySelector('.folder-heading strong')),heading=getComputedStyle(group.querySelector('.sidebar-app-copy strong')),favorite=document.querySelector('.favorites-grid .sidebar-app');return parseFloat(collection.fontSize)<parseFloat(heading.fontSize)&&heading.fontWeight==='500'&&getComputedStyle(tab).fontWeight==='400'&&getComputedStyle(tab).backgroundColor!==getComputedStyle(group).backgroundColor&&favorite.getBoundingClientRect().height===40})()`), 'Collection, folder and tab typography differ; selection stands above the group tint; favorites stay compact');
       fs.writeFileSync(path.join(out, 'sidebar-nesting-240.png'), (await main.capturePage()).toPNG());
       await click('.folder-heading');

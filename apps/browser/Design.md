@@ -5,7 +5,96 @@ Low-effort design is unacceptable. Prefer Apple-inspired restraint: clear hierar
 quiet secondary controls, consistent spacing and progressive disclosure. Remove
 visual overload and competing primary actions before reporting completion.
 
+## Sharing collections with AI
+
+Use Copy for AI consistently in tab, group, collection, address-bar and page
+menus. Keep regular page-URL copy actions distinct and preserve lazy menus.
+Successful copies use the shared native Copied for AI toast and its three-second
+countdown ring. Repeated copies replace that toast. Show no success feedback
+until the clipboard write completes, and do not repeat it inside collection rows.
+
+Keep Copy for AI directly accessible in the lazy collection context menu. Copy
+only the stable collection and workspace identity. A connected AI resolves the
+link through the existing Group context policy and reads current member groups
+and tabs on demand. Never add a second picker, duplicate approval system or
+automatic page-content export. Preserve locked-group and private-window rules.
+Moved and archived tabs leave the scope immediately; a missing collection must
+never fall back to All groups. Empty collections have no shareable tab scope.
+
+Show the selected collection in the existing AI scope and external-session
+pickers, using the familiar collection icon. Limit long option titles to two
+lines and retain their full accessible name and tooltip. Keep secondary aliases
+on one line. Verify production renders in light/dark at normal/narrow widths,
+including keyboard focus, copy errors and disabled empty collections, with
+`.erb/scripts/run-browser-ui-smoke.cjs --collection-ai-only`. Verify the real
+MCP transport and built-in chat with `collection-ai-scope-smoke.cjs`; its native
+review responses and AI provider are simulated with disposable data.
+
 ## List rows and hover actions
+
+Space headers and unused window chrome are native drag surfaces. The whole labeled
+search area is one accessible button, including its icon and text. Keep the blank
+header area draggable. Inputs and action buttons remain interactive. In narrow sidebars, keep
+secondary creation actions in the space menu so the title and search input remain
+readable. Exclude each sidebar content viewport once and clear descendant region
+metadata: Electron does not
+clip scrolled descendant exclusions, which can otherwise block an unrelated
+header. Exempt nested space headers and their descendants from that reset so
+Favorites layout wrappers cannot override search controls or header dragging.
+Preserve draggable blank header space outside the search and actions. Preserve DOM group
+drag/drop targets. Run `node .erb/scripts/run-window-drag-region-smoke.cjs`
+and use `--os-mouse` on macOS to verify actual window movement after scrolling.
+
+Favorite-item thumbnail and group previews open below icon tiles. In the vertical
+Favorites list, open beside the row toward the current-space column, using shared
+popup collision handling and falling back below when there is insufficient room.
+Regular sidebar previews retain side placement.
+
+Single-tab favorites are shortcuts to the existing tab, independent of group
+favorites. Reuse the favorite tile, tab icon, native tab menu and saved workspace
+model. Preserve tab identity, login session and collection/group membership.
+Favorites offers Layout → Icons / List in its lazy native area context menu.
+Icons remains the default. List reuses those same items with single-line titles,
+placing Favorites beside the current space above a 400px available sidebar width
+and stacking it above the current space at narrower widths. Keep a quiet resizable
+divider, independent scroll areas, a fixed Favorites heading and saved layout/width.
+In columns, both headings use the same 38px row, aligned top edges and label
+typography. Scroll the favorite items beneath the transparent heading rather than
+painting a second material block over the workspace background. Keyboard users can open
+the area menu with Shift+F10 or the list heading options button, and resize with
+the shared separator. Retain search inputs and drafts across layout changes.
+Locked shortcuts show only Locked group. The entire Favorites column accepts tab
+drops without moving their groups.
+Favorites shares one saved order for groups and individual tabs. Drag an item
+before or after another item, or use Alt with an arrow key on a focused favorite.
+Keep the source's tab and login identity unchanged. Use a thin insertion line,
+vertical in Icons and horizontal in List, without shifting rows or adding cards.
+Canceling a drag leaves the saved order untouched; reloads and continuity sync
+retain the order independently of the underlying tabs and groups.
+In List, each unlocked favorite has a shared minus action on hover or keyboard
+focus. Remove only its favorite flag, keeping its tabs, group and login session.
+Overlay the action on the row without changing text width; mask the trailing
+text on hover/focus. Keep one row background and restore focus to a neighboring
+favorite after removal. Icons retains the existing context menu.
+Individual favorites also show the same Show tab in group action as search
+results, beside the minus button. Reuse the reveal path to expand and focus the
+owning group without removing the shortcut. If the whole group is a favorite,
+open its existing group preview. Keep both actions hidden on locked items.
+While Favorites is the drag target, replace the new-group drop zone with
+noninteractive Drop to add to Favorites feedback. Restore the new-group target
+when the pointer leaves Favorites; feedback must never intercept the drop.
+Verify production light/dark, wide/narrow, hover/focus, persistence, locks and blank-area drops with
+`.erb/scripts/run-browser-ui-smoke.cjs --favorites-list-only`.
+The tab menu adds or removes its shortcut directly; opening it must stay lazy.
+Capture tab drops at the Favorites section before child group tiles handle them.
+An empty Favorites area uses a temporary hint over the existing space heading,
+preserving search content and header geometry. Tab drops favorite only the tab;
+group drops keep their existing group behavior.
+Group favorites and individual shortcuts have different targets; preserve direct
+access to each selected tab when its group is also favorited. Copies
+and newly opened pages do not inherit a shortcut. Locked tabs show only a lock
+and use existing authentication. Hover previews follow the favorite layout, keyboard
+focus remains visible, and active-tab locators stay hidden for Favorites.
 
 This contract applies to tabs, nested tabs, groups, collections, search results,
 recent tabs and working-page lists. Use the existing tab/group/collection pattern

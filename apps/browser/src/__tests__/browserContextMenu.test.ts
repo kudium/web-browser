@@ -145,7 +145,7 @@ test('Copy Link groups the page URL and AI reference without copying on menu ope
   const copy = entries.find((entry: any) => entry.label === 'Copy Link');
   expect(copy.submenu.map((entry: any) => entry.label)).toEqual([
     'Page URL',
-    'For AI',
+    'Copy for AI',
   ]);
   expect(reference).not.toHaveBeenCalled();
   expect(clipboard.writeText).not.toHaveBeenCalled();

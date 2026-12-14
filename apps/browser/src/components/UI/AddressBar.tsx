@@ -236,7 +236,7 @@ export function AddressBar({
           <DropdownMenu.Trigger><ChromeIconButton icon={Link} label="Copy link" disabled={toolsDisabled} /></DropdownMenu.Trigger>
           <PanelDropdownContent size="1">
             <DropdownMenu.Item onSelect={onCopy}>Copy page URL</DropdownMenu.Item>
-            <DropdownMenu.Item disabled={!onCopyReference} onSelect={onCopyReference}>Copy tab link for AI</DropdownMenu.Item>
+            <DropdownMenu.Item disabled={!onCopyReference} onSelect={onCopyReference}>Copy for AI</DropdownMenu.Item>
           </PanelDropdownContent>
         </DropdownMenu.Root>
         <div

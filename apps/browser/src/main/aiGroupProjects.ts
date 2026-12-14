@@ -7,7 +7,7 @@ import {
 } from '../browser/aiGroups';
 import { linkedProjectFolder } from './developerProject';
 import { isGroupLocked } from './groupLocks';
-import { parseTabReference, tabDeepLink } from '../browser/tabReferences';
+import { parseTabReference, parseCollectionReference, tabDeepLink } from '../browser/tabReferences';
 
 /** Group-linked paths are metadata; they grant no file or terminal authority. */
 function projectMetadata(tabs: IApp[], groupId: string) {
@@ -45,6 +45,12 @@ export function aiProjectReference(
   scope: string | null
 ) {
   const resolved = resolveAIReference(tabs, reference, scope);
+  if (parseCollectionReference(reference)) {
+    const allowed = scopedAITabs(tabs, scope);
+    const collection = parseCollectionReference(reference)!;
+    const members = allowed.filter(tab => tab.folderId === collection.collection && (tab.spaceId || 'default') === collection.space);
+    return { ...resolved, groups: aiProjectGroups(members, null) };
+  }
   if (parseTabReference(reference) && tabs.some(tab => aiGroupId(tab) === resolved.groupId && isGroupLocked(tab)))
     throw new Error('Reference is unavailable or outside AI scope.');
   return { ...resolved, ...projectMetadata(tabs, resolved.groupId) };

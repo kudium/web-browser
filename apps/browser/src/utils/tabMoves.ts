@@ -17,6 +17,7 @@ export function moveGroupToSection(
       ? {
           ...item,
           favorite: section === 'favorites',
+          favoriteOrder: section === 'favorites' ? item.favoriteOrder : undefined,
           pinned: section !== 'regular',
           spaceId,
           folderId: undefined,
@@ -104,6 +105,9 @@ export function copyTabToGroup(
   const copy: IApp = {
     ...moved,
     id: copyId,
+    tabFavorite: false,
+    tabFavoriteOrder: undefined,
+    favoriteOrder: undefined,
     position: undefined,
     parentTabId: null,
     openerTabId: undefined,
@@ -149,6 +153,9 @@ export function duplicateGroup(apps: IApp[], sourceId: string): IApp[] {
   const copies = members.map((tab): IApp => ({
     ...tab,
     id: ids.get(tab.id)!,
+    tabFavorite: false,
+    tabFavoriteOrder: undefined,
+    favoriteOrder: undefined,
     sessionId,
     sessionName,
     sessionProfileId: undefined,

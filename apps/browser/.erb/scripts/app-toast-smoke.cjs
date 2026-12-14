@@ -1,9 +1,9 @@
-const { app, BrowserWindow, WebContentsView } = require('electron');
+const { app, BrowserWindow, WebContentsView, nativeTheme } = require('electron');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const assert = require('assert');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-toast-'));
 app.setPath('userData', temporary);
 require('esbuild').buildSync({entryPoints:['src/main/appToast.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(temporary,'toast.cjs')});
-const {showAppToast} = require(path.join(temporary,'toast.cjs'));
+const {showAppToast,showCopyForAIToast} = require(path.join(temporary,'toast.cjs'));
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 app.whenReady().then(async()=>{
   const owner = new BrowserWindow({show:true,width:800,height:600});
@@ -112,6 +112,34 @@ app.whenReady().then(async()=>{
     await pending[0].webContents.executeJavaScript("document.querySelector('.dismiss-all').click()");
     await wait(100);
     assert(pending.every(item=>item.isDestroyed()),'Dismiss all clears queued notifications too');
+    const evidence = process.env.KUDIUM_COPY_FOR_AI_TOAST_EVIDENCE;
+    if (evidence) fs.mkdirSync(evidence, {recursive:true});
+    for (const theme of ['light','dark']) for (const width of [800,300]) {
+      nativeTheme.themeSource = theme;
+      owner.setContentSize(width,600);
+      await showCopyForAIToast(owner);
+      const copied = owner.getChildWindows()[0];
+      const layout = await copied.webContents.executeJavaScript(`({title:document.querySelector('#title').textContent,message:document.querySelector('#message').textContent,dark:document.body.classList.contains('dark'),duration:getComputedStyle(document.querySelector('.remaining')).animationDuration,clipped:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight})`);
+      assert.equal(layout.title,'Copied for AI'); assert.equal(layout.message,'Paste the link into your AI chat.');
+      assert.equal(layout.dark,theme==='dark'); assert.equal(layout.duration,'3s'); assert(!layout.clipped);
+      const bounds = copied.getBounds(), parent = owner.getContentBounds();
+      assert(bounds.x>=parent.x&&bounds.x+bounds.width<=parent.x+parent.width,'Copy toast stays inside the owner');
+      if (evidence) fs.writeFileSync(path.join(evidence,`${width}-${theme}-default.png`),(await copied.capturePage()).toPNG());
+      const point = await copied.webContents.executeJavaScript(`(()=>{const r=document.querySelector('.dismiss').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+      copied.webContents.sendInputEvent({type:'mouseMove',...point}); await wait(100);
+      if (evidence) fs.writeFileSync(path.join(evidence,`${width}-${theme}-hover.png`),(await copied.capturePage()).toPNG());
+      await copied.webContents.executeJavaScript("document.querySelector('.dismiss').focus()");
+      if (evidence) fs.writeFileSync(path.join(evidence,`${width}-${theme}-focus.png`),(await copied.capturePage()).toPNG());
+      await showCopyForAIToast(owner);
+      assert(copied.isDestroyed(),'Repeated copies replace feedback');
+      assert.equal(owner.getChildWindows().length,1,'Copy feedback does not accumulate');
+      owner.getChildWindows()[0].destroy();
+    }
+    await showCopyForAIToast(owner);
+    const expiring = owner.getChildWindows()[0];
+    await wait(3200); assert(expiring.isDestroyed(),'Copy countdown dismisses after three seconds');
+    assert.deepStrictEqual(page.getBounds(),before,'Copy feedback preserves the page layout');
+    assert.equal(await page.webContents.executeJavaScript('document.querySelector("input").value'),'unsaved draft','Copy feedback preserves page input');
     console.log('PASS native toast: top right, retained webpage/draft, safe message text, real dismiss click, automatic expiry.');
   } finally {owner.destroy();}
 }).then(()=>app.quit()).catch(error=>{console.error(error);app.exit(1)});

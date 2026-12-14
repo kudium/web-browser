@@ -175,6 +175,7 @@ import {
 import { compactAIPage } from '../browser/aiSnapshot';
 import {
   aiGroups,
+  aiScopeGroups,
   aiGroupId,
   scopedAITabs,
   currentAITab,
@@ -250,7 +251,7 @@ import { aiWaitCondition } from '../browser/aiWait';
 import { pollAICondition } from './aiWait';
 import { requestAIProvider, fetchAIProvider } from './aiProviderRequest';
 import { registerAITextRequests } from './aiTextRequests';
-import { tabDeepLink } from '../browser/tabReferences';
+import { tabDeepLink, parseCollectionReference } from '../browser/tabReferences';
 import { withAIActionBinding } from './aiActionApproval';
 import {
   withReviewedAIData,
@@ -1717,11 +1718,7 @@ return function registerScopedAI(
   let notifyExternalSessions = (_fresh = false) => {};
   let groupId: string | null =
     activeCheckpoint?.groupId ?? composerPreferences.value.groupId;
-  if (
-    groupId &&
-    !access.tabs().some((tab) => !tab.archived && aiGroupId(tab) === groupId)
-  )
-    groupId = null;
+  try { scopedAITabs(access.tabs(), groupId); } catch { if (!groupId || !parseCollectionReference(groupId)) groupId = null; }
   const scopeChanged = () => {
     if (!controllers.current() || controllers.current()?.state.conversationId === conversationStore!.current().id) sendUI('ai-scope-changed', executionState().groupId);
   };
@@ -1743,12 +1740,7 @@ return function registerScopedAI(
     if (!executionState().conversationId && executionState().agentId) notifyExternalSessions(true);
   };
   const scopeTab = () => {
-    const tabs = access
-      .tabs()
-      .filter(
-        (tab) =>
-          !tab.archived && (executionState().groupId === null || aiGroupId(tab) === executionState().groupId)
-      );
+    const tabs = scopedAITabs(access.tabs(), executionState().groupId);
     return (
       tabs.find((tab) => tab.id === executionState().workingTabId)?.id ||
       tabs.find((tab) => tab.id === access.focused())?.id ||
@@ -2445,7 +2437,7 @@ return function registerScopedAI(
           !item.archived && aiGroupId(item) === executionState().groupId && item.aiTrusted === true
       );
   /** The scope group's manifest, when its linked folder has one (cached by mtime). */
-  const scopeFolder = () => (executionState().groupId === null ? undefined : linkedProjectFolder(executionState().groupId!));
+  const scopeFolder = () => (executionState().groupId === null || parseCollectionReference(executionState().groupId!) ? undefined : linkedProjectFolder(executionState().groupId!));
   const scopeManifest = () => {
     const folder = scopeFolder();
     return folder ? cachedWorkspaceManifest(folder) : undefined;
@@ -2635,6 +2627,16 @@ return function registerScopedAI(
       const tabs = access.tabs();
       const available = new Set(tabs.filter(tab => !tab.archived && !isGroupLocked(tab)).map(aiGroupId));
       externalGroupOptions = aiGroups(tabs).filter(group => available.has(group.id)).map(({ id, name, slug }) => ({ id, name, slug }));
+      const collectionScopes = new Set(controllers.values().map(state => state.groupId).filter((scope): scope is string => !!scope && !!parseCollectionReference(scope)));
+      const collectionNames = new Map<string, string>();
+      tabs.forEach(tab => {
+        if (!tab.archived && tab.folderId && tab.collectionName)
+          collectionNames.set(JSON.stringify([tab.folderId, tab.spaceId || 'default']), tab.collectionName);
+      });
+      for (const scope of collectionScopes) {
+        const collection = parseCollectionReference(scope)!;
+        externalGroupOptions.push({ id: scope, name: collectionNames.get(JSON.stringify([collection.collection, collection.space])) || 'Collection', slug: '' });
+      }
     }
     const clientLimits = mcp?.clients() || [];
     return { groups: externalGroupOptions, sessions: controllers.values()
@@ -2708,7 +2710,7 @@ return function registerScopedAI(
     };
     await state.groupContextPermission.authorize({ policy, current: state.groupId, next, signal, check,
       review: async session => {
-        const selected = targetName || aiGroups(access.tabs()).find(group => group.id === next)?.name || 'All groups';
+        const selected = targetName || aiScopeGroups(access.tabs(), next).find(group => group.id === next)?.name || 'All groups';
         const answer = await reviewNativeDialog(host, { type: 'question', signal,
           message: session ? `Allow ${state.agentName || 'this AI'} to switch groups?` : 'Change AI group context?',
           detail: session
@@ -3443,6 +3445,12 @@ return function registerScopedAI(
     if (name === 'resolve_reference') {
       if (typeof args.reference !== 'string')
         throw new Error('Reference is required.');
+      if (parseCollectionReference(args.reference)) {
+        const next = resolveAIScope(access.tabs(), args.reference);
+        if (executionState().activeRun && executionState().groupId !== next)
+          throw new Error('Resolve the collection before starting act or run_script.');
+        await changeAIToolScope(next, signal);
+      }
       return aiProjectReference(access.tabs(), args.reference, executionState().groupId);
     }
     if (name === 'set_scope') {
@@ -3532,7 +3540,7 @@ return function registerScopedAI(
         signal,
         message: `Create “${input.name}”?`,
         detail: `${input.instructions}\n\n${timing}\nScope: ${
-          aiGroups(access.tabs()).find((group) => group.id === executionState().groupId)?.name ||
+          aiScopeGroups(access.tabs(), executionState().groupId).find((group) => group.id === executionState().groupId)?.name ||
           'All groups'
         }`,
         buttons: ['Cancel', 'Create task'],
@@ -3671,6 +3679,10 @@ return function registerScopedAI(
     if (name === 'list_tabs') {
       const requestedGroup =
         args.groupId === undefined && executionState().run ? executionState().referencedGroupId : args.groupId;
+      const collection = typeof requestedGroup === 'string' && parseCollectionReference(requestedGroup);
+      const requestedTabs = collection
+        ? tabs.filter(tab => tab.folderId === collection.collection && (tab.spaceId || 'default') === collection.space)
+        : tabs;
       const groupsIndex = aiGroups(access.tabs());
       const pagesIndex = new Map(
         groupsIndex.flatMap((group) =>
@@ -3680,13 +3692,13 @@ return function registerScopedAI(
       if (
         requestedGroup != null &&
         (typeof requestedGroup !== 'string' ||
-          !aiGroups(tabs).some((group) => group.id === requestedGroup))
+          !(collection ? requestedTabs.length : aiGroups(tabs).some((group) => group.id === requestedGroup)))
       )
         throw new Error('Group is unavailable or outside AI scope.');
-      return tabs
+      return requestedTabs
         .filter(
           (entry) =>
-            requestedGroup == null || aiGroupId(entry) === requestedGroup
+            requestedGroup == null || collection || aiGroupId(entry) === requestedGroup
         )
         .map((entry) => {
           const { id, name: title, url, pinned, openerTabId } = entry;
@@ -6892,7 +6904,7 @@ return function registerScopedAI(
         sourceSha256:createHash('sha256').update(typeof args.source === 'string' ? args.source : '').digest('hex'),
         ok:result.ok, ...(result.error ? {error:result.error} : {}), durationMs:result.durationMs, steps:[], approvals:[]});
     };
-    const kind = name === 'set_scope' || name === 'switch_group' ? 'scope' as const : 'tool' as const;
+    const kind = name === 'set_scope' || name === 'switch_group' || (name === 'resolve_reference' && typeof args.reference === 'string' && !!parseCollectionReference(args.reference)) ? 'scope' as const : 'tool' as const;
     const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
     try {
       const result = await executeTool(...parameters);
@@ -8241,14 +8253,13 @@ return function registerScopedAI(
       composerPreferences.save({ groupId: next });
       setScope(next);
     }
-    if (
-      executionState().groupId &&
-      !aiGroups(access.tabs()).some((group) => group.id === executionState().groupId)
-    ) {
-      executionState().groupId = null;
-      scopeChanged();
+    try { scopedAITabs(access.tabs(), executionState().groupId); } catch {
+      if (!executionState().groupId || !parseCollectionReference(executionState().groupId!)) {
+        executionState().groupId = null;
+        scopeChanged();
+      }
     }
-    return { groupId: executionState().groupId, groups: aiGroups(access.tabs()) };
+    return { groupId: executionState().groupId, groups: aiScopeGroups(access.tabs(), executionState().groupId) };
   });
   ipcMain.handle('ai-composer-pick', async (event) => {
     const request = composerImport(event);

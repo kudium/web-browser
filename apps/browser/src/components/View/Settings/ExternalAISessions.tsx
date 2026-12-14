@@ -157,6 +157,7 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
       >
         <div className="ai-external-session-context">
           <GroupPicker
+            contentClassName="ai-scope-options"
             label={`Group for ${session.name} (${index + 1})`}
             value={
               (pending ? session.pendingGroupId : session.groupId) ?? 'all'
@@ -170,7 +171,8 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
               ...value!.groups.map((group) => ({
                 id: group.id,
                 name: group.name,
-                detail: `@${group.slug}`,
+                detail: group.slug ? `@${group.slug}` : 'Collection',
+                leadingIcon: group.slug ? undefined : <Layers size={14} />,
               })),
             ]}
             disabled={saving !== undefined}

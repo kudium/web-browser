@@ -89,7 +89,7 @@ const { registerBrowser } = require(path.join(runtimeDir, 'browser.js'));
 const { eventBus } = require(path.join(runtimeDir, 'EventBus.js'));
 app.setPath('userData', path.join(runtimeDir, 'user-data'));
 app.on('window-all-closed', () => {});
-if (process.argv.includes('--workspace-continuity-only') || process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only') || process.argv.includes('--ai-activity-log-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
+if (process.argv.includes('--workspace-continuity-only') || process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only') || process.argv.includes('--ai-activity-log-only') || process.argv.includes('--collection-ai-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
 if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
@@ -543,6 +543,10 @@ app
     }
     if (process.argv.includes('--tab-switcher-only') || process.argv.includes('--ai-download-ui-only') || process.argv.includes('--library-ui-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
+    if (process.argv.includes('--collection-ai-only')) {
+      await require('./collection-ai-ui-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
+      Object.values(windows).forEach(win => { if (!win.isDestroyed()) win.destroy(); }); server.close(); app.exit(0); return;
+    }
     if (process.argv.includes('--library-ui-only')) {
       await require('./library-ui-acceptance.cjs')({main,evaluate,out,url,runtimeDir,create});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
@@ -593,6 +597,18 @@ app
     }
     if (process.argv.includes('--space-search-only')) {
       await require('./space-search-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--favorites-list-only')) {
+      await require('./favorites-list-acceptance.cjs')({main,evaluate,out,url,runtimeDir,nativeMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--single-tab-favorites-only')) {
+      await require('./single-tab-favorites-acceptance.cjs')({main,evaluate,out,url,runtimeDir,nativeMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--favorite-tab-drag-only')) {
+      await require('./favorite-tab-drag-acceptance.cjs')({main,evaluate,out,url});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--primary-color-cache-only')) {
@@ -906,7 +922,7 @@ app
       await evaluate(main,`window.electron.ai.settings({endpoint:${JSON.stringify(url+'/v1')},key:'fixture-only',model:'fixture-model',remember:false})`);
       const addFromMenu = async (selector) => {
         await evaluate(main,`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);await wait(160);
-        const action=nativeContextMenu.items.find(item=>item.label==='Add to chat');assert(action,'Native context menu offers Add to chat');assert(!action.submenu,'Chat action is directly accessible');const copy=nativeContextMenu.items.find(item=>item.label==='Copy link for external AI');assert(copy&&!copy.submenu,'External AI link is directly accessible');action.click();nativeContextMenu.closePopup(main);await wait(260);
+        const action=nativeContextMenu.items.find(item=>item.label==='Add to chat');assert(action,'Native context menu offers Add to chat');assert(!action.submenu,'Chat action is directly accessible');const copy=nativeContextMenu.items.find(item=>item.label==='Copy for AI');assert(copy&&!copy.submenu,'External AI link is directly accessible');action.click();nativeContextMenu.closePopup(main);await wait(260);
       };
       await addFromMenu('[data-tab-motion="horizontal-main-context-target"]');
       assert(await evaluate(main,`document.querySelector('.ai-panel-slot').getAttribute('aria-hidden')==='false'`),'Menu opens AI sidebar');
@@ -1437,7 +1453,7 @@ app
       };
       const choose=async(menu,label)=>{const item=menu.items.find(entry=>entry.label===label);assert(item&&item.enabled,label+' must be enabled');item.click();menu.closePopup(main);await wait(150);};
       let pageMenu=await openPageMenu(false);
-      for(const label of ['Open tab','Manage hooks…','Add to chat','Copy link for external AI','Pin','Duplicate','Close'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
+      for(const label of ['Open tab','Manage hooks…','Add to chat','Copy for AI','Pin','Duplicate','Close'])assert(pageMenu.items.some(item=>item.label===label),'shared tab action: '+label+'; actual: '+JSON.stringify(pageMenu.items.map(item=>item.label)));
       assert(!pageMenu.items.some(item=>item.label==='Inspect Element'),'element-specific menu replaces generic Inspect');
       assert.equal(pageViews().length,live,'opening menu does not load dormant page');
       await choose(pageMenu,'Pin');

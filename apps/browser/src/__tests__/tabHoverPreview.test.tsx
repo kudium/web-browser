@@ -32,6 +32,8 @@ function Fixture({
           <button data-tab-hover-id="a">Horizontal</button>
         </div>
         <button data-tab-hover-id="a">Vertical</button>
+        <div className="favorites-grid"><button data-tab-hover-id="a">Favorite</button></div>
+        <div className="favorites-space-layout" data-layout="list"><div className="favorites-grid"><button data-tab-hover-id="a">List favorite</button></div></div>
         <TabHoverPreview
           enabled={enabled}
           blocked={blocked}
@@ -67,6 +69,14 @@ test('a single delayed preview serves horizontal and vertical anchors using cach
   expect(
     document.querySelector('.tab-hover-preview')?.getAttribute('data-side'),
   ).toBe('right');
+  fireEvent.pointerOut(screen.getByText('Vertical'));
+  fireEvent.pointerOver(screen.getByText('Favorite'));
+  wait();
+  expect(document.querySelector('.tab-hover-preview')?.getAttribute('data-side')).toBe('bottom');
+  fireEvent.pointerOut(screen.getByText('Favorite'));
+  fireEvent.pointerOver(screen.getByText('List favorite'));
+  wait();
+  expect(document.querySelector('.tab-hover-preview')?.getAttribute('data-side')).toBe('right');
   view.rerender(<Fixture enabled={false} />);
   expect(document.querySelector('.tab-hover-preview')).toBeNull();
 });

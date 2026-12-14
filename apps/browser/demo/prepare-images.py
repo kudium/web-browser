@@ -10,6 +10,13 @@ frames = Path(__file__).parent / 'frames'
 for filename in demo.glob('*.png'):
     Image.open(filename).convert('RGB').save(filename.with_suffix('.webp'), quality=93)
 
+favorites_list = demo / 'favorites-list-dark.png'
+if favorites_list.exists():
+    screenshot = Image.open(favorites_list).convert('RGB')
+    scale = screenshot.width / 1440
+    screenshot.crop((0, round(72 * scale), round(440 * scale), round(550 * scale))).save(
+        demo / 'favorites-list-detail.webp', quality=93)
+
 
 def save(source, target):
     source.save(product / target, quality=95)

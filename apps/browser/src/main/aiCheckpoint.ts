@@ -120,7 +120,7 @@ export class AICheckpointStore {
         !validCheckpointRoundLimit(value) ||
         (value.groupId !== undefined &&
           value.groupId !== null &&
-          (typeof value.groupId !== 'string' || value.groupId.length > 300)) ||
+          (typeof value.groupId !== 'string' || value.groupId.length > 4096)) ||
         typeof value.endpoint !== 'string' ||
         !/^https?:\/\//.test(value.endpoint) ||
         !Number.isFinite(value.expires) ||

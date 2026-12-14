@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.52', date: '2026-12-13', title: 'Favorites that work your way',
+    highlights: [
+      ['Favorites, in a readable list', 'Choose Icons or List from the Favorites menu. The vertical list sits beside your current space on wider windows and stacks neatly in narrower ones. Favorite a single tab or a whole group, drag to reorder, or use Alt with the arrow keys.'],
+      ['Find the original tab', 'Show tab in group reveals a favorite tab in its owning group, including groups in another space. The minus button removes only the shortcut, keeping the tab or group open. Both controls appear on hover or keyboard focus.'],
+      ['Share a collection with AI', 'Copy for AI provides references to a collection and its groups and tabs. AI tools read these through the existing scoped browser access, with consistent menu labels and a short copied countdown.'],
+      ['Reliable sidebar controls', 'Space search responds across the whole input area while blank header space remains draggable. Favorite previews stay in front of the sidebar, and drop feedback describes the actual destination.'],
+    ],
+  },
+  {
     version: '1.0.51', date: '2026-12-13', title: 'Simpler Autofill and quicker panel navigation',
     highlights: [
       ['Autofill follows your page', 'Autofill refreshes after page navigation, route changes and cached-page restores. Suggestions lead with saved values, and choosing a login fills matching fields without an extra completion dialog. Copy a single value with its separate button.'],

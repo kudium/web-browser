@@ -27,7 +27,7 @@ export function validateAITask(input: AITaskInput): AITaskInput {
   if (
     input.groupId !== undefined &&
     input.groupId !== null &&
-    (typeof input.groupId !== 'string' || input.groupId.length > 300)
+    (typeof input.groupId !== 'string' || input.groupId.length > 4096)
   )
     throw new Error('Invalid task group.');
   const { schedule } = input;

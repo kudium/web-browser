@@ -74,6 +74,7 @@ export function isBrowserLayout(value: unknown): value is BrowserLayout {
         ![
           'pinned',
           'favorite',
+          'tabFavorite',
           'archived',
           'sessionNameCustom',
           'sessionNameGenerated',

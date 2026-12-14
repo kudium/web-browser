@@ -1,7 +1,7 @@
 import type { IApp } from '../types';
 import { groupKey } from '../utils/groups';
 
-export { parseTabReference } from '../../../../packages/browser-reference';
+export { parseTabReference, parseCollectionReference, collectionDeepLink } from '../../../../packages/browser-reference';
 import { parseTabReference } from '../../../../packages/browser-reference';
 
 export function tabDeepLink(tab: IApp, groupOnly = false): string {

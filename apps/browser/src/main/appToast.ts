@@ -21,6 +21,12 @@ const dismissAll = (owner: BrowserWindow, user = false) => [...(active.get(owner
 export function dismissAppToast(id: string) {
   for (const stack of active.values()) stack.find(entry => entry.id === id)?.dismiss();
 }
+export function showCopyForAIToast(owner: BrowserWindow) {
+  return showAppToast(owner, {
+    id: 'copy-for-ai', title: 'Copied for AI',
+    message: 'Paste the link into your AI chat.', type: 'success', durationMs: 3000,
+  });
+}
 /** A small native overlay remains above WebContentsViews without hiding them. */
 export async function showAppToast(owner: BrowserWindow, toast: AppToast) {
   if (owner.isDestroyed()) return;

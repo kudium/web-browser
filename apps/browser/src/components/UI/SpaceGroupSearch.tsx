@@ -27,7 +27,7 @@ export function SpaceGroupSearch({
       <button
         ref={title}
         type="button"
-        className="space-title-search"
+        className="space-title-search space-search-trigger"
         aria-label={`Search ${name}`}
         title={`Search tabs and groups in ${name}`}
         onClick={() => onChange('')}

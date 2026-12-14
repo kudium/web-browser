@@ -76,3 +76,9 @@ unstaged, and shows a side-by-side diff with an unsent commit draft. No commit o
 push action is performed from the browser. Inspect the selected tab against the
 native page URL recorded in the manifest. The close-up of horizontal tabs is a
 crop of the same real capture, generated with the full WebP images.
+
+For vertical Favorites photography, run
+`KUDIUM_PHOTO_FAVORITES_ONLY=1 npm run showcase:refresh`. This retains verified
+older captures and refreshes light and dark production layouts, including
+individual tab shortcuts beside favorite groups. Verify both new manifest entries
+and inspect the two columns and readable titles before updating homepage copy.

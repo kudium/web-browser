@@ -431,7 +431,7 @@ export function showBrowserContextMenu(
               ? {
                   submenu: [
                     pageLink,
-                    { label: 'For AI', click: options.copyReference },
+                    { label: 'Copy for AI', click: options.copyReference },
                   ],
                 }
               : { enabled: pageLink.enabled, click: pageLink.click }),

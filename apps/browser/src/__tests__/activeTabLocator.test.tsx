@@ -76,16 +76,16 @@ it('never shows or tracks a favorite tab outside the space list', () => {
   view.cleanup();
 });
 
-it('hides immediately when the same active tab moves into Favorites and resumes after removal', () => {
+it.each(['favorite', 'tabFavorite'])('hides immediately for %s and resumes after removal', (favoriteField) => {
   rect = { top:120, bottom:154, height:34 };
   const view = setup();
   expect(screen.getByRole('button', { name:/Show active tab/ })).toBeInTheDocument();
   const remove = jest.spyOn(view.root, 'removeEventListener');
   const list = { current:view.root };
-  view.rerender(<ActiveTabLocator tab={{...tab,favorite:true}} groupId="group" list={list} onReveal={view.reveal}/>);
+  view.rerender(<ActiveTabLocator tab={{...tab,[favoriteField]:true}} groupId="group" list={list} onReveal={view.reveal}/>);
   expect(screen.queryByRole('button', { name:/Show active tab/ })).toBeNull();
   expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function));
-  view.rerender(<ActiveTabLocator tab={{...tab,favorite:false}} groupId="group" list={list} onReveal={view.reveal}/>);
+  view.rerender(<ActiveTabLocator tab={{...tab,[favoriteField]:false}} groupId="group" list={list} onReveal={view.reveal}/>);
   expect(screen.getByRole('button', { name:/Show active tab/ })).toBeInTheDocument();
   view.cleanup();
 });

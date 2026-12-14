@@ -5,6 +5,7 @@ import {
   validateAIContext,
 } from '../browser/aiContext';
 import { aiGroupId } from '../browser/aiGroups';
+import { collectionDeepLink } from '../browser/tabReferences';
 import { IApp } from '../types';
 
 const page = (id: string, group = 'work'): IApp =>
@@ -18,6 +19,15 @@ const page = (id: string, group = 'work'): IApp =>
   } as IApp);
 const tabs = [page('one'), page('two'), page('other', 'home')];
 const work = aiGroupId(tabs[0]);
+it('limits attachments to collection membership even when a group has moved tabs', () => {
+  const members = tabs.map(tab => ({ ...tab, folderId: tab.id === 'two' ? 'other' : 'studio' }));
+  const scope = collectionDeepLink('studio');
+  expect(resolveAIContexts(members, [{ kind: 'group', id: work }], scope)[0].tabCount).toBe(1);
+  expect(() => resolveAIContexts(members, [{ kind: 'tab', id: 'two' }], scope)).toThrow('outside AI scope');
+  const content = aiContextContent(members, [{ kind: 'group', id: work }], scope)[0].text;
+  expect(content).toContain('Page one');
+  expect(content).not.toContain('Page two');
+});
 
 it('resolves browser IDs, ignores caller metadata and deduplicates references', () => {
   expect(

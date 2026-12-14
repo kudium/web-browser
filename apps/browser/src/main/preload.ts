@@ -977,6 +977,9 @@ const electronHandler = {
     nativeMenu(items: NativeMenuItem[]): Promise<string | null> {
       return ipcRenderer.invoke('browser-native-menu', items);
     },
+    copyForAIFeedback(): Promise<void> {
+      return ipcRenderer.invoke('browser-copy-for-ai-feedback');
+    },
     confirm(prompt: NativePrompt): Promise<boolean> {
       return ipcRenderer.invoke('browser-native-confirm', prompt);
     },

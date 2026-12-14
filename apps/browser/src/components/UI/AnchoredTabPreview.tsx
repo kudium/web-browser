@@ -138,6 +138,8 @@ export function AnchoredTabPreview({
   }, [viewportElement]);
   const measureSide = useCallback(
     () =>
+      (!target.anchor.closest('.favorites-grid') ||
+        !!target.anchor.closest('.favorites-space-layout[data-layout="list"]')) &&
       target.anchor.getBoundingClientRect().right +
         8 +
         Math.min(280, window.innerWidth - 16) <=

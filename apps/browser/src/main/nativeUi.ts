@@ -17,6 +17,7 @@ import { isAssistantPanelOf } from './windowNavigation';
 import { showBrowserDialog } from './dialogs';
 import { NativeMenuItem, NativePrompt } from '../browser/nativeUi';
 import { loadLocalIcon } from './localImage';
+import { showCopyForAIToast } from './appToast';
 
 export function registerNativeUi(
   isTrusted: (contents: WebContents) => boolean
@@ -83,6 +84,7 @@ export function registerNativeUi(
     };
   };
   const tooltips = new WeakMap<BrowserWindow, NativeTooltip>();
+  ipcMain.handle('browser-copy-for-ai-feedback', event => showCopyForAIToast(ownerOf(event)));
   ipcMain.handle(
     'browser-native-tooltip',
     (event, request: NativeTooltipRequest) => {

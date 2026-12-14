@@ -24,7 +24,7 @@ const homeShowcase = [
   {image: "developer-terminal", title: "Your terminal. Your files. Your browser.", description: "Project files and a built-in terminal beside your documentation and live preview.", guide: "developer-project", label: "Terminal"},
   {image: "appearance-aurora", title: "A browser that feels like you.", description: "Aurora gradients, thumbnail tabs and project files in a customized Kudium workspace.", guide: "appearance", label: "Make it yours"},
   {image: "developer-git", title: "From first change to final commit.", description: "Real staged and unstaged changes with a side-by-side diff in Kudium Developer.", guide: "developer-git", label: "Git"},
-  {image: "design-workspace", title: "A little more room for everything.", description: "Your favorite sites, separate sessions and project groups in one calm workspace.", guide: "spaces-and-groups", label: "Workspace"},
+  {image: "favorites-list-dark", title: "Your favorites. Always within reach.", description: "Keep favorite tabs and groups in a readable list beside your current space. Reorder them, or jump straight to a tab’s group.", guide: "spaces-and-groups", label: "Favorites"},
   {image: "ai-context", title: "Keep your page in the conversation.", description: "An AI sidebar with a project brief attached, ready for your next question.", guide: "ai-assistant", label: "AI chat"},
 ] as const;
 const homeFeatures = [
@@ -32,9 +32,10 @@ const homeFeatures = [
   {id:"appearance", title:"Make it yours.", description:"Choose your colors, backgrounds and layout. Make every space feel like yours.", image:"appearance-aurora", alt:"Kudium with an Aurora gradient frame, thumbnail tabs and a forest-green Developer panel", href:"/tutorials/appearance", link:"Explore appearance"},
   {id:"git", title:"Every change.\nIn the picture.", description:"Review your diff. Stage what’s ready. Write a message, or let your AI help. Commit and push without leaving your browser.", image:"developer-git", alt:"Kudium Developer showing staged app changes, unstaged documentation, before and after code, and a commit message draft", href:"/tutorials/developer-git", link:"Explore Git"},
   {id:"tab-previews", title:"See your tabs.\nFind your place.", description:"Turn your horizontal tabs into visual previews. Cached snapshots keep the last page in view, so you can recognize a tab before opening it.", image:"horizontal-previews-detail", alt:"Horizontal Kudium tabs with cached previews of Stripe, MDN, Apple, React, Bun and Tailwind CSS", href:"/tutorials/tab-previews", link:"Explore tab previews"},
+  {id:"favorites", title:"Your favorites.\nAlways close.", description:"Favorite a single tab or a whole group. Choose a compact icon row or a readable vertical list beside your space. Drag to reorder, jump to the owning group, or remove a shortcut while keeping its tab open.", image:"favorites-list-detail", alt:"Kudium’s vertical Favorites list with individual tabs and favorite groups beside the current space", href:"/tutorials/spaces-and-groups", link:"Explore Favorites"},
   {id:"groups", title:"A place for every project.", description:"Organize tabs into groups and collections. Separate logins keep work and personal browsing comfortably apart.", image:"design-workspace", alt:"Kudium Browser with favorites and tab groups organized in the Atlas Studio workspace", href:"/tutorials/spaces-and-groups", link:"Explore groups"},
   {id:"focus", title:"Less noise.\nMore focus.", description:"Keep the groups you need in view. Everything else stays out of the way, ready when you are.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", href:"/tutorials/focus-mode", link:"Explore Focus"},
-  {id:"assistant", title:"AI, beside your work.", description:"Ask about a page or bring a project into the conversation. You choose what your assistant can see and do.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an attached project brief", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
+  {id:"assistant", title:"AI, beside your work.", description:"Ask about a page, share a collection, or bring a project into the conversation. You choose what your assistant can see and do.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an attached project brief", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
   {id:"todos", title:"Your day, in view.", description:"Keep today’s tasks and project notes beside the pages you’re working on.", image:"today-workspace", alt:"Kudium Today list with Atlas Studio launch tasks beside a webpage", secondaryImage:"notes-workspace", secondaryAlt:"Project notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and tasks"},
   {id:"external-ai", title:"Your agent.\nInside your browser.", description:"Connect Codex, Claude Code or another coding assistant. Give it browser access on your terms.", image:"external-ai-workspace", alt:"Kudium External AI settings with coding-agent setup and access controls", href:"/tutorials/external-ai", link:"Connect your assistant"},
   {id:"panels", title:"Your tools.\nYour workspace.", description:"Create custom panels and widgets with hooks. Arrange them beside or below the page, just how you like.", image:"custom-panels-workspace", alt:"A custom project dashboard in a Kudium sidebar panel", href:"/tutorials/hook-panels", link:"Explore custom panels"},
@@ -178,7 +179,7 @@ export function useCasesPage() {
         </nav>
         {useCases.map(item => <section id={item.id} className="use-case-story" aria-labelledby={`${item.id}-title`} key={item.id}>
           <div className="use-case-story-heading"><h2 id={`${item.id}-title`}>{item.title}</h2><p>{item.summary}</p></div>
-          <figure className="use-case-screen"><img src={`/assets/product/demo/${item.image}.webp?v=15`} alt={item.alt} width="1440" height="940" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
+          <figure className="use-case-screen"><img src={`/assets/product/demo/${item.image}.webp?v=16`} alt={item.alt} width="1440" height="940" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
           <div className="use-case-steps">{item.steps.map(([title, description]) => <div key={title}><h3>{title}</h3><p>{description}</p></div>)}</div>
           <div className="use-case-outcome"><p><strong>What you get</strong>{item.outcome}</p><div>{item.guides.map(([slug, label]) => <a href={`/tutorials/${slug}`} key={slug}>{label}</a>)}{item.id === 'website-hooks' && <a href="/hooks">Explore the marketplace</a>}</div></div>
         </section>)}
@@ -225,7 +226,7 @@ export function homepage() {
                   >
                     <div className="hero-screen">
                       <img
-                        src={`/assets/product/demo/${image}.webp?v=15`}
+                        src={`/assets/product/demo/${image}.webp?v=16`}
                         alt={description}
                         width="1440"
                         height="940"
@@ -283,7 +284,7 @@ export function homepage() {
             </div>
             <div className="launch-film-choices" role="group" aria-label="Choose a video">
               <button type="button" data-film-src="/assets/product/kudium-launch-v1.mp4" data-film-poster="/assets/product/kudium-launch-v1.webp" data-film-label="Kudium Browser overview" data-film-duration="41 seconds" aria-pressed="true" aria-controls="launch-film-video">Overview</button>
-              <button type="button" data-film-src="/assets/product/demo/space-search.mp4?v=15" data-film-poster="/assets/product/demo/space-search.webp?v=15" data-film-label="Kudium Browser space search" data-film-duration="7 seconds" aria-pressed="false" aria-controls="launch-film-video">Space search</button>
+              <button type="button" data-film-src="/assets/product/demo/space-search.mp4?v=16" data-film-poster="/assets/product/demo/space-search.webp?v=16" data-film-label="Kudium Browser space search" data-film-duration="7 seconds" aria-pressed="false" aria-controls="launch-film-video">Space search</button>
             </div>
             <div className="launch-film-player">
               <button className="launch-film-play" type="button" aria-label="Play Kudium Browser launch video (41 seconds)" aria-controls="launch-film-video">
@@ -295,7 +296,7 @@ export function homepage() {
               </video>
               <p className="launch-film-error" role="status" hidden>Unable to play the video. <a href="/assets/product/kudium-launch-v1.mp4">Open the video directly</a>.</p>
             </div>
-            <noscript><a className="text-link" href="/assets/product/kudium-launch-v1.mp4">Watch the overview</a> · <a className="text-link" href="/assets/product/demo/space-search.mp4?v=15">Watch space search</a></noscript>
+            <noscript><a className="text-link" href="/assets/product/kudium-launch-v1.mp4">Watch the overview</a> · <a className="text-link" href="/assets/product/demo/space-search.mp4?v=16">Watch space search</a></noscript>
             <script src="/assets/launch-film.js?v=2" defer />
           </section>
           <div className="home-feature-stories" id="highlights">
@@ -305,20 +306,20 @@ export function homepage() {
                 {([['aurora','Aurora'],['dusk','Dusk'],['sand','Sand']] as const).map(([id,name]) => <button key={id} type="button" data-appearance={id} aria-pressed={id === 'aurora'}><span className={`appearance-dot ${id}`} aria-hidden="true"/>{name}</button>)}
               </div>
               <div className="home-appearance-screens">
-                {([['aurora','Aurora gradients with thumbnail tabs and project files'],['dusk','A plum and slate browser frame around Apple’s MacBook Air page'],['sand','A warm neutral browser frame around Bun']] as const).map(([id,alt]) => <figure key={id} data-appearance-screen={id} hidden={id !== 'aurora'}><a href={`/assets/product/demo/appearance-${id}.webp?v=15`} aria-label={`View full ${id} browser appearance`}><img src={`/assets/product/demo/appearance-${id}.webp?v=15`} alt={alt} width="1440" height="940" loading="lazy" decoding="async"/></a></figure>)}
+                {([['aurora','Aurora gradients with thumbnail tabs and project files'],['dusk','A plum and slate browser frame around Apple’s MacBook Air page'],['sand','A warm neutral browser frame around Bun']] as const).map(([id,alt]) => <figure key={id} data-appearance-screen={id} hidden={id !== 'aurora'}><a href={`/assets/product/demo/appearance-${id}.webp?v=16`} aria-label={`View full ${id} browser appearance`}><img src={`/assets/product/demo/appearance-${id}.webp?v=16`} alt={alt} width="1440" height="940" loading="lazy" decoding="async"/></a></figure>)}
               </div>
             </section> : <section key={feature.id} id={feature.id} className="home-feature-story" data-reverse={index % 2 === 1} aria-labelledby={`feature-${feature.id}`}>
               <div className="home-feature-copy"><h2 id={`feature-${feature.id}`}>{feature.title}</h2><p>{feature.description}</p>
                 <a className="text-link" href={feature.href}>{feature.link}</a>
               </div>
-              <div className="home-feature-media"><figure><a href={`/assets/product/demo/${feature.image}.webp?v=15`} aria-label={`View full ${feature.link.toLowerCase().replace('explore ', '')} screenshot`}><picture>{feature.id === "git" && <source media="(max-width: 640px)" srcSet="/assets/product/demo/developer-git-detail.webp?v=15" width="1052" height="932"/>}<img src={`/assets/product/demo/${feature.image}.webp?v=15`} width={feature.id === "external-ai" ? 1100 : feature.id === "git" ? 1680 : feature.id === "tab-previews" ? 1200 : 1440} height={feature.id === "external-ai" ? 620 : feature.id === "git" ? 1000 : feature.id === "tab-previews" ? 400 : 940} alt={feature.alt} loading="lazy" decoding="async"/></picture></a></figure>
-                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=15`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/></figure>}
+              <div className="home-feature-media"><figure><a href={`/assets/product/demo/${feature.image}.webp?v=16`} aria-label={`View full ${feature.link.toLowerCase().replace('explore ', '')} screenshot`}><picture>{feature.id === "git" && <source media="(max-width: 640px)" srcSet="/assets/product/demo/developer-git-detail.webp?v=16" width="1052" height="932"/>}<img src={`/assets/product/demo/${feature.image}.webp?v=16`} width={feature.id === "favorites" ? 440 : feature.id === "external-ai" ? 1100 : feature.id === "git" ? 1680 : feature.id === "tab-previews" ? 1200 : 1440} height={feature.id === "favorites" ? 478 : feature.id === "external-ai" ? 620 : feature.id === "git" ? 1000 : feature.id === "tab-previews" ? 400 : 940} alt={feature.alt} loading="lazy" decoding="async"/></picture></a></figure>
+                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=16`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/></figure>}
               </div>
             </section>)}
           </div>
           <section className="home-use-cases" aria-labelledby="home-use-cases-title">
             <h2 id="home-use-cases-title">Built for the way you work.</h2>
-            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><img src={`/assets/product/demo/${item.image}.webp?v=15`} width="1440" height="940" alt={item.alt} loading="lazy" decoding="async"/><strong>{item.label}</strong></a>)}</div>
+            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><img src={`/assets/product/demo/${item.image}.webp?v=16`} width="1440" height="940" alt={item.alt} loading="lazy" decoding="async"/><strong>{item.label}</strong></a>)}</div>
             <a className="text-link" href="/use-cases">Explore use cases</a>
           </section>
           <section className="campaign-download" id="download" aria-labelledby="download-title">
@@ -829,7 +830,7 @@ export function tutorialPage(tutorial: Tutorial) {
                 aria-label="Open full size screenshot"
               >
                 <img
-                  src={`/assets/product/demo/${tutorial.image}.webp?v=15`}
+                  src={`/assets/product/demo/${tutorial.image}.webp?v=16`}
                   alt={tutorial.imageAlt || `${tutorial.title} in the real Kudium Browser interface with fictional Atlas Studio demo data`}
                   width="1280"
                   height="800"
@@ -854,8 +855,8 @@ export function tutorialPage(tutorial: Tutorial) {
               {section.paragraphs?.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
               {section.images?.map((image) => (
                 <figure className="tutorial-screen" key={image.name}>
-                  <a href={`/assets/product/demo/${image.name}.webp?v=15`} aria-label="Open full size screenshot">
-                    <img src={`/assets/product/demo/${image.name}.webp?v=15`} alt={image.alt} width="820" height="580" loading="lazy" />
+                  <a href={`/assets/product/demo/${image.name}.webp?v=16`} aria-label="Open full size screenshot">
+                    <img src={`/assets/product/demo/${image.name}.webp?v=16`} alt={image.alt} width="820" height="580" loading="lazy" />
                   </a>
                   <figcaption>{image.caption}</figcaption>
                 </figure>
@@ -1394,8 +1395,8 @@ export function whatsNewPage() {
                 </div>
                 {'screenshots' in release && <div className="whats-new-screenshots">
                   {release.screenshots.map(shot => <figure key={shot.asset}>
-                    <a href={`/assets/product/demo/${shot.asset}.webp?v=15`}>
-                      <img src={`/assets/product/demo/${shot.asset}.webp?v=15`} alt={shot.alt} loading="lazy" />
+                    <a href={`/assets/product/demo/${shot.asset}.webp?v=16`}>
+                      <img src={`/assets/product/demo/${shot.asset}.webp?v=16`} alt={shot.alt} loading="lazy" />
                     </a>
                     <figcaption>{shot.caption}</figcaption>
                   </figure>)}

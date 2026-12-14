@@ -15,7 +15,7 @@ import { savePageSelection } from './pageSelection';
 import { registerTranslationPage, translationMenu, pageTranslationState, translationAction } from './pageTranslation';
 import { readFormContextState } from './formContextMenu';
 import { PageDevTools } from './pageDevTools';
-import { showAppToast, dismissAppToast } from './appToast';
+import { showAppToast, dismissAppToast, showCopyForAIToast } from './appToast';
 import { registerStoragePressure } from './storagePressure';
 import { registerEnergySaver } from './energySaver';
 import { NativeTooltip } from './nativeTooltip';
@@ -1355,6 +1355,7 @@ export function registerElectronBrowser(
                 !visible.has(item.id) || suspended || contents.isDestroyed() ||
                 contents.getURL() !== menuURL || hostFor(item.id) !== window) return;
               clipboard.writeText(tabDeepLink(current));
+              void showCopyForAIToast(window).catch(() => {});
             } : undefined, passwordGenerationAvailable: () => {
               const current = configurations.get(item.id);
               return revision === contextMenuRevision && !!current && !isGroupLocked(current) &&
@@ -2669,7 +2670,7 @@ export function registerElectronBrowser(
           configurations.get(id)?.pinned !== false
         ) &&
         !(
-          preferences.keepFavoriteTabsAwake && configurations.get(id)?.favorite
+          preferences.keepFavoriteTabsAwake && (configurations.get(id)?.favorite || configurations.get(id)?.tabFavorite)
         ) &&
         !excludedFromSleep(
           contents.getURL(),
@@ -2724,7 +2725,7 @@ export function registerElectronBrowser(
           (getBrowserPreferences().keepPinnedTabsAwake &&
             configurations.get(id)?.pinned !== false) ||
           (getBrowserPreferences().keepFavoriteTabsAwake &&
-            Boolean(configurations.get(id)?.favorite)) ||
+            Boolean(configurations.get(id)?.favorite || configurations.get(id)?.tabFavorite)) ||
           excludedFromSleep(
             contents.getURL(),
             getBrowserPreferences().discardExcludedSites

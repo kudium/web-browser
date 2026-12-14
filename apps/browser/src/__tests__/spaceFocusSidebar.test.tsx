@@ -40,6 +40,7 @@ const list = findNode(
 const favorites = findNode(
   (node) =>
     ts.isJsxElement(node) &&
+    node.openingElement.tagName.getText(tree) === 'nav' &&
     node.openingElement.attributes
       .getText(tree)
       .includes('className="favorites-grid"'),
@@ -87,6 +88,9 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     changeScope,
     closePreview: jest.fn(),
     revealSearchTab: jest.fn(),
+    favoriteDropHandlers: {},
+    favoriteDrag: { current: undefined },
+    favoriteItems: items.map(tab => ({ tab, kind: 'group' })),
     openNewGroup: jest.fn(),
     SpaceSearchResults: ({ tabs }: any) => (
       <div>

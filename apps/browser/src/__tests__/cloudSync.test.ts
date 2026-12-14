@@ -8,6 +8,20 @@ import { buildSyncSnapshot, validateIncomingSnapshot } from '../main/sync/snapsh
 import { encryptSyncRecord, decryptSyncRecord } from '../main/sync/encryption';
 import { defaultPreferences } from '../browser/preferences';
 
+it('preserves single-tab favorite preferences in account continuity and rejects invalid values', () => {
+  const snapshot=buildSyncSnapshot({continuity:true,settings:defaultSyncSettings(),deviceId:'device',
+    apps:[{id:'tab',sessionId:'group',spaceId:'default',name:'Reference',url:'https://example.test',icon:'',tabFavorite:true,favoriteOrder:2,tabFavoriteOrder:0}],
+    spaces:[],preferences:defaultPreferences,now:1});
+  expect(validateIncomingSnapshot(snapshot).workspace?.apps[0].tabFavorite).toBe(true);
+  expect(validateIncomingSnapshot(snapshot).workspace?.apps[0]).toMatchObject({ favoriteOrder: 2, tabFavoriteOrder: 0 });
+  for (const value of [-1, 0.5, '1']) {
+    const malformed=JSON.parse(JSON.stringify(snapshot));malformed.workspace.apps[0].tabFavoriteOrder=value;
+    expect(()=>validateIncomingSnapshot(malformed)).toThrow('Invalid synced Favorites order');
+  }
+  const invalid=JSON.parse(JSON.stringify(snapshot));invalid.workspace.apps[0].tabFavorite='true';
+  expect(()=>validateIncomingSnapshot(invalid)).toThrow('Invalid synced tab settings');
+});
+
 it('defaults to account sync with all categories and validates saved choices', () => {
   expect(defaultSyncSettings('darwin')).toMatchObject({
     enabled: true,

@@ -106,7 +106,9 @@ export function TabHoverPreview({
   )
     return null;
   const state = states[tab.id];
-  const horizontal = !!target.anchor.closest('.horizontal-tabs');
+  const below = !!target.anchor.closest('.horizontal-tabs') ||
+    (!!target.anchor.closest('.favorites-grid') &&
+      !target.anchor.closest('.favorites-space-layout[data-layout="list"]'));
   return (
     <Popover.Root
       open
@@ -118,7 +120,7 @@ export function TabHoverPreview({
       <Popover.Content
         className="tab-hover-preview"
         role="tooltip"
-        side={horizontal ? 'bottom' : 'right'}
+        side={below ? 'bottom' : 'right'}
         align="start"
         sideOffset={6}
         collisionPadding={8}

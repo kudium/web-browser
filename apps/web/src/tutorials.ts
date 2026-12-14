@@ -112,7 +112,7 @@ export const tutorials: Tutorial[] = [
     category: "Everyday browsing",
     summary: "Keep work and personal browsing easy to find.",
     path: "Sidebar → Create space · Group context menu",
-    image: "workspace-dark",
+    image: "favorites-list-light",
     steps: [
       [
         "Create a space",
@@ -125,6 +125,14 @@ export const tutorials: Tutorial[] = [
       [
         "Choose the login deliberately",
         "Groups in a collection can share its login session. Choose a separate session for a group when you need another account; moving or changing the group’s display does not change its existing login.",
+      ],
+      [
+        "Keep Favorites close",
+        "Favorite a tab or a group from its context menu, or drag a tab into Favorites. Open the Favorites menu and choose List for readable names beside your current space. Drag items to reorder them, or use Alt with the arrow keys while an item is focused.",
+      ],
+      [
+        "Find or remove a shortcut",
+        "Hover or focus an individual favorite to show its controls. Show tab in group takes you to its owning group. The minus button removes the shortcut while keeping the tab or group open.",
       ],
       [
         "Manage later",

@@ -129,9 +129,9 @@ function Fixture() {
   return <SpaceHeading search={<SpaceGroupSearch name="Personal" value={value} onChange={setValue} />} />;
 }
 
-test('title opens a focused search; clear keeps it open and Escape restores title focus', async () => {
+test('the labeled search area opens a focused input; clear keeps it open and Escape restores button focus', async () => {
   render(<Fixture />);
-  fireEvent.click(screen.getByRole('button', { name: 'Search Personal' }));
+  fireEvent.click(screen.getByText('Search Personal'));
   const input = screen.getByRole('searchbox', {
     name: 'Search Personal',
   });

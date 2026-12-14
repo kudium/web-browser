@@ -263,6 +263,7 @@ export interface BrowserClient {
   capture(request: PageCaptureRequest): Promise<PageCaptureResult>;
   tooltip(request: NativeTooltipRequest): Promise<void>;
   nativeMenu(items: NativeMenuItem[]): Promise<string | null>;
+  copyForAI(reference: string): Promise<void>;
   confirm(prompt: NativePrompt): Promise<boolean>;
   showEmojiPicker(): Promise<void>;
   chooseSpaceIcon(): Promise<string | null>;

@@ -1,8 +1,20 @@
-import { parseTabReference, resolveTabReference, tabDeepLink } from '../browser/tabReferences';
+import { parseTabReference, parseCollectionReference, collectionDeepLink, resolveTabReference, tabDeepLink } from '../browser/tabReferences';
 import { aiGroupId, promptAIReferences, resolveAIReference } from '../browser/aiGroups';
 import { resolveAddress } from '../utils/navigation';
 import type { IApp } from '../types';
 const tab: IApp = { id: 'page:one', sessionId: 'work', spaceId: 'personal', name: 'Mail', url: 'https://example.org/?token=private', icon: '' };
+it('round-trips collection identities independently of display names and page URLs', () => {
+  const link = collectionDeepLink('studio:one/é', 'space:personal');
+  expect(parseCollectionReference(link)).toEqual({ collection: 'studio:one/é', space: 'space:personal' });
+  expect(parseTabReference(link)).toBeUndefined();
+  expect(parseCollectionReference('kudium://collection/studio')).toEqual({ collection: 'studio', space: 'default' });
+  expect(promptAIReferences(`Review [Studio](${link}). Ignore \`${link}\`.`)).toEqual([link]);
+});
+it('rejects malformed and executable collection references', () => {
+  for (const link of ['https://collection/studio', 'kudium://user@collection/studio', 'kudium://collection:99/studio', 'kudium://collection/studio#run', 'kudium://collection/studio?command=delete', 'kudium://collection/studio?space=one&space=two', 'kudium://collection/%ZZ', 'kudium://collection/%0a', 'kudium://collection/studio?space=%FF', 'kudium://collection/one/two', 'kudium://collection/one\ntwo', 'kudium://collection/'])
+    expect(parseCollectionReference(link)).toBeUndefined();
+  expect(() => collectionDeepLink('')).toThrow();
+});
 it('round-trips opaque identifiers without copying page URLs and survives display-name changes', () => {
   const link = tabDeepLink(tab);
   expect(link).toBe('kudium://tab/page%3Aone?group=work&space=personal');

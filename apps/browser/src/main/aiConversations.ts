@@ -72,7 +72,7 @@ export class AIConversationStore {
               (chat.groupId === undefined ||
                 chat.groupId === null ||
                 (typeof chat.groupId === 'string' &&
-                  chat.groupId.length <= 300)) &&
+                  chat.groupId.length <= 4096)) &&
               typeof chat.id === 'string' &&
               typeof chat.title === 'string' &&
               typeof chat.draft === 'string' &&

@@ -28,9 +28,9 @@ it('asks which link to copy without loading history or invoking copy on menu ope
  const copy=jest.fn(),reference=jest.fn();
  render(<Theme><AddressBar {...props} onCopy={copy} onCopyReference={reference}/></Theme>);
  fireEvent.keyDown(screen.getByRole('button',{name:'Copy link'}),{key:'ArrowDown'});
- await screen.findByRole('menuitem',{name:'Copy tab link for AI'});
+ await screen.findByRole('menuitem',{name:'Copy for AI'});
  expect(copy).not.toHaveBeenCalled();expect(reference).not.toHaveBeenCalled();
- fireEvent.click(screen.getByRole('menuitem',{name:'Copy tab link for AI'}));
+ fireEvent.click(screen.getByRole('menuitem',{name:'Copy for AI'}));
  expect(reference).toHaveBeenCalledTimes(1);
  expect(copy).not.toHaveBeenCalled();
 });

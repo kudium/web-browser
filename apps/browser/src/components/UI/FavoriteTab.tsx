@@ -1,0 +1,60 @@
+import type { CSSProperties, DragEventHandler } from 'react';
+import { Tooltip } from '@radix-ui/themes';
+import { LockKeyhole } from 'lucide-react';
+import type { IApp } from '../../types';
+import { TabIcon } from './TabIcon';
+import { FavoriteRemoveButton } from './FavoriteRemoveButton';
+import { ShowTabInGroupButton } from './ShowTabInGroupButton';
+
+/** A shortcut to an existing tab, using the shared favorite tile appearance. */
+export function FavoriteTab({ tab, selected, locked, hoverPreview, style, onSelect, onContextMenu, onDragStart, onDragEnd, placement, dragging, isDragging, onRemove, onReveal }: {
+  tab: IApp;
+  selected: boolean;
+  locked: boolean;
+  hoverPreview: boolean;
+  style?: CSSProperties;
+  onSelect: () => void;
+  onContextMenu: () => void;
+  onDragStart?: DragEventHandler<HTMLButtonElement>;
+  onDragEnd?: DragEventHandler<HTMLButtonElement>;
+  placement?: 'before' | 'after';
+  dragging?: boolean;
+  isDragging?: boolean;
+  onRemove?: () => void;
+  onReveal?: () => void;
+}) {
+  const title = locked ? 'Locked group' : tab.customName || tab.name;
+  return (
+    <div className="favorite-row" data-reveal={!locked && !!onReveal || undefined}>
+    <Tooltip content={locked ? title : `${title} · ${tab.sessionName || 'Tab'}`} open={dragging || (hoverPreview && !locked) ? false : undefined}>
+      <button
+        type="button"
+        className={`sidebar-app${selected ? ' active' : ''}`}
+        data-favorite-tab-id={tab.id}
+        data-favorite-key={`tab:${tab.id}`}
+        data-favorite-placement={placement}
+        data-dragging={isDragging || undefined}
+        draggable={!locked}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        data-tab-hover-id={hoverPreview && !locked ? tab.id : undefined}
+        aria-label={title}
+        aria-current={selected ? 'page' : undefined}
+        style={style}
+        onClick={onSelect}
+        onContextMenu={event => { event.preventDefault(); event.stopPropagation(); onContextMenu(); }}
+        onKeyDown={event => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault(); event.stopPropagation(); onContextMenu();
+          }
+        }}
+      >
+        {locked ? <LockKeyhole size={18} aria-hidden="true" /> : <TabIcon tab={tab} />}
+        <span className="favorite-tab-title">{title}</span>
+      </button>
+    </Tooltip>
+    {!locked && onRemove && <FavoriteRemoveButton title={title} onRemove={onRemove} />}
+    {!locked && onReveal && <ShowTabInGroupButton title={title} className="favorite-reveal" onReveal={onReveal} />}
+    </div>
+  );
+}

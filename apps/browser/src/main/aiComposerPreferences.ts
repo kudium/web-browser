@@ -16,7 +16,7 @@ export class AIComposerPreferences {
         this.value.accessMode = saved.accessMode;
       if (
         saved.groupId === null ||
-        (typeof saved.groupId === 'string' && saved.groupId.length <= 512)
+        (typeof saved.groupId === 'string' && saved.groupId.length <= 4096)
       )
         this.value.groupId = saved.groupId;
     } catch {

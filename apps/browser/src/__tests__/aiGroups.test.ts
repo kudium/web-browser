@@ -8,7 +8,9 @@ import {
   scopedAITabs,
   currentAITab,
   resolveAIScope,
+  aiScopeGroups,
 } from '../browser/aiGroups';
+import { collectionDeepLink, tabDeepLink } from '../browser/tabReferences';
 import { updateGroupSettings } from '../utils/groupSettings';
 import { IApp } from '../types';
 
@@ -38,6 +40,31 @@ const tabs = [
     icon: '',
   },
 ] as IApp[];
+
+it('scopes a shared collection to its current members and space, with no fallback after removal', () => {
+  const members = tabs.map(tab => ({ ...tab, folderId: tab.id === 'c' ? 'other' : 'studio', collectionName: 'Studio' }));
+  const all = [...members, { ...members[0], id: 'other-space', spaceId: 'other' }, { ...members[0], id: 'archived', archived: true }];
+  const scope = collectionDeepLink('studio');
+  expect(resolveAIScope(all, scope)).toBe(scope);
+  expect(scopedAITabs(all, scope).map(tab => tab.id)).toEqual(['a', 'b']);
+  expect(currentAITab(all, scope, 'c')).toBeNull();
+  expect(resolveAIReference(all, '@work', scope).tabCount).toBe(2);
+  expect(() => resolveAIReference(all, tabDeepLink(members[2]), scope)).toThrow('outside AI scope');
+  const moved = all.map(tab => tab.id === 'b' ? { ...tab, folderId: 'other' } : tab);
+  expect(resolveAIReference(moved, '@work', scope).tabCount).toBe(1);
+  expect(() => resolveAIReference(moved, '@work/mail', scope)).toThrow('not found');
+  expect(() => scopedAITabs(all.map(tab => ({ ...tab, folderId: 'other' })), scope)).toThrow('unavailable');
+  expect(aiScopeGroups(all, scope)[0]).toMatchObject({ id: scope, name: 'Studio', tabs: [] });
+  expect(aiScopeGroups([], scope)[0]).toMatchObject({ id: scope, name: 'Collection' });
+});
+
+it('binds collection references as bounded metadata before a scope change', () => {
+  const members = tabs.map(tab => ({ ...tab, folderId: 'studio', collectionName: 'Studio' }));
+  const scope = collectionDeepLink('studio');
+  expect(resolveAIReference(members, scope, aiGroupId(members[0]))).toMatchObject({ scopeRequired: true, tabCount: 2, groupCount: 1 });
+  expect(resolveAIReference(members, scope, scope)).toMatchObject({ scopeRequired: false, tabCount: 3, groupCount: 2 });
+  expect(resolveAIReference([...members, { ...tabs[0], id: 'unrelated', sessionId: 'other' }], scope, JSON.stringify(['other', 'default']))).toMatchObject({ scopeRequired: true, collectionName: null, tabCount: 0, groupCount: 0 });
+});
 
 it('prefixes generated aliases with normalized collection names while preserving explicit aliases', () => {
   expect(groupSlug('Customer Interviews', 'Research & Planning')).toBe('research-planning-customer-interviews');

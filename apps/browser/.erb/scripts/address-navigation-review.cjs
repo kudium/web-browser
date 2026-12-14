@@ -9,7 +9,7 @@ import React,{useState} from 'react';import {createRoot} from 'react-dom/client'
 import '@radix-ui/themes/styles.css';import './src/renderer/index.css';import {AddressBar} from './src/components/UI/AddressBar';
 const c=new URLSearchParams(location.search);
 window.electron={platform:'darwin',browser:{preferences:async()=>({searchEngines:[{id:'duckduckgo',name:'DuckDuckGo',url:'https://duckduckgo.com/?q=%s'}]}),history:async()=>[],onHistory:()=>()=>{}}};
-function Fixture(){const [value,setValue]=useState('');return <Theme appearance={c.get('theme')}><div style={{padding:12}}><AddressBar placement={c.get('placement')} inputProps={{value,onChange:e=>setValue(e.target.value)}} suggestionTabs={[{id:'existing',name:'Existing example page',url:'https://example.com/',icon:''}]} onSuggestionNavigate={value=>window.navigation=value} onSuggestionTab={tab=>window.selection=tab.id} onSubmit={e=>e.preventDefault()} onCopy={()=>{}} onSiteSettings={()=>{}} toolsDisabled={false} expanded={false} onToggleExtensions={()=>{}} extensions={null} tools={null}/></div></Theme>};createRoot(document.querySelector('#root')).render(<Fixture/>);
+function Fixture(){const [value,setValue]=useState('');return <Theme appearance={c.get('theme')}><div style={{padding:12}}><AddressBar placement={c.get('placement')} inputProps={{value,onChange:e=>setValue(e.target.value)}} suggestionTabs={[{id:'existing',name:'Existing example page',url:'https://example.com/',icon:''}]} onSuggestionNavigate={value=>window.navigation=value} onSuggestionTab={tab=>window.selection=tab.id} onSubmit={e=>e.preventDefault()} onCopy={()=>{}} onCopyReference={()=>window.copiedReference=true} onSiteSettings={()=>{}} toolsDisabled={false} expanded={false} onToggleExtensions={()=>{}} extensions={null} tools={null}/></div></Theme>};createRoot(document.querySelector('#root')).render(<Fixture/>);
 ` }, bundle: true, write: false, outfile: path.join(root,'fixture.js'), format: 'iife', platform: 'browser', jsx: 'automatic' });
 for (const output of bundle.outputFiles) fs.writeFileSync(path.join(root, output.path.endsWith('.css') ? 'fixture.css' : 'fixture.js'), output.text);
 fs.writeFileSync(path.join(root, 'index.html'), '<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>*,*::before,*::after{animation:none!important;transition:none!important}</style><div id="root"></div><script src="fixture.js"></script>');
@@ -21,7 +21,13 @@ app.whenReady().then(async()=>{
  try {
   if(evidence)fs.mkdirSync(evidence,{recursive:true});
   for(const width of [760,360])for(const theme of ['light','dark'])for(const placement of ['header','sidebar']){
-   win.setContentSize(width,500);await win.loadFile(path.join(root,'index.html'),{query:{theme,placement}});await pause(150);await type();
+   win.setContentSize(width,500);await win.loadFile(path.join(root,'index.html'),{query:{theme,placement}});await pause(150);
+   await run(`document.querySelector('[aria-label="Copy link"]').focus();document.querySelector('[aria-label="Copy link"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))`);await pause(80);
+   assert.deepEqual(await run(`Array.from(document.querySelectorAll('[role=menuitem]'),item=>item.textContent.trim())`),['Copy page URL','Copy for AI']);
+   await run(`Array.from(document.querySelectorAll('[role=menuitem]')).find(item=>item.textContent==='Copy for AI').focus()`);
+   if(evidence)fs.writeFileSync(path.join(evidence,`${width}-${theme}-${placement}-copy-menu.png`),(await win.webContents.capturePage()).toPNG());
+   await run(`Array.from(document.querySelectorAll('[role=menuitem]')).find(item=>item.textContent==='Copy for AI').click()`);assert.equal(await run('window.copiedReference'),true);
+   await type();
    const result=await run(`(()=>{const popup=document.querySelector('.address-suggestions'),r=popup.getBoundingClientRect();return{rows:Array.from(document.querySelectorAll('[role=option]'),row=>row.innerText),inside:r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,overflow:popup.scrollWidth>popup.clientWidth}})()`);
    assert(result.rows[0].includes('Visit example.com'));assert(!result.rows.some(row=>row.includes('Search the web')));assert(result.rows[1].includes('Switch to tab'));assert(result.inside&&!result.overflow);
    if(evidence)fs.writeFileSync(path.join(evidence,`${width}-${theme}-${placement}.png`),(await win.webContents.capturePage()).toPNG());

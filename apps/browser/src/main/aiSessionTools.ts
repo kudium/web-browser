@@ -4,7 +4,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import type { IApp } from '../types';
 import type { AIAccessMode } from '../browser/aiPermissions';
-import { aiGroups, scopedAITabs, resolveAIScope } from '../browser/aiGroups';
+import { aiScopeGroups, scopedAITabs, resolveAIScope } from '../browser/aiGroups';
 import { loginProfileKey } from '../utils/groups';
 import {
   AISessionIdentity,
@@ -117,7 +117,7 @@ export async function aiSessionTool(context: AISessionToolsContext): Promise<unk
   }
   if (name === 'switch_group') {
     const next = resolveAIScope(context.tabs(), args.groupId);
-    const target = next === null ? { id: null, name: 'All groups' } : aiGroups(context.tabs()).find(group => group.id === next)!;
+    const target = next === null ? { id: null, name: 'All groups' } : aiScopeGroups(context.tabs(), next).find(group => group.id === next)!;
     const declared = next !== null && context.activeRun?.consent.allowsGroup(next) === true;
     if (!declared && context.mode !== 'full')
       throw new Error(

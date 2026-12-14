@@ -1,6 +1,6 @@
 import { IApp } from '../types';
 import { groupKey } from '../utils/groups';
-import { parseTabReference, resolveTabReference, tabDeepLink } from './tabReferences';
+import { parseTabReference, parseCollectionReference, collectionDeepLink, resolveTabReference, tabDeepLink } from './tabReferences';
 
 export interface AIGroup {
   id: string;
@@ -80,10 +80,25 @@ export function aiGroups(tabs: IApp[]): AIGroup[] {
   return [...groups.values()];
 }
 
+/** Keep a shared collection visible in the existing scope control, without a second picker. */
+export function aiScopeGroups(tabs: IApp[], scope: string | null): AIGroup[] {
+  const groups = aiGroups(tabs);
+  const collection = scope && parseCollectionReference(scope);
+  if (!collection) return groups;
+  const members = tabs.filter(tab => !tab.archived && tab.folderId === collection.collection && (tab.spaceId || 'default') === collection.space);
+  return [{ id: scope!, name: members[0]?.collectionName || 'Collection', slug: '', tabs: [] }, ...groups];
+}
+
 /** Normalize an explicitly requested scope, without changing the live controller. */
 export function resolveAIScope(tabs: IApp[], value: unknown): string | null {
   if (value === null) return null;
-  if (typeof value !== 'string' || !value) throw new Error('Choose a group ID, group link or null for All groups.');
+  if (typeof value !== 'string' || !value) throw new Error('Choose a group ID, group or collection link, or null for All groups.');
+  const collection = parseCollectionReference(value);
+  if (collection) {
+    const scope = collectionDeepLink(collection.collection, collection.space);
+    scopedAITabs(tabs, scope);
+    return scope;
+  }
   const groups = aiGroups(tabs);
   if (groups.some(group => group.id === value)) return value;
   const deep = parseTabReference(value);
@@ -98,6 +113,12 @@ export function resolveAIScope(tabs: IApp[], value: unknown): string | null {
 }
 
 export function scopedAITabs(tabs: IApp[], groupId: string | null) {
+  const collection = groupId && parseCollectionReference(groupId);
+  if (collection) {
+    const members = tabs.filter(tab => !tab.archived && tab.folderId === collection.collection && (tab.spaceId || 'default') === collection.space);
+    if (!members.length) throw new Error('Collection is unavailable or has no accessible tabs.');
+    return members;
+  }
   if (groupId !== null && !aiGroups(tabs).some((group) => group.id === groupId))
     throw new Error('Selected group is unavailable. Choose an AI scope again.');
   return tabs.filter(
@@ -110,12 +131,24 @@ export function resolveAIReference(
   reference: string,
   groupId: string | null
 ) {
+  const collection = parseCollectionReference(reference);
+  if (collection) {
+    const scope = collectionDeepLink(collection.collection, collection.space);
+    const members = scopedAITabs(tabs, scope);
+    const allowed = new Set(scopedAITabs(tabs, groupId).map(tab => tab.id));
+    const visible = members.filter(tab => allowed.has(tab.id));
+    const scopeRequired = groupId !== null && groupId !== scope;
+    return { groupId: scope, tabId: undefined, collectionId: collection.collection, spaceId: collection.space,
+      collectionName: visible[0]?.collectionName || null, reference: scope, deepLink: scope,
+      tabCount: visible.length, groupCount: aiGroups(visible).length, scopeRequired };
+  }
+  const allowedTabs = scopedAITabs(tabs, groupId);
   const deep = parseTabReference(reference);
   if (deep) {
-    const tab = resolveTabReference(reference, scopedAITabs(tabs, groupId));
+    const tab = resolveTabReference(reference, allowedTabs);
     if (!tab) throw new Error('Reference is unavailable or outside AI scope.');
     const group = aiGroups(tabs).find((entry) => entry.id === aiGroupId(tab))!;
-    return { groupId: group.id, groupName: group.name, tabCount: group.tabs.length,
+    return { groupId: group.id, groupName: group.name, tabCount: allowedTabs.filter(item => aiGroupId(item) === group.id).length,
       reference: `@${group.slug}`, deepLink: tabDeepLink(tab, !deep.tab),
       ...(deep.tab ? { tabId: tab.id, title: tab.name, url: tab.url } : {}) };
   }
@@ -123,17 +156,18 @@ export function resolveAIReference(
   if (!match) throw new Error('Use @group or @group/page.');
   const group = aiGroups(tabs).find((entry) => entry.slug === match[1]);
   if (!group) throw new Error('Group reference not found.');
-  scopedAITabs(tabs, groupId);
-  if (groupId !== null && group.id !== groupId)
+  if (!allowedTabs.some(tab => aiGroupId(tab) === group.id))
     throw new Error(
       'Reference is outside AI scope. Select All groups or its group first.'
     );
-  const page = match[2] && group.tabs.find((entry) => entry.slug === match[2]);
+  const allowed = new Set(allowedTabs.map(tab => tab.id));
+  const pages = group.tabs.filter(page => allowed.has(page.id));
+  const page = match[2] && pages.find((entry) => entry.slug === match[2]);
   if (match[2] && !page) throw new Error('Page reference not found.');
   return {
     groupId: group.id,
     groupName: group.name,
-    tabCount: group.tabs.length,
+    tabCount: pages.length,
     reference: `@${group.slug}`,
     ...(page ? { tabId: page.id, title: page.name, url: page.url } : {}),
   };
@@ -145,7 +179,7 @@ export function promptAIReferences(prompt: string): string[] {
   return [
     ...new Set(
       [
-        ...[...prose.matchAll(/kudium:\/\/(?:tab|group)\/[^\s<>"`\])]+/g)].map((match) => match[0]).filter((value) => !!parseTabReference(value)),
+        ...[...prose.matchAll(/kudium:\/\/(?:tab|group|collection)\/[^\s<>"`\])]+/g)].map((match) => match[0]).filter((value) => !!parseTabReference(value) || !!parseCollectionReference(value)),
         ...prose.matchAll(
           /(?:^|[\s(*_["'])@([a-z0-9-]+(?:\/[a-z0-9-]+)?)(?=$|[\s.,!?;:*_)\]"'])/g
         ),

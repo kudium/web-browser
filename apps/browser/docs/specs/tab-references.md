@@ -23,9 +23,10 @@ tabs use the normal selection/wake path. Group locks retain the normal human
 unlock flow. Private windows are not registered as external deep-link targets
 and their Copy tab/group link actions are disabled.
 
-Address-bar Copy offers **Copy page URL** and **Copy tab link for AI**.
-Tab/group **Add to AI** offers **Add to internal chat** or **Copy tab/group link
-for external AI**. Native row menus retain their existing lazy menu factories.
+Address-bar Copy offers **Copy page URL** and **Copy for AI**.
+Tab/group menus offer **Add to chat** and **Copy for AI**. Collection menus and
+the native page Copy Link submenu use the same **Copy for AI** label. Native row
+menus retain their existing lazy menu factories.
 Opening a copy menu requires no network, permission change, or filesystem work.
 
 Internal AI prompts recognize valid links outside code samples. AI Markdown
