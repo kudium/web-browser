@@ -78,6 +78,8 @@ app
       width: 700,
       height: 700,
       webPreferences: {
+        // Hidden capture windows still need layout frames for native-view creation.
+        backgroundThrottling: false,
         sandbox: true,
         contextIsolation: true,
         preload: path.join(root, 'preload.cjs'),
@@ -375,7 +377,7 @@ app
     await setFixtureTheme('#df6363');
     const liveScript="context.panel.onAction('refresh',async payload=>{await context.panel.update({id:'live',title:'Live hook',content:{type:'text',text:'Updated '+document.title},actions:[{id:'refresh',label:'Refresh'}]});return {title:document.title,payload,primary:context.theme.primary}});await context.panel.show({id:'live',title:'Live hook',content:{type:'text',text:'Published from page hook'},actions:[{id:'refresh',label:'Refresh'}],reveal:true});";
     const approved={...emptyDeveloperConfig,enabled:true,before:"log('before')",after:liveScript};
-    const sourceWindow=new BrowserWindow({show:false,webPreferences:{partition:'hook-panel-source-fixture',sandbox:true,contextIsolation:true,nodeIntegration:false,preload:siteDeveloperPreload()}});
+    const sourceWindow=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false,partition:'hook-panel-source-fixture',sandbox:true,contextIsolation:true,nodeIntegration:false,preload:siteDeveloperPreload()}});
     sourceWindow.webContents.on('preload-error',(_event,_path,error)=>console.error('Page-hook fixture preload:',error));
     sourceWindow.webContents.on('console-message',event=>{if(event.level==='error')console.error('Page-hook fixture:',event.message);});
     const beforeLive=new Set(window.contentView.children);
