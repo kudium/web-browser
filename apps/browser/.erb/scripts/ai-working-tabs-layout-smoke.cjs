@@ -50,6 +50,7 @@ app.whenReady().then(async () => {
       window.setContentSize(width, 420);
       fs.writeFileSync(path.join(temporary, 'index.html'), `<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.loading-spinner,.rt-PopoverContent{animation:none!important}</style><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({appearance})}</script><script src="fixture.js"></script>`);
       await window.loadFile(path.join(temporary, 'index.html'));
+      app.focus({ steal: true });
       window.focus();
       window.webContents.focus();
       await wait(100);
