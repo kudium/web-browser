@@ -96,6 +96,11 @@ Release Jest transforms use TypeScript's per-file transpilation rather than
 constructing another full type-checking program in each worker. The separate
 `tsc --noEmit` gate still runs first and checks the complete project, including
 tests. Mock hoisting, syntax diagnostics, source maps and every test remain enabled.
+Immutable release test checkouts use Jest's filesystem crawler rather than a live
+Watchman watch of the parent workspace. The workspace Watchman configuration also
+excludes retained release artifacts and generated browser outputs. Git watcher
+tests wait for delivered callbacks with a bounded deadline and verify that removed
+subscribers receive no further events; they do not assume a fixed filesystem delay.
 
 Dependency installation uses `npm ci --prefer-offline`: verified cached package
 downloads are reused while lockfile enforcement, lifecycle scripts and auditing

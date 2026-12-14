@@ -5,6 +5,9 @@ const separator = String.raw`[/\\]`;
 // dependencies, and accept Windows paths as well as POSIX paths.
 module.exports = {
   ...base,
+  // Release checkouts are immutable. Avoid attaching a live Watchman crawl
+  // to the parent workspace and its retained installer/build directories.
+  watchman: false,
   rootDir: path.resolve(__dirname, '../..'),
   transform: Object.fromEntries(
     Object.entries(base.transform).map(([pattern, transformer]) => [

@@ -533,10 +533,20 @@ it('bounds binary and large previews and releases shared event-driven watchers',
   ).toContain('Binary');
   let first = 0;
   let second = 0;
+  let changed = () => {};
+  const waitForChange = (ready: () => boolean) =>
+    new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Git watcher did not deliver its event')), 2000);
+      changed = () => {
+        if (ready()) { clearTimeout(timeout); resolve(); }
+      };
+      changed();
+    });
   const off1 = await watchProjectGit(
     root,
     () => {
       first += 1;
+      changed();
     },
     () => {},
   );
@@ -544,19 +554,27 @@ it('bounds binary and large previews and releases shared event-driven watchers',
     root,
     () => {
       second += 1;
+      changed();
     },
     () => {},
   );
-  write('watched', 'event');
-  await new Promise((resolve) => setTimeout(resolve, 450));
-  expect(first).toBeGreaterThan(0);
-  expect(second).toBeGreaterThan(0);
-  off1();
-  const count = first;
-  write('watched', 'next');
-  await new Promise((resolve) => setTimeout(resolve, 450));
-  expect(first).toBe(count);
-  off2();
+  try {
+    const delivered = waitForChange(() => first > 0 && second > 0);
+    write('watched', 'event');
+    await delivered;
+    expect(first).toBeGreaterThan(0);
+    expect(second).toBeGreaterThan(0);
+    off1();
+    const count = first;
+    const previous = second;
+    const next = waitForChange(() => second > previous);
+    write('watched', 'next');
+    await next;
+    expect(first).toBe(count);
+  } finally {
+    off1();
+    off2();
+  }
 });
 
 it('invalidates repeated working-file edits without changing status letters and honors literal folder boundaries', async () => {
