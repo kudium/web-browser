@@ -187,6 +187,11 @@ app
     const panelBounds = views.get('one').getBounds();
     assert(panelBounds.y + panelBounds.height <= geometry.innerBottom,
       'Native panel content must end inside the shared frame bottom border');
+    // Undocking focuses another native window. Restore the browser before
+    // opening a focus-managed menu, as a real click on its chrome would do.
+    app.focus({steal:true});window.focus();window.webContents.focus();
+    for (let i=0;i<50 && !await window.webContents.executeJavaScript('document.hasFocus()');i++) await pause(20);
+    assert(await window.webContents.executeJavaScript('document.hasFocus()'), 'Browser options fixture has native focus');
     await window.webContents.executeJavaScript(`document.querySelector('button[aria-label="Browser options"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse',ctrlKey:false}))`);
     for (let i = 0; i < 50 && views.get('one').getVisible(); i++) await pause(50);
     assert.equal(views.get('one').getVisible(), false,
