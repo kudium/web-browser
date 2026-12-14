@@ -53,6 +53,14 @@ contextBridge.exposeInMainWorld('fixture', {
 let win;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const run = async code => {try{return await win.webContents.executeJavaScript(code);}catch(error){console.error(code);throw error;}};
+async function focusWindow() {
+ app.focus({steal:true});win.focus();win.webContents.focus();
+ const deadline=Date.now()+4000;
+ while (!await run('document.hasFocus()')) {
+  assert.ok(Date.now()<deadline, 'Autofill fixture receives native keyboard focus');
+  await pause(20);
+ }
+}
 async function check(label, present = true) {
  await pause(80);
  const box = await run('window.fixture.geometry()');
@@ -70,9 +78,9 @@ async function check(label, present = true) {
   win.focus();
   const file = path.join(root, 'fixture.html');
   fs.writeFileSync(file, '<style>:root{color-scheme:' + appearance + '}input{position:fixed;box-sizing:border-box;left:16px;top:150px;width:calc(100vw - 32px);height:36px}input[type=password]{top:90px;height:30px}</style><form><input type="email" autocomplete="email"><input type="password" autocomplete="current-password"></form>');
-  await win.loadFile(file);await pause(150);app.focus({steal:true});win.focus();win.webContents.focus();await pause(120);await run('window.fixture.open(true)');
+  await win.loadFile(file);await pause(150);await focusWindow();await run('window.fixture.open(true)');
   await check('loaded picker ' + appearance + '/' + width);
-  app.focus({steal:true});win.focus();win.webContents.focus();await pause(120);await run('window.fixture.presentation()');win.webContents.sendInputEvent({type:'keyDown',keyCode:'Home'});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Home'});await pause(40);
+  await focusWindow();await run('window.fixture.presentation()');win.webContents.sendInputEvent({type:'keyDown',keyCode:'Home'});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Home'});await pause(40);
   const presentation = await run('window.fixture.presentation()');
   assert.equal(presentation.heading, 'example.test · Work · @work'); assert.equal(presentation.count, 1);
   assert.equal(presentation.background, 'rgba(0, 0, 0, 0)'); assert.equal(presentation.outline, 'solid');
@@ -95,7 +103,7 @@ async function check(label, present = true) {
   win.webContents.sendInputEvent({type:'mouseUp',x:Math.round(primary.x),y:Math.round(primary.y),button:'left',clickCount:1});
   await pause(60);const partial=await run('window.fixture.panelText()');assert.equal(partial,undefined);assert.equal(await run('document.querySelector("input").value'),'demo0@example.test');assert.equal(await run('document.querySelector("input[type=password]").value'),'');
   if(evidence)fs.writeFileSync(path.join(evidence,appearance+'-'+width+'-partial.png'),(await win.webContents.capturePage()).toPNG());
-  await run('window.fixture.simpleProfile()');await pause(160);
+  await focusWindow();await run('window.fixture.simpleProfile()');await pause(160);
   const profileText=await run('window.fixture.panelText()');assert.ok(!profileText.includes('Personal Profile'));assert.ok(!profileText.includes('Browser data'));assert.equal((await run('window.fixture.presentation()')).heading,'');
   if(evidence)fs.writeFileSync(path.join(evidence,appearance+'-'+width+'-simple-profile.png'),(await win.webContents.capturePage()).toPNG());
   const closePoint=await run('window.fixture.closePoint()');
