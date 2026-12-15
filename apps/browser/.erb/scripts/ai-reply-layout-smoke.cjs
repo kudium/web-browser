@@ -100,7 +100,10 @@ app.whenReady().then(async () => {
           webPreferences: { contextIsolation: false },
         });
         win.webContents.on('console-message',(_e,...args)=>console.log('Renderer:',...args));
-        const run = (code) => win.webContents.executeJavaScript(code);
+        const run = async (code) => {
+          try { return await win.webContents.executeJavaScript(code); }
+          catch (error) { console.error('Failed composer UI expression:', code); throw error; }
+        };
         await win.loadFile(path.join(root, 'index.html'), { query: { theme } });
         await new Promise((r) => setTimeout(r, 300));
         await run(`document.querySelector('.ai-sidebar').style.width='100%'`);

@@ -8000,7 +8000,6 @@ html[data-shortcut-hints=true] :is(.chrome-icon-button:not(.workspace-row-action
 }
 
 /* Space autocomplete shares the field edges and the workspace floating material. */
-.space-heading:has(> .space-group-search) > .space-heading-drag-handle { display:none; }
 .space-group-search > button:last-child { margin-left:auto; }
 .space-heading .space-group-search > button.space-search-group-scope { justify-content:flex-start; gap:3px; flex:0 1 auto; width:auto; min-width:0; max-width:40%; height:24px; padding:0 5px 0 2px; border-radius:4px; background:var(--gray-a3); color:var(--sidebar-ink); font:inherit; font-size:11px; opacity:1; pointer-events:auto; }
 .space-search-group-scope > svg { flex:0 0 12px; color:var(--sidebar-muted); }
