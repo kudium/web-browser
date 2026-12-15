@@ -16,6 +16,9 @@ if (check === 'storage-migration') {
   run(process.execPath, [
     require.resolve('jest/bin/jest'),
     '--runInBand',
+    '--watchman=false',
+    '--roots=src',
+    '--',
     'src/__tests__/secureStorage.test.ts',
     'src/__tests__/storageMigration.test.ts',
     'src/__tests__/storageReleaseGate.test.ts',

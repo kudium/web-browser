@@ -106,6 +106,8 @@ Watchman watch of the parent workspace. The workspace Watchman configuration als
 excludes retained release artifacts and generated browser outputs. Git watcher
 tests wait for delivered callbacks with a bounded deadline and verify that removed
 subscribers receive no further events; they do not assume a fixed filesystem delay.
+The migration gate also uses the filesystem crawler restricted to `src`, so
+tests remain discoverable inside ignored release clones.
 
 Dependency installation uses `npm ci --prefer-offline`: verified cached package
 downloads are reused while lockfile enforcement, lifecycle scripts and auditing
