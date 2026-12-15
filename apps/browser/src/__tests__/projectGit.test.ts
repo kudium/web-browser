@@ -549,6 +549,7 @@ it('bounds binary and large previews and releases shared event-driven watchers',
       changed();
     },
     () => {},
+    '.',
   );
   const off2 = await watchProjectGit(
     root,
@@ -557,6 +558,7 @@ it('bounds binary and large previews and releases shared event-driven watchers',
       changed();
     },
     () => {},
+    '.',
   );
   try {
     const delivered = waitForChange(() => first > 0 && second > 0);
