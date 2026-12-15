@@ -16,7 +16,8 @@ function subscribe(listener: () => void) {
   if (!stop) {
     const current = ++generation;
     let received = false;
-    const update = (next: ShortcutBindings) => {
+    const update = (next: ShortcutBindings | undefined) => {
+      if (!next) return;
       bindings = next;
       listeners.forEach((notify) => notify());
     };
@@ -24,7 +25,7 @@ function subscribe(listener: () => void) {
       typeof window.electron?.browser?.onPreferences === 'function'
         ? browser.onPreferences((preferences) => {
             received = true;
-            update(preferences.shortcuts);
+            update(preferences?.shortcuts);
           })
         : () => {};
     stop = unsubscribe;
@@ -33,7 +34,7 @@ function subscribe(listener: () => void) {
         .preferences('get')
         .then((preferences) => {
           if (current === generation && !received)
-            update(preferences.shortcuts);
+            update(preferences?.shortcuts);
           return undefined;
         })
         .catch(() => {});

@@ -299,3 +299,27 @@ it('moves a retained control into a floating document without remounting its hin
   container.remove();
   frame.remove();
 });
+
+it('preserves default and customized bindings when an isolated host returns partial preferences', async () => {
+  render(
+    <ChromeIconButton
+      label="Developer"
+      icon={Code2}
+      shortcutAction="developer-sidebar"
+    />,
+  );
+  const button = screen.getByLabelText('Developer');
+  await act(async () => {
+    resolvePreferences({} as typeof defaultPreferences);
+  });
+  expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+Alt+D');
+  act(() =>
+    preferences({
+      ...defaultPreferences,
+      shortcuts: { ...defaultShortcuts, 'developer-sidebar': ['Meta+Shift+D'] },
+    }),
+  );
+  expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+Shift+D');
+  act(() => preferences({ activitySound: false } as typeof defaultPreferences));
+  expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+Shift+D');
+});
