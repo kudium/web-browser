@@ -34,8 +34,13 @@ test('production hooks measure native/runtime preparation before app packaging',
     const file = path.join(tmp, 'phases.jsonl');
     process.env.KUDIUM_RELEASE_TIMING_FILE = file;
     const hooks = require('../apps/browser/.erb/configs/electron-builder.web.cjs');
+    const runtime = require('../apps/browser/.erb/scripts/browser-runtime.cjs');
+    const resources = path.join(tmp, 'Electron.app/Contents/Resources');
+    fs.mkdirSync(resources, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'version'), runtime.version);
     assert.equal(await hooks.beforeBuild(), true, 'native rebuilding remains enabled');
-    await hooks.afterExtract();
+    await hooks.afterExtract({ electronPlatformName: 'darwin', appOutDir: tmp, arch: 3 });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(resources, 'kudium-runtime.json'), 'utf8')).distribution, 'castlabs-ecs');
     end('app-packaging');
     const records = fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse);
     assert.deepEqual(records.map(r => [r.event, r.phase]), [
