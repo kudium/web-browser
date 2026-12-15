@@ -4,7 +4,8 @@ process.on('uncaughtException',error=>{console.error(error);app.exit(1);});
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'kudium-favorites-preferences-'));
 app.setPath('userData',path.join(root,'profile'));
-const out=path.resolve('release',`local-favorites-preferences-${Date.now()}`);fs.mkdirSync(out,{recursive:true});
+const automatic=process.argv.includes('--auto-collapse');
+const out=path.resolve('release',`local-${automatic?'group-collapse':'favorites'}-preferences-${Date.now()}`);fs.mkdirSync(out,{recursive:true});
 app.once('will-quit',()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
 const build=require('esbuild').buildSync;
 build({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./extensions','./dialogs'],outfile:path.join(root,'preferences.cjs')});
@@ -25,11 +26,34 @@ const unsubscribe=prefs.onBrowserPreferencesChanged(()=>window.webContents.send(
 const run=code=>window.webContents.executeJavaScript(code).catch(error=>{console.error('Failed fixture step: '+code);throw error;});
 const until=async code=>{for(let n=0;n<100;n++){if(await run(code))return;await wait(20);}throw Error('Timed out: '+code);};
 const capture=async name=>{await wait(80);fs.writeFileSync(path.join(out,name+'.png'),(await window.webContents.capturePage()).toPNG());};
-const choose=async option=>{await run(`document.querySelector('[aria-label="Favorites layout"][role="combobox"]').focus();document.querySelector('[aria-label="Favorites layout"][role="combobox"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));undefined`);await until('!!document.querySelector("[role=option]")');await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent===${JSON.stringify(option)}).click();undefined`);};
+const choose=async (option,label='Favorites layout')=>{const selector=JSON.stringify('[aria-label="'+label+'"][role="combobox"]');await until(`Boolean(document.querySelector(${selector})&&!document.querySelector(${selector}).disabled)`);window.focus();window.webContents.focus();await run(`document.querySelector(${selector}).focus();undefined`);window.webContents.sendInputEvent({type:'keyDown',keyCode:'Down'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Down'});await until('!!document.querySelector("[role=option]")');await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent===${JSON.stringify(option)}).click();undefined`);};
 try{for(const width of [1000,480])for(const appearance of ['light','dark']){
  prefs.updateBrowserPreferences({favoritesLayout:'icons'});window.setContentSize(width,800);
  fs.writeFileSync(path.join(root,'index.html'),`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script>window.appearance=${JSON.stringify(appearance)}</script><script src="renderer.js"></script>`);
  await window.loadFile(path.join(root,'index.html'));window.focus();window.webContents.focus();
+ if(automatic){
+  prefs.updateBrowserPreferences({autoCollapseGroups:'after-inactivity',autoCollapseGroupsAfterMinutes:60});
+  await until('!!document.querySelector("[aria-label=\\"Auto-collapse inactive groups\\"][role=combobox]")');
+  await run('document.querySelector("[aria-label=\\"Auto-collapse inactive groups\\"][role=combobox]").scrollIntoView({block:"center",behavior:"instant"});undefined');await wait(100);
+  await capture(`${width}-${appearance}-normal`);
+  await choose('Custom','Auto-collapse inactive groups');
+  await until('(()=>{const input=document.querySelector("[aria-label=\\"Inactive group duration in minutes\\"]");return input&&!input.disabled})()');
+  await run('(()=>{const input=document.querySelector("[aria-label=\\"Inactive group duration in minutes\\"]");input.focus();input.value="7";input.blur();})();undefined');
+  await until('window.electron.browser.preferences("get").then(value=>value.autoCollapseGroupsAfterMinutes===7)');
+  assert.equal(prefs.getBrowserPreferences().autoCollapseGroupsAfterMinutes,7);
+  await capture(`${width}-${appearance}-custom`);
+  await choose('Never','Auto-collapse inactive groups');await until('window.electron.browser.preferences("get").then(value=>value.autoCollapseGroups==="never")');
+  assert.equal(await run('!!document.querySelector("[aria-label=\\"Inactive group duration in minutes\\"]")'),false);await capture(`${width}-${appearance}-never`);
+  pending={};pending.promise=new Promise((resolve,reject)=>{pending.resolve=resolve;pending.reject=reject;});await choose('End of day','Auto-collapse inactive groups');
+  await until('document.querySelector("[aria-label=\\"Auto-collapse inactive groups\\"][role=combobox]").disabled');await capture(`${width}-${appearance}-pending`);
+  pending.resolve();pending=undefined;await until('window.electron.browser.preferences("get").then(value=>value.autoCollapseGroups==="end-of-day")');await capture(`${width}-${appearance}-end-of-day`);
+  await choose('Custom','Auto-collapse inactive groups');await until('(()=>{const input=document.querySelector("[aria-label=\\"Inactive group duration in minutes\\"]");return input&&!input.disabled})()');
+  await run('(()=>{const input=document.querySelector("[aria-label=\\"Inactive group duration in minutes\\"]");input.focus();input.value="0";input.blur();})();undefined');await until('!!document.querySelector("[role=alert]")');
+  assert.equal(prefs.getBrowserPreferences().autoCollapseGroupsAfterMinutes,7);
+  await run('document.querySelector(".preferences-main").scrollTop=0;undefined');await capture(`${width}-${appearance}-invalid`);
+  assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true);
+  continue;
+ }
  await until('!!document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]")');
  await run('document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]").scrollIntoView({block:"center",behavior:"instant"});undefined');await wait(100);
  assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true);await capture(`${width}-${appearance}-normal`);
@@ -43,5 +67,5 @@ try{for(const width of [1000,480])for(const appearance of ['light','dark']){
  await choose('List');await until('document.querySelector(".favorites-space-layout").dataset.layout==="list"');
  prefs.updateBrowserPreferences({favoritesLayout:'icons'});await until('document.querySelector(".favorites-space-layout").dataset.layout==="icons"');assert.equal(await run('document.querySelector("[aria-label=\\"Search space\\"]").value'),'research');
 }
-console.log('PASS Appearance/menu/config synchronization, external changes, pending/error/retry, both themes and widths. Evidence: '+out);
+console.log('PASS '+(automatic?'Auto-collapse preferences: custom minutes, Never, End of day, persistence, pending and invalid input.':'Appearance/menu/config synchronization, external changes, pending/error/retry.')+' Both themes and widths. Evidence: '+out);
 }finally{unsubscribe();window.destroy();app.quit();}})().catch(error=>{console.error(error);app.exit(1);});

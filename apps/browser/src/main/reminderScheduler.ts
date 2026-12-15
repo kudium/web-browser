@@ -1,8 +1,9 @@
 import { nextReminderAt, type ReminderSchedule } from '../browser/reminders';
+import { DeadlineTimer } from '../browser/deadlineTimer';
 
 /** Reusable single-deadline scheduler. Call update on lifecycle/configuration events. */
 export class ReminderScheduler {
-  private timer?: ReturnType<typeof setTimeout>;
+  private timer: DeadlineTimer;
   private notBefore = 0;
   private disposed = false;
   constructor(
@@ -10,10 +11,11 @@ export class ReminderScheduler {
     private available: () => boolean,
     private deliver: () => void,
     private now = Date.now,
-  ) {}
+  ) {
+    this.timer = new DeadlineTimer(now);
+  }
   update() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    this.timer.cancel();
     if (this.disposed || !this.available()) return;
     const schedule = this.schedule();
     const snoozeDate = new Date(this.notBefore);
@@ -28,28 +30,23 @@ export class ReminderScheduler {
       ? this.notBefore
       : nextReminderAt(schedule, this.now(), this.notBefore);
     if (deadline === undefined) return;
-    this.timer = setTimeout(
-      () => {
-        this.timer = undefined;
-        const now = this.now();
-        if (now >= this.notBefore) this.notBefore = 0;
-        // Sleep, clock jumps and busy event loops cannot cause a catch-up burst.
-        if (
-          this.available() &&
-          this.schedule().enabled &&
-          now >= deadline &&
-          now - deadline < 60000
-        ) {
-          try {
-            this.deliver();
-          } finally {
-            this.update();
-          }
-        } else this.update();
-      },
-      Math.max(1, deadline - this.now()),
-    );
-    this.timer.unref?.();
+    this.timer.schedule(deadline, () => {
+      const now = this.now();
+      if (now >= this.notBefore) this.notBefore = 0;
+      // Sleep, clock jumps and busy event loops cannot cause a catch-up burst.
+      if (
+        this.available() &&
+        this.schedule().enabled &&
+        now >= deadline &&
+        now - deadline < 60000
+      ) {
+        try {
+          this.deliver();
+        } finally {
+          this.update();
+        }
+      } else this.update();
+    });
   }
   snooze(minutes = 15) {
     this.notBefore = this.now() + minutes * 60000;
@@ -57,7 +54,6 @@ export class ReminderScheduler {
   }
   dispose() {
     this.disposed = true;
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    this.timer.cancel();
   }
 }

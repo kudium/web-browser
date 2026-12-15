@@ -1,0 +1,41 @@
+# Project knowledge
+
+## Overview
+
+Kudium Browser brings website tabs, AI, linked project files and terminals into one workspace. This repository is named `touchbox`; the browser package is `kudium-browser`.
+
+## Products and terminology
+
+- Kudium Browser is the desktop browser application.
+- Linked projects connect a tab group to a local folder.
+- `kudium.workspace.json` holds browser configuration. This file holds user-maintained project knowledge. `AGENTS.md` holds development instructions.
+
+## Links
+
+- Product: https://kudium.com
+- Browser downloads and release history: https://browser.kudium.com
+- Repository: https://github.com/kudium/web-browser
+- Workspace integration documentation: `apps/browser/docs/specs/group-workspace-file.md`
+
+## Architecture and decisions
+
+The browser application lives in `apps/browser`, with Electron main-process code in `src/main` and shared browser models in `src/browser`. The website lives in `apps/web`. Release instructions are in `docs/build-and-release.md`.
+
+Developer project links reuse the existing file preview/editor and shared Git repository discovery. The Links menu reads prepared metadata, rather than starting folder scans or network calls. Project knowledge remains separate from browser configuration.
+
+Workspace JSON changes use event-driven folder watchers and the existing project attention popover for an in-place review. Safe project metadata can refresh immediately; changed scripts and terminal definitions remain pending until approved. Validation reports line and column numbers. Loading project definitions does not execute commands, and existing running terminals retain their directories.
+
+Auto-collapse is an Appearance preference with a one-hour default, custom minute durations, End of day and Never. It changes group expansion only and protects active groups. Its scheduler shares the reminder system’s single-deadline timer, with no polling or filesystem reads while waiting.
+
+## Brand and communication
+
+The interface aims for an Apple-inspired clean, calm design with clear hierarchy, restrained color and familiar controls. See `apps/browser/Design.md` and `AGENTS.md` for the full design requirements.
+
+For public launch artwork, explain separate browsing accounts in everyday language, such as multiple Gmail and WhatsApp accounts, each in its own folder. Prefer concrete account examples over technical terms such as session or isolation. Keep artwork clean and polished, with restrained illustrations and few words. Generate AI artwork in ChatGPT. Launch drafts require user confirmation before posting.
+
+## Social profiles
+
+- LinkedIn: https://www.linkedin.com/company/kudium/. Verified by its kudium.com website and existing Kudium Browser update. Publish browser announcements from this company page, as requested by the user, rather than the personal profile.
+- Preferred LinkedIn admin tab: `kudium://tab/95d656ae-5aff-45ca-81a6-43380a64128e?group=00dba4b0-bc54-4da4-b39f-7364d87948db&space=default`. The user explicitly provided this tab for ongoing use. It points to Kudium company page 108319108's admin posts view. Reuse this managed session before asking for LinkedIn sign-in.
+- X: https://x.com/kudiumHQ. Public profile identifies Kudium Browser and links browser.kudium.com.
+- Reddit community: https://www.reddit.com/r/KudiumWebBrowser/. Rules include civility and no spam.

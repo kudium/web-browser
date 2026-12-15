@@ -22,7 +22,7 @@ import {
 const full = {
   version: 1,
   group: { name: 'Delight', display: 'folder', sessionMode: 'separate' },
-  project: { path: '.', editor: 'cursor' },
+  project: { path: '.', editor: 'cursor', knowledge: '.kudium/project.md' },
   tabs: [
     { url: 'http://localhost:5173', pinned: true, title: 'Web' },
     { url: 'http://localhost:8000/docs', title: 'API docs' },
@@ -132,7 +132,7 @@ it('generates the effective manifest from browser state and keeps file-only keys
       sessionMode: 'separate',
     },
     tabs: [
-      { url: 'http://localhost:5173/', title: 'Web', pinned: true },
+      { url: 'http://localhost:5173/', defaultURL: 'http://localhost:5173/', title: 'Web', pinned: true },
       { url: 'https://docs.test/', title: 'Docs' },
     ],
     scripts: [
@@ -159,7 +159,7 @@ it('generates the effective manifest from browser state and keeps file-only keys
   expect(manifest.skills).toEqual(['.kudium/skills/qa']);
   expect(manifest.terminals).toEqual([{ name: 'shell', cwd: '.' }]);
   expect(manifest.ai).toEqual({ ...full.ai, trusted: true });
-  expect(manifest.project).toEqual({ path: '.', editor: 'cursor' });
+  expect(manifest.project).toEqual({ path: '.', editor: 'cursor', knowledge: '.kudium/project.md' });
   expect(() => validateWorkspaceManifest(manifest)).not.toThrow();
 });
 
@@ -331,4 +331,47 @@ it('preserves permission errors while reading a manifest instead of calling them
     denied.mockRestore();
     fs.rmSync(folder, { recursive: true, force: true });
   }
+});
+
+it('preserves a project knowledge reference and includes changes in review', () => {
+  const manifest = validateWorkspaceManifest({ version: 1, project: { knowledge: 'docs/PROJECT.md' } });
+  expect(JSON.parse(serializeWorkspaceManifest(manifest)).project.knowledge).toBe('docs/PROJECT.md');
+  expect(diffWorkspaceManifest({ version: 1 }, manifest).project).toEqual(['knowledge: (unset) → docs/PROJECT.md']);
+});
+
+it.each(['../project.md', '/tmp/project.md', 'C:\\project.md', 'notes.json', 'https://example.com/project.md'])(
+  'rejects an invalid project knowledge reference: %s', knowledge => {
+    expect(() => validateWorkspaceManifest({ version: 1, project: { knowledge } })).toThrow();
+  }
+);
+
+it('omits redundant default URLs while preserving distinct home URLs, query strings and fragments', () => {
+  const original = { version: 1 as const, tabs: [
+    { url: 'https://www.programmingadvice.com/', defaultURL: 'https://www.programmingadvice.com/', title: 'Homepage' },
+    { url: 'https://example.com', defaultURL: 'https://example.com/' },
+    { url: 'https://example.com/docs', defaultURL: 'https://example.com/' },
+    { url: 'https://example.com/?page=2', defaultURL: 'https://example.com/?page=1' },
+    { url: 'https://example.com/#section', defaultURL: 'https://example.com/' },
+  ] };
+  const serialized = JSON.parse(serializeWorkspaceManifest(original));
+  expect(serialized.tabs).toEqual([
+    { url: 'https://www.programmingadvice.com/', title: 'Homepage' },
+    { url: 'https://example.com/' },
+    { url: 'https://example.com/docs', defaultURL: 'https://example.com/' },
+    { url: 'https://example.com/?page=2', defaultURL: 'https://example.com/?page=1' },
+    { url: 'https://example.com/#section', defaultURL: 'https://example.com/' },
+  ]);
+  expect(original.tabs[0].defaultURL).toBe(original.tabs[0].url);
+  expect(serializeWorkspaceManifest(serialized)).toBe(serializeWorkspaceManifest(original));
+});
+
+it('reports precise JSON syntax and unsupported-field locations without quoting private values', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-diagnostics-'));
+  try {
+    fs.writeFileSync(path.join(root, 'kudium.workspace.json'), '{\n  "version": 1,\n  "project": {\n    "unsupported": "private-value"\n  }\n}');
+    expect(() => readWorkspaceManifest(root)).toThrow('kudium.workspace.json:4:5:');
+    try { readWorkspaceManifest(root); } catch (error) { expect((error as Error).message).not.toContain('private-value'); }
+    fs.writeFileSync(path.join(root, 'kudium.workspace.json'), '{\n  "version": 1,\n}');
+    expect(() => readWorkspaceManifest(root)).toThrow('kudium.workspace.json:3:1:');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

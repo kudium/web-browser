@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { gitOperation } from './projectGitOperation';
 import { restoreProjectWorkspace, WorkspaceMutation } from './projectWorkspaceRestore';
 import type { ProjectWorkspaceSync } from './projectWorkspaceSync';
-import { readWorkspaceManifest } from './workspaceManifest';
+import { readWorkspaceManifest, serializeWorkspaceManifest } from './workspaceManifest';
 import { workspaceAccess } from './aiWorkspaceAccess';
 import {
   app,
@@ -467,6 +467,7 @@ export function registerSiteDeveloperLibrary(
             'editor',
             'repository',
             'open-link',
+            'review-workspace',
             'folder',
           ].includes(action)
         )
@@ -603,10 +604,42 @@ export function registerSiteDeveloperLibrary(
       if (isGroupLocked(current)) throw new Error('Unlock this group to use its project.');
     };
     if (action === 'link' && linking) throw new Error('Finish linking the current project first.');
-    const resume = action === 'link' ? workspace?.sync.suspend(key) : undefined;
+    const resume = action === 'link' || action === 'review-workspace' ? workspace?.sync.suspend(key) : undefined;
     if (action === 'link') linking = true;
     let definitions: ReturnType<typeof readWorkspaceManifest>;
     try {
+      check();
+      if (action === 'get' || action === 'review-workspace') workspace?.sync.inspectFile(key);
+      if (action === 'review-workspace') {
+        if (!workspace) throw new Error('Project configuration is unavailable.');
+        const folder = validateGroup(key);
+        const reviewCheck = () => { check(); if (validateGroup(key) !== folder) throw new Error('The linked project changed during review.'); };
+        const previous = workspace.sync.previousManifest(key);
+        const manifest = readWorkspaceManifest(folder);
+        if (!manifest) throw new Error('kudium.workspace.json is unavailable.');
+        const saved = projectScripts(key, folder, { action: 'list' });
+        const removedScripts = (previous?.scripts || []).filter(old => !(manifest.scripts || []).some(next => next.id === old.id || next.name === old.name && next.command === old.command))
+          .flatMap(old => saved.filter(script => script.scope === 'project' && script.name === old.name && script.command === old.command));
+        const state = terminals.request(key, { action: 'list' });
+        const removedTerminals = (previous?.terminals || []).filter(old => !(manifest.terminals || []).some(next => next.name === old.name))
+          .flatMap(old => state.tabs.filter(tab => !tab.running && tab.name === old.name && (tab.cwd || '.') === (old.cwd || '.')));
+        await restoreProjectWorkspace(host, id, folder, tabs, workspace.update, reviewCheck, {
+          mode: () => workspaceAccess(host).mode(), change: mode => workspaceAccess(host).change(mode), assertChange: () => workspaceAccess(host).assertChange(),
+        }, { updating: true, removalDetail: [...removedScripts.map(script => `Remove script: ${script.name}`), ...removedTerminals.map(tab => `Remove stopped terminal: ${tab.name}`)].join('\n') });
+        reviewCheck();
+        if (serializeWorkspaceManifest(readWorkspaceManifest(folder) || { version: 1 }) !== serializeWorkspaceManifest(manifest)) throw new Error('The configuration changed during review. Review it again.');
+        for (const script of removedScripts) {
+          const current = projectScripts(key, folder, { action: 'list' }).find(item => item.id === script.id);
+          if (current && current.name === script.name && current.command === script.command) projectScripts(key, folder, { action: 'delete', id: script.id });
+        }
+        for (const tab of removedTerminals) {
+          const current = terminals.request(key, { action: 'list' }).tabs.find(item => item.id === tab.id);
+          if (current && !current.running && current.name === tab.name && current.cwd === tab.cwd) terminals.request(key, { action: 'remove', tab: tab.id });
+        }
+        terminals.restoreDefinitions(key, manifest.terminals || []);
+        workspace.sync.accept(key, folder, manifest);
+        return projectAction(host, key, 'get', check);
+      }
       const result = await projectAction(
         host, key, action, check, editorId, folderPath,
         aiGroups(tabs()).find((group) => group.id === key),
@@ -622,6 +655,7 @@ export function registerSiteDeveloperLibrary(
       if (action === 'link' || action === 'unlink') terminals.prune();
       if (action === 'link' && definitions?.terminals) terminals.restoreDefinitions(key, definitions.terminals);
       const notice = workspace?.sync.notice(key);
+      if (result) result.workspacePending = workspace?.sync.pending(key);
       if (result && notice) result.instructionsNotice = [...new Set([result.instructionsNotice, notice].filter(Boolean))].join('\n');
       return result;
     } finally {

@@ -39,3 +39,17 @@ it('shares project changes, watches once and ignores requests overtaken by linki
   offSecond();
   expect(stop).toHaveBeenCalledTimes(1);
 });
+
+it('refreshes only the active source whose Git catalog changed', async () => {
+  let changed: (id?: string) => void = () => {};
+  const load = jest.fn().mockResolvedValue(linked);
+  const store = createDeveloperProjectStore(load, refresh => { changed = refresh; return () => {}; });
+  const offOne = store.subscribe('one', () => {});
+  const offTwo = store.subscribe('two', () => {});
+  await Promise.resolve();
+  load.mockClear();
+  changed('one');
+  await Promise.resolve();
+  expect(load.mock.calls).toEqual([['one']]);
+  offOne(); offTwo();
+});

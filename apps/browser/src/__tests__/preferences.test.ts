@@ -782,3 +782,11 @@ it('opens Bitwarden through the trusted store request with the requested group s
     (getExtensionProfiles as jest.Mock).mockReturnValue([]);
   }
 });
+
+it('defaults auto-collapse to one hour and validates independent mode and minute settings', () => {
+  expect(defaultPreferences.autoCollapseGroups).toBe('after-inactivity');
+  expect(defaultPreferences.autoCollapseGroupsAfterMinutes).toBe(60);
+  expect(validatePreferences({ autoCollapseGroups: 'end-of-day', autoCollapseGroupsAfterMinutes: 7 })).toEqual({ autoCollapseGroups: 'end-of-day', autoCollapseGroupsAfterMinutes: 7 });
+  expect(validatePreferences({ autoCollapseGroups: 'never' })).toEqual({ autoCollapseGroups: 'never' });
+  for (const minutes of [0, -1, 10081, 1.5, NaN]) expect(() => validatePreferences({ autoCollapseGroupsAfterMinutes: minutes })).toThrow();
+});

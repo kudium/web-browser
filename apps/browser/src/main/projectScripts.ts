@@ -8,6 +8,9 @@ import type {
   ProjectScriptRequest,
 } from '../browser/developerProject';
 import { writePrivateFile } from './privateFile';
+import type { WorkspaceScript } from '../browser/workspaceManifest';
+
+const restoredWorkspaces = new Set<string>();
 
 const listeners = new Set<() => void>();
 export function onProjectScriptsChanged(listener: () => void) {
@@ -26,7 +29,7 @@ const filename = () =>
 const keyFor = (group: string, folder: string) =>
   JSON.stringify([group, folder]);
 export function validScriptRequest(
-  value: unknown
+  value: unknown,
 ): value is ProjectScriptRequest {
   if (!value || typeof value !== 'object') return false;
   const request = value as ProjectScriptRequest;
@@ -37,7 +40,7 @@ export function validScriptRequest(
       request.ids.length > 0 &&
       request.ids.length <= 64 &&
       request.ids.every(
-        (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)
+        (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id),
       )
     );
   const validId = (id: unknown) =>
@@ -62,7 +65,7 @@ export function validScriptRequest(
       !!request.command.trim() &&
       request.command.length <= 4096 &&
       !Array.from(request.name + request.command).some(
-        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
       )
     );
   return false;
@@ -80,7 +83,7 @@ function read(): Store {
       throw new Error('Invalid script settings.');
     const safe = (
       items: unknown,
-      scope: 'project' | 'global'
+      scope: 'project' | 'global',
     ): ProjectScript[] =>
       Array.isArray(items)
         ? items
@@ -89,7 +92,7 @@ function read(): Store {
                 item &&
                 typeof item.id === 'string' &&
                 item.scope === scope &&
-                validScriptRequest({ ...item, action: 'save' })
+                validScriptRequest({ ...item, action: 'save' }),
             )
             .slice(0, 64)
         : [];
@@ -99,7 +102,7 @@ function read(): Store {
         Object.entries(value.projects).map(([key, items]) => [
           key,
           safe(items, 'project'),
-        ])
+        ]),
       ),
     };
   } catch (error) {
@@ -109,10 +112,50 @@ function read(): Store {
   }
 }
 
+/** Recover missing declarations when an already-linked project is first opened.
+ * Never run commands or replace local edits. Relinking handles later file changes
+ * through the ordinary workspace review. Remember recovery before notifying UI,
+ * so deleting a script cannot immediately reimport it from a pending JSON save.
+ */
+export function restoreMissingProjectScripts(
+  group: string,
+  folder: string,
+  definitions: WorkspaceScript[],
+) {
+  const key = keyFor(group, folder);
+  if (!definitions.length || restoredWorkspaces.has(key)) return;
+  const store = read();
+  const local = store.projects[key] || [];
+  const additions: ProjectScript[] = [];
+  for (const definition of definitions) {
+    if (
+      local.some(
+        (script) =>
+          script.name === definition.name ||
+          script.command === definition.command,
+      )
+    )
+      continue;
+    if (local.length + additions.length + store.global.length >= 64) break;
+    additions.push({
+      id: randomUUID(),
+      name: definition.name,
+      command: definition.command,
+      scope: 'project',
+    });
+  }
+  if (additions.length) {
+    store.projects[key] = [...local, ...additions];
+    writePrivateFile(filename(), JSON.stringify(store));
+  }
+  restoredWorkspaces.add(key);
+  if (additions.length) listeners.forEach((listener) => listener());
+}
+
 export function projectScripts(
   group: string,
   folder: string,
-  request: ProjectScriptRequest
+  request: ProjectScriptRequest,
 ): ProjectScript[] {
   if (
     !validScriptRequest(request) ||
@@ -154,7 +197,7 @@ export function projectScripts(
 }
 export function savedProjectScript(group: string, folder: string, id: string) {
   const script = projectScripts(group, folder, { action: 'list' }).find(
-    (item) => item.id === id
+    (item) => item.id === id,
   );
   if (!script || !validScriptRequest({ action: 'save', ...script }))
     throw new Error('This script is no longer available.');
@@ -165,7 +208,7 @@ export function savedProjectScript(group: string, folder: string, id: string) {
 export function importProjectScripts(
   group: string,
   folder: string,
-  candidates: ProjectScriptCandidate[]
+  candidates: ProjectScriptCandidate[],
 ) {
   const store = read();
   const key = keyFor(group, folder);
@@ -193,7 +236,7 @@ export function importProjectScripts(
   });
   if (local.length + store.global.length + additions.length > 64)
     throw new Error(
-      'Select fewer commands. A project supports up to 64 saved scripts including shared scripts.'
+      'Select fewer commands. A project supports up to 64 saved scripts including shared scripts.',
     );
   if (additions.length) {
     store.projects[key] = [...local, ...additions];

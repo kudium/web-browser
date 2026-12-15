@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { parse as parseSourceJSON, tokenize } from 'jju';
 import {
   WORKSPACE_MANIFEST_FILE,
   WORKSPACE_MANIFEST_MAX_BYTES,
@@ -45,6 +46,73 @@ export function workspaceManifestPath(folder: string) {
   return path.join(folder, WORKSPACE_MANIFEST_FILE);
 }
 
+export class WorkspaceManifestError extends Error {
+  constructor(
+    message: string,
+    readonly line: number,
+    readonly column: number,
+  ) {
+    super(`${WORKSPACE_MANIFEST_FILE}:${line}:${column}: ${message}`);
+    this.name = 'WorkspaceManifestError';
+  }
+}
+function manifestError(contents: string, error: Error, syntax = false) {
+  let offset = 0;
+  if (syntax) {
+    try {
+      parseSourceJSON(contents, { mode: 'json' });
+    } catch (reason) {
+      const position = reason as { row?: number; column?: number };
+      return new WorkspaceManifestError(
+        'not valid JSON. Check commas, quotes and brackets.',
+        position.row || 1,
+        position.column || 1,
+      );
+    }
+  } else {
+    const field = error.message.match(
+      /\b(?:version|group|project|tabs|scripts|terminals|siteSettings|skills|developer|ai)(?:\[\d+\]|\.[a-zA-Z][\w-]*)*/,
+    )?.[0];
+    const pointer =
+      field
+        ?.match(/[a-zA-Z][\w-]*|\d+/g)
+        ?.map((part) => (/^\d+$/.test(part) ? Number(part) : part)) || [];
+    const unsupported = error.message.match(/unsupported key "([^"]+)"/)?.[1];
+    if (unsupported) pointer.push(unsupported);
+    try {
+      const tokens = tokenize(contents, { mode: 'json' }) as {
+        raw: string;
+        type: string;
+        stack: (string | number)[];
+        value?: string;
+      }[];
+      for (const token of tokens) {
+        const path =
+          token.type === 'key' ? [...token.stack, token.value] : token.stack;
+        if (
+          !['whitespace', 'newline'].includes(token.type) &&
+          JSON.stringify(path) === JSON.stringify(pointer)
+        )
+          break;
+        offset += token.raw.length;
+      }
+      if (offset >= contents.length) offset = 0;
+    } catch {
+      /* Deeply malformed structures retain a safe document-level location. */
+    }
+  }
+  const prefix = contents.slice(0, offset);
+  const line = prefix.split('\n').length;
+  const column = offset - prefix.lastIndexOf('\n');
+  return new WorkspaceManifestError(
+    syntax
+      ? 'not valid JSON. Check commas, quotes and brackets.'
+      : error.message,
+    line,
+    column,
+  );
+}
+
 /** The manifest in the folder, validated; undefined when there is none. */
 export function readWorkspaceManifest(
   folder: string,
@@ -57,17 +125,22 @@ export function readWorkspaceManifest(
   try {
     parsed = JSON.parse(contents);
   } catch (error) {
-    throw new Error(
-      `${WORKSPACE_MANIFEST_FILE} is not valid JSON: ${(error as Error).message}`,
-    );
+    throw manifestError(contents, error as Error, true);
   }
-  return validateWorkspaceManifest(parsed);
+  try {
+    return validateWorkspaceManifest(parsed);
+  } catch (error) {
+    throw manifestError(contents, error as Error);
+  }
 }
 
 const cache = new Map<
   string,
   { mtimeMs: number; size: number; manifest?: WorkspaceManifest }
 >();
+export function invalidateWorkspaceManifest(folder: string) {
+  cache.delete(workspaceManifestPath(folder));
+}
 const writers = new Set<
   (folder: string, manifest: WorkspaceManifest) => void
 >();
@@ -118,6 +191,12 @@ function writeAtomic(file: string, contents: string, mode?: number) {
 /** Stable key order so browser edits produce readable diffs in version control. */
 export function serializeWorkspaceManifest(manifest: WorkspaceManifest) {
   const canonical = validateWorkspaceManifest(manifest);
+  canonical.tabs = canonical.tabs?.map(({ defaultURL, ...tab }) => ({
+    ...tab,
+    ...(defaultURL !== undefined && defaultURL !== tab.url
+      ? { defaultURL }
+      : {}),
+  }));
   const ordered: Record<string, unknown> = {
     version: WORKSPACE_MANIFEST_VERSION,
   };

@@ -87,7 +87,7 @@ it('uses the workspace review for panel links and folder drops, and preserves th
   const sender = { id: 101, mainFrame, on: jest.fn(), removeListener: jest.fn(), send: jest.fn() };
   const host = { webContents: sender, isDestroyed: () => false } as any;
   const resume = jest.fn();
-  const sync = { suspend: jest.fn(() => resume), onNotice: () => () => {}, notice: () => undefined } as any;
+  const sync = { suspend: jest.fn(() => resume), onNotice: () => () => {}, notice: () => undefined, pending: () => false, inspectFile: () => {} } as any;
   const update = jest.fn();
   const restore = jest.spyOn(workspaceRestore, 'restoreProjectWorkspace').mockResolvedValue({ name: 'Team', slug: 'team' });
   const action = jest.spyOn(projects, 'projectAction').mockImplementation(async (_host, _key, request, check, _editor, _folder, _group, beforeLink) => {
@@ -571,4 +571,27 @@ it('opens repository links as new group tabs through the shared tab factory', as
     (isGroupLocked as jest.Mock).mockReturnValue(true);
     await expect(handler({ sender, senderFrame: mainFrame }, 'home', { action: 'open-repository-link', target: 'pulls' })).rejects.toThrow('Unlock');
   } finally { dispose(); linked.mockRestore(); read.mockRestore(); fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+it('reviews external workspace changes in place and preserves pending changes when declined', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-review-'));
+  const manifest = { version: 1, scripts: [{ id: 'dev', name: 'Dev', command: 'npm run dev' }] };
+  fs.writeFileSync(path.join(root, 'kudium.workspace.json'), JSON.stringify(manifest));
+  const mainFrame = {};
+  const sender = { id: 1201, mainFrame, on: jest.fn(), removeListener: jest.fn(), send: jest.fn() };
+  const host = { webContents: sender, isDestroyed: () => false } as any;
+  const sync = { suspend: () => () => {}, onNotice: () => () => {}, notice: () => undefined, pending: () => true, inspectFile: jest.fn(), previousManifest: () => manifest, accept: jest.fn() } as any;
+  const folder = jest.spyOn(projects, 'linkedProjectFolder').mockReturnValue(root);
+  const action = jest.spyOn(projects, 'projectAction').mockResolvedValue({ path: root, name: 'Project', available: true });
+  const restore = jest.spyOn(workspaceRestore, 'restoreProjectWorkspace').mockRejectedValueOnce(new Error('Project restore cancelled.')).mockResolvedValue(undefined);
+  const dispose = registerSiteDeveloperLibrary(host, () => tabs, () => undefined, { sync, update: jest.fn() });
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(([name]) => name === 'site-developer-project').at(-1)![1];
+  try {
+    await expect(handler({ sender, senderFrame: mainFrame }, 'home', 'review-workspace')).rejects.toThrow('cancelled');
+    expect(sync.accept).not.toHaveBeenCalled();
+    await handler({ sender, senderFrame: mainFrame }, 'home', 'review-workspace');
+    expect(restore).toHaveBeenLastCalledWith(host, 'home', root, expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Object), expect.objectContaining({ updating: true }));
+    expect(sync.accept).toHaveBeenCalledWith(expect.any(String), root, expect.objectContaining(manifest));
+    expect(action.mock.calls.every(call => call[2] === 'get')).toBe(true);
+  } finally { dispose(); restore.mockRestore(); action.mockRestore(); folder.mockRestore(); fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -247,7 +247,7 @@ without the user's task authorization.
 ## Workspace manifest (`kudium.workspace.json`)
 
 ```text
-get_workspace_config {tabId}            → file if present, else generated from the browser
+get_workspace_config {tabId}            → manifest plus scoped projectKnowledge Markdown reference data
 apply_workspace_config {tabId, manifest} → one native diff review; ai block confirmed separately
 setup_project {folder, manifest?}        → create/reuse group, link folder, open tabs, register scripts
 get_preferences / set_preferences {preferences, reason}

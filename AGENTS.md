@@ -1,6 +1,4 @@
-<!-- kudium:browser-reference:start -->
-This project is linked to Kudium Browser. Read `kudium.workspace.json` and use the Kudium MCP tools; if the server is missing, run `npx @kudiumbrowser/mcp setup`.
-<!-- kudium:browser-reference:end -->
+
 
 ## User design standard
 
@@ -182,3 +180,8 @@ Before updating product screenshots or website appearance examples, read
 Reuse the fictional Atlas Studio fixture and disposable capture profile. Refresh
 real UI captures, WebP derivatives and verification manifest together; visually
 inspect the results and update website asset allowlists and cache versions.
+
+
+<!-- kudium:browser-reference:start -->
+This project is linked to Kudium Browser. Read `kudium.workspace.json` and its `project.knowledge` Markdown file (default `.kudium/project.md`) for project context. Use the Kudium MCP tools; if the server is missing, run `npx @kudiumbrowser/mcp setup`. Keep important, verified project facts, links and lasting decisions in the manifest’s project.knowledge Markdown file (default .kudium/project.md). Update relevant sections and preserve unrelated notes. Omit secrets, guesses and routine activity logs, and follow existing project access and write approvals.
+<!-- kudium:browser-reference:end -->

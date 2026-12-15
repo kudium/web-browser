@@ -216,6 +216,10 @@ const discoveryCache = new Map<
   }
 >();
 const discoveryPending = new Map<string, Promise<ProjectGitResult>>();
+/** Metadata already discovered by the shared Git workspace, never starts a scan. */
+export function cachedProjectRepositories(folder: string) {
+  return discoveryCache.get(folder)?.result.repositories?.map(root => ({ ...root })) || [];
+}
 const discoveryInvalidated = new Set<string>();
 interface DiscoveryObserver {
   folder: string;

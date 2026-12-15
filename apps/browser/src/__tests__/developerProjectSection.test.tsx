@@ -431,3 +431,28 @@ it('keeps folder management in the Files options without eager project actions',
   expect(screen.queryByRole('menuitem', { name: 'Change folder…' })).toBeNull();
   expect(screen.queryByRole('menuitem', { name: 'Unlink project' })).toBeNull();
 });
+
+it('opens knowledge in the existing file editor and repository URLs only after selection', async () => {
+  const files = jest.spyOn(filesView, 'DeveloperFiles').mockImplementation(props => <div data-testid="linked-file">{props.openFileRequest?.path}</div>);
+  try {
+    project.mockResolvedValue({ ...linked, links: [
+      { id: 'file:kudium.workspace.json', label: 'kudium.workspace.json', path: 'kudium.workspace.json' },
+      { id: 'file:.kudium/project.md', label: 'Project knowledge', path: '.kudium/project.md' },
+      { id: 'repository:services/api', label: 'services/api', url: 'https://github.com/example/api' },
+    ] });
+    const rendered = render(<Theme><DeveloperProjectSection sourceId="project-links" active /></Theme>);
+    const trigger = await screen.findByRole('button', { name: 'Project links' });
+    project.mockClear();
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    await screen.findByRole('menuitem', { name: 'kudium.workspace.json' });
+    expect(project).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'services/api' }));
+    await waitFor(() => expect(project).toHaveBeenCalledWith('project-links', 'open-link', 'repository:services/api'));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project knowledge' }));
+    expect(await screen.findByTestId('linked-file')).toHaveTextContent('.kudium/project.md');
+    expect(project).not.toHaveBeenCalledWith('project-links', 'open-link', 'file:.kudium/project.md');
+    rendered.unmount();
+  } finally { files.mockRestore(); }
+});

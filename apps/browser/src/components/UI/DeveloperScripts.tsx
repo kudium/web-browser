@@ -8,6 +8,7 @@ import {
   IconButton,
   Select,
   TextField,
+  Tooltip,
 } from '@radix-ui/themes';
 import {
   Play,
@@ -49,6 +50,7 @@ export function DeveloperScripts({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [commandTooltip, setCommandTooltip] = useState<string>();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -286,7 +288,11 @@ export function DeveloperScripts({
     scripts.filter((script) => script.scope === target);
   return (
     <>
-      <DropdownMenu.Root>
+      <DropdownMenu.Root
+        onOpenChange={(shown) => {
+          if (!shown) setCommandTooltip(undefined);
+        }}
+      >
         <DropdownMenu.Trigger>
           <Button
             size="1"
@@ -316,16 +322,29 @@ export function DeveloperScripts({
                     {target === 'project' ? 'This project' : 'All projects'}
                   </DropdownMenu.Label>
                   {entries(target).map((script) => (
-                    <DropdownMenu.Item
+                    <Tooltip
                       key={script.id}
-                      title={script.command}
-                      onSelect={() => run(script.id)}
+                      open={commandTooltip === script.id}
+                      content={script.command}
+                      className="developer-script-command-tooltip"
                     >
-                      <Play size={12} />
-                      <span className="developer-script-menu-name">
-                        {script.name}
-                      </span>
-                    </DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        aria-description={script.command}
+                        onFocus={() => setCommandTooltip(script.id)}
+                        onBlur={() => setCommandTooltip(undefined)}
+                        onPointerEnter={() => setCommandTooltip(script.id)}
+                        onPointerLeave={(event) => {
+                          if (!event.currentTarget.matches(':focus-visible'))
+                            setCommandTooltip(undefined);
+                        }}
+                        onSelect={() => run(script.id)}
+                      >
+                        <Play size={12} />
+                        <span className="developer-script-menu-name">
+                          {script.name}
+                        </span>
+                      </DropdownMenu.Item>
+                    </Tooltip>
                   ))}
                 </div>
               ) : null,
@@ -729,11 +748,18 @@ export function DeveloperScripts({
                   >
                     {loading ? (
                       <>
-                        <LoaderCircle size={12} className="loading-spinner" aria-hidden="true" />
+                        <LoaderCircle
+                          size={12}
+                          className="loading-spinner"
+                          aria-hidden="true"
+                        />
                         Loading scripts…
                       </>
                     ) : (
-                      <>{importMessage || `${scripts.length} saved ${scripts.length === 1 ? 'script' : 'scripts'}`}</>
+                      <>
+                        {importMessage ||
+                          `${scripts.length} saved ${scripts.length === 1 ? 'script' : 'scripts'}`}
+                      </>
                     )}
                   </span>
                   <div>

@@ -179,7 +179,7 @@ export async function transferGroup(
       sessionIconEmoji: data.group?.emoji,
       sessionHomeURL: data.group?.homeURL,
       tabPinned: page.pinned === true,
-      tabDefaultURL: page.defaultURL,
+      tabDefaultURL: page.defaultURL ?? page.url,
       pinned: true,
     }));
   if (projectFolder) {

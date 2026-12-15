@@ -171,3 +171,10 @@ it('never automatically links a portable export to the Downloads-like containing
   const {linkProjectFolder}=require('../main/developerProject');
   expect(linkProjectFolder).not.toHaveBeenCalled();
 });
+
+it('uses the saved tab URL as home when a compact workspace omits defaultURL', async () => {
+  fs.writeFileSync(file, JSON.stringify({ version: 1, group: { name: 'Compact' }, tabs: [{ title: 'Example', url: source.url }] }));
+  (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
+  const result = await transferGroup(host, () => [source], 'import', 'space', file);
+  expect(result?.tabs[0]).toMatchObject({ url: source.url, tabDefaultURL: source.url });
+});

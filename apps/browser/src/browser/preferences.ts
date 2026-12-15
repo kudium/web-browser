@@ -37,6 +37,8 @@ export interface BrowserPreferences {
   nestedLinkTabs: boolean;
   automaticPictureInPicture: boolean;
   showUnpinnedGroups: boolean;
+  autoCollapseGroups: 'after-inactivity' | 'end-of-day' | 'never';
+  autoCollapseGroupsAfterMinutes: number;
   addressBarPlacement: 'sidebar' | 'header';
   personalDataAutofill: boolean;
   personalDataAutofillOnFocus: boolean;
@@ -102,6 +104,8 @@ export const defaultPreferences: BrowserPreferences = {
   nestedLinkTabs: true,
   automaticPictureInPicture: false,
   showUnpinnedGroups: false,
+  autoCollapseGroups: 'after-inactivity',
+  autoCollapseGroupsAfterMinutes: 60,
   addressBarPlacement: 'sidebar',
   personalDataAutofill: true,
   personalDataAutofillOnFocus: true,
@@ -231,6 +235,8 @@ export const preferenceControls: PreferenceControl[] = [
       'Show a separate section below pinned groups. When off, all groups appear together above the divider.',
     kind: 'toggle',
   },
+  { key: 'autoCollapseGroups', section: 'appearance', title: 'Auto-collapse inactive groups', description: 'Keep the sidebar tidy. Tabs stay loaded, and active groups stay open.', kind: 'select', options: [{label:'After inactivity',value:'after-inactivity'},{label:'End of day',value:'end-of-day'},{label:'Never',value:'never'}] },
+  { key: 'autoCollapseGroupsAfterMinutes', section: 'appearance', title: 'Inactive group duration', description: 'Minutes before an inactive group collapses.', kind: 'number', min: 1, max: 10080 },
   {
     key: 'showLinkPreview',
     section: 'appearance',

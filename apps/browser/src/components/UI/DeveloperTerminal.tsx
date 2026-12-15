@@ -476,7 +476,7 @@ export function DeveloperTerminal({
       if (event.group === group && event.error) setError(event.error);
       if (
         event.group === group &&
-        (event.exitCode !== undefined || event.stopped)
+        (event.exitCode !== undefined || event.stopped || event.definitionsChanged)
       )
         requestRef.current({ action: 'list' });
     });
@@ -659,7 +659,7 @@ export function DeveloperTerminal({
                 role="tab"
                 aria-selected={state.selected === tab.id}
                 tabIndex={state.selected === tab.id ? 0 : -1}
-                title={`${tab.name}${
+                title={`${tab.name} · ${tab.cwd || '.'}${
                   tab.running
                     ? ' · Running'
                     : tab.restored
@@ -718,6 +718,7 @@ export function DeveloperTerminal({
                   aria-hidden="true"
                 />
                 <span className="developer-terminal-tab-name">{tab.name}</span>
+                {tab.cwd && tab.cwd !== '.' && <span className="developer-terminal-tab-directory" aria-hidden="true">{tab.cwd}</span>}
               </button>
               <button
                 type="button"

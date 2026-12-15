@@ -61,7 +61,7 @@ export interface WorkspaceAI {
 export interface WorkspaceManifest {
   version: typeof WORKSPACE_MANIFEST_VERSION;
   group?: WorkspaceGroup;
-  project?: { path?: string; editor?: string };
+  project?: { path?: string; editor?: string; knowledge?: string };
   tabs?: WorkspaceTab[];
   scripts?: WorkspaceScript[];
   terminals?: WorkspaceTerminal[];
@@ -154,11 +154,14 @@ export function validateWorkspaceManifest(value: unknown): WorkspaceManifest {
   }
   if (root.project !== undefined) {
     const project = record(root.project, 'project');
-    keys(project, ['path', 'editor'], 'project');
+    keys(project, ['path', 'editor', 'knowledge'], 'project');
     manifest.project = {
       ...(project.path !== undefined ? { path: relativePath(project.path, 'project.path') } : {}),
       ...(project.editor !== undefined ? { editor: text(project.editor, 'project.editor', 60)! } : {}),
+      ...(project.knowledge !== undefined ? { knowledge: relativePath(project.knowledge, 'project.knowledge') } : {}),
     };
+    if (manifest.project.knowledge && (!/\.(md|markdown)$/i.test(manifest.project.knowledge) || /^[a-z][a-z\d+.-]*:/i.test(manifest.project.knowledge)))
+      fail('project.knowledge must reference a Markdown file inside the project.');
   }
   if (root.tabs !== undefined) {
     manifest.tabs = list(root.tabs, 'tabs', 500).map((entry, index) => {
@@ -323,7 +326,7 @@ export function manifestFromBrowserState(state: WorkspaceBrowserState): Workspac
       url: tab.url,
       ...(tab.title ? { title: tab.title } : {}),
       ...(tab.pinned ? { pinned: true } : {}),
-      ...(tab.defaultURL ? {defaultURL:tab.defaultURL} : {}),
+      ...(tab.defaultURL && tab.defaultURL !== tab.url ? {defaultURL:tab.defaultURL} : {}),
     })),
     scripts: state.scripts.map((script) => {
       const existing = fileScripts.find((entry) =>
@@ -395,6 +398,8 @@ export function diffWorkspaceManifest(
   }
   if (next.project?.editor && next.project.editor !== before.project?.editor)
     diff.project.push(`editor: ${before.project?.editor ?? '(unset)'} → ${next.project.editor}`);
+  if (next.project?.knowledge && next.project.knowledge !== before.project?.knowledge)
+    diff.project.push(`knowledge: ${before.project?.knowledge ?? '(unset)'} → ${next.project.knowledge}`);
   (next.tabs || []).forEach((tab) => {
     const open = (before.tabs || []).find((entry) => workspaceURLsEqual(entry.url, tab.url));
     if (!open) diff.tabs.open.push(tab);

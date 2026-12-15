@@ -1,6 +1,7 @@
 import { AI_SUGGESTIONS_INSTRUCTION } from '../browser/aiSuggestions';
 import { AI_RICH_DISCOVERY_HINT } from '../browser/aiRichResponses';
 import { AI_GROUP_CONTEXT_DEFAULT, type AIGroupContextPolicy } from '../browser/aiGroupContextPolicy';
+import { PROJECT_KNOWLEDGE_RULE } from './projectKnowledge';
 
 /** Stable core rules stay available; full workflow guides load with their tools. */
 const AI_CORE_PROMPT =
@@ -16,6 +17,6 @@ const AI_CORE_PROMPT =
   AI_SUGGESTIONS_INSTRUCTION;
 
 export function aiSystemPrompt(richResponses = true, groupContextPolicy: AIGroupContextPolicy = AI_GROUP_CONTEXT_DEFAULT) {
-  return AI_CORE_PROMPT + ` Group context policy: ${groupContextPolicy}. set_scope handles any required local approval; ask-per-session requests group-switching permission once for this AI session. ` + (richResponses ? AI_RICH_DISCOVERY_HINT : '');
+  return AI_CORE_PROMPT + ` ${PROJECT_KNOWLEDGE_RULE} Group context policy: ${groupContextPolicy}. set_scope handles any required local approval; ask-per-session requests group-switching permission once for this AI session. ` + (richResponses ? AI_RICH_DISCOVERY_HINT : '');
 }
 export const AI_SYSTEM_PROMPT = aiSystemPrompt();

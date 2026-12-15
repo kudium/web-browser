@@ -8,6 +8,7 @@ import {
   onProjectScriptsChanged,
   savedProjectScript,
   validScriptRequest,
+  restoreMissingProjectScripts,
 } from '../main/projectScripts';
 
 let mockRoot: string;
@@ -16,6 +17,18 @@ beforeEach(() => {
   mockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'project-scripts-'));
 });
 afterEach(() => fs.rmSync(mockRoot, { recursive: true, force: true }));
+it('recovers workspace scripts once, preserves local edits and does not reimport a deletion', () => {
+  const folder = path.join(mockRoot, 'workspace');
+  const local = projectScripts('one', folder, { action: 'save', name: 'Dev', command: 'npm run custom-dev', scope: 'project' })[0];
+  const definitions = [{ id: 'dev', name: 'Dev', command: 'npm run dev' }, { id: 'test', name: 'Test', command: 'npm test' }];
+  restoreMissingProjectScripts('one', folder, definitions);
+  const scripts = projectScripts('one', folder, { action: 'list' });
+  expect(scripts).toEqual([local, expect.objectContaining({ name: 'Test', command: 'npm test' })]);
+  projectScripts('one', folder, { action: 'delete', id: scripts[1].id });
+  restoreMissingProjectScripts('one', folder, definitions);
+  expect(projectScripts('one', folder, { action: 'list' })).toEqual([local]);
+  expect(projectScripts('two', folder, { action: 'list' })).toEqual([]);
+});
 it('persists project commands separately by group and folder while making globals available everywhere', () => {
   const local = projectScripts('one', '/code/a', {
     action: 'save',

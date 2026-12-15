@@ -19,6 +19,7 @@ import {
   workspaceURLsEqual,
 } from '../browser/workspaceManifest';
 import { linkedProjectFolder } from './developerProject';
+import { readProjectKnowledge, ProjectKnowledge, PROJECT_KNOWLEDGE_FILE } from './projectKnowledge';
 import { projectScripts } from './projectScripts';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
 import {
@@ -57,6 +58,8 @@ export interface AIWorkspaceContext {
   groupId: string | null;
   mode: AIAccessMode;
   check: () => void;
+  /** Revalidates Developer folder access for the addressed group. */
+  checkProject: (folder: string) => void;
   /** Opens a URL in the group of `sourceTabId` through the ordinary new_tab tool. */
   openTab: (url: string, sourceTabId: string) => Promise<{ tabId?: string }>;
   /** Creates a group with its first website through the ordinary create_group tool. */
@@ -186,7 +189,7 @@ export async function applyWorkspace(
       context.check();
       if (typeof opened.tabId === 'string') {
         outcome.openedTabIds.push(opened.tabId);
-        if (tab.pinned && context.updateGroup) await context.updateGroup([{ id: opened.tabId, changes: { tabPinned: true } }]);
+        if (context.updateGroup) await context.updateGroup([{ id: opened.tabId, changes: { tabDefaultURL: tab.defaultURL ?? tab.url, ...(tab.pinned ? { tabPinned: true } : {}) } }]);
       }
     }
     if (diff.tabs.pin.length && context.updateGroup) {
@@ -203,6 +206,7 @@ export async function applyWorkspace(
     else {
       const existing = () => projectScripts(groupId, folder, { action: 'list' });
       diff.scripts.add.forEach((script) => {
+        if (existing().some(saved => saved.scope === 'project' && saved.name === script.name && saved.command === script.command)) return;
         projectScripts(groupId, folder, { action: 'save', name: script.name, command: script.command, scope: 'project' });
         outcome.scripts.added += 1;
       });
@@ -275,7 +279,9 @@ function writeManifestIfAllowed(folder: string | undefined, manifest: WorkspaceM
     return undefined;
   }
   try {
-    writeWorkspaceManifest(folder, manifest);
+    const existing = readWorkspaceManifest(folder);
+    const knowledge = manifest.project?.knowledge || existing?.project?.knowledge;
+    writeWorkspaceManifest(folder, knowledge ? { ...manifest, project: { ...manifest.project, knowledge } } : manifest);
     return workspaceManifestPath(folder);
   } catch (error) {
     notes.push(`${WORKSPACE_MANIFEST_FILE} could not be written: ${(error as Error).message}`);
@@ -365,7 +371,7 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
       `Set up project “${groupName}”?`,
       `${folder}\n\n${existing ? `Reuse the linked group “${existing.name}”.` : `Create the group “${groupName}” and link this folder.`}\n\n${describeWorkspaceDiff(diff, { includeAI: true })}${
         writes
-          ? `\n\nWrites ${WORKSPACE_MANIFEST_FILE}, a one-line AGENTS.md reference and a .mcp.json entry holding only the bridge command (no token).`
+          ? `\n\nWrites ${WORKSPACE_MANIFEST_FILE}, a compact AGENTS.md reference and a .mcp.json bridge entry (no token). Creates a project knowledge Markdown template only when missing; existing notes are preserved.`
           : ''
       }`,
       existing ? 'Apply' : 'Set up project',
@@ -389,7 +395,7 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
         groupId = created.groupId;
         sourceTabId = created.tabId;
         opened = [created.tabId];
-        if (first.pinned && context.updateGroup) await context.updateGroup([{ id: created.tabId, changes: { tabPinned: true } }]);
+        if (context.updateGroup) await context.updateGroup([{ id: created.tabId, changes: { tabDefaultURL: first.defaultURL ?? first.url, ...(first.pinned ? { tabPinned: true } : {}) } }]);
         diff.tabs.open = rest;
         diff.group = [];
       }
@@ -430,6 +436,12 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
   }
   const current = workspaceFromBrowser(context.tabs(), groupId, folder, file);
   if (name === 'get_workspace_config') {
+    let projectKnowledge: ProjectKnowledge | undefined;
+    if (folder) {
+      try { projectKnowledge = readProjectKnowledge(folder, file, () => { context.check(); context.checkProject(folder); }); }
+      catch { projectKnowledge = { path: file?.project?.knowledge || PROJECT_KNOWLEDGE_FILE, notice: 'Project knowledge is unavailable.' }; }
+    }
+    context.check();
     return {
       groupId,
       linked: !!folder,
@@ -437,6 +449,7 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
       ...(folder ? { path: workspaceManifestPath(folder) } : {}),
       ...(fileError ? { fileError } : {}),
       manifest: file || current,
+      ...(projectKnowledge ? { projectKnowledge } : {}),
       ...(file ? { browser: current } : {}),
     };
   }

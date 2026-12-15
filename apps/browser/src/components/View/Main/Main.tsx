@@ -9,7 +9,7 @@ import {
 import { Tooltip } from '../../UI/Tooltip';
 import { useRapidDoubleClick } from '../../../utils/hooks/useRapidDoubleClick';
 import type { SidebarMenuRequest } from '../../../browser/sidebarActions';
-import { useGroupExpansion } from '../../../utils/hooks/useGroupExpansion';
+import { useGroupExpansion, groupExpansionKey } from '../../../utils/hooks/useGroupExpansion';
 import { useSpaceScope } from '../../../utils/hooks/useSpaceScope';
 import { SpaceScopePicker } from '../../UI/SpaceScopePicker';
 import { EMPTY_SPACE_SCOPE, type SpaceScope } from '../../../utils/spaceScope';
@@ -565,6 +565,9 @@ export function Main() {
   const [folderHoverPreviews, setFolderHoverPreviews] = useState(true);
   const [nestedLinkTabs, setNestedLinkTabs] = useState(true);
   const [showUnpinnedGroups, setShowUnpinnedGroups] = useState(false);
+  const [autoCollapseGroups, setAutoCollapseGroups] = useState<BrowserPreferences['autoCollapseGroups']>('after-inactivity');
+  const [autoCollapseGroupsAfterMinutes, setAutoCollapseGroupsAfterMinutes] = useState(60);
+  const touchGroupActivity = useRef<(item: IApp) => void>(() => {});
   const preview = useAnchoredPreview();
   const { target: previewTarget, close: closePreview } = preview;
   const [preferredAddressBarPlacement, setAddressBarPlacement] = useState<
@@ -1401,6 +1404,7 @@ export function Main() {
         return;
       }
       const destination = item.favorite ? active.id : item.spaceId || 'default';
+      touchGroupActivity.current(item);
       setRestingSpaces(previous => {
         if (!previous.has(destination)) return previous;
         const next = new Set(previous);
@@ -1959,6 +1963,8 @@ export function Main() {
       folderHoverPreviews?: boolean;
       nestedLinkTabs?: boolean;
       showUnpinnedGroups?: boolean;
+      autoCollapseGroups?: BrowserPreferences['autoCollapseGroups'];
+      autoCollapseGroupsAfterMinutes?: number;
       addressBarPlacement?: 'sidebar' | 'header';
       addressBarFullUrl?: boolean;
       showLinkPreview?: boolean;
@@ -1975,6 +1981,8 @@ export function Main() {
       setTabDisplayMode(preferences.tabDisplayMode || 'horizontal');
       setFolderHoverPreviews(preferences.folderHoverPreviews !== false);
       setNestedLinkTabs(preferences.nestedLinkTabs !== false);
+      setAutoCollapseGroups(preferences.autoCollapseGroups || 'after-inactivity');
+      setAutoCollapseGroupsAfterMinutes(preferences.autoCollapseGroupsAfterMinutes || 60);
       setShowUnpinnedGroups(
         preferences.showUnpinnedGroups === true ||
           windowWorkspace.state()?.kind === 'temporary'
@@ -3417,7 +3425,12 @@ export function Main() {
     );
   };
   const rapidRename = useRapidDoubleClick();
-  const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)));
+  const activeCollapseKeys = useMemo(() => {
+    const ids = new Set([selected?.id, split?.left, split?.right].filter(Boolean));
+    return [...new Set(appList.filter(tab => ids.has(tab.id)).map(groupExpansionKey))];
+  }, [selected?.id, split?.left, split?.right, appList]);
+  const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)), { mode: autoCollapseGroups, minutes: autoCollapseGroupsAfterMinutes, activeKeys: activeCollapseKeys });
+  touchGroupActivity.current = groupExpansion.touch;
   const revealSearchTab = (result: IApp, inGroup = false) => {
     const current = AppManager.getAll();
     const tab = current.find(item => item.id === result.id);
@@ -3642,6 +3655,10 @@ export function Main() {
       <ContextMenu.Root key={item.id} menu={() => renderGroupMenu(item)} onOpenChange={setMenuOpen}>
         <div
           className="sidebar-group"
+          onPointerEnter={() => groupExpansion.interact(item, true)}
+          onPointerLeave={event => { if (!event.currentTarget.contains(document.activeElement)) groupExpansion.interact(item, false); }}
+          onFocusCapture={() => groupExpansion.interact(item, true)}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) groupExpansion.interact(item, false); }}
           data-favorite-key={item.favorite ? favoriteKey(item, 'group') : undefined}
           data-favorite-placement={item.favorite ? favoritePlacement(favoriteKey(item, 'group')) : undefined}
           data-folder-view={folderView || undefined}

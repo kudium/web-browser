@@ -15,9 +15,18 @@ import type {
 import { writePrivateFile } from './privateFile';
 import { projectTerminalDirectory } from './projectTerminalDirectory';
 import type { WorkspaceTerminal } from '../browser/workspaceManifest';
+import { cachedWorkspaceManifest } from './workspaceManifest';
 
 const terminalListeners = new Set<(group: string) => void>();
 const instances = new Set<ProjectTerminals>();
+const pendingDefinitions = new Map<string, Set<object>>();
+export function projectWorkspaceReviewPending(group: string, folder: string) { return pendingDefinitions.has(JSON.stringify([group, folder])); }
+export function setProjectTerminalReviewPending(group: string, folder: string, owner: object, pending: boolean) {
+  const key = JSON.stringify([group, folder]);
+  const owners = pendingDefinitions.get(key) || new Set<object>();
+  if (pending) owners.add(owner); else owners.delete(owner);
+  if (owners.size) pendingDefinitions.set(key, owners); else pendingDefinitions.delete(key);
+}
 export function releaseAIProjectCommands(owner: string) {
   instances.forEach((terminals) => terminals.releaseOwner(owner));
 }
@@ -69,6 +78,7 @@ type DirectoryCheck = {
   lastCheck: number;
 };
 export class ProjectTerminals {
+  private loadedDefinitions = new Set<string>();
   private groups = new Map<string, Workspace>();
 
   private hosts = new Set<BrowserWindow>();
@@ -771,6 +781,12 @@ export class ProjectTerminals {
       workspace = { folder, open: false, height: 220, selected: '', tabs: [] };
       this.groups.set(group, workspace);
     }
+    const definitionsKey = JSON.stringify([group, folder]);
+    if (!this.loadedDefinitions.has(definitionsKey) && !pendingDefinitions.has(definitionsKey)) {
+      this.loadedDefinitions.add(definitionsKey);
+      const definitions = cachedWorkspaceManifest(folder)?.terminals;
+      if (definitions?.length) this.restoreDefinitions(group, definitions, true);
+    }
     const create = () => {
       if (workspace!.tabs.length >= 8)
         throw new Error('Each group can have up to eight terminals.');
@@ -957,6 +973,10 @@ export class ProjectTerminals {
         name: tab.name,
         running: tab.running,
         restored: tab.restored,
+        cwd: (() => {
+          const relative = path.relative(folder, tab.cwd || folder);
+          return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? '.' : relative.split(path.sep).join('/') || '.';
+        })(),
         ...(tab.command ? { command: { ...tab.command } } : {}),
       })),
       selected: workspace.selected,
@@ -987,11 +1007,13 @@ export class ProjectTerminals {
   }
 
   /** Restore tab definitions only; attaching an interactive shell remains a user action. */
-  restoreDefinitions(group: string, definitions: WorkspaceTerminal[]) {
+  restoreDefinitions(group: string, definitions: WorkspaceTerminal[], missingOnly = false) {
     if (!definitions.length) return;
+    this.loadedDefinitions.add(JSON.stringify([group, this.folderFor(group)]));
     this.request(group, { action: 'list' });
     const workspace = this.groups.get(group)!;
     const root = fs.realpathSync(workspace.folder);
+    const before = JSON.stringify(workspace.tabs.map(tab => [tab.id, tab.name, tab.cwd, tab.restored]));
     const matched = new Set<Session>();
     for (const definition of definitions) {
       const existing = workspace.tabs.find(
@@ -999,7 +1021,7 @@ export class ProjectTerminals {
       );
       if (existing) {
         matched.add(existing);
-        if (existing.running) continue;
+        if (existing.running || missingOnly) continue;
       } else if (workspace.tabs.length >= 8) continue;
       let cwd = root;
       try {
@@ -1036,7 +1058,10 @@ export class ProjectTerminals {
       matched.add(tab);
       if (!workspace.selected) workspace.selected = tab.id;
     }
-    this.save();
+    if (before !== JSON.stringify(workspace.tabs.map(tab => [tab.id, tab.name, tab.cwd, tab.restored]))) {
+      this.save();
+      this.hosts.forEach(host => { if (!host.isDestroyed()) host.webContents.send('site-developer-terminal-data', { group, definitionsChanged: true, sequence: 0 }); });
+    }
   }
 }
 

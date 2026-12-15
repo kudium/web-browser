@@ -846,3 +846,20 @@ it('reopens a restored tab at the project root when its saved subdirectory was d
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('loads terminal declarations on the first request without spawning and preserves removal', () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-terminal-load-')));
+  fs.mkdirSync(path.join(folder, 'web'));
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify({ version: 1, terminals: [{ name: 'Web', cwd: 'web' }, { name: 'Shell', cwd: '.' }] }));
+  const terminals = new ProjectTerminals(host, () => folder);
+  try {
+    const state = terminals.request('group', { action: 'list' });
+    expect(state.tabs.map(tab => tab.name)).toEqual(['Web', 'Shell']);
+    expect(state.tabs.every(tab => tab.restored && !tab.running)).toBe(true);
+    expect(terminals.definitions('group')).toEqual([{ name: 'Web', cwd: 'web' }, { name: 'Shell', cwd: '.' }]);
+    expect(spawn).not.toHaveBeenCalled();
+    terminals.request('group', { action: 'remove', tab: state.tabs[0].id });
+    expect(terminals.request('group', { action: 'list' }).tabs.map(tab => tab.name)).toEqual(['Shell']);
+    expect(spawn).not.toHaveBeenCalled();
+  } finally { terminals.dispose(); fs.rmSync(folder, { recursive: true, force: true }); }
+});

@@ -1,4 +1,5 @@
 import { aiFormFields, verifyAIForm } from '../browser/aiForm';
+import { readProjectKnowledge, projectKnowledgeMessage } from './projectKnowledge';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import { aiActivityToolMetadata, aiActivityDebugCapture } from './aiActivityDebug';
 import { AIActivityLogStore, aiTransferLogMetadata } from '../browser/aiActivityLog';
@@ -3812,6 +3813,13 @@ return function registerScopedAI(
           groupId: executionState().groupId,
           mode: effectiveAccessMode(),
           check,
+          checkProject: (folder) => {
+            check();
+            if (!tab) throw new Error('Choose an available group tab.');
+            const project = aiDeveloperProjectAccess(host, tab.id);
+            project.check();
+            if (project.folder !== folder) throw new Error('Project folder changed.');
+          },
           openTab: async (url, sourceTabId) =>
             (await tool('new_tab', { tabId: sourceTabId, url }, signal, privateBinding)) as {
               tabId?: string;
@@ -6965,6 +6973,23 @@ return function registerScopedAI(
       aiContextBudget(settings.endpoint, aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model)) * 2,
       taskId || recovery ? undefined : currentChat.taskMemory
     );
+    // Only the selected, authorized Developer folder contributes reference data.
+    // Resumed requests already carry their original context.
+    let projectMessages: ReturnType<typeof projectKnowledgeMessage> = [];
+    if (!recovery && executionState().groupId !== null && !parseCollectionReference(executionState().groupId!)) {
+      try {
+        const source = scopeTab();
+        if (source) {
+          const project = aiDeveloperProjectAccess(host, source);
+          const check = () => {
+            signal.throwIfAborted(); project.check();
+            if (project.group !== executionState().groupId) throw new Error('Project group changed.');
+          };
+          check();
+          projectMessages = projectKnowledgeMessage(readProjectKnowledge(project.folder, cachedWorkspaceManifest(project.folder), check));
+        }
+      } catch { /* Unavailable project notes do not interrupt a chat request. */ }
+    }
     if (aiEngine(settings.engine) !== 'direct') {
       const harness = aiEngine(settings.engine);
       const harnessName = harness === 't3' ? 'T3 Code' : 'OpenCode';
@@ -7004,7 +7029,7 @@ return function registerScopedAI(
         const revoke = () => {connection?.dispose(); controllers.release(owner);};
         signal.addEventListener('abort', revoke, {once:true});
         const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,
-          prompt:prompt || 'Continue the current task.', attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
+          prompt:[...projectMessages.map(message => message.content), prompt || 'Continue the current task.'].join('\n\n'), attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
           system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.`,
           onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
         };
@@ -7051,6 +7076,7 @@ return function registerScopedAI(
           Intl.DateTimeFormat().resolvedOptions().timeZone
         }.`,
       },
+      ...projectMessages,
       ...historyContext.messages,
       {
         role: 'user',

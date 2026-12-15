@@ -81,6 +81,7 @@ beforeEach(() => {
     groupId: G1,
     mode: 'standard',
     check: () => {},
+    checkProject: () => {},
     openTab: async (url, source) => {
       calls.push(`open ${url} from ${source}`);
       const id = `t${tabs.length + 1}`;
@@ -157,6 +158,7 @@ it('applies a manifest after one review, confirms the ai block separately and wr
     'approval on',
     'update [{"id":"t1","changes":{"groupDisplay":"folder"}}]',
     'open http://localhost:8000/docs from t1',
+    'update [{"id":"t2","changes":{"tabDefaultURL":"http://localhost:8000/docs"}}]',
     'update [{"id":"t1","changes":{"tabPinned":true}}]',
     'update [{"id":"t1","changes":{"aiTrusted":true}},{"id":"t2","changes":{"aiTrusted":true}}]',
     'access full',
@@ -212,8 +214,10 @@ it('sets up a new project: review, create group, link, open the rest, write file
   expect(calls).toEqual([
     'approval on',
     'create Delight http://localhost:5173/',
+    'update [{"id":"n1","changes":{"tabDefaultURL":"http://localhost:5173/"}}]',
     `link n1 ${root}`,
     'open http://localhost:8000/docs from n1',
+    'update [{"id":"t3","changes":{"tabDefaultURL":"http://localhost:8000/docs"}}]',
     'approval off',
   ]);
   expect(result).toMatchObject({ groupId: G2, tabIds: ['n1', 't3'], folder: root, scripts: { added: 1, changed: 0 }, aiApplied: false });
@@ -276,4 +280,32 @@ it('exposes Favorites layout to AI and changes it only after the existing review
   dialog.mockResolvedValueOnce({ response: 1 });
   await expect(run('set_preferences', { preferences: { favoritesLayout: 'list' }, reason: 'Show Favorites vertically' })).resolves.toEqual({ changed: true, keys: ['favoritesLayout'] });
   expect(updatePreferences).toHaveBeenCalledWith({ favoritesLayout: 'list' });
+});
+
+it('returns knowledge separately, guarded by Developer access and fresh on each request', async () => {
+  links.set(G1, root);
+  fs.writeFileSync(path.join(root, 'PROJECT.md'), '# Knowledge\nWebsite: https://example.com');
+  fs.writeFileSync(path.join(root, 'kudium.workspace.json'), JSON.stringify({ version: 1, project: { knowledge: 'PROJECT.md' } }));
+  context.checkProject = jest.fn();
+  const result = await run('get_workspace_config');
+  expect(result).toMatchObject({ projectKnowledge: { path: 'PROJECT.md', content: '# Knowledge\nWebsite: https://example.com' } });
+  expect(context.checkProject).toHaveBeenCalledWith(root);
+  fs.writeFileSync(path.join(root, 'PROJECT.md'), '# Updated knowledge');
+  expect(await run('get_workspace_config')).toMatchObject({ projectKnowledge: { content: '# Updated knowledge' } });
+  context.checkProject = () => { throw new Error('Locked'); };
+  const denied = await run('get_workspace_config') as { projectKnowledge: { content?: string; notice?: string } };
+  expect(denied.projectKnowledge.content).toBeUndefined();
+  expect(denied.projectKnowledge.notice).toBeDefined();
+  expect(dialog).not.toHaveBeenCalled();
+});
+
+it('keeps the existing knowledge reference and notes when applying browser configuration', async () => {
+  links.set(G1, root);
+  preferences.writeBrowserInstructions = true;
+  fs.writeFileSync(path.join(root, 'PROJECT.md'), '# Keep these notes');
+  fs.writeFileSync(path.join(root, 'kudium.workspace.json'), JSON.stringify({ version: 1, project: { knowledge: 'PROJECT.md' } }));
+  dialog.mockResolvedValue({ response: 1 });
+  await run('apply_workspace_config', { manifest: { version: 1, tabs: [{ url: 'https://example.com' }] } });
+  expect(JSON.parse(fs.readFileSync(path.join(root, 'kudium.workspace.json'), 'utf8')).project.knowledge).toBe('PROJECT.md');
+  expect(fs.readFileSync(path.join(root, 'PROJECT.md'), 'utf8')).toBe('# Keep these notes');
 });

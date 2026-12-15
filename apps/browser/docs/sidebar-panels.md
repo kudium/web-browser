@@ -520,9 +520,24 @@ output, live processes and account credentials remain outside the manifest.
 
 Unlinking retains the portable JSON. Starting the browser leaves an existing
 manifest intact. External edits are checked before subsequent writes; conflicting
-changes show a notice in the project section and require relinking for review.
+changes use the existing project attention control for an in-place review.
+On startup or first opening an already-linked project, missing JSON script
+declarations are recovered into the shared script store without running commands.
+Existing local edits are retained. Terminal requests similarly load missing named
+definitions and safe relative directories, without starting shells or changing
+existing terminal sessions. Recovery runs once per linked project in the session,
+so deleting scripts or closing terminals does not immediately restore them again.
+Later external configuration changes use Review changes in the existing project attention popover. Nonrecursive folder watchers coalesce JSON changes for 150 ms and ignore browser-owned saves. Project metadata refreshes immediately; runnable configuration remains pending until its native diff is approved. Invalid JSON and unsupported fields include their line and column, with Open JSON available from that same popover. Script commands use hover/focus tooltips, and terminal tabs show safe relative directories.
 The AI's existing `get_workspace_config` tool reads this file, and the generated
 AGENTS.md reference points project agents to it and the Kudium MCP bridge.
+
+The manifest's `project.knowledge` references `.kudium/project.md` by default.
+Linking creates missing Markdown notes and updates the managed agent reference;
+opening older links adds the reference without replacing group settings. User
+notes survive sync, rename and unlink. The workspace tool returns bounded notes
+separately after Developer folder access checks, and new Chat requests include
+the selected project's notes as reference data. See
+[the workspace specification](specs/group-workspace-file.md) for limits and custom paths.
 
 ## Linking project folders
 
@@ -825,7 +840,18 @@ Explicit Dock back restores its column, while closing its window hides the panel
 ## Developer Git and project links
 
 The existing Developer project rail owns Pages, Files, Git, and Pull requests selection.
-Links opens the main-process project's cached named-link catalog. Git reuses
+Links opens the main-process project's cached named-link catalog.
+The Links menu includes existing `kudium.workspace.json` and referenced project
+knowledge files, followed by the root repository and other repositories already
+found by shared Git discovery. File links use `DeveloperFiles`' existing preview
+and editor request; custom knowledge paths are supported. Discovered repositories
+are labeled with their relative folder paths, and selected remotes are revalidated
+before opening. Missing files and unsafe paths are omitted. Opening the menu
+starts no scan, metadata request or network call. Git catalog events refresh only
+the affected active project's links. Long labels truncate with full tooltips;
+many repositories use the existing Radix menu scroll area.
+
+Git reuses
 the same linked-folder authorization and retained panel rather than adding a
 second repository or picker. See [Developer Git changes](specs/developer-git.md)
 for staging, diffs, commit/push behavior, limits, and verification.

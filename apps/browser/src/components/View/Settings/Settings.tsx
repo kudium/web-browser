@@ -1,4 +1,5 @@
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
+import { AutoCollapseGroupSetting } from '../../UI/AutoCollapseGroupSetting';
 import { WorkspaceAppearanceEditor } from '../../UI/WorkspaceAppearanceEditor';
 import { AddressBarSetting } from '../../UI/AddressBarSetting';
 import { HookIcon } from '../../UI/HookIcon';
@@ -281,10 +282,12 @@ export function Settings() {
   );
   useEffect(() => {
     let alive = true;
+    let receivedUpdate = false;
+    const unsubscribe = browser.onPreferences(value => { receivedUpdate = true; if (alive) setPreferences(value); });
     Promise.all([browser.preferences('get'), browser.preferenceAction('info')])
       .then(([saved, metadata]) => {
         if (!alive) return null;
-        setPreferences(saved);
+        if (!receivedUpdate) setPreferences(saved);
         setInfo(metadata as PreferenceInfo);
         setProfileId((metadata as PreferenceInfo).profiles[0]?.id || '');
         setReady(true);
@@ -293,7 +296,6 @@ export function Settings() {
       .catch((reason) => {
         if (alive) setError(String(reason));
       });
-    const unsubscribe = browser.onPreferences(setPreferences);
     return () => {
       alive = false;
       unsubscribe();
@@ -558,6 +560,7 @@ export function Settings() {
                 .filter(
                   (control) =>
                     control.section === item.id &&
+                    control.key !== 'autoCollapseGroupsAfterMinutes' &&
                     (control.key !== 'startPageURL' || preferences.startPage === 'custom' || !!filter) &&
                     !['personalDataAutofill', 'personalDataAutofillOnFocus'].includes(control.key) &&
                     item.id !== 'ai' &&
@@ -630,7 +633,8 @@ export function Settings() {
                         }}
                       />
                     )}
-                    {control.kind === 'select' && control.key !== 'addressBarPlacement' && (
+                    {control.key === 'autoCollapseGroups' && <AutoCollapseGroupSetting preferences={preferences} disabled={!ready || busy} onChange={save} onInvalid={setError} />}
+                    {control.kind === 'select' && control.key !== 'addressBarPlacement' && control.key !== 'autoCollapseGroups' && (
                       <Select.Root
                         value={String(preferences[control.key])}
                         disabled={!ready || busy}

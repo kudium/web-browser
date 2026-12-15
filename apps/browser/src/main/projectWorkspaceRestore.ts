@@ -1,5 +1,5 @@
-import {getSiteSettings,updateSiteSettings} from './siteSettings';
-import {loginProfileKey} from '../utils/groups';
+import { getSiteSettings, updateSiteSettings } from './siteSettings';
+import { loginProfileKey } from '../utils/groups';
 import { linkedProjectFolder } from './developerProject';
 import { projectTerminalDefinitions } from './projectTerminal';
 import { randomUUID } from 'crypto';
@@ -29,7 +29,7 @@ import { showBrowserDialog } from './dialogs';
 
 export type WorkspaceMutation = (
   changes: { id: string; changes: Partial<IApp> }[],
-  additions?: IApp[]
+  additions?: IApp[],
 ) => Promise<void>;
 
 /** Import the file before linking can update it. Saved commands are never executed. */
@@ -44,7 +44,8 @@ export async function restoreProjectWorkspace(
     mode(): AIAccessMode;
     change(mode: AIAccessMode): void;
     assertChange(): void;
-  }
+  },
+  options: { updating?: boolean; removalDetail?: string } = {},
 ) {
   const manifest = readWorkspaceManifest(folder);
   if (!manifest) return undefined;
@@ -56,11 +57,11 @@ export async function restoreProjectWorkspace(
     checkAccess();
     if (
       serializeWorkspaceManifest(
-        readWorkspaceManifest(folder) || { version: 1 }
+        readWorkspaceManifest(folder) || { version: 1 },
       ) !== original
     )
       throw new Error(
-        'The project configuration changed. Link the folder again to review it.'
+        'The project configuration changed. Link the folder again to review it.',
       );
   };
   const current = workspaceFromBrowser(tabs(), groupId, folder, manifest);
@@ -78,27 +79,35 @@ export async function restoreProjectWorkspace(
   }
   if (current.terminals.length + addedTerminals > 8)
     throw new Error(
-      'A group can have up to eight terminals. Close unused terminal tabs or reduce the project terminal definitions before linking.'
+      'A group can have up to eight terminals. Close unused terminal tabs or reduce the project terminal definitions before linking.',
     );
   current.ai = { ...current.ai, mode: access.mode() };
   const diff = diffWorkspaceManifest(current, manifest);
-  const hooks = (manifest.developer || []).filter(({origin,config}) =>
-    (config.before || config.after || config.css || config.hooks?.length) &&
-    JSON.stringify(config) !== JSON.stringify(getSiteSettings(loginProfileKey(source),origin).developer));
+  const hooks = (manifest.developer || []).filter(
+    ({ origin, config }) =>
+      (config.before || config.after || config.css || config.hooks?.length) &&
+      JSON.stringify(config) !==
+        JSON.stringify(
+          getSiteSettings(loginProfileKey(source), origin).developer,
+        ),
+  );
   const signal = new AbortController();
   const closed = () => signal.abort();
   host.once('closed', closed);
   try {
-    if (!workspaceDiffEmpty(diff) || hooks.length) {
+    if (!workspaceDiffEmpty(diff) || hooks.length || options.removalDetail) {
       const answer = await showBrowserDialog(host, {
         type: 'question',
         signal: signal.signal,
         title: 'Project configuration',
-        message: `Restore “${manifest.group?.name || current.group?.name || 'Project'}”?`,
-        detail: `Restore this folder's saved setup into the selected group. Existing tabs are kept. Running terminals keep their current directories. Scripts are saved without running them.\n\n${describeWorkspaceDiff(diff, { includeAI: true })}${hooks.length ? `\n${hooks.length} hook configurations will be imported disabled for review.` : ''}`,
+        message: `${options.updating ? 'Update' : 'Restore'} “${manifest.group?.name || current.group?.name || 'Project'}”?`,
+        detail: `${options.updating ? 'Apply workspace changes. Scripts stay stopped; running terminals keep their directories.' : "Restore this folder's saved setup into the selected group. Existing tabs are kept. Running terminals keep their current directories. Scripts are saved without running them."}\n\n${describeWorkspaceDiff(diff, { includeAI: true })}${options.removalDetail ? `\n${options.removalDetail}` : ''}${hooks.length ? `\n${hooks.length} hook configurations will be imported disabled for review.` : ''}`,
         technicalDetail: original,
         technicalDetailLabel: 'Review manifest',
-        buttons: ['Cancel', 'Restore project'],
+        buttons: [
+          'Cancel',
+          options.updating ? 'Apply changes' : 'Restore project',
+        ],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
@@ -106,7 +115,7 @@ export async function restoreProjectWorkspace(
       check();
       if (answer.response !== 1)
         throw new Error(
-          'Project restore cancelled. The folder was not linked.'
+          'Project restore cancelled. The folder was not linked.',
         );
     }
     check();
@@ -120,6 +129,11 @@ export async function restoreProjectWorkspace(
       groupId,
       mode: access.mode(),
       check,
+      checkProject: (requestedFolder) => {
+        check();
+        if (requestedFolder !== folder)
+          throw new Error('Project folder changed.');
+      },
       openTab: async () => {
         throw new Error('Use the shared workspace import.');
       },
@@ -134,7 +148,7 @@ export async function restoreProjectWorkspace(
       withApproval: async (run) => run(),
       applyGroupTabs: async (next, changes) => {
         const members = tabs().filter(
-          (tab) => !tab.archived && aiGroupId(tab) === groupId
+          (tab) => !tab.archived && aiGroupId(tab) === groupId,
         );
         const representative = members[0];
         if (!representative)
@@ -145,7 +159,7 @@ export async function restoreProjectWorkspace(
           changes: {
             ...patch,
             ...(changes.tabs.pin.some((pin) =>
-              workspaceURLsEqual(pin.url, tab.url)
+              workspaceURLsEqual(pin.url, tab.url),
             )
               ? { tabPinned: true }
               : {}),
@@ -161,7 +175,7 @@ export async function restoreProjectWorkspace(
           icon: '',
           pinned: true,
           tabPinned: tab.pinned === true,
-          tabDefaultURL: tab.defaultURL,
+          tabDefaultURL: tab.defaultURL ?? tab.url,
           restorationId: undefined,
           openerTabId: undefined,
           parentTabId: undefined,
@@ -181,7 +195,15 @@ export async function restoreProjectWorkspace(
     await applyAIBlock(context, groupId, manifest, diff);
     await applyWorkspace(context, groupId, manifest, diff, folder);
     check();
-    hooks.forEach(({origin,config}) => updateSiteSettings(loginProfileKey(source),origin,{developer:{...config,enabled:false,hooks:config.hooks?.map(hook => ({...hook,enabled:false}))}}));
+    hooks.forEach(({ origin, config }) =>
+      updateSiteSettings(loginProfileKey(source), origin, {
+        developer: {
+          ...config,
+          enabled: false,
+          hooks: config.hooks?.map((hook) => ({ ...hook, enabled: false })),
+        },
+      }),
+    );
     const group = aiGroups(tabs()).find((entry) => entry.id === groupId);
     return group ? { name: group.name, slug: group.slug } : undefined;
   } finally {

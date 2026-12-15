@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.55', date: '2026-12-15', title: 'Project knowledge and clearer Developer tools',
+    highlights: [
+      ['Keep project knowledge alongside your code', 'Linked projects can keep durable facts, decisions and public links in .kudium/project.md, referenced by the workspace JSON and AGENTS.md. Chat and project tools read scoped notes, and AI instructions encourage verified updates while preserving existing notes.'],
+      ['Open project files and repositories quickly', 'Developer’s Links menu opens the workspace JSON and project knowledge in the existing file editor. Repositories found by shared Git discovery appear with their relative folder names.'],
+      ['Load saved scripts and terminal definitions', 'Already-linked projects recover missing workspace scripts and named terminal directories without running commands. Terminal tabs show their relative directory, and script commands are available on hover or keyboard focus.'],
+      ['Review workspace changes in place', 'Local JSON edits refresh project metadata and offer a compact configuration review without choosing the folder again. Validation errors identify their line and column, and the JSON can be opened directly to fix them.'],
+      ['Keep inactive groups tidy', 'Auto-collapse inactive groups after an hour by default, choose a minute-based duration, collapse at the end of the local day, or select Never. Active groups stay expanded, and collapsing keeps their tabs loaded. The scheduler shares the reminder system’s single-deadline timer and does not poll.'],
+      ['Keep workspace files concise', 'Tab default URLs are omitted when they match the current URL. Different home URLs remain explicit, and imports preserve the home URL.'],
+    ],
+  },
+  {
     version: '1.0.54', date: '2026-12-15', title: 'Clearer changes, calmer panels and faster navigation',
     highlights: [
       ['Review code changes comfortably', 'The Developer commit preview adds syntax highlighting, search, word wrapping and a context menu. File lists and previews use one scroll area, action buttons stay clear of scrollbars, and unified diffs show one line-number column. Command-F searches inside the file editor.'],

@@ -17,7 +17,7 @@ const manifest = () => JSON.parse(read('kudium.workspace.json'));
 
 it('writes the manifest group, a one-line AGENTS.md reference and the bridge entry, idempotently', () => {
   updateBrowserProjectContext(root, 'group-id', { name: 'Website', slug: 'website' });
-  expect(manifest()).toEqual({ version: 1, group: { name: 'Website', slug: 'website' } });
+  expect(manifest()).toEqual({ version: 1, project: { knowledge: '.kudium/project.md' }, group: { name: 'Website', slug: 'website' } });
   expect(read('kudium.workspace.json')).not.toContain('group-id');
   expect(read('AGENTS.md')).toContain(AGENTS_REFERENCE);
   expect(read('AGENTS.md')).not.toContain('BROWSER.md');
@@ -44,6 +44,7 @@ it('keeps user-authored manifest keys and other MCP servers', () => {
   updateBrowserProjectContext(root, 'one', { name: 'First', slug: 'first' });
   expect(manifest()).toEqual({
     version: 1,
+    project: { knowledge: '.kudium/project.md' },
     group: { name: 'First', slug: 'first' },
     tabs: [{ url: 'http://localhost:5173/' }],
     scripts: [{ id: 'dev', name: 'Dev', command: 'pnpm dev' }],
@@ -54,6 +55,7 @@ it('keeps user-authored manifest keys and other MCP servers', () => {
   updateBrowserProjectContext(root, 'one', null);
   expect(manifest()).toEqual({
     version: 1,
+    project: { knowledge: '.kudium/project.md' },
     group: { name: 'Renamed', slug: 'renamed' },
     tabs: [{ url: 'http://localhost:5173/' }],
     scripts: [{ id: 'dev', name: 'Dev', command: 'pnpm dev' }],
@@ -134,5 +136,39 @@ it('only writes name and reference from runtime group objects', () => {
     id: 'internal-id',
     tabs: [{ id: 'page-id', icon: '', url: 'https://facebook.com/' }],
   } as any);
-  expect(manifest()).toEqual({ version: 1, group: { name: 'Video to edit', slug: 'video-to-edit' } });
+  expect(manifest()).toEqual({ version: 1, project: { knowledge: '.kudium/project.md' }, group: { name: 'Video to edit', slug: 'video-to-edit' } });
+});
+
+
+it('preserves project notes through refresh, rename and unlink', () => {
+  updateBrowserProjectContext(root, 'one', { name: 'First', slug: 'first' });
+  expect(read('.kudium/project.md')).toContain('## Links');
+  const notes = '# My project\nWebsite: https://example.com/\nDecisions: keep it simple.\n';
+  fs.writeFileSync(path.join(root, '.kudium/project.md'), notes);
+  updateBrowserProjectContext(root, 'one', { name: 'Ignored', slug: 'ignored' }, { preserveGroup: true });
+  expect(manifest().group.name).toBe('First');
+  updateBrowserProjectContext(root, 'one', { name: 'Renamed', slug: 'renamed' });
+  updateBrowserProjectContext(root, 'one', null);
+  expect(read('.kudium/project.md')).toBe(notes);
+  expect(manifest().project.knowledge).toBe('.kudium/project.md');
+});
+
+it('uses an existing custom knowledge reference without creating a second file', () => {
+  fs.writeFileSync(path.join(root, 'PROJECT.md'), '# Existing knowledge');
+  fs.writeFileSync(path.join(root, 'kudium.workspace.json'), JSON.stringify({version: 1, project: {knowledge: 'PROJECT.md'}}));
+  updateBrowserProjectContext(root, 'one', { name: 'First', slug: 'first' });
+  expect(read('PROJECT.md')).toBe('# Existing knowledge');
+  expect(exists('.kudium/project.md')).toBe(false);
+  expect(manifest().project.knowledge).toBe('PROJECT.md');
+});
+
+it('rejects a linked knowledge directory before modifying the manifest or agent instructions', () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-outside-'));
+  try {
+    fs.symlinkSync(outside, path.join(root, '.kudium'));
+    expect(() => updateBrowserProjectContext(root, 'one', { name: 'First', slug: 'first' })).toThrow('regular');
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(exists('AGENTS.md')).toBe(false);
+    expect(exists('kudium.workspace.json')).toBe(false);
+  } finally { fs.rmSync(outside, { recursive: true, force: true }); }
 });

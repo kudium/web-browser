@@ -7,15 +7,18 @@ export type ProjectAction =
   | 'editor'
   | 'repository'
   | 'open-link'
+  | 'review-workspace'
   | 'folder-permissions'
   | 'folder';
 export interface DeveloperProject {
   name: string;
   path: string;
   repository?: string;
-  links?: { id: string; label: string; url: string }[];
+  links?: { id: string; label: string; url?: string; path?: string }[];
   available: boolean;
   instructionsNotice?: string;
+  workspacePending?: boolean;
+  workspaceError?: { message: string; line?: number; column?: number };
   folderAccessBlocked?: boolean;
   permissionsSettingsAvailable?: boolean;
   breadcrumbs?: { name: string; path: string }[];
@@ -58,6 +61,7 @@ export interface ProjectTerminalTab {
   name: string;
   running: boolean;
   restored: boolean;
+  cwd?: string;
   command?: ProjectCommandReceipt;
 }
 export interface ProjectTerminalState {
@@ -71,6 +75,7 @@ export interface ProjectTerminalState {
   height: number;
 }
 export interface ProjectTerminalEvent {
+  definitionsChanged?: boolean;
   group: string;
   tab?: string;
   data?: string;

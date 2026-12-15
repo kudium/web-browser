@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import {
   useGroupExpansion,
   GROUP_EXPANSION_SAVE_DELAY,
+  groupExpansionKey,
 } from '../utils/hooks/useGroupExpansion';
 import { AppManager } from '../utils/AppManager';
 import type { IApp } from '../types';
@@ -235,4 +236,19 @@ test('fallback saves only after the settling delay, animation frame and followin
   request.mockRestore();
   cancel.mockRestore();
   jest.useRealTimers();
+});
+
+test('automatic collapse waits without model reads and saves only the inactive group chrome state', () => {
+  const active = tabs[2];
+  const { result } = renderHook(() => useGroupExpansion(tabs, jest.fn(), { mode: 'after-inactivity', minutes: 1, activeKeys: [groupExpansionKey(active)] }));
+  expect(jest.getTimerCount()).toBe(1);
+  act(() => jest.advanceTimersByTime(59000));
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(1000));
+  expect(result.current.isExpanded(base)).toBe(false);
+  expect(result.current.isExpanded(active)).toBe(true);
+  flush();
+  const saved = jest.mocked(AppManager.set).mock.calls.at(-1)![0];
+  expect(saved).toEqual(tabs.map(tab => (tab.spaceId === 'work' ? { ...tab, sessionChromeCollapsed: true } : tab)));
 });

@@ -17,6 +17,12 @@ import { openProjectEditor } from './projectEditors';
 import { openSystemTerminal } from './projectSystemTerminal';
 
 import { getBrowserPreferences } from './preferences';
+import { WORKSPACE_MANIFEST_FILE } from '../browser/workspaceManifest';
+import { cachedWorkspaceManifest, readWorkspaceManifest, WorkspaceManifestError } from './workspaceManifest';
+import { knowledgePath, PROJECT_KNOWLEDGE_FILE } from './projectKnowledge';
+import { cachedProjectRepositories } from './projectGit';
+import { restoreMissingProjectScripts } from './projectScripts';
+import { projectWorkspaceReviewPending } from './projectTerminal';
 
 const projectListeners = new Set<(key: string) => void>();
 export function onProjectChanged(listener: (key: string) => void) {
@@ -27,6 +33,118 @@ export function onProjectChanged(listener: (key: string) => void) {
 }
 function notifyProjectChanged(key: string) {
   projectListeners.forEach((listener) => listener(key));
+}
+type ProjectLink = NonNullable<DeveloperProject['links']>[number];
+const remoteCache = new Map<string, { time: number; url?: string }>();
+
+async function projectLinks(
+  folder: string,
+  repository: string | undefined,
+  check: () => void,
+  refreshId?: string,
+) {
+  const links: ProjectLink[] = [];
+  const manifest = cachedWorkspaceManifest(folder);
+  for (const [relative, label] of [
+    [WORKSPACE_MANIFEST_FILE, WORKSPACE_MANIFEST_FILE],
+    [
+      manifest?.project?.knowledge || PROJECT_KNOWLEDGE_FILE,
+      'Project knowledge',
+    ],
+  ]) {
+    try {
+      const file =
+        relative === WORKSPACE_MANIFEST_FILE
+          ? path.join(folder, relative)
+          : knowledgePath(folder, relative);
+      if (fs.lstatSync(file).isFile())
+        links.push({ id: `file:${relative}`, label, path: relative });
+    } catch {
+      /* Missing or unsafe files are not navigation targets. */
+    }
+  }
+  if (repository)
+    links.push({
+      id: 'repository',
+      label:
+        new URL(repository).hostname === 'github.com'
+          ? 'GitHub repository'
+          : 'Repository',
+      url: repository,
+    });
+  const roots = cachedProjectRepositories(folder)
+    .filter((root) => root.path)
+    .sort(
+      (a, b) =>
+        Number(`repository:${b.path}` === refreshId) -
+        Number(`repository:${a.path}` === refreshId),
+    );
+  const found: ProjectLink[] = [];
+  const controller = new AbortController();
+  // Bound remote metadata work independently of discovery. No menu-time scans,
+  // authentication or network calls, even for large multi-repository folders.
+  const timer = setTimeout(() => controller.abort(), 1500);
+  let cursor = 0;
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(4, roots.length) }, async () => {
+        while (cursor < roots.length && !controller.signal.aborted) {
+          const root = roots[cursor++];
+          check();
+          try {
+            const target = await fs.promises.realpath(
+              path.resolve(folder, root.path),
+            );
+            const relative = path.relative(folder, target);
+            if (
+              !relative ||
+              relative.startsWith(`..${path.sep}`) ||
+              relative === '..' ||
+              path.isAbsolute(relative)
+            )
+              continue;
+            const marker = await fs.promises.lstat(path.join(target, '.git'));
+            if (!marker.isDirectory() && !marker.isFile()) continue;
+            const id = `repository:${root.path}`;
+            let cached = remoteCache.get(target);
+            if (
+              id === refreshId ||
+              !cached ||
+              Date.now() - cached.time > 30000
+            ) {
+              const result = await run(
+                'git',
+                [
+                  '-C',
+                  target,
+                  'config',
+                  '--local',
+                  '--no-includes',
+                  '--get',
+                  'remote.origin.url',
+                ],
+                { timeout: 1500, maxBuffer: 8192, signal: controller.signal },
+              );
+              check();
+              cached = { time: Date.now(), url: repositoryURL(result.stdout) };
+              if (remoteCache.size >= 256)
+                remoteCache.delete(remoteCache.keys().next().value!);
+              remoteCache.set(target, cached);
+            }
+            if (cached.url)
+              found.push({ id, label: root.path, url: cached.url });
+          } catch {
+            /* Optional remote metadata cannot block the project tools. */
+          }
+        }
+      }),
+    );
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+  check();
+  return [...links, ...found.sort((a, b) => a.label.localeCompare(b.label))];
 }
 const run = promisify(execFile);
 const filename = () =>
@@ -50,6 +168,7 @@ function read(): Record<string, string> {
 export function linkedProjectFolder(key: string) {
   return read()[key];
 }
+export function linkedProjectFolders() { return read(); }
 export function linkProjectFolder(
   key: string,
   folder: string,
@@ -184,18 +303,6 @@ async function describe(folder: string): Promise<DeveloperProject> {
         }
       : {}),
     repository,
-    links: repository
-      ? [
-          {
-            id: 'repository',
-            label:
-              new URL(repository).hostname === 'github.com'
-                ? 'GitHub repository'
-                : 'Repository',
-            url: repository,
-          },
-        ]
-      : [],
     breadcrumbs: projectBreadcrumbs(folder),
   };
 }
@@ -259,6 +366,10 @@ export async function projectAction(
   if (!folder) return null;
   const project = await describe(folder);
   ensureAccess();
+  if (project.available && !project.folderAccessBlocked) {
+    try { readWorkspaceManifest(folder); }
+    catch (error) { project.workspaceError = { message: (error as Error).message, ...(error instanceof WorkspaceManifestError ? { line: error.line, column: error.column } : {}) }; }
+  }
   if (
     (action === 'get' || action === 'link') &&
     project.available &&
@@ -292,6 +403,17 @@ export async function projectAction(
     );
     return project;
   }
+  if (action === 'get' && project.available && !project.folderAccessBlocked && !projectWorkspaceReviewPending(key, folder)) {
+    ensureAccess();
+    restoreMissingProjectScripts(key, folder, cachedWorkspaceManifest(folder)?.scripts || []);
+  }
+  if (project.available && !project.folderAccessBlocked)
+    project.links = await projectLinks(
+      folder,
+      project.repository,
+      ensureAccess,
+      action === 'open-link' ? editorId : undefined,
+    );
   if (['get', 'link', 'unlink'].includes(action)) return project;
   if (!project.available)
     throw new Error(
@@ -317,7 +439,9 @@ export async function projectAction(
   } else if (action === 'open-link') {
     const link = project.links?.find((entry) => entry.id === editorId);
     if (!link) throw new Error('This project link is no longer available.');
-    await shell.openExternal(link.url);
+    ensureAccess();
+    if (link.path) await openProjectEditor(path.join(folder, link.path));
+    else if (link.url) await shell.openExternal(link.url);
   } else if (action === 'repository') {
     if (!project.repository)
       throw new Error('No web repository was found in this folder.');

@@ -7,7 +7,7 @@ interface ProjectSnapshot {
 }
 export function createDeveloperProjectStore(
   load: (sourceId: string) => Promise<DeveloperProject | null>,
-  watch?: (refresh: () => void) => () => void
+  watch?: (refresh: (id?: string) => void) => () => void,
 ) {
   const entries = new Map<
     string,
@@ -45,9 +45,10 @@ export function createDeveloperProjectStore(
         publish(id, { project: null, loading: false, error });
     }
   };
-  const refreshActive = () => {
+  const refreshActive = (sourceId?: string) => {
     entries.forEach((current, id) => {
-      if (current.listeners.size) refresh(id);
+      if (current.listeners.size && (sourceId === undefined || sourceId === id))
+        refresh(id);
     });
   };
   return {
@@ -81,10 +82,15 @@ export const developerProjectStore = createDeveloperProjectStore(
   (id) => window.electron.siteDeveloper.project(id, 'get'),
   (refresh) => {
     const stop = window.electron.siteDeveloper.onPagesChanged?.(refresh);
-    window.addEventListener('focus', refresh);
+    const stopGit = window.electron.siteDeveloper.onGitChanged?.((id) =>
+      refresh(id),
+    );
+    const focused = () => refresh();
+    window.addEventListener('focus', focused);
     return () => {
       stop?.();
-      window.removeEventListener('focus', refresh);
+      stopGit?.();
+      window.removeEventListener('focus', focused);
     };
-  }
+  },
 );

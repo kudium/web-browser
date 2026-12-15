@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  Fragment,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, DropdownMenu, IconButton, Popover } from '@radix-ui/themes';
@@ -14,6 +15,8 @@ import {
   Folder,
   FolderPlus,
   Files,
+  FileJson,
+  FileText,
   PanelTop,
   Terminal,
   Code2,
@@ -32,6 +35,7 @@ import { developerProjectStore } from '../../browser/developerProjectStore';
 import { PanelDropdownContent, PanelPopoverContent } from './PanelDialog';
 import type {
   ProjectAction,
+  DeveloperProject,
   ProjectEditors,
 } from '../../browser/developerProject';
 import { DeveloperGit } from './DeveloperGit';
@@ -304,17 +308,32 @@ export function DeveloperProjectSection({
   );
   const projectControls = project && (
     <div className="developer-project-management">
-      {(project.instructionsNotice || !project.available) && (
+      {(project.workspacePending ||
+        project.workspaceError ||
+        project.instructionsNotice ||
+        !project.available) && (
         <Popover.Root>
           <Popover.Trigger>
             <IconButton
               type="button"
               variant="ghost"
-              color="amber"
+              color={
+                project.workspacePending && !project.workspaceError
+                  ? 'gray'
+                  : 'amber'
+              }
               size="1"
-              className="developer-project-warning"
-              aria-label="Project needs attention"
-              title="Project needs attention"
+              className={`developer-project-warning${project.workspacePending && !project.workspaceError ? ' developer-project-pending' : ''}`}
+              aria-label={
+                project.workspacePending && !project.workspaceError
+                  ? 'Review project changes'
+                  : 'Project needs attention'
+              }
+              title={
+                project.workspacePending && !project.workspaceError
+                  ? 'Review project changes'
+                  : 'Project needs attention'
+              }
             >
               <AlertTriangle size={15} aria-hidden="true" />
             </IconButton>
@@ -324,11 +343,37 @@ export function DeveloperProjectSection({
             align="end"
             className="developer-project-status"
           >
-            <strong>Project needs attention</strong>
+            <strong>
+              {project.workspacePending && !project.workspaceError
+                ? 'Project configuration'
+                : 'Project needs attention'}
+            </strong>
             <p role="status">
-              {project.instructionsNotice ||
+              {project.workspaceError?.message ||
+                (project.workspacePending
+                  ? 'Workspace configuration changed.'
+                  : undefined) ||
+                project.instructionsNotice ||
                 'The linked folder is unavailable. Choose its new location to reconnect it.'}
             </p>
+            {project.workspaceError && !settingsOnly && (
+              <Popover.Close>
+                <Button
+                  size="1"
+                  variant="soft"
+                  color="gray"
+                  onClick={() => {
+                    setSourceRequest((previous) => ({
+                      path: 'kudium.workspace.json',
+                      token: (previous?.token || 0) + 1,
+                    }));
+                    selectView('files');
+                  }}
+                >
+                  Open JSON
+                </Button>
+              </Popover.Close>
+            )}
             {project.folderAccessBlocked &&
               project.permissionsSettingsAvailable && (
                 <Button
@@ -341,24 +386,34 @@ export function DeveloperProjectSection({
                   Open System Settings
                 </Button>
               )}
-            <Popover.Close>
-              <Button
-                type="button"
-                size="1"
-                variant="soft"
-                color="gray"
-                disabled={busy}
-                onClick={() =>
-                  perform(project.folderAccessBlocked ? 'get' : 'link')
-                }
-              >
-                {project.folderAccessBlocked
-                  ? 'Retry'
-                  : project.available
-                    ? 'Review folder…'
-                    : 'Choose folder…'}
-              </Button>
-            </Popover.Close>
+            {!project.workspaceError && (
+              <Popover.Close>
+                <Button
+                  type="button"
+                  size="1"
+                  variant="soft"
+                  color="gray"
+                  disabled={busy}
+                  onClick={() =>
+                    perform(
+                      project.folderAccessBlocked
+                        ? 'get'
+                        : project.workspacePending
+                          ? 'review-workspace'
+                          : 'link',
+                    )
+                  }
+                >
+                  {project.folderAccessBlocked
+                    ? 'Retry'
+                    : project.available
+                      ? project.workspacePending
+                        ? 'Review changes…'
+                        : 'Review folder…'
+                      : 'Choose folder…'}
+                </Button>
+              </Popover.Close>
+            )}
           </PanelPopoverContent>
         </Popover.Root>
       )}
@@ -449,6 +504,12 @@ export function DeveloperProjectSection({
       {settingsOnly && projectControls}
     </div>
   );
+  const projectLinks: NonNullable<DeveloperProject['links']> = project?.links
+    ?.length
+    ? project.links
+    : project?.repository
+      ? [{ id: 'repository', label: 'Repository', url: project.repository }]
+      : [];
   const navigation = project && (
     <>
       <div
@@ -559,27 +620,43 @@ export function DeveloperProjectSection({
               <span className="developer-project-action-label">Links</span>
             </Button>
           </DropdownMenu.Trigger>
-          <PanelDropdownContent size="1">
-            {(
-              project.links ||
-              (project.repository
-                ? [
-                    {
-                      id: 'repository',
-                      label: 'Repository',
-                      url: project.repository,
-                    },
-                  ]
-                : [])
-            ).map((link) => (
-              <DropdownMenu.Item
-                key={link.id}
-                onSelect={() => perform('open-link', link.id)}
-              >
-                {link.label}
-              </DropdownMenu.Item>
+          <PanelDropdownContent
+            size="1"
+            className="developer-project-links-menu"
+          >
+            {projectLinks.map((link, index, links) => (
+              <Fragment key={link.id}>
+                {index > 0 && !link.path && links[index - 1].path && (
+                  <DropdownMenu.Separator />
+                )}
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    if (link.path && !settingsOnly) {
+                      setSourceRequest((previous) => ({
+                        path: link.path!,
+                        token: (previous?.token || 0) + 1,
+                      }));
+                      selectView('files');
+                    } else perform('open-link', link.id);
+                  }}
+                  title={link.path || link.url}
+                >
+                  {link.path ? (
+                    link.path.endsWith('.json') ? (
+                      <FileJson size={14} aria-hidden="true" />
+                    ) : (
+                      <FileText size={14} aria-hidden="true" />
+                    )
+                  ) : (
+                    <GitBranch size={14} aria-hidden="true" />
+                  )}
+                  <span className="developer-project-link-label">
+                    {link.label}
+                  </span>
+                </DropdownMenu.Item>
+              </Fragment>
             ))}
-            {!project.links?.length && !project.repository && (
+            {!projectLinks.length && (
               <DropdownMenu.Item disabled>No project links</DropdownMenu.Item>
             )}
           </PanelDropdownContent>

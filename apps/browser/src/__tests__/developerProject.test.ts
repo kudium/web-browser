@@ -5,6 +5,8 @@ import path from 'path';
 import { execFileSync } from 'child_process';
 import { dialog, shell } from 'electron';
 import { projectAction, repositoryURL } from '../main/developerProject';
+import { projectGit } from '../main/projectGit';
+import { projectScripts } from '../main/projectScripts';
 
 let mockRoot: string;
 let mockInstructions = true;
@@ -53,6 +55,10 @@ it('links only the selected group, persists the folder, reads its remote and unl
     available: true,
     repository: 'https://github.com/example/project',
   });
+  expect(linked?.links).toEqual(expect.arrayContaining([
+    { id: 'file:kudium.workspace.json', label: 'kudium.workspace.json', path: 'kudium.workspace.json' },
+    { id: 'file:.kudium/project.md', label: 'Project knowledge', path: '.kudium/project.md' },
+  ]));
   expect(await projectAction(host, 'group-a', 'get', access)).toEqual(linked);
   expect(await projectAction(host, 'group-b', 'get', access)).toBeNull();
   await projectAction(host, 'group-a', 'repository', access);
@@ -342,4 +348,54 @@ it('can relink away from a denied old folder and unlink without losing the new s
   } finally {
     denied.mockRestore();
   }
+});
+
+it('includes discovered repository URLs and revalidates a selected remote without starting another search', async () => {
+  const folder = path.join(mockRoot, 'Workspace');
+  const nested = path.join(folder, 'services/api');
+  fs.mkdirSync(nested, { recursive: true });
+  execFileSync('git', ['init', nested], { stdio: 'ignore' });
+  execFileSync('git', ['-C', nested, 'remote', 'add', 'origin', 'git@github.com:example/api.git']);
+  await projectAction({} as any, 'nested', 'link', () => {}, undefined, folder);
+  expect((await projectAction({} as any, 'nested', 'get', () => {}))?.links).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: 'repository:services/api' })]));
+  await projectGit(folder, { action: 'repositories' });
+  const described = await projectAction({} as any, 'nested', 'get', () => {});
+  expect(described?.links).toContainEqual({ id: 'repository:services/api', label: 'services/api', url: 'https://github.com/example/api' });
+  execFileSync('git', ['-C', nested, 'remote', 'set-url', 'origin', 'https://user:secret@gitlab.com/example/api.git']);
+  await projectAction({} as any, 'nested', 'open-link', () => {}, 'repository:services/api');
+  expect(shell.openExternal).toHaveBeenLastCalledWith('https://gitlab.com/example/api');
+  execFileSync('git', ['-C', nested, 'remote', 'set-url', 'origin', 'javascript:alert(1)']);
+  await expect(projectAction({} as any, 'nested', 'open-link', () => {}, 'repository:services/api')).rejects.toThrow('no longer available');
+});
+
+it('uses custom knowledge paths and excludes missing or symlinked files', async () => {
+  const folder = path.join(mockRoot, 'Knowledge');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'PROJECT.md'), '# Project facts');
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify({ version: 1, project: { knowledge: 'PROJECT.md' } }));
+  mockInstructions = false;
+  const linked = await projectAction({} as any, 'knowledge', 'link', () => {}, undefined, folder);
+  expect(linked?.links).toContainEqual({ id: 'file:PROJECT.md', label: 'Project knowledge', path: 'PROJECT.md' });
+  fs.unlinkSync(path.join(folder, 'PROJECT.md'));
+  fs.symlinkSync(path.join(mockRoot, 'private.md'), path.join(folder, 'PROJECT.md'));
+  fs.writeFileSync(path.join(mockRoot, 'private.md'), '# Outside');
+  const changed = await projectAction({} as any, 'knowledge', 'get', () => {});
+  expect(changed?.links?.some(link => link.path === 'PROJECT.md')).toBe(false);
+});
+
+it('loads JSON scripts when opening an already-linked project without executing them', async () => {
+  const folder = path.join(mockRoot, 'Already linked');
+  fs.mkdirSync(folder);
+  const marker = path.join(folder, 'must-not-run');
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify({ version: 1, scripts: [
+    { id: 'browser', name: 'dev:browser', command: 'npm run dev:browser' },
+    { id: 'web', name: 'dev:web', command: `touch ${marker}` },
+  ] }));
+  fs.writeFileSync(path.join(mockRoot, 'developer-projects.json'), JSON.stringify({ linked: folder }));
+  await projectAction({} as any, 'linked', 'get', () => {});
+  const scripts = projectScripts('linked', folder, { action: 'list' });
+  expect(scripts.map(script => script.name)).toEqual(['dev:browser', 'dev:web']);
+  expect(fs.existsSync(marker)).toBe(false);
+  await projectAction({} as any, 'linked', 'get', () => {});
+  expect(projectScripts('linked', folder, { action: 'list' })).toEqual(scripts);
 });

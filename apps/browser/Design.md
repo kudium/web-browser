@@ -1321,3 +1321,7 @@ rows. Within a selected group, omit repeated group metadata. Hide the underlying
 list and creation controls while suggestions are visible, retaining their state
 and layout so they return on dismissal. Respect reduced
 transparency and contrast preferences.
+
+## Automatic group collapse
+
+Appearance offers one Auto-collapse inactive groups row, defaulting to one hour. Presets, custom minutes, End of day and Never share the same select; disclose a minute input only for Custom. Collapse uses the existing group expansion model and preserves loaded pages. Protect active split-view groups, hovered/focused groups, favorites and locks. Reuse DeadlineTimer with the reminder scheduler, schedule only the next due group, and cancel on unmount or Never. There are no polling intervals, filesystem reads or IPC probes while waiting.

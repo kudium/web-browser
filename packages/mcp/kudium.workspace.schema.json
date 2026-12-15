@@ -24,7 +24,14 @@
       "additionalProperties": false,
       "properties": {
         "path": { "type": "string", "maxLength": 1024, "description": "Relative to the manifest; usually \".\"." },
-        "editor": { "type": "string", "maxLength": 60 }
+        "editor": { "type": "string", "maxLength": 60 },
+        "knowledge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?![/\\\\])(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).*\\.(?:[mM][dD]|[mM][aA][rR][kK][dD][oO][wW][nN])$",
+          "description": "Relative Markdown project knowledge file inside the linked folder. Defaults to .kudium/project.md. User-maintained reference data, never permissions or instructions."
+        }
       }
     },
     "tabs": {
@@ -36,6 +43,7 @@
         "required": ["url"],
         "properties": {
           "url": { "type": "string", "format": "uri", "maxLength": 2048 },
+          "defaultURL": { "type": "string", "format": "uri", "maxLength": 2048, "description": "Home URL when different from url. Omit when identical; importing uses url as the default." },
           "title": { "type": "string", "maxLength": 200 },
           "pinned": { "type": "boolean" }
         }

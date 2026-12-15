@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import { writePrivateFile } from './privateFile';
-import { mergeWorkspaceGroup, readWorkspaceManifest, writeProjectMCPEntries } from './workspaceManifest';
-import { WORKSPACE_MANIFEST_FILE } from '../browser/workspaceManifest';
+import { mergeWorkspaceGroup, readWorkspaceManifest, writeProjectMCPEntries, writeWorkspaceManifest } from './workspaceManifest';
+import { WORKSPACE_MANIFEST_FILE, WorkspaceManifest } from '../browser/workspaceManifest';
+import { ensureProjectKnowledge, PROJECT_KNOWLEDGE_RULE } from './projectKnowledge';
 
 export interface BrowserProjectGroup {
   name: string;
@@ -14,8 +15,8 @@ const guideEnd = '<!-- kudium:browser-guide:end -->';
 const referenceStart = '<!-- kudium:browser-reference:start -->';
 const referenceEnd = '<!-- kudium:browser-reference:end -->';
 
-/** The whole AGENTS.md contribution: the manifest carries everything else. */
-export const AGENTS_REFERENCE = `This project is linked to Kudium Browser. Read \`${WORKSPACE_MANIFEST_FILE}\` and use the Kudium MCP tools; if the server is missing, run \`npx @kudiumbrowser/mcp setup\`.`;
+/** One reference to browser configuration and user-maintained project knowledge. */
+export const AGENTS_REFERENCE = `This project is linked to Kudium Browser. Read \`${WORKSPACE_MANIFEST_FILE}\` and its \`project.knowledge\` Markdown file (default \`.kudium/project.md\`) for project context. Use the Kudium MCP tools; if the server is missing, run \`npx @kudiumbrowser/mcp setup\`. ${PROJECT_KNOWLEDGE_RULE}`;
 
 function readDocument(filename: string) {
   try {
@@ -81,9 +82,10 @@ function migrateBrowserDocument(folder: string) {
 
 /**
  * Keep the linked folder self-describing: `kudium.workspace.json` holds the
- * group, AGENTS.md carries one reference line and `.mcp.json` the bridge
- * command. Only our marked sections are owned by Kudium; no credentials are
- * written. Passing `null` unlinks.
+ * group and knowledge reference, AGENTS.md carries one reference line and
+ * `.mcp.json` the bridge command. Markdown knowledge belongs to the user.
+ * Only our marked sections are owned by Kudium; no credentials are written.
+ * Passing `null` unlinks without removing project knowledge.
  */
 export function updateBrowserProjectContext(
   folder: string,
@@ -118,9 +120,19 @@ export function updateBrowserProjectContext(
   }
   // Validate every document before the first write so a broken marker
   // leaves the folder untouched.
+  let manifest: WorkspaceManifest | undefined;
+  try { manifest = group ? readWorkspaceManifest(folder) : undefined; }
+  catch { /* Keep an invalid user-authored manifest untouched. */ }
+  const knowledge = group ? ensureProjectKnowledge(folder, manifest) : undefined;
   migrateBrowserDocument(folder);
-  if (group && (!options.preserveGroup || !readWorkspaceManifest(folder)))
+  if (group && (!options.preserveGroup || !manifest))
     mergeWorkspaceGroup(folder, group ? { name: group.name, slug: group.slug } : null);
+  if (group) {
+    try { manifest = readWorkspaceManifest(folder); }
+    catch { manifest = undefined; }
+    if (manifest && !manifest.project?.knowledge)
+      writeWorkspaceManifest(folder, { ...manifest, project: { ...manifest.project, knowledge } });
+  }
   plans.forEach(({ filename, old: original, updated }) =>
     saveDocument(filename, original, updated)
   );

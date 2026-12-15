@@ -28,6 +28,7 @@ jest.mock('../main/dialogs', () => ({
   showBrowserDialog: (...args: unknown[]) => review(...args),
 }));
 jest.mock('../main/projectTerminal', () => ({
+  setProjectTerminalReviewPending: jest.fn(),
   projectTerminalDefinitions: () => undefined,
   onProjectTerminalsChanged: () => () => {},
 }));
@@ -143,9 +144,11 @@ it('restores a team folder, saves project scripts without running them, and roun
     scripts: [
       { id: 'start', name: 'Start', command: 'npm run dev', shortcut: 'cmd+1' },
     ],
+    project: { knowledge: 'PROJECT.md' },
     skills: ['.kudium/skills/qa'],
     ai: { sessions: { qa: { tabs: [], description: 'Check the dashboard' } } },
   });
+  fs.writeFileSync(path.join(folder, 'PROJECT.md'), '# Team knowledge\nWebsite: https://example.com/');
   await link();
   expect(linkedProjectFolder(key())).toBe(folder);
   expect(tabs).toHaveLength(2);
@@ -154,6 +157,7 @@ it('restores a team folder, saves project scripts without running them, and roun
     sessionId: 'group',
     customName: 'Docs',
     tabPinned: true,
+    tabDefaultURL: 'https://docs.test/',
   });
   expect(update).toHaveBeenCalledTimes(1);
   const saved = projectScripts(key(), folder, { action: 'list' });
@@ -181,8 +185,11 @@ it('restores a team folder, saves project scripts without running them, and roun
   });
   sync.flush();
   const manifest = readWorkspaceManifest(folder)!;
+  expect(manifest.project?.knowledge).toBe('PROJECT.md');
+  expect(fs.readFileSync(path.join(folder, 'PROJECT.md'), 'utf8')).toBe('# Team knowledge\nWebsite: https://example.com/');
   expect(manifest.tabs).toContainEqual({
     url: 'https://docs.test/guide',
+    defaultURL: 'https://docs.test/',
     title: 'Docs',
     pinned: true,
   });
@@ -439,4 +446,40 @@ it('exports the real tab pin state independently of the group keep state', () =>
   expect(
     workspaceFromBrowser(tabs, key(), folder, undefined).tabs?.[0].pinned
   ).toBe(true);
+});
+
+it('recovers declared scripts during startup without changing the workspace file or creating a review notice', () => {
+  fs.writeFileSync(path.join(mockRoot, 'developer-projects.json'), JSON.stringify({ [key()]: folder }));
+  const original = JSON.stringify({ version: 1, scripts: [{ id: 'browser', name: 'Browser', command: 'npm run dev:browser' }] });
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), original);
+  sync.dispose();
+  sync = new ProjectWorkspaceSync(() => tabs);
+  sync.refresh();
+  sync.flush();
+  expect(projectScripts(key(), folder, { action: 'list' }).map(script => script.command)).toEqual(['npm run dev:browser']);
+  expect(fs.readFileSync(path.join(folder, 'kudium.workspace.json'), 'utf8')).toBe(original);
+  expect(sync.notice(key())).toBeUndefined();
+});
+
+it('detects external JSON changes, retains commands until review, and accepts safe project metadata immediately', async () => {
+  await link();
+  const original = readWorkspaceManifest(folder)!;
+  const changed = { ...original, scripts: [{ id: 'new', name: 'New command', command: 'npm run new-command' }] };
+  const nextChange = () => new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => { off(); reject(new Error('Workspace change event missing')); }, 2500);
+    const off = sync.onNotice(() => { off(); clearTimeout(timeout); resolve(); });
+  });
+  let event = nextChange();
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify(changed));
+  await event;
+  expect(sync.pending(key())).toBe(true);
+  expect(projectScripts(key(), folder, { action: 'list' })).toEqual([]);
+  expect(sync.previousManifest(key())?.scripts || []).toEqual([]);
+  sync.accept(key(), folder, changed);
+  expect(sync.pending(key())).toBe(false);
+  event = nextChange();
+  fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify({ ...changed, project: { ...changed.project, knowledge: 'PROJECT.md' } }));
+  await event;
+  expect(sync.pending(key())).toBe(false);
+  expect(readWorkspaceManifest(folder)?.project?.knowledge).toBe('PROJECT.md');
 });
