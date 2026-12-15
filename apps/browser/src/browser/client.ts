@@ -24,6 +24,7 @@ export const browser: BrowserClient = {
   downloadThumbnail: (id) => window.electron.browser.downloadThumbnail(id),
   onDownloads: (callback) => window.electron.browser.onDownloads(callback),
   tooltip: (request) => window.electron.browser.tooltip(request),
+  shortcutHints: (hints) => window.electron?.browser?.shortcutHints?.(hints) ?? Promise.resolve(false),
   nativeMenu: (items) => window.electron.browser.nativeMenu(items),
   copyForAI: async reference => {
     await navigator.clipboard.writeText(reference);

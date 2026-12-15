@@ -54,6 +54,15 @@ Single-tab favorites are shortcuts to the existing tab, independent of group
 favorites. Reuse the favorite tile, tab icon, native tab menu and saved workspace
 model. Preserve tab identity, login session and collection/group membership.
 Favorites offers Layout → Icons / List in its lazy native area context menu.
+Appearance preferences exposes the same Favorites layout selector. Both write
+`favoritesLayout` (`icons` or `list`) through the shared browser preferences and
+update every browser window. The browser-preferences.json file and the reviewed
+AI get_preferences/set_preferences tools use that same field. Import the legacy
+renderer layout only when no file preference exists; retain search and tab identity.
+Run `.erb/scripts/favorites-preferences-smoke.cjs` with Electron for the production
+Appearance selector, shared config, live menu changes and pending/error recovery
+at 1000px and 480px in light/dark. The native Favorites checks also exercise saved
+layout, keyboard resizing, search retention and column/stacked layouts.
 Icons remains the default. List reuses those same items with single-line titles,
 placing Favorites beside the current space above a 400px available sidebar width
 and stacking it above the current space at narrower widths. Keep a quiet resizable
@@ -149,6 +158,12 @@ container's inert boundary. Locked, compact and favorite groups do not show it.
 Do not show the active-tab locator for Favorites, including other tabs in a
 favorite group. Favorites has its own navigation outside the space list. Stop
 tracking immediately when the active tab moves into Favorites.
+Show active tab resolves the current tab model and switches to its owning space
+before expanding the collection/group and centering the exact row. Retain the
+reveal request through the destination's selection and tab-list refresh; cancel
+it when the user chooses another tab or space. Preserve tab identity and URLs.
+Run `browser-ui-smoke.cjs --active-tab-space-only` with Electron in a fresh profile;
+`--narrow` and `--dark` cover the other production layouts.
 
 When the active tab is outside the group-list viewport, show one compact
 favicon-and-chevron pill at the hidden edge. Place the chevron beside the icon
@@ -255,6 +270,32 @@ focus, and keep it visible on touch devices. Streaming replies have no action.
 Edit appends the original user text to the draft. Reply to quotes the original
 assistant response above the existing draft. Both focus the composer and require
 explicit Send; they never change the chat, group scope or permissions.
+
+Completed saved AI replies also expose Helpful, Missed the mark and Loved it
+reactions beside Reply to, using the same compact chrome controls and focus
+highlight. Allow one reaction per response; selecting it again clears it. Keep
+the selected footer visible and preserve text width and the 38px message gap.
+Save reactions by stable response ID in encrypted chat history. Include them as
+user feedback after the original response in subsequent chat context. New reactions
+send a feedback turn through the existing chat/queue path immediately; clearing
+a reaction only updates saved feedback. Show a short reaction caption in the chat
+and keep the quoted response context in the provider request. Keep drafts and
+attachments intact. Pending sends disable the reaction controls and failures
+offer a concise retry message. Streaming and external controller messages do
+not offer reactions.
+For an active, explicit yes/no question, show labeled Go ahead and Revise controls
+with the footer always visible. Answer that exact pending request through the
+existing feedback API, preserving native action reviews. Hide the duplicate binary
+choice list while retaining free-form replies. Other questions keep their existing
+choices. A Helpful reaction on an ordinary reply is appreciation, not approval.
+The latest finished reply may also offer these controls when it ends with a clear
+request to proceed. Bind that continuation to the current saved proposal and reject
+it after another chat event or reply changes the context. Show concise Go ahead
+or Revise captions, and retain the full quoted context for the model.
+Run `ai-reply-layout-smoke.cjs --reactions-only` with Electron and
+`KUDIUM_REPLY_LAYOUT_EVIDENCE` for 260px/640px light/dark hover, focus, selected,
+pending and error captures. Persistence and context tests use disposable storage;
+the UI fixture simulates saved chat operations and does not contact a provider.
 
 The browser header always exposes Toggle sidebar panels, including when no
 extension panels are installed. Recent tabs and default custom panels remain
@@ -1239,3 +1280,44 @@ simple profile rows, one-line group identity, hover/focus, pending Copy, immedia
 partial-fill dismissal and update prompts. Close dismisses with one click;
 website controls reuse Site Settings. Native authentication and installed-profile
 startup were not exercised. The installed application has not been rebuilt.
+
+
+## Held shortcut badges
+
+Keep icons and labels visible. Holding Command reveals small badges at the
+control's corner, never an icon replacement or a surface that blocks a button.
+Show the remaining keys while Command is held, and keep full chords in tooltips
+and accessibility metadata. Use `ChromeIconButton.shortcutAction` or
+`ShortcutHint`, the shared binding registry and the existing action callbacks.
+Badges must ignore pointer input, preserve focus/unread indicators and cause no
+layout shift. See [Keyboard shortcut hints](docs/keyboard-shortcut-hints.md).
+
+Overlap the lower-right corner by five pixels and show a quiet surface on header
+buttons while teaching, keeping their icons and labels still. Use the upper-right
+corner only at the window's bottom boundary. Do not move badges into separate
+lanes. Keep unread counts visible at the upper corner and preserve the single
+background contract for list rows.
+
+Use the single cached native overlay above embedded pages, sharing production
+badge styles with floating HTML panels. Review standard and narrow layouts in
+light/dark appearance, hover, focus, disabled/pending states, customization and
+modifier release from a focused native webpage. Keep narrow sidebar chrome in
+two bounded rows so its feature actions cannot overlap the address controls.
+
+Space search uses Command + Option + F. Keep the attached shortcut badge on the
+existing search trigger and field, preserving label width and the independent
+window drag handle. Repeated activation selects the preserved query rather than
+clearing it. Reveal the current space sidebar when hidden or compact; keep the
+current focus scope and leave Command + F assigned to find-in-page.
+
+Space search and the command popup share group-name/alias matching. Tab selects
+a group; subsequent input searches its tabs. Keep a compact back-to-all-groups
+control and a single clear control at the trailing edge. Throughout the search session,
+hide Focus/Add tab/Add group and the drag spacer, retaining More. Restore those
+controls only when search closes; dismissing suggestions preserves input width.
+Anchor suggestions to the whole heading so both edges match at every sidebar
+width. Use the workspace floating glass material, bounded scrolling and compact
+rows. Within a selected group, omit repeated group metadata. Hide the underlying tab
+list and creation controls while suggestions are visible, retaining their state
+and layout so they return on dismissal. Respect reduced
+transparency and contrast preferences.

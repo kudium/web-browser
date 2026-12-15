@@ -18,6 +18,11 @@ still open their own columns. Recent tabs uses `SidebarPanelHost` for pop-out,
 docking and retained React content.
 Right-click or Shift+F10 on a recent row opens the workspace's existing tab
 context menu on demand, with the same current-tab and group-lock validation.
+Keep the displayed order and new rows deferred while the pointer or keyboard focus
+is inside Recent tabs. Apply the latest MRU list after both leave. Selection feedback
+and metadata stay current; unavailable tabs are removed immediately. Group changes
+and reopening refresh the list immediately. Continue listening to the shared MRU
+events while visible, without timers or a second history store.
 
 ## System library
 
@@ -1040,7 +1045,10 @@ KUDIUM_HOOK_PANEL_HEIGHT_EVIDENCE to retain light/dark captures at 760/360px.
 
 Pin available pages with the quiet Pin control in the existing Active picker.
 Pinned pages use one horizontally scrolling navigation row beneath the shared
-header. Group targeting stays in that header. Left/Right, Home and End move
+header. Tabs sit in one compact segmented strip, with a subtle selected surface,
+full-title tooltips and long labels truncated only above 220px. Newly pinned pages appear first and scroll into view. Each tab reveals an overlay Unpin control
+on hover or keyboard focus without changing its width or opening the page.
+Group targeting stays in that header. Left/Right, Home and End move
 between pins, with visible keyboard focus. Right-click or Shift+F10 offers Unpin
 and Move left/right through the shared lazy native menu. No work runs when a
 menu opens. Pinning does not activate a panel or load its values.
@@ -1050,6 +1058,12 @@ across retained and floating hosts. Unavailable page-owned panels are omitted
 from the strip without erasing their pins. Selection uses the existing panel
 path, including independent extension columns. Autofill and Recent tabs retain
 React content while hidden and pause subscriptions; native views remain retained.
+Extension columns expose both Autofill and Recent tabs in the same picker and
+pinned strip. Selecting either reveals the retained shared Panels area; a Recent
+tabs request replaces Autofill there without detaching the extension's view.
+Run `node .erb/scripts/run-browser-ui-smoke.cjs --recent-panel-native-only` for
+the full production workspace check, including extension picker pinning and
+restoring Recent tabs after Autofill in normal/narrow light/dark layouts.
 Run `.erb/scripts/pinned-panel-tabs-smoke.cjs` with Electron for production-style
 light/dark and narrow-layout review, setting `KUDIUM_PANEL_PINS_EVIDENCE` to retain
 screenshots. Full extension startup and live providers require separate testing.

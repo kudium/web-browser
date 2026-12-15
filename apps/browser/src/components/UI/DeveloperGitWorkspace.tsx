@@ -43,8 +43,8 @@ export function DeveloperGitWorkspace({
       current.setLayout(
         present
           ? layout.defaultLayout || {
-              changes: wide ? 32 : 50,
-              diff: wide ? 68 : 50,
+              changes: 32,
+              diff: 68,
             }
           : { changes: 100 },
       );
@@ -54,7 +54,7 @@ export function DeveloperGitWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orientation, present]);
   const reset = () =>
-    group.current?.setLayout({ changes: wide ? 32 : 50, diff: wide ? 68 : 50 });
+    group.current?.setLayout({ changes: 32, diff: 68 });
   return (
     <Group
       elementRef={element}
@@ -69,8 +69,9 @@ export function DeveloperGitWorkspace({
       <Panel
         id="changes"
         minSize="20%"
-        defaultSize={present ? (wide ? '32%' : '50%') : '100%'}
+        defaultSize={present ? '32%' : '100%'}
         className="developer-git-changes-pane"
+        style={{ overflow: 'hidden' }}
       >
         {changes}
       </Panel>
@@ -90,7 +91,12 @@ export function DeveloperGitWorkspace({
           >
             <span />
           </Separator>
-          <Panel id="diff" minSize="20%" className="developer-git-file-pane">
+          <Panel
+            id="diff"
+            minSize="20%"
+            className="developer-git-file-pane"
+            style={{ overflow: 'hidden' }}
+          >
             {preview}
           </Panel>
         </>

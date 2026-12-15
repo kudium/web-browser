@@ -817,11 +817,177 @@ it('bounds deep discovery and ignores late filesystem work after its deadline', 
       refresh: true,
     });
     expect(result.repositories).toEqual([]);
-    expect(result.notice).toContain('time limit');
+    expect(result.partial).toBe(true);
+    expect(result.notice).toBeUndefined();
   } finally {
     read.mockRestore();
   }
 });
+it('resumes a paused search without rescanning completed directories or losing known repositories', async () => {
+  const nested = path.join(root, 'nested');
+  fs.mkdirSync(nested);
+  const nestedPath=fs.realpathSync(nested);
+  execFileSync('git', ['init'], { cwd: nested, stdio: 'ignore' });
+  let clock = 1000;
+  const time = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  const original = fs.promises.readdir.bind(fs.promises);
+  let delayed = false;
+  const read = jest
+    .spyOn(fs.promises, 'readdir')
+    .mockImplementation(async (directory, options) => {
+      const entries = await original(directory as any, options as any);
+      if (String(directory) === nestedPath && !delayed) {
+        delayed = true;
+        clock += 4001;
+      }
+      return entries as any;
+    });
+  try {
+    const first = await projectGit(root, { action: 'repositories' });
+    expect(first.repositories).toEqual([
+      { path: '', name: path.basename(root) },
+    ]);
+    expect(first.notice).toBeUndefined();
+    expect(first.partial).toBe(true);
+    const complete = await projectGit(root, {
+      action: 'repositories',
+      refresh: true,
+    });
+    expect(complete.repositories).toEqual([
+      { path: '', name: path.basename(root) },
+      { path: 'nested', name: 'nested' },
+    ]);
+    expect(complete.notice).toBeUndefined();
+    expect(
+      read.mock.calls.filter(([directory]) => String(directory) === fs.realpathSync(root)),
+    ).toHaveLength(1);
+    expect(
+      read.mock.calls.filter(([directory]) => String(directory) === nestedPath),
+    ).toHaveLength(1);
+  } finally {
+    read.mockRestore();
+    time.mockRestore();
+  }
+});
+
+it('continues a paused search automatically for an active Developer view without a notice', async () => {
+  const nested=path.join(root,'nested');
+  fs.mkdirSync(nested);execFileSync('git',['init'],{cwd:nested,stdio:'ignore'});
+  const nestedPath=fs.realpathSync(nested);
+  let clock=1000;
+  const time=jest.spyOn(Date,'now').mockImplementation(()=>clock);
+  const original=fs.promises.readdir.bind(fs.promises);
+  let delayed=false;
+  const read=jest.spyOn(fs.promises,'readdir').mockImplementation(async(directory,options)=>{
+    const entries=await original(directory as any,options as any);
+    if(String(directory)===nestedPath&&!delayed){delayed=true;clock+=4001;}
+    return entries as any;
+  });
+  let stop:(()=>void)|undefined;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try {
+    const first=await projectGit(root,{action:'repositories'});
+    expect(first.partial).toBe(true);
+    expect(first.notice).toBeUndefined();
+    let ready!:()=>void;
+    const changed=new Promise<void>(resolve=>{ready=resolve;});
+    stop=await watchProjectGit(root,ready,()=>{});
+    await Promise.race([changed,new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(Error('Background discovery did not notify the view')),1500);})]);
+    const complete=await projectGit(root,{action:'repositories'});
+    expect(complete.repositories).toEqual([{path:'',name:path.basename(root)},{path:'nested',name:'nested'}]);
+    expect(complete.notice).toBeUndefined();
+    expect(complete.partial).toBe(false);
+    expect(read.mock.calls.filter(([directory])=>String(directory)===fs.realpathSync(root))).toHaveLength(1);
+  } finally {stop?.();clearTimeout(timer);read.mockRestore();time.mockRestore();}
+});
+
+it('stops background discovery callbacks when the Developer view closes', async () => {
+  const nested=path.join(root,'nested');fs.mkdirSync(nested);
+  const nestedPath=fs.realpathSync(nested);
+  let clock=1000;
+  const time=jest.spyOn(Date,'now').mockImplementation(()=>clock);
+  const original=fs.promises.readdir.bind(fs.promises);
+  let release!:(entries:fs.Dirent[])=>void;
+  const read=jest.spyOn(fs.promises,'readdir').mockImplementation((directory,options)=>{
+    if(String(directory)===nestedPath){clock+=4001;return new Promise<fs.Dirent[]>(resolve=>{release=resolve;}) as any;}
+    return original(directory as any,options as any) as any;
+  });
+  let stop:(()=>void)|undefined;
+  const changed=jest.fn();
+  try {
+    const first=await projectGit(root,{action:'repositories'});
+    expect(first.notice).toBeUndefined();
+    stop=await watchProjectGit(root,changed,()=>{});
+    stop();release([]);
+    await new Promise(resolve=>setTimeout(resolve,250));
+    expect(changed).not.toHaveBeenCalled();
+    expect(read.mock.calls.filter(([directory])=>String(directory)===nestedPath)).toHaveLength(1);
+  } finally {stop?.();release?.([]);read.mockRestore();time.mockRestore();}
+});
+
+it('streams an available repository before a slow sibling filesystem read finishes', async () => {
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  const slow = path.join(root, 'a-slow');
+  const fast = path.join(root, 'z-repository');
+  fs.mkdirSync(slow);
+  const slowPath=fs.realpathSync(slow);
+  fs.mkdirSync(fast);
+  execFileSync('git', ['init', '-b', 'main'], { cwd: fast, stdio: 'ignore' });
+  fs.writeFileSync(path.join(fast, 'app.ts'), 'export const ready = true;\n');
+  const original = fs.promises.readdir.bind(fs.promises);
+  let release!: (entries: fs.Dirent[]) => void;
+  const read = jest
+    .spyOn(fs.promises, 'readdir')
+    .mockImplementation((directory, options) =>
+      String(directory) === slowPath
+        ? (new Promise<fs.Dirent[]>((resolve) => {
+            release = resolve;
+          }) as any)
+        : (original(directory as any, options as any) as any),
+    );
+  const progress: ProjectGitState[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const work = projectGit(
+      root,
+      { action: 'status' },
+      () => {},
+      undefined,
+      (result) => {
+        if (
+          result.state?.repositories?.some(
+            (repo) => repo.path === 'z-repository',
+          )
+        ) {
+          progress.push(result.state);
+          release([]);
+        }
+      },
+    );
+    const result = await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error('Available repository was blocked by a slow sibling'),
+            ),
+          1500,
+        );
+      }),
+    ]);
+    expect(progress.length).toBeGreaterThan(0);
+    expect(result.state?.repositories).toEqual([
+      { path: 'z-repository', name: 'z-repository' },
+    ]);
+    expect(result.notice).toBeUndefined();
+  } finally {
+    clearTimeout(timer);
+    release?.([]);
+    read.mockRestore();
+  }
+});
+
 it('bounds parallel repository metadata reads and skips generated dependency folders', async () => {
   for (let i = 0; i < 12; i += 1) fs.mkdirSync(path.join(root, `folder-${i}`));
   fs.mkdirSync(path.join(root, '.venv', '.git'), { recursive: true });

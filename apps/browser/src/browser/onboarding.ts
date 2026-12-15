@@ -53,7 +53,7 @@ export const onboardingFeatures = {
     title: 'Todos',
     caption: 'A little more clarity for your day.',
     detail:
-      'Create a checklist, schedule a task and bring it into Today. Shift+Enter opens the task formatting editor.',
+      'Create a checklist, schedule a task and bring it into Today. Shift+Enter adds a new line; Alt+Enter opens the task formatting editor.',
     action: 'Create a todo list',
   },
   chat: {

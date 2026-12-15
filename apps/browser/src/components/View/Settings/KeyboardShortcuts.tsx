@@ -75,6 +75,9 @@ export function KeyboardShortcuts({
           Customize shortcuts for navigation, your spaces, and the Assistant.
         </Text>
         <Text as="p" size="1" color="gray">
+          Hold {mac ? 'Command' : 'Control'} to reveal shortcuts on buttons.
+        </Text>
+        <Text as="p" size="1" color="gray">
           {mac ? 'Command' : 'Control'} + S saves the file when the developer
           editor has focus.
         </Text>

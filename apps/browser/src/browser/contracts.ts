@@ -197,6 +197,8 @@ export interface BrowserCommand {
 
 export type BrowserShortcut =
   | ShortcutAction
+  | 'shortcut-hints-start'
+  | 'shortcut-hints-end'
   | 'tab-switcher-next'
   | 'tab-switcher-previous'
   | 'tab-switcher-commit'
@@ -262,6 +264,7 @@ export interface BrowserClient {
   ): Promise<{ removed: boolean; ids?: string[]; archive?: boolean }>;
   capture(request: PageCaptureRequest): Promise<PageCaptureResult>;
   tooltip(request: NativeTooltipRequest): Promise<void>;
+  shortcutHints?(hints: import('./nativeUi').NativeShortcutHint[]): Promise<boolean>;
   nativeMenu(items: NativeMenuItem[]): Promise<string | null>;
   copyForAI(reference: string): Promise<void>;
   confirm(prompt: NativePrompt): Promise<boolean>;
@@ -285,7 +288,7 @@ export interface BrowserClient {
   onAccountSyncWorkspace(callback: () => void): () => void;
   nativeAppearance?: (appearance: 'system' | 'light' | 'dark') => Promise<void>;
   preferences(
-    action: 'get' | 'open' | 'update',
+    action: 'get' | 'open' | 'update' | 'migrate-favorites-layout',
     patch?: Partial<BrowserPreferences> & {
       personalDataScope?: string;
       personalDataAction?: 'add';

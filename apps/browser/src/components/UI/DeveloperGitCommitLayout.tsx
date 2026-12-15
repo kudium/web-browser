@@ -34,6 +34,7 @@ export function DeveloperGitCommitLayout({
         defaultSize="75%"
         minSize="10%"
         className="developer-git-preview-pane"
+        style={{ overflow: 'hidden' }}
       >
         {preview}
       </Panel>
@@ -57,6 +58,7 @@ export function DeveloperGitCommitLayout({
         minSize="88px"
         maxSize="90%"
         className="developer-git-message-pane"
+        style={{ overflow: 'hidden' }}
       >
         {commit}
       </Panel>

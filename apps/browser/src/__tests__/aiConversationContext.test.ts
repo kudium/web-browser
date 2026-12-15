@@ -2,6 +2,12 @@ import { conversationAIContext } from '../main/aiConversationContext';
 import { AIExecutionTracker } from '../main/aiExecution';
 import type { AIConversationEvent } from '../browser/aiConversations';
 
+test('sends saved reactions as user feedback while retaining the original response', () => {
+  const context = conversationAIContext([{type:'user',text:'Explain it'}, {type:'message',text:'Original answer',reaction:'unhelpful'}]);
+  expect(context.messages).toEqual([{role:'user',content:'Explain it'}, {role:'assistant',content:'Original answer'}, {role:'user',content:'User reaction to the preceding AI response: Missed the mark (thumbs down).'}]);
+  expect(conversationAIContext([{type:'message',text:'Answer'}]).messages).toEqual([{role:'assistant',content:'Answer'}]);
+});
+
 test('retains the original request beyond six messages and whole trailing constraints', () => {
   const root = `${'Long original request. '.repeat(
     250

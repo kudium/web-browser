@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Theme } from '@radix-ui/themes';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SpaceGroupSearch } from '../components/UI/SpaceGroupSearch';
 import { SpaceHeading } from '../components/UI/SpaceHeading';
@@ -6,6 +7,7 @@ import { SpaceSearchResults } from '../components/UI/SpaceSearchResults';
 import {
   filterSpaceGroups,
   searchSpaceGroupTabs,
+  suggestSearchGroups,
 } from '../utils/spaceGroupSearch';
 import type { IApp } from '../types';
 
@@ -161,4 +163,108 @@ test('a nonempty filter stays active on blur, while an unused search closes', ()
   fireEvent.click(screen.getByRole('button', { name: 'Clear group search' }));
   fireEvent.blur(screen.getByRole('searchbox'));
   expect(screen.queryByRole('searchbox')).toBeNull();
+});
+
+test('a shortcut request refocuses and selects the existing query without clearing it', () => {
+  const change = jest.fn();
+  const view = (request: number) => <SpaceGroupSearch name="Personal" value="research" onChange={change} focusRequest={request}/>;
+  const {rerender} = render(view(0));
+  const input = screen.getByRole('searchbox') as HTMLInputElement;
+  input.setSelectionRange(2,2);
+  input.blur();
+  rerender(view(1));
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe('research');
+  expect([input.selectionStart,input.selectionEnd]).toEqual([0,8]);
+  expect(input.getAttribute('aria-keyshortcuts')).toMatch(/^(Meta|Control)\+Alt\+F$/);
+  expect(change).not.toHaveBeenCalled();
+  input.setSelectionRange(4,4);
+  rerender(view(2));
+  expect([input.selectionStart,input.selectionEnd]).toEqual([0,8]);
+});
+
+test('the space search trigger teaches its shortcut and focuses the revealed field', () => {
+  const {rerender} = render(<SpaceGroupSearch name="Work" value={null} onChange={jest.fn()}/>);
+  const trigger = screen.getByRole('button',{name:'Search Work'});
+  expect(trigger.getAttribute('aria-keyshortcuts')).toMatch(/^(Meta|Control)\+Alt\+F$/);
+  expect(trigger.querySelector('.shortcut-hint-anchor')).not.toBeNull();
+  rerender(<SpaceGroupSearch name="Work" value="" onChange={jest.fn()} focusRequest={1}/>);
+  expect(document.activeElement).toBe(screen.getByRole('searchbox',{name:'Search Work'}));
+});
+
+test('a native-page focus transition keeps empty search available and finishes the request on activation', () => {
+  const focused = jest.spyOn(document,'hasFocus').mockReturnValue(false);
+  const change = jest.fn();
+  const {unmount} = render(<SpaceGroupSearch name="Work" value="" onChange={change} focusRequest={1}/>);
+  const field = screen.getByRole('searchbox');
+  fireEvent.blur(field);
+  expect(change).not.toHaveBeenCalled();
+  focused.mockReturnValue(true);
+  fireEvent.focus(window);
+  expect(document.activeElement).toBe(field);
+  fireEvent.blur(field);
+  expect(change).toHaveBeenCalledWith(null);
+  unmount();focused.mockRestore();
+});
+
+test('an unused search still closes when the user leaves chrome after focus is established', () => {
+  const focused = jest.spyOn(document,'hasFocus').mockReturnValue(true);
+  const change = jest.fn();
+  const {unmount} = render(<SpaceGroupSearch name="Work" value="" onChange={change} focusRequest={1}/>);
+  focused.mockReturnValue(false);
+  fireEvent.blur(screen.getByRole('searchbox'));
+  expect(change).toHaveBeenCalledWith(null);
+  unmount();focused.mockRestore();
+});
+
+const research = {id:'research',sessionId:'research',spaceId:'default',name:'Home',sessionName:'Café Research',sessionSlug:'cafe',url:'https://research.test',icon:''} as IApp;
+const planning = {id:'planning',sessionId:'planning',spaceId:'default',name:'Planning',sessionName:'Planning',url:'https://planning.test',icon:''} as IApp;
+const faq = {...research,id:'faq',name:'Trading FAQ',url:'https://research.test/faq'};
+const docs = {...research,id:'docs',name:'Release notes',url:'https://research.test/releases'};
+function SuggestionsFixture({select}:{select:(tab:IApp)=>void}) {
+  const [value,setValue]=useState<string|null>('');
+  const [group,setGroup]=useState<string>();
+  return <Theme><SpaceHeading search={<SpaceGroupSearch name="Personal" value={value} onChange={setValue} groups={[research,planning]} tabs={[faq,docs,planning]} groupId={group} onGroupChange={setGroup} onSelectTab={select}/>}/></Theme>;
+}
+test('group suggestions normalize names, deduplicate members and omit archived groups',()=>{
+  expect(suggestSearchGroups([research,faq,docs,planning,{...planning,id:'archived',sessionId:'gone',archived:true}],'@cafe')).toEqual([research]);
+  expect(suggestSearchGroups([planning,research],'cafe research')).toEqual([research]);
+});
+test('Tab completes a group and searches only its tabs; Enter selects the match',()=>{
+  Object.assign(global,{ResizeObserver:class{observe(){} unobserve(){} disconnect(){}}});
+  const select=jest.fn();render(<SuggestionsFixture select={select}/>);
+  const input=screen.getByRole('combobox',{name:'Search Personal'});
+  fireEvent.change(input,{target:{value:'cafe'}});
+  expect(screen.getByRole('option',{name:/^Café Research Group/})).toBeTruthy();
+  fireEvent.keyDown(input,{key:'Tab'});
+  expect((input as HTMLInputElement).value).toBe('');
+  expect(screen.getByRole('button',{name:'Clear group filter'})).toBeTruthy();
+  expect(screen.queryByRole('option',{name:/^Planning/})).toBeNull();
+  fireEvent.change(input,{target:{value:'faq'}});
+  fireEvent.keyDown(input,{key:'Enter'});
+  expect(select).toHaveBeenCalledWith(faq);
+});
+test('arrow keys select tabs and Backspace leaves an empty group filter',()=>{
+  const select=jest.fn();render(<SuggestionsFixture select={select}/>);
+  const input=screen.getByRole('combobox');
+  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'Tab'});
+  fireEvent.keyDown(input,{key:'ArrowDown'});fireEvent.keyDown(input,{key:'Enter'});
+  expect(select).toHaveBeenCalledWith(docs);
+  fireEvent.keyDown(input,{key:'Backspace'});
+  expect(screen.queryByRole('button',{name:'Clear group filter'})).toBeNull();
+});
+
+test('dismissing suggestions retains the query and group, with one trailing clear control',()=>{
+  render(<SuggestionsFixture select={jest.fn()}/>);
+  const input=screen.getByRole('combobox');
+  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'Tab'});
+  fireEvent.change(input,{target:{value:'Release'}});
+  expect(screen.getByRole('option',{name:'Release notes'})).toBeTruthy();
+  fireEvent.keyDown(input,{key:'Escape'});
+  expect((input as HTMLInputElement).value).toBe('Release');
+  expect(screen.getByRole('button',{name:'Clear group filter'}).textContent).toBe('@cafe');
+  expect(screen.getByRole('button',{name:'Clear group search'})).toBeTruthy();
+  expect(input.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.focus(input);
+  expect(screen.getByRole('option',{name:'Release notes'})).toBeTruthy();
 });

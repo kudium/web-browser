@@ -17,6 +17,38 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-chats-test-'));
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+it('preserves reactions across encrypted restart and targets duplicate answers by ID', () => {
+  const file = path.join(root, 'chats.bin');
+  const store = new AIConversationStore(file, storage);
+  const id = store.current().id;
+  store.current().history.push({ type:'message', text:'Same answer', messageId:'first' }, { type:'message', text:'Same answer', messageId:'second' });
+  store.react(id,'second','love');
+  const restored = new AIConversationStore(file, storage);
+  expect(restored.current().history[0]).not.toHaveProperty('reaction');
+  expect(restored.current().history[1]).toMatchObject({messageId:'second',reaction:'love'});
+  restored.react(id,'second',null);
+  expect(new AIConversationStore(file,storage).current().history[1]).not.toHaveProperty('reaction');
+  expect(() => restored.react(id,'missing','helpful')).toThrow('no longer available');
+  expect(() => restored.react(id,'second','bad' as any)).toThrow('Invalid');
+});
+
+it('gives legacy replies stable IDs and removes invalid saved reactions', () => {
+  const file = path.join(root,'chats.bin'), store = new AIConversationStore(file,storage);
+  store.current().history.push({type:'message',text:'Legacy',reaction:'invalid' as any});store.save();
+  const restored = new AIConversationStore(file,storage);
+  expect(restored.current().history[0]).toHaveProperty('messageId');
+  expect(restored.current().history[0]).not.toHaveProperty('reaction');
+  restored.save();
+  expect(new AIConversationStore(file,storage).current().history[0]).toEqual(restored.current().history[0]);
+});
+
+it('saves a reaction on a built-in decision question and rejects external messages', () => {
+  const store = new AIConversationStore(path.join(root,'chats.bin'),storage);
+  store.current().history.push({type:'message',text:'Continue?',messageId:'decision',feedbackId:'pending'}, {type:'message',text:'External',messageId:'external',source:'external'});
+  store.react(store.current().id,'decision','helpful');
+  expect(store.current().history[0]).toHaveProperty('reaction','helpful');
+  expect(() => store.react(store.current().id,'external','helpful')).toThrow('no longer available');
+});
 it.each([true, false])(
   'preserves private-data status %s across restart, including an empty history',
   (privateData) => {

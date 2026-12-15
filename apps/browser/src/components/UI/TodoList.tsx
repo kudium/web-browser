@@ -56,7 +56,7 @@ function TaskChecklist({
 }) {
   const panelDocument = useAssistantPanelDocument();
   const visible = useAssistantPanelVisible();
-  const addInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLTextAreaElement>(null);
   const canAdd = !!onAdd;
   useEffect(() => {
     if (visible && canAdd && !focusTask) addInput.current?.focus();
@@ -65,6 +65,7 @@ function TaskChecklist({
   const [completedOpen, setCompletedOpen] = useState(false);
   const [futureOpen, setFutureOpen] = useState(true);
   const futureId = useId();
+  const addHintId = useId();
   const day = localDay();
   const isFuture = (task: TodoEntry) => todayView && !!task.today && task.today > day;
   const completedId = useId();
@@ -214,15 +215,30 @@ function TaskChecklist({
           }}
         >
           <Plus size={16} aria-hidden="true" />
-          <input
+          <textarea
             ref={addInput}
+            rows={1}
             aria-label={todayView ? 'New task for Today' : 'New task'}
+            aria-describedby={addHintId}
             placeholder="Add a task…"
             maxLength={500}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key !== 'Enter' ||
+                event.shiftKey ||
+                event.nativeEvent.isComposing
+              ) return;
+              event.preventDefault();
+              if (!busy && title.trim())
+                event.currentTarget.form?.requestSubmit();
+            }}
             disabled={busy}
           />
+          <span id={addHintId} className="visually-hidden">
+            Enter to add. Shift+Enter for a new line.
+          </span>
           {title.trim() && (
             <button type="submit" disabled={busy}>
               Add

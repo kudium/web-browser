@@ -37,9 +37,14 @@ test('signed directory builds include usable metadata for both architectures and
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-update-metadata-'));
   const dependencies = require('../apps/browser/.erb/scripts/check-packaged-dependencies.cjs');
   const original = dependencies.default;
+  const drm = require('../apps/browser/.erb/scripts/drm-signing.cjs');
+  const originalDrm = drm.afterPack;
   const signing = process.env.RELEASE_SIGNING_REQUIRED;
   const releaseChannel = process.env.RELEASE_CHANNEL;
   dependencies.default = async () => {};
+  drm.afterPack = async () => {
+    assert(fs.existsSync(path.join(directory, 'app-update.yml')), 'Update metadata must be written before VMP signing');
+  };
   try {
     process.env.RELEASE_SIGNING_REQUIRED = 'true';
     for (const channel of ['stable', 'beta']) {
@@ -62,6 +67,7 @@ test('signed directory builds include usable metadata for both architectures and
     assert.equal(fs.existsSync(path.join(directory, 'app-update.yml')), false);
   } finally {
     dependencies.default = original;
+    drm.afterPack = originalDrm;
     for (const [key, value] of [['RELEASE_SIGNING_REQUIRED', signing], ['RELEASE_CHANNEL', releaseChannel]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }

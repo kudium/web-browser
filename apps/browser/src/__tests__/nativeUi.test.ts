@@ -61,6 +61,9 @@ it('uses OS menu templates, rejects untrusted requests and confirms account chan
   expect(() =>
     handler('browser-native-tooltip')(event, { id: 'chat', label: 'Chat' })
   ).toThrow('Invalid tooltip');
+  expect(() => handler('browser-native-shortcut-hints')({ ...event, senderFrame: {} }, [])).toThrow('Untrusted');
+  expect(() => handler('browser-native-shortcut-hints')(event, [{label:'D',x:Infinity,y:1,width:24,height:17,dark:false,disabled:false}])).toThrow('Invalid shortcut hints');
+  expect(handler('browser-native-shortcut-hints')(event, [])).toBe(false);
   await expect(
     handler('browser-native-menu')(event, [{ label: 42 }])
   ).rejects.toThrow('Invalid menu label');

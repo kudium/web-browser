@@ -1,4 +1,5 @@
 import { matchNavigationTabs, isNavigationAddress } from '../../utils/navigationSuggestions';
+import { suggestSearchGroups } from '../../utils/spaceGroupSearch';
 import { Dialog, Kbd, TextField, Text } from '@radix-ui/themes';
 import {
   Globe2,
@@ -414,23 +415,11 @@ export function CommandPalette({
     setActiveResult(0);
     searchInput.current?.focus();
   };
-  const groupTerm = term.startsWith('@') ? term.slice(1) : term;
-  const seenGroups = new Set<string>();
-  const groupResults: CommandResult[] = apps
-    .filter((item) => {
-      const key = `${item.spaceId || 'default'}:${groupKey(item)}`;
-      if (item.archived || lockedGroup(item) || seenGroups.has(key))
-        return false;
-      seenGroups.add(key);
-      return (
-        term.startsWith('@')
-          ? item.sessionSlug || ''
-          : `${item.sessionName || item.name} ${item.sessionSlug || ''}`
-      )
-        .toLowerCase()
-        .includes(groupTerm);
-    })
-    .slice(0, 6)
+  const matchingGroups = useMemo(
+    () => open ? suggestSearchGroups(apps.filter(item=>!lockedGroup(item,access)),query) : [],
+    [open,apps,query,access],
+  );
+  const groupResults: CommandResult[] = matchingGroups
     .map((item) => ({
       id: `group-${item.id}`,
       title: item.sessionName || item.name,
@@ -503,7 +492,7 @@ export function CommandPalette({
   ];
   if (tagScope) results = tabResults;
   else if (term.startsWith('#')) results = tagResults;
-  else if (groupScope) results = query.trim() ? [...primary, ...tabResults, ...historyResults] : [...tabResults, ...historyResults, ...primary];
+  else if (groupScope) results = isAddress ? [...primary, ...tabResults, ...historyResults] : [...tabResults, ...historyResults, ...primary];
   else if (term.startsWith('@')) results = groupResults;
   else if (searchScope) results = primary;
   else if (isAddress) results = [...primary, ...tabResults, ...historyResults, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...spaceResults, ...commandMatches];
@@ -567,8 +556,8 @@ export function CommandPalette({
         </Dialog.Title>
         <Dialog.Description className="command-accessible-title">
           Type a URL, search, or choose an open tab or a page from history. Use
-          arrow keys to select and Enter to open. Type @ to find groups by slug,
-          then Tab to browse their pages. Type a search engine name and press
+          arrow keys to select and Enter to open. Type a group name or @alias,
+          then Tab to search its tabs. Type a search engine name and press
           Tab to search that site.
         </Dialog.Description>
         <form
@@ -605,7 +594,7 @@ export function CommandPalette({
                 !searchScope &&
                 !groupScope
               ) {
-                const group = results[selectedIndex]?.group;
+                const group = results[selectedIndex]?.group || (!results[selectedIndex]?.engine ? groupResults[0]?.group : undefined);
                 if (group) {
                   event.preventDefault();
                   enterGroup(group);

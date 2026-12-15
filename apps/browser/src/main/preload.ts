@@ -974,6 +974,9 @@ const electronHandler = {
     tooltip(request: NativeTooltipRequest): Promise<void> {
       return ipcRenderer.invoke('browser-native-tooltip', request);
     },
+    shortcutHints(hints: import('../browser/nativeUi').NativeShortcutHint[]): Promise<boolean> {
+      return ipcRenderer.invoke('browser-native-shortcut-hints', hints);
+    },
     nativeMenu(items: NativeMenuItem[]): Promise<string | null> {
       return ipcRenderer.invoke('browser-native-menu', items);
     },
@@ -1028,7 +1031,7 @@ const electronHandler = {
       return ipcRenderer.invoke('browser-native-appearance', appearance);
     },
     preferences(
-      action: 'get' | 'open' | 'update',
+      action: 'get' | 'open' | 'update' | 'migrate-favorites-layout',
       patch?: Partial<BrowserPreferences> & {
         personalDataScope?: string;
         personalDataAction?: 'add';

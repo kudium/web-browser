@@ -12,7 +12,8 @@ import { parseAISuggestions } from '../../browser/aiSuggestions';
 import { splitAIRichResponse } from '../../browser/aiRichResponses';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
 import { AIRichFallback } from './AIRichFallback';
-import { Pencil, Reply } from 'lucide-react';
+import { Pencil, Reply, ThumbsUp, ThumbsDown, Heart } from 'lucide-react';
+import type { AIReaction } from '../../browser/ai';
 import { ChromeIconButton } from './ChromeIconButton';
 
 const AIRichResponse = lazy(() => import('./AIRichResponse'));
@@ -149,6 +150,9 @@ export function AIMessage({
   onOpenLink,
   rich = false,
   streaming = false,
+  reaction,
+  onReaction,
+  reactionDecision = false,
 }: {
   text: string;
   groups?: AIGroup[];
@@ -162,6 +166,9 @@ export function AIMessage({
   onOpenLink?: (url: string) => boolean;
   rich?: boolean;
   streaming?: boolean;
+  reaction?: AIReaction;
+  onReaction?: (reaction: AIReaction | null) => Promise<void>;
+  reactionDecision?: boolean;
 }) {
   const reply = useMemo(
     () => (followUps ? parseAISuggestions(text) : { text, suggestions: [] }),
@@ -176,6 +183,18 @@ export function AIMessage({
   const [selected, setSelected] = useState<AIGroup>();
   const [copyError, setCopyError] = useState('');
   const [linkError, setLinkError] = useState('');
+  const [reacting, setReacting] = useState(false);
+  const [reactionError, setReactionError] = useState('');
+  const reactionText = useRef(text);
+  reactionText.current = text;
+  useEffect(() => { setReacting(false); setReactionError(''); }, [text]);
+  const react = async (choice: AIReaction) => {
+    if (!onReaction || reacting) return;
+    setReacting(true); setReactionError('');
+    try { await onReaction(choice === reaction && !reactionError ? null : choice); }
+    catch { if (reactionText.current === text) setReactionError('Could not send your feedback. Try again.'); }
+    finally { if (reactionText.current === text) setReacting(false); }
+  };
   const openLink = useRef(onOpenLink);
   openLink.current = onOpenLink;
   const element = useRef<HTMLDivElement>(null);
@@ -365,13 +384,21 @@ export function AIMessage({
           ))}
         </div>
       )}
-      {onReuse && text.trim() && !streaming && (
-        <div className={`ai-message-actions${reuseLabel === 'Reply to' ? ' ai-message-actions-reply' : ''}`}>
-          <ChromeIconButton icon={reuseLabel === 'Reply to' ? Reply : Pencil}
+      {(onReuse || onReaction) && text.trim() && !streaming && (
+        <div className={`ai-message-actions${reuseLabel === 'Reply to' ? ' ai-message-actions-reply' : ''}`} data-reaction={reaction || undefined} data-decision={reactionDecision && !!onReaction || undefined} aria-label="Response actions">
+          {onReuse && <ChromeIconButton icon={reuseLabel === 'Reply to' ? Reply : Pencil}
             className="workspace-row-action ai-message-action" label={reuseLabel}
-            onClick={() => onReuse(text)} />
+            onClick={() => onReuse(text)} />}
+          {onReaction && ([
+            { value: 'helpful' as const, label: reactionDecision ? 'Go ahead' : 'Helpful', icon: ThumbsUp },
+            { value: 'unhelpful' as const, label: reactionDecision ? 'Revise' : 'Missed the mark', icon: ThumbsDown },
+            { value: 'love' as const, label: 'Loved it', icon: Heart },
+          ]).filter(choice => !reactionDecision || choice.value !== 'love').map(choice => <ChromeIconButton key={choice.value} icon={choice.icon}
+            className={`workspace-row-action ai-message-action ai-message-reaction${reactionDecision ? ' ai-message-decision' : ''}`} label={choice.label} text={reactionDecision ? choice.label : undefined}
+            aria-pressed={reaction === choice.value} disabled={reacting} onClick={() => void react(choice.value)} />)}
         </div>
       )}
+      {reactionError && <p className="ai-message-reaction-error" role="alert">{reactionError}</p>}
       {copyError && <p role="alert">{copyError}</p>}
       {linkError && <p role="alert">{linkError}</p>}
       {selected && (

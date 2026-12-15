@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { ChromeIconButton } from './ChromeIconButton';
 import { NativeContextMenu } from './NativeContextMenu';
 
 export const PANEL_PINS_KEY = 'kudium-sidebar-panel-pins';
@@ -58,7 +60,7 @@ export function usePanelPins() {
       update((current) =>
         current.includes(key)
           ? current.filter((id) => id !== key)
-          : [...current, key],
+          : [key, ...current],
       ),
     move: (key: string, neighbor: string) =>
       update((current) => {
@@ -83,15 +85,19 @@ export function PinnedPanelTabs({
   onSelect: (id: string) => void;
 }) {
   const strip = useRef<HTMLDivElement>(null);
+  const previousPins = useRef(pins.ids);
   const visible = pins.ids.flatMap((key) => {
     const choice = choices.find((item) => item.key === key);
     return choice ? [choice] : [];
   });
   const selectedIndex = visible.findIndex((item) => item.id === selected);
   useEffect(() => {
+    const newest = pins.ids[0];
+    const addedFirst = newest && !previousPins.current.includes(newest);
+    previousPins.current = pins.ids;
     if (pins.keyboardFocus.current) {
       strip.current
-        ?.querySelectorAll<HTMLButtonElement>('button')
+        ?.querySelectorAll<HTMLButtonElement>('[data-panel-id]')
         .forEach((button) => {
           if (button.dataset.panelId === pins.keyboardFocus.current)
             button.focus();
@@ -99,7 +105,7 @@ export function PinnedPanelTabs({
       pins.keyboardFocus.current = null;
     }
     strip.current
-      ?.querySelector('[aria-current="page"]')
+      ?.querySelector(addedFirst ? '[data-panel-id]' : '[aria-current="page"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected, pins.ids, pins.keyboardFocus]);
   if (!visible.length) return null;
@@ -133,46 +139,69 @@ export function PinnedPanelTabs({
             </NativeContextMenu.Content>
           )}
         >
-          <button
-            type="button"
-            data-panel-id={choice.id}
-            title={choice.title}
-            aria-current={selected === choice.id ? 'page' : undefined}
-            tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
-            onClick={() => onSelect(choice.id)}
-            onKeyDown={(event) => {
-              if (
-                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
-                  event.key,
-                ) ||
-                event.shiftKey ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              const next =
-                event.key === 'Home'
-                  ? 0
-                  : event.key === 'End'
-                    ? visible.length - 1
-                    : (index +
-                        (event.key === 'ArrowRight' ? 1 : -1) +
-                        visible.length) %
-                      visible.length;
-              const button =
-                strip.current?.querySelectorAll<HTMLButtonElement>('button')[
-                  next
-                ];
-              button?.focus();
-              button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-              pins.keyboardFocus.current = visible[next].id;
-              onSelect(visible[next].id);
-            }}
+          <div
+            className="pinned-panel-tab"
+            data-selected={selected === choice.id || undefined}
           >
-            {choice.title}
-          </button>
+            <button
+              className="pinned-panel-tab-select"
+              type="button"
+              data-panel-id={choice.id}
+              title={choice.title}
+              aria-current={selected === choice.id ? 'page' : undefined}
+              tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
+              onClick={() => onSelect(choice.id)}
+              onKeyDown={(event) => {
+                if (
+                  !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
+                    event.key,
+                  ) ||
+                  event.shiftKey ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                const next =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? visible.length - 1
+                      : (index +
+                          (event.key === 'ArrowRight' ? 1 : -1) +
+                          visible.length) %
+                        visible.length;
+                const button =
+                  strip.current?.querySelectorAll<HTMLButtonElement>(
+                    '[data-panel-id]',
+                  )[next];
+                button?.focus();
+                button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                pins.keyboardFocus.current = visible[next].id;
+                onSelect(visible[next].id);
+              }}
+            >
+              <span>{choice.title}</span>
+            </button>
+            <ChromeIconButton
+              icon={X}
+              label={`Unpin ${choice.title}`}
+              title={`Unpin ${choice.title}`}
+              className="workspace-row-action pinned-panel-tab-close"
+              onClick={(event) => {
+                if (
+                  event.currentTarget.parentElement?.contains(
+                    event.currentTarget.ownerDocument.activeElement,
+                  )
+                ) {
+                  pins.keyboardFocus.current =
+                    visible[index + 1]?.id || visible[index - 1]?.id || null;
+                }
+                pins.toggle(choice.key);
+              }}
+            />
+          </div>
         </NativeContextMenu.Root>
       ))}
     </div>

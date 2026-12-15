@@ -73,6 +73,20 @@ const mount = (initialGroup?: IApp) => {
   };
 };
 
+it('completes a group name with Tab and prioritizes matching tabs inside it',()=>{
+  const faq={...source,id:'faq',name:'Trading FAQ',url:'https://example.com/faq'};
+  const other={...source,id:'other',sessionId:'other',name:'Foreign FAQ',sessionName:'Other',url:'https://other.test/faq'};
+  AppManager.set([source,faq,other]);const select=jest.fn();
+  render(<Theme><CommandPalette open onOpenChange={jest.fn()} apps={[source,faq,other]} select={select} groupSource={source} newSpace={jest.fn()}/></Theme>);
+  const input=screen.getByRole('combobox');
+  fireEvent.change(input,{target:{value:'@Work acc'}});fireEvent.keyDown(input,{key:'Tab'});
+  expect(screen.getByRole('button',{name:'Clear group scope'})).toBeInTheDocument();
+  fireEvent.change(input,{target:{value:'faq'}});
+  expect(screen.queryByRole('option',{name:/Foreign FAQ/})).not.toBeInTheDocument();
+  fireEvent.submit(input.closest('form')!);
+  expect(select).toHaveBeenCalledWith(faq);
+});
+
 it.each([
   ['kudium://tab/6ffa6653-d165-4021-a85d-f88a1159fe35?group=3f7f8729-2d0e-495a-a284-2e8bd0f9505a&space=default', 'Focus tab', 'submit'],
   ['kudium://group/3f7f8729-2d0e-495a-a284-2e8bd0f9505a?space=default', 'Focus group', 'submit'],

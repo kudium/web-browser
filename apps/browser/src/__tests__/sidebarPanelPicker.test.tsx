@@ -112,3 +112,23 @@ test('pinned keyboard switching retains search, recent scroll and focus across h
   expect(document.activeElement).toHaveTextContent('Autofill');
   expect(screen.getByLabelText('Retained search')).toHaveValue('Atlas');
 });
+
+test('extension pickers expose Recent tabs and route it to the shared host', () => {
+  const open = jest.fn();
+  render(<SidebarPanels state={{panels:[{id:'bitwarden',title:'Bitwarden',kind:'extension'}],activeId:'bitwarden',openRequest:0}} active onClose={() => {}} onOpenAutofill={() => {}} onOpenRecentTabs={open} />);
+  expect(screen.getByText('Active (3)')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name:'Recent tabs'}));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('builtin:recent-tabs');
+  expect(browser.sidebarPanels).not.toHaveBeenCalledWith(expect.objectContaining({action:'activate'}));
+});
+
+test('a Recent tabs reveal replaces Autofill in the retained shared host', () => {
+  const recentTabs = {read:()=>[],subscribe:()=>()=>{},getSnapshot:()=>0,onSelect:()=>{}};
+  const view = render(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} recentTabs={recentTabs} autofillRequest={1} />);
+  expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
+  view.rerender(<SidebarPanels state={{panels:[],openRequest:0}} active onClose={() => {}} renderAutofill={content} recentTabs={recentTabs} autofillRequest={1} recentTabsRequest={1} />);
+  expect(view.container.querySelector('.recent-tabs-panel')).toBeVisible();
+  expect(screen.getByLabelText('Built-in Autofill')).not.toBeVisible();
+  expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('builtin:recent-tabs');
+});

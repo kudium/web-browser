@@ -49,7 +49,10 @@ export interface AIExecution {
   unfinishedCommands?: number;
   errors: number;
 }
+export type AIReaction = 'helpful' | 'unhelpful' | 'love';
 export interface AIEvent {
+  messageId?: string;
+  reaction?: AIReaction;
   feedbackId?: string;
   suggestions?: string[];
   execution?: AIExecution;

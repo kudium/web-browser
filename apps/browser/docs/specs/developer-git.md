@@ -6,6 +6,11 @@ view fills the remaining width. Primary view buttons support arrow keys and
 Home/End; their labels remain available to assistive technology and tooltips.
 The existing group picker and shared panel header remain the navigation host.
 
+Repository discovery uses bounded steps and eight metadata workers. Active
+Developer views continue unfinished searches through the existing workspace
+watcher, retaining completed folders and pending reads. Background progress adds no banner
+and requires no repeated Refresh clicks; closing the view stops background updates.
+
 Staged/Unstaged section and folder menus stage/unstage their contents or stash
 selected changes. File menus also offer Show diff, Jump to source, Copy as patch,
 Save patch, Show Git history, Reveal in Finder and Move to Trash. Discard applies

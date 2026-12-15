@@ -85,7 +85,7 @@ export function BrowserOptionsMenu({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <ChromeIconButton icon={MoreHorizontal} label="Browser options" />
+        <ChromeIconButton icon={MoreHorizontal} label="Browser options" shortcutAction="browser-options" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
         align="end"

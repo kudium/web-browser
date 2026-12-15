@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import type { VaultSummary } from '../../browser/passwordManager';
 import { NativeContextMenu as ContextMenu } from './NativeContextMenu';
+import { ShortcutHint, shortcutPresentation } from './ShortcutHint';
+import { useShortcutBinding } from '../../utils/hooks/useShortcutBinding';
 
 export function NotesHistoryList({
   notes,
@@ -47,6 +49,7 @@ export function NotesHistoryList({
   onReorder: (id: string, beforeId: string | null) => void;
 }) {
   const [editing, setEditing] = useState<string>();
+  const todayShortcut = shortcutPresentation(useShortcutBinding('today-todos'));
   const [name, setName] = useState('');
   const [dragging, setDragging] = useState<string>();
   const rename = (note: VaultSummary) => {
@@ -85,11 +88,15 @@ export function NotesHistoryList({
           <button
             type="button"
             aria-label="Today todo"
+            aria-keyshortcuts={todayShortcut?.aria}
+            title={todayShortcut ? `Today (${todayShortcut.label})` : 'Today'}
+            data-shortcut-action="today-todos"
             aria-pressed={todaySelected}
             disabled={busy}
             onClick={onToday}
           >
             <Sun size={16} aria-hidden="true" />
+            <ShortcutHint action="today-todos" />
             <span className="notes-row-copy">
               <span className="notes-row-title">Today</span>
             </span>

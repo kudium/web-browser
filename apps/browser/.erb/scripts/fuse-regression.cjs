@@ -14,7 +14,7 @@ const packagePath = path.resolve(process.argv[2] || '');
 assert.equal(process.platform, 'darwin', 'This native packaged regression currently verifies macOS only');
 assert(packagePath.endsWith('.app') && fs.existsSync(packagePath), 'Supply an existing packaged .app');
 const config = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).build.electronFuses;
-const mapping = { runAsNode: 0, enableNodeOptionsEnvironmentVariable: 2, enableNodeCliInspectArguments: 3, enableEmbeddedAsarIntegrityValidation: 4, onlyLoadAppFromAsar: 5 };
+const mapping = { runAsNode: 0, enableCookieEncryption: 1, enableNodeOptionsEnvironmentVariable: 2, enableNodeCliInspectArguments: 3, enableEmbeddedAsarIntegrityValidation: 4, onlyLoadAppFromAsar: 5 };
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-fuses-'));
 const fixtureCode = `const {app}=require('electron');const fs=require('fs'),path=require('path');const {Worker}=require('worker_threads');const directory=process.env.KUDIUMBROWSER_FUSE_PROFILE;app.setPath('userData',directory);app.whenReady().then(()=>{fs.writeFileSync(path.join(directory,'FIXTURE_MARKER_SAFE'),'ran');fs.writeFileSync(path.join(directory,'http-header-size'),String(require('http').maxHeaderSize));const worker=new Worker("require('fs').writeFileSync(require('worker_threads').workerData,'ran')",{eval:true,workerData:path.join(directory,'worker-ran')});worker.on('error',error=>{console.error(error);app.exit(1)});worker.on('exit',code=>setTimeout(()=>app.exit(code),200));});`;

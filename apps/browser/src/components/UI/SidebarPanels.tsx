@@ -57,7 +57,9 @@ export function SidebarPanels({
   recentTabs,
   renderAutofill,
   onOpenAutofill,
+  onOpenRecentTabs,
   autofillRequest = 0,
+  recentTabsRequest = 0,
 }: {
   state: SidebarPanelState;
   active: boolean;
@@ -71,7 +73,9 @@ export function SidebarPanels({
   ) => ReactNode;
   /** Native columns reveal built-in content in the existing React panel host. */
   onOpenAutofill?: () => void;
+  onOpenRecentTabs?: () => void;
   autofillRequest?: number;
+  recentTabsRequest?: number;
 }) {
   const hostPlacement = useContext(AssistantPanelWindowContext);
   const hostVisible = useAssistantPanelVisible();
@@ -96,13 +100,21 @@ export function SidebarPanels({
   });
   const [autofillVisited, setAutofillVisited] = useState(autofillSelected);
   const lastAutofillRequest = useRef(0);
+  const lastRecentTabsRequest = useRef(0);
   useEffect(() => {
     if (autofillRequest <= lastAutofillRequest.current) return;
     lastAutofillRequest.current = autofillRequest;
     setAutofillSelected(true);
     setAutofillVisited(true);
   }, [autofillRequest]);
+  useEffect(() => {
+    if (!recentTabs || recentTabsRequest <= lastRecentTabsRequest.current) return;
+    lastRecentTabsRequest.current = recentTabsRequest;
+    setAutofillSelected(false);
+    setRecentSelected(true);
+  }, [recentTabsRequest, recentTabs]);
   const hasAutofill = !!renderAutofill || !!onOpenAutofill;
+  const hasRecent = !!recentTabs || !!onOpenRecentTabs;
   const showAutofill = !!renderAutofill && autofillSelected;
   const hasRecentTabs = !!recentTabs;
   useEffect(() => {
@@ -364,8 +376,9 @@ export function SidebarPanels({
       return;
     }
     if (!id.startsWith('global-choice:')) setAutofillSelected(false);
-    if (id === RECENT_TABS_PANEL_ID && recentTabs) {
-      setRecentSelected(true);
+    if (id === RECENT_TABS_PANEL_ID && hasRecent) {
+      if (recentTabs) setRecentSelected(true);
+      else onOpenRecentTabs?.();
       try {
         localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id);
       } catch {
@@ -419,7 +432,7 @@ export function SidebarPanels({
     ...(hasAutofill
       ? [{ id: 'autofill', key: 'autofill', title: 'Autofill' }]
       : []),
-    ...(recentTabs
+    ...(hasRecent
       ? [
           {
             id: RECENT_TABS_PANEL_ID,
@@ -468,7 +481,7 @@ export function SidebarPanels({
             onClick={() => setPickerTab('active')}
           >
             Active (
-            {state.panels.length + Number(!!recentTabs) + Number(hasAutofill)})
+            {state.panels.length + Number(hasRecent) + Number(hasAutofill)})
           </button>
           <button
             type="button"
@@ -493,7 +506,7 @@ export function SidebarPanels({
                     },
                   ]
                 : []),
-              ...(recentTabs
+              ...(hasRecent
                 ? [
                     {
                       id: RECENT_TABS_PANEL_ID,
@@ -590,7 +603,7 @@ export function SidebarPanels({
             : state.activeId || ''
       }
       disabled={
-        !hasAutofill && !recentTabs && !state.panels.length && !currentPage
+        !hasAutofill && !hasRecent && !state.panels.length && !currentPage
       }
       triggerClassName="sidebar-feature-panel-picker"
       onChange={selectPanel}

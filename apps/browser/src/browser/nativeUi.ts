@@ -20,3 +20,13 @@ export interface NativeTooltipRequest {
   anchor?: { x: number; y: number; width: number; height: number };
   dark?: boolean;
 }
+
+export interface NativeShortcutHint {
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dark: boolean;
+  disabled: boolean;
+}

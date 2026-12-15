@@ -266,3 +266,14 @@ it('hides account and network preferences, and reviews every preference write', 
   expect(dialog.mock.calls[1][1].detail).toBe('bigger text\n\nzoom: 1 → 1.5\ntabDisplayMode: "horizontal" → "hover"');
   expect(updatePreferences).toHaveBeenCalledWith({ zoom: 1.5, tabDisplayMode: 'hover' });
 });
+
+it('exposes Favorites layout to AI and changes it only after the existing review', async () => {
+  preferences.favoritesLayout = 'icons';
+  expect(await run('get_preferences')).toMatchObject({ preferences: { favoritesLayout: 'icons' } });
+  dialog.mockResolvedValueOnce({ response: 0 });
+  await expect(run('set_preferences', { preferences: { favoritesLayout: 'list' }, reason: 'Show Favorites vertically' })).rejects.toThrow('declined');
+  expect(updatePreferences).not.toHaveBeenCalled();
+  dialog.mockResolvedValueOnce({ response: 1 });
+  await expect(run('set_preferences', { preferences: { favoritesLayout: 'list' }, reason: 'Show Favorites vertically' })).resolves.toEqual({ changed: true, keys: ['favoritesLayout'] });
+  expect(updatePreferences).toHaveBeenCalledWith({ favoritesLayout: 'list' });
+});

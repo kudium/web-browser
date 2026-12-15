@@ -196,11 +196,89 @@ async function run(
     clearTimeout(timer);
   }
 }
+interface RepositorySearchDirectory {
+  directory: string;
+  depth: number;
+  read?: Promise<fs.Dirent[]>;
+  readPending?: boolean;
+}
+interface RepositorySearchContinuation {
+  queue: RepositorySearchDirectory[];
+  visited: number;
+  limitNotice?: string;
+}
 const discoveryCache = new Map<
   string,
-  { time: number; result: ProjectGitResult }
+  {
+    time: number;
+    result: ProjectGitResult;
+    continuation?: RepositorySearchContinuation;
+  }
 >();
 const discoveryPending = new Map<string, Promise<ProjectGitResult>>();
+const discoveryInvalidated = new Set<string>();
+interface DiscoveryObserver {
+  folder: string;
+  check: () => void;
+  changed: (catalog: ProjectGitResult) => void;
+}
+const discoveryObservers = new Map<string, Set<DiscoveryObserver>>();
+const discoveryBackground = new Map<string, { cancelled: boolean; wake?: () => void }>();
+function invalidateDiscovery(linked: string) {
+  discoveryCache.delete(linked);
+  if (discoveryPending.has(linked)) discoveryInvalidated.add(linked);
+  discoveryBackground.get(linked)?.wake?.();
+}
+/** Continue actual discovery work for active Developer views, without polling or banners. */
+function continueDiscovery(linked: string) {
+  const observers = discoveryObservers.get(linked);
+  const cached = discoveryCache.get(linked);
+  if (!observers?.size || discoveryBackground.has(linked) || (cached && !cached.continuation)) return;
+  const job = { cancelled: false, wake: undefined as (() => void) | undefined };
+  discoveryBackground.set(linked, job);
+  const work = async () => {
+    let retry = false;
+    try {
+      while (!job.cancelled && observers.size) {
+        const owner = [...observers].find((observer) => {
+          try { observer.check(); return true; } catch { return false; }
+        });
+        if (!owner) break;
+        const check = () => {
+          if (job.cancelled) throw new Error('Repository discovery cancelled');
+          if (!observers.has(owner)) { retry = true; throw new Error('Repository discovery owner closed'); }
+          try { owner.check(); } catch (error) {
+            retry = [...observers].some((observer) => { try { observer.check(); return true; } catch { return false; } });
+            throw error;
+          }
+        };
+        const remaining = discoveryCache.get(linked)?.continuation?.queue;
+        if (remaining?.length && (remaining.every((directory) => directory.read) || remaining.filter((directory) => directory.readPending).length >= 8)) {
+          // Reuse outstanding filesystem reads. If all remaining work is waiting
+          // on I/O, wake on a completed read, topology change, or view closure.
+          const wake = new Promise<void>((resolve) => { job.wake = resolve; });
+          await Promise.race([wake, ...remaining.filter((directory) => directory.read).map((directory) => directory.read!.then(() => undefined, () => undefined))]);
+          job.wake = undefined;
+          check();
+        }
+        const catalog = await discoverRepositories(owner.folder, check, true);
+        check();
+        for (const observer of observers) {
+          try { observer.check(); observer.changed(catalog); } catch { /* Closed or revoked observer. */ }
+        }
+        if (!discoveryCache.get(linked)?.continuation) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } catch {
+      // Cancellation and access revocation stop the background task. Ordinary
+      // reads still report genuine filesystem failures through the request path.
+    } finally {
+      if (discoveryBackground.get(linked) === job) discoveryBackground.delete(linked);
+      if ((retry || job.cancelled) && discoveryObservers.get(linked)?.size) continueDiscovery(linked);
+    }
+  };
+  void work();
+}
 const discoveryListeners = new Map<
   string,
   Set<(catalog: ProjectGitResult) => void>
@@ -215,7 +293,14 @@ async function discoverRepositories(
   ensureAccess();
   const linked = await fs.promises.realpath(folder);
   const cached = discoveryCache.get(linked);
-  if (!refresh && cached && Date.now() - cached.time < 60000) {
+  const fresh = cached && Date.now() - cached.time < 60000;
+  // Reuse a just-published slice within the same status/watch request. A later
+  // read, or explicit Refresh, resumes unfinished work instead of restarting it.
+  if (
+    !refresh &&
+    cached &&
+    (discoveryBackground.has(linked) || (fresh && (!cached.continuation || Date.now() - cached.time < 250)))
+  ) {
     onCatalog?.(cached.result);
     return cached.result;
   }
@@ -224,9 +309,16 @@ async function discoverRepositories(
   if (onCatalog) listeners.add(onCatalog);
   let pending = discoveryPending.get(linked);
   if (!pending) {
-    pending = scanRepositories(folder, ensureAccess, (catalog) => {
-      for (const listener of listeners) listener(catalog);
-    });
+    pending = scanRepositories(
+      folder,
+      ensureAccess,
+      (catalog) => {
+        for (const listener of listeners) listener(catalog);
+      },
+      fresh && cached.continuation
+        ? { catalog: cached.result, search: cached.continuation }
+        : undefined,
+    );
     discoveryPending.set(linked, pending);
   }
   try {
@@ -236,30 +328,48 @@ async function discoverRepositories(
   } finally {
     if (onCatalog) listeners.delete(onCatalog);
     if (!listeners.size) discoveryListeners.delete(linked);
-    if (discoveryPending.get(linked) === pending)
+    if (discoveryPending.get(linked) === pending) {
       discoveryPending.delete(linked);
+      discoveryInvalidated.delete(linked);
+      continueDiscovery(linked);
+    }
   }
 }
 async function scanRepositories(
   folder: string,
   ensureAccess: () => void,
   onCatalog: (catalog: ProjectGitResult) => void,
+  resume?: { catalog: ProjectGitResult; search: RepositorySearchContinuation },
 ): Promise<ProjectGitResult> {
   ensureAccess();
   const linked = await fs.promises.realpath(folder);
   let ancestor: Repository | undefined;
-  try {
-    ancestor = await repository(folder, ensureAccess);
-  } catch (error) {
-    if (!/not a git repository/i.test(gitError(error))) throw error;
+  if (!resume) {
+    try {
+      ancestor = await repository(folder, ensureAccess);
+    } catch (error) {
+      if (!/not a git repository/i.test(gitError(error))) throw error;
+    }
   }
   const result: ProjectGitResult = {
-    repositories: ancestor ? [{ path: '', name: path.basename(linked) }] : [],
+    repositories: resume
+      ? resume.catalog.repositories?.map((root) => ({ ...root })) || []
+      : ancestor
+        ? [{ path: '', name: path.basename(linked) }]
+        : [],
   };
+  const compareRoots = (a: { path: string }, b: { path: string }) =>
+    (a.path ? a.path.split('/').length : 0) -
+      (b.path ? b.path.split('/').length : 0) || a.path.localeCompare(b.path);
   const publish = () =>
-    onCatalog({ ...result, repositories: [...result.repositories!] });
+    onCatalog({
+      ...result,
+      repositories: [...result.repositories!].sort(compareRoots),
+    });
   publish();
-  const queue = [{ directory: linked, depth: 0 }];
+  const queue: RepositorySearchDirectory[] = resume
+    ? [...resume.search.queue]
+    : [{ directory: linked, depth: 0 }];
   const skipped = new Set([
     '.git',
     'node_modules',
@@ -281,83 +391,73 @@ async function scanRepositories(
     'installers',
   ]);
   const deadline = Date.now() + 4000;
-  const timeout = new Error(
-    'Repository search reached its time limit. Link a more specific folder.',
-  );
+  const timeout = new Error('Repository discovery slice elapsed');
   const checkSearch = () => {
     ensureAccess();
-    if (Date.now() >= deadline) throw timeout;
+    if (stopped || Date.now() >= deadline) throw timeout;
   };
   const withinSearch = async <T>(work: () => Promise<T>): Promise<T> => {
     checkSearch();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([
+      const value = await Promise.race([
         work(),
-        new Promise<never>((_, reject) => {
+        new Promise<never>((_resolve, reject) => {
           timer = setTimeout(
             () => reject(timeout),
             Math.max(1, deadline - Date.now()),
           );
         }),
       ]);
+      checkSearch();
+      return value;
     } finally {
       clearTimeout(timer);
     }
   };
-  let visited = 0;
-  const metadata = new Map<
-    string,
-    { entries?: fs.Dirent[]; error?: unknown }
-  >();
-  while (queue.length) {
-    ensureAccess();
-    if (
-      ++visited > 10000 ||
-      Date.now() > deadline ||
-      result.repositories!.length >= 200
-    ) {
-      result.notice =
-        Date.now() > deadline
-          ? 'Repository search paused after four seconds. Repositories found so far are shown; link a smaller folder for a complete search.'
-          : 'Repository search reached its folder or repository limit. Repositories found so far are shown; link a smaller folder for additional repositories.';
-      break;
-    }
-    const current = queue.shift()!;
+  let visited = resume?.search.visited || 0;
+  let cursor = 0;
+  let stopped = false;
+  let limited = false;
+  let limitNotice = resume?.search.limitNotice;
+  let failure: unknown;
+  const unfinished = new Set<RepositorySearchDirectory>();
+  const running = new Set<Promise<void>>();
+  const limitMessage =
+    'Repository search reached its folder or repository limit. Repositories found so far are shown; link a smaller folder for additional repositories.';
+  const searchDirectory = async (current: RepositorySearchDirectory) => {
     let entries: fs.Dirent[];
     try {
-      if (!metadata.has(current.directory)) {
-        const batch = [current, ...queue.slice(0, 7)];
-        await Promise.all(
-          batch.map(async (item) => {
-            try {
-              const children = await withinSearch(() =>
-                fs.promises.readdir(item.directory, { withFileTypes: true }),
-              );
-              metadata.set(item.directory, { entries: children });
-            } catch (error) {
-              metadata.set(item.directory, { error });
-            }
-          }),
-        );
-      }
-      const read = metadata.get(current.directory)!;
-      metadata.delete(current.directory);
-      if (read.error) throw read.error;
-      entries = read.entries!;
+      entries = await withinSearch(() => {
+        if (!current.read) {
+          current.readPending = true;
+          current.read = fs.promises.readdir(current.directory, { withFileTypes: true }).finally(() => { current.readPending = false; });
+        }
+        return current.read;
+      });
     } catch (error) {
-      if (error === timeout) {
-        result.notice = timeout.message;
-        break;
-      }
+      if (error === timeout) return;
       if (
-        ['ENOENT', 'EACCES', 'EPERM'].includes(
+        !['ENOENT', 'EACCES', 'EPERM'].includes(
           (error as NodeJS.ErrnoException).code || '',
         )
       )
-        continue;
-      throw error;
+        throw error;
+      if (!stopped) {
+        unfinished.delete(current);
+        visited += 1;
+      }
+      return;
     }
+    // Filesystem reads cannot be aborted. Late results must not alter a paused search.
+    if (stopped || limited) return;
+    checkSearch();
+    if (visited >= 10000 || result.repositories!.length >= 200) {
+      limited = true;
+      limitNotice = limitMessage;
+      return;
+    }
+    visited += 1;
     if (
       entries.some(
         (entry) =>
@@ -371,52 +471,92 @@ async function scanRepositories(
       if (
         relative &&
         !result.repositories!.some((root) => root.path === relative)
-      )
+      ) {
         result.repositories!.push({
           path: relative,
           name: path.basename(current.directory),
         });
-      publish();
-      // Continue into nested repositories, worktrees, submodules and retained source clones.
-    }
-    if (current.depth >= 32) {
-      if (
-        entries.some((entry) => entry.isDirectory() && !skipped.has(entry.name))
-      )
-        result.notice =
-          'Repository search is limited to 32 folder levels. Link a more specific folder for deeper repositories.';
-      continue;
+        publish();
+      }
     }
     const directories = entries.filter(
       (entry) => entry.isDirectory() && !skipped.has(entry.name),
     );
-    if (directories.length > 2000)
-      result.notice =
-        'Repository search reached its limit. Link a more specific folder.';
-    for (const entry of directories
-      .slice(0, 2000)
-      .sort((a, b) => a.name.localeCompare(b.name))) {
-      if (queue.length >= 10000) {
-        result.notice =
-          'Repository search reached its limit. Link a more specific folder.';
-        break;
-      }
-      if (entry.isDirectory() && !skipped.has(entry.name))
+    if (current.depth >= 32) {
+      if (directories.length)
+        limitNotice =
+          'Repository search is limited to 32 folder levels. Link a more specific folder for deeper repositories.';
+    } else {
+      if (directories.length > 2000) limitNotice = limitMessage;
+      for (const entry of directories
+        .slice(0, 2000)
+        .sort((a, b) => a.name.localeCompare(b.name))) {
+        if (queue.length - cursor + unfinished.size >= 10000) {
+          limitNotice = limitMessage;
+          break;
+        }
         queue.push({
           directory: path.join(current.directory, entry.name),
           depth: current.depth + 1,
         });
+      }
     }
+    unfinished.delete(current);
+    if (result.repositories!.length >= 200) {
+      limited = true;
+      limitNotice = limitMessage;
+    }
+  };
+  try {
+    while ((cursor < queue.length || running.size) && !limited) {
+      ensureAccess();
+      if (Date.now() >= deadline) break;
+      if (visited >= 10000) {
+        limited = true;
+        limitNotice = limitMessage;
+        break;
+      }
+      // Consume completed reads independently. One slow sibling must not hold up a batch.
+      while (
+        cursor < queue.length &&
+        running.size < 8 &&
+        visited + running.size < 10000
+      ) {
+        const current = queue[cursor++];
+        unfinished.add(current);
+        const work = searchDirectory(current)
+          .catch((error) => {
+            if (error !== timeout && !stopped) failure = error;
+          })
+          .finally(() => running.delete(work));
+        running.add(work);
+      }
+      if (!running.size) break;
+      await Promise.race(running);
+      if (failure) throw failure;
+    }
+  } finally {
+    stopped = true;
   }
   ensureAccess();
   if ((await fs.promises.realpath(folder)) !== linked)
     throw new Error('The project folder changed. Reopen Git.');
-  if (discoveryCache.size >= 32)
+  const remaining = [...unfinished, ...queue.slice(cursor)];
+  const continuation =
+    remaining.length && !limited
+      ? { queue: remaining, visited, limitNotice }
+      : undefined;
+  result.repositories!.sort(compareRoots);
+  result.notice = limitNotice;
+  result.partial = !!continuation;
+  if (discoveryCache.size >= 32 && !discoveryCache.has(linked))
     discoveryCache.delete(discoveryCache.keys().next().value!);
-  discoveryCache.set(linked, { time: Date.now(), result });
+  if (!discoveryInvalidated.has(linked))
+    discoveryCache.set(linked, { time: Date.now(), result, continuation });
   publish();
   return result;
 }
+
 async function selectedRepository(
   folder: string,
   selected: string | undefined,
@@ -1209,6 +1349,7 @@ async function progressiveStatus(
             roots.push({ ...root, state: result.state });
             schedule();
           }
+          return undefined;
         })
         .catch((error) => {
           failures.push(`${root.name}: ${gitError(error)}`);
@@ -1240,6 +1381,7 @@ async function progressiveStatus(
     );
     while (running.size) await Promise.all([...running]);
     check();
+    if (!roots.length && catalog.partial && !failures.length) return { partial: true };
     if (!roots.length)
       throw new Error(
         failures[0] ||
@@ -1505,7 +1647,7 @@ function invalidateDiscoveryOnTopology(
   )
     return;
   if (name === '.git' || name.endsWith('/.git')) {
-    discoveryCache.delete(linked);
+    invalidateDiscovery(linked);
     return;
   }
   if (event !== 'rename' || name.includes('/.git/') || name.startsWith('.git/'))
@@ -1517,12 +1659,13 @@ function invalidateDiscoveryOnTopology(
         root.path && (root.path === name || root.path.startsWith(name + '/')),
     )
   )
-    discoveryCache.delete(linked);
+    invalidateDiscovery(linked);
   void fs.promises
     .lstat(path.join(linked, name))
     .then((stat) => {
       if (stat.isDirectory() && !stat.isSymbolicLink())
-        discoveryCache.delete(linked);
+        invalidateDiscovery(linked);
+      return undefined;
     })
     .catch(() => {});
 }
@@ -1534,38 +1677,63 @@ async function watchGitWorkspace(
   const linked = await fs.promises.realpath(folder);
   const catalog = await discoverRepositories(folder, check);
   const closes: (() => void)[] = [];
+  const watched = new Set<string>();
+  let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const notify = () => {
+    if (closed) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      listener();
-    }, 200);
+    timer = setTimeout(() => { timer = undefined; if (!closed) listener(); }, 200);
+  };
+  const addRoots = async (found: ProjectGitResult) => {
+    for (const root of found.repositories || []) {
+      if (closed || watched.has(root.path)) continue;
+      watched.add(root.path);
+      try {
+        const close = await watchProjectGit(folder, notify, check, root.path);
+        if (closed) close(); else closes.push(close);
+      } catch (error) { watched.delete(root.path); throw error; }
+    }
+  };
+  const observers = discoveryObservers.get(linked) || new Set<DiscoveryObserver>();
+  const observer: DiscoveryObserver = {
+    folder, check,
+    changed: (found) => {
+      if (closed) return;
+      void addRoots(found).catch(() => {});
+      notify();
+    },
   };
   try {
     const watcher = fs.watch(linked, { recursive: true }, (event, filename) => {
       invalidateDiscoveryOnTopology(linked, event, filename);
-      if (
-        !/(^|[/\\])(node_modules|objects|dist|build|\.next)([/\\]|$)/.test(
-          String(filename || ''),
-        )
-      )
-        notify();
+      if (!/(^|[/\\])(node_modules|objects|dist|build|\.next)([/\\]|$)/.test(String(filename || ''))) notify();
     });
     watcher.on('error', notify);
     closes.push(() => watcher.close());
-    for (const root of catalog.repositories || [])
-      closes.push(await watchProjectGit(folder, notify, check, root.path));
+    await addRoots(catalog);
+    observers.add(observer);
+    discoveryObservers.set(linked, observers);
+    continueDiscovery(linked);
   } catch (error) {
+    closed = true;
     closes.forEach((close) => close());
     if (timer) clearTimeout(timer);
     throw error;
   }
   return () => {
+    closed = true;
+    observers.delete(observer);
+    if (!observers.size) {
+      discoveryObservers.delete(linked);
+      const job = discoveryBackground.get(linked);
+      if (job) { job.cancelled = true; job.wake?.(); }
+    }
     closes.forEach((close) => close());
     if (timer) clearTimeout(timer);
   };
 }
+
 export async function projectGit(
   folder: string,
   request: ProjectGitRequest,

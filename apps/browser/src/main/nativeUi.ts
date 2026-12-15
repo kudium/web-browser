@@ -11,6 +11,7 @@ import {
 import path from 'path';
 import { onWindowClosed } from './windowLifecycle';
 import { NativeTooltip, validateTooltip } from './nativeTooltip';
+import { NativeShortcutHints, validateShortcutHints } from './nativeShortcutHints';
 import type { NativeTooltipRequest } from '../browser/nativeUi';
 import { parseNativeMenu } from './nativeMenu';
 import { isAssistantPanelOf } from './windowNavigation';
@@ -84,6 +85,18 @@ export function registerNativeUi(
     };
   };
   const tooltips = new WeakMap<BrowserWindow, NativeTooltip>();
+  const shortcutHints = new WeakMap<BrowserWindow, NativeShortcutHints>();
+  ipcMain.handle('browser-native-shortcut-hints', (event, hints: unknown) => {
+    const owner = ownerOf(event);
+    validateShortcutHints(hints);
+    if (hints.length) tooltips.get(owner)?.hide();
+    let overlay = shortcutHints.get(owner);
+    if (!overlay && hints.length) {
+      overlay = new NativeShortcutHints(owner);
+      shortcutHints.set(owner, overlay);
+    }
+    return overlay?.update(hints) ?? false;
+  });
   ipcMain.handle('browser-copy-for-ai-feedback', event => showCopyForAIToast(ownerOf(event)));
   ipcMain.handle(
     'browser-native-tooltip',

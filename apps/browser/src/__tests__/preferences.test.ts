@@ -11,6 +11,7 @@ import {
   getBrowserPreferences,
   updateBrowserPreferences,
   validatePreferences,
+  migrateFavoritesLayout,
   registerPreferences,
   onBrowserPreferencesChanged,
 } from '../main/preferences';
@@ -22,6 +23,29 @@ jest.mock('../main/extensions', () => ({
   getExtensionProfile: jest.fn(),
   installedExtensionOrigins: () => ['chrome-extension://safe'],
 }));
+
+test('Favorites layout is a validated Appearance setting persisted in the config file', () => {
+  expect(defaultPreferences.favoritesLayout).toBe('icons');
+  expect(preferenceControls.find(control => control.key === 'favoritesLayout')).toMatchObject({ section: 'appearance', kind: 'select' });
+  expect(() => validatePreferences({ favoritesLayout: 'grid' } as any)).toThrow('Invalid preference');
+  const location = jest.spyOn(app, 'getPath').mockReturnValue('/favorites-layout-preferences');
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('{}');
+  const write = jest.spyOn(fs, 'writeFileSync');
+  try {
+    expect(migrateFavoritesLayout('list').favoritesLayout).toBe('list');
+    expect(JSON.parse(String(write.mock.calls.at(-1)![1])).favoritesLayout).toBe('list');
+    updateBrowserPreferences({ favoritesLayout: 'icons' });
+    expect(migrateFavoritesLayout('list').favoritesLayout).toBe('icons');
+    expect(getBrowserPreferences().favoritesLayout).toBe('icons');
+  } finally { location.mockRestore(); read.mockRestore(); write.mockRestore(); }
+});
+
+test('legacy Favorites layout never overrides an existing file preference', () => {
+  const location = jest.spyOn(app, 'getPath').mockReturnValue('/favorites-layout-configured');
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('{"favoritesLayout":"icons"}');
+  try { expect(migrateFavoritesLayout('list').favoritesLayout).toBe('icons'); }
+  finally { location.mockRestore(); read.mockRestore(); }
+});
 
 test('Activity sounds default off and retire existing chime preferences', () => {
   expect(defaultPreferences.activitySound).toBe(false);

@@ -24,6 +24,19 @@ window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
  queue:async()=>({messages:[],paused:false}),onQueue:()=>()=>{},run:async prompt=>{window.sent.push(prompt);return true;},
  feedback:async(id,answer)=>{window.replies.push({id,answer});window.emit({type:'feedback',text:''});},
  stop:async()=>{},activityLog:async()=>[],activityDebug:async value=>{if(value!==undefined){window.debugCapture=value;window.debugChanged?.(value);}return !!window.debugCapture;},onActivityDebug:f=>{window.debugChanged=f;return()=>{window.debugChanged=undefined;};},onActivityLog:f=>{window.logUpdate=f;return()=>{window.logUpdate=undefined;};},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
+if(${process.argv.includes('--reactions-only')}){
+window.reactionHistory=[];window.reactionRequests=[];
+window.electron.ai.run=async task=>{window.sent.push(task);setTimeout(()=>window.emit({type:'done',text:'',conversationId:'fixture-chat'}),20);return !window.queueReaction;};
+window.electron.ai.conversations=async request=>{
+ if(request.action==='react'){
+  window.reactionRequests.push(request);
+  if(window.deferReaction)await new Promise((resolve,reject)=>{window.finishReaction=resolve;window.failReaction=reject;});
+  const message=window.reactionHistory.find(e=>e.messageId===request.messageId);
+  if(request.reaction===null)delete message.reaction;else message.reaction=request.reaction;
+ }
+ return {selectedId:'fixture-chat',history:window.reactionHistory.map(e=>({...e})),draft:'',conversations:[{id:'fixture-chat',title:'Feedback fixture',updatedAt:1,paused:false}]};
+};window.electron.ai.onConversations=()=>()=>{};
+}
 function Fixture(){const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar workingTabs={workingTabs}/></Theme>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `
@@ -78,7 +91,7 @@ app.whenReady().then(async () => {
       '<html><head><link rel="stylesheet" href="preview.css"></head><body><div id="root"></div><script type="module" src="preview.js"></script></body></html>'
     );
     for (const theme of ['light', 'dark'])
-      for (const width of [368, 640]) {
+      for (const width of (process.argv.includes('--reactions-only')?[260,640]:[368,640])) {
         const win = new BrowserWindow({
           width,
           height: 740,
@@ -93,7 +106,58 @@ app.whenReady().then(async () => {
         await run(`document.querySelector('.ai-sidebar').style.width='100%'`);
         const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const evidence=process.env.KUDIUM_REPLY_LAYOUT_EVIDENCE;
-        const capture=async name=>{if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`${width}-${theme}-${name}.png`),(await win.webContents.capturePage()).toPNG());}};
+        const capture=async name=>{if(evidence){if(process.argv.includes('--reactions-only'))await pause(100);fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`${width}-${theme}-${name}.png`),(await win.webContents.capturePage()).toPNG());}};
+        if(process.argv.includes('--reactions-only')){
+          const until=async code=>{for(let n=0;n<100;n++){if(await run(code))return;await pause(20);}throw Error('Reaction fixture timed out: '+code);};
+          await run("const message={type:'message',text:'Here is a clear answer with one useful next step.',messageId:'reply',conversationId:'fixture-chat'};window.reactionHistory.push(message);window.emit(message);undefined");
+          await until(String.raw`!!document.querySelector("[aria-label=\"Loved it\"]")`);
+          app.focus({steal:true});win.focus();win.webContents.focus();await pause(100);win.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});await pause(100);
+          const metrics=()=>run("(()=>{const text=document.querySelector('.ai-markdown'),actions=document.querySelector('.ai-message-actions'),r=text.getBoundingClientRect(),buttons=[...actions.querySelectorAll('button')].map(e=>e.getBoundingClientRect());return {text:[r.width,r.height],opacity:getComputedStyle(actions).opacity,fit:buttons.every(b=>b.left>=0&&b.right<=innerWidth),overflow:document.documentElement.scrollWidth>innerWidth};})()");
+          const before=await metrics();assert.equal(before.opacity,'0');assert(before.fit&&!before.overflow);await capture('reactions-normal');
+          await run(`(()=>{const input=document.querySelector('[aria-label="Task for AI"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Keep this draft');input.dispatchEvent(new Event('input',{bubbles:true}));})();undefined`);
+          const point=await run("(()=>{const r=document.querySelector('.ai-message').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()");
+          win.webContents.sendInputEvent({type:'mouseMove',...point});await until("getComputedStyle(document.querySelector('.ai-message-actions')).opacity==='1'");assert.equal((await metrics()).opacity,'1');assert.deepEqual((await metrics()).text,before.text);await capture('reactions-hover');
+          const click=async label=>{const selector=JSON.stringify('[aria-label="'+label+'"]');const hover=await run('(()=>{const r=document.querySelector('+selector+').closest(".ai-message").getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()');win.webContents.sendInputEvent({type:'mouseMove',...hover});await until('getComputedStyle(document.querySelector('+selector+').parentElement).opacity==="1"');if(label==='Go ahead'){assert(await run('(()=>{const buttons=[...document.querySelector('+selector+').parentElement.querySelectorAll("button")];return buttons.every(e=>e.getBoundingClientRect().right<=innerWidth)})()'));await capture('reactions-decision-hover');}const point=await run('(()=>{const r=document.querySelector('+selector+').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()');win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await pause(100);};
+          await click('Helpful');await until(String.raw`document.querySelector("[aria-label=\"Helpful\"]").getAttribute("aria-pressed")==="true"`);
+          win.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});await pause(120);assert.equal((await metrics()).opacity,'1');assert.deepEqual((await metrics()).text,before.text);await capture('reactions-selected');
+          await click('Helpful');await until(String.raw`document.querySelector("[aria-label=\"Helpful\"]").getAttribute("aria-pressed")==="false"`);
+          await run(String.raw`window.deferReaction=true;undefined`);await click('Loved it');await until(String.raw`document.querySelector("[aria-label=\"Loved it\"]").disabled`);await capture('reactions-pending');
+          await run(String.raw`window.deferReaction=false;window.failReaction(new Error("Save unavailable"));undefined`);await until(String.raw`!!document.querySelector(".ai-message-reaction-error")`);await capture('reactions-error');
+          await click('Loved it');await until(String.raw`document.querySelector("[aria-label=\"Loved it\"]").getAttribute("aria-pressed")==="true"`);
+          app.focus({steal:true});win.focus();win.webContents.focus();await pause(100);
+          await until(String.raw`!document.querySelector("[aria-label=\"Helpful\"]").disabled`);
+          await run(String.raw`document.querySelector("[aria-label=\"Loved it\"]").focus();undefined`);
+          if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');
+          for(const type of ['keyDown','keyUp'])await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
+          await pause(100);
+          assert(await run(String.raw`document.activeElement.matches("[aria-label=\"Loved it\"]:focus-visible")`),'Keyboard focus is visible');assert.notEqual(await run(String.raw`getComputedStyle(document.activeElement).boxShadow`),'none','Shared keyboard highlight');await capture('reactions-focus');
+          assert.deepEqual(await run(String.raw`window.reactionRequests.map(r=>[r.id,r.messageId,r.reaction])`),[['fixture-chat','reply','helpful'],['fixture-chat','reply',null],['fixture-chat','reply','love'],['fixture-chat','reply','love']]);
+          assert.equal(await run(String.raw`window.sent.length`),2);
+          assert.equal(await run(String.raw`document.querySelector("[aria-label=\"Task for AI\"]").value`),'Keep this draft','Reactions retain the draft');
+          assert.deepEqual(await run(String.raw`[...document.querySelectorAll('.ai-user .ai-message-content')].map(e=>e.textContent.trim())`),['👍 Helpful','❤️ Loved it'],'Feedback stays concise in the transcript');
+          assert(await run(String.raw`window.sent.every(task=>task.conversationId==='fixture-chat'&&task.attachmentIds.length===0)`),'Feedback stays in the selected chat');
+          assert(await run(String.raw`window.sent[0].prompt.includes('acknowledge briefly')&&!window.sent[0].prompt.includes('Go ahead')`),'Helpful feedback does not grant approval');
+          await run("const decision={type:'message',text:'Should I continue with the proposed next step?',messageId:'decision',feedbackId:'question-yes',suggestions:['Yes','No'],conversationId:'fixture-chat'};window.reactionHistory.push(decision);window.emit(decision);window.emit({type:'feedback',text:'',feedbackId:'question-yes',conversationId:'fixture-chat'});undefined");
+          await until(String.raw`!!document.querySelector("[aria-label=\"Go ahead\"]")`);
+          assert(await run(String.raw`!document.querySelector('.ai-reply-choices')`),'Decision choices have one quick action path');
+          await run(String.raw`document.querySelector("[aria-label=\"Go ahead\"]").closest('.ai-message').scrollIntoView({block:'center'});undefined`);await pause(150);await capture('reactions-decision');
+          await click('Go ahead');await until(String.raw`window.replies.length===1`);
+          assert.deepEqual(await run(String.raw`window.replies[0]`),{id:'question-yes',answer:'Go ahead with the proposed next step.'});
+          await run("const revision={type:'message',text:'Proceed with these changes?',messageId:'revision',feedbackId:'question-no',suggestions:['Continue','Cancel'],conversationId:'fixture-chat'};window.reactionHistory.push(revision);window.emit(revision);window.emit({type:'feedback',text:'',feedbackId:'question-no',conversationId:'fixture-chat'});undefined");
+          await until(String.raw`!!document.querySelector("[aria-label=\"Revise\"]")`);
+          await run(String.raw`document.querySelector("[aria-label=\"Revise\"]").closest('.ai-message').scrollIntoView({block:'center'});undefined`);await pause(150);
+          await click('Revise');await until(String.raw`window.replies.length===2`);
+          assert.deepEqual(await run(String.raw`window.replies[1]`),{id:'question-no',answer:'Please revise the proposed next step and show me the updated plan before proceeding.'});
+          assert.equal(await run(String.raw`window.sent.length`),2,'Decisions answer the pending request, not a new task');
+          await run(String.raw`const proposal={type:'message',text:'I can improve the page.\n\nWould you like me to implement this?',messageId:'proposal',conversationId:'fixture-chat'};window.reactionHistory.push(proposal);window.emit(proposal);window.emit({type:'done',text:'',conversationId:'fixture-chat'});undefined`);
+          await until(String.raw`!!document.querySelector("[aria-label=\"Go ahead\"]")`);
+          await run(String.raw`document.querySelector("[aria-label=\"Go ahead\"]").closest('.ai-message').scrollIntoView({block:'center'});undefined`);await pause(120);await capture('reactions-proposal');
+          await click('Go ahead');await until(String.raw`window.sent.length===3`);
+          assert(await run(String.raw`window.sent[2].responseReaction.decision===true&&window.sent[2].responseReaction.messageId==='proposal'&&window.sent[2].prompt.startsWith('Go ahead with the proposed next step.')`),'A finished proposal starts an explicit continuation turn');
+          assert.equal(await run(String.raw`[...document.querySelectorAll('.ai-user .ai-message-content')].at(-1).textContent.trim()`),'👍 Go ahead');
+
+          assert(await run(String.raw`!!document.querySelector("[aria-label=\"Reply to\"]")`));win.destroy();continue;
+        }
         if(!await run(`!!document.querySelector('[aria-label="AI model"]')`)) console.log(await run('document.body.innerText'));
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Model picker missing');
         assert(await run(`document.querySelector('.ai-project-breadcrumb button').textContent.includes('Link folder')`),'Direct API shows the existing project breadcrumb before linking');
@@ -276,7 +340,7 @@ app.whenReady().then(async () => {
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Normal controls restored');
         win.destroy();
       }
-    console.log(process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'?'PASS 4 model preferences shortcuts: visible compact control, bounded layout, focus, existing preferences route, popup dismissal and no send':process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'?'PASS 4 native message action layouts: text alignment, stable footer spacing, icon controls, hover, focus, draft reuse and explicit Send':'PASS 4 native composer layouts: engine/provider/model switching, bounded dropdowns, aligned controls, aurora activity, compact replies and keyboard selection');
+    console.log(process.argv.includes('--reactions-only')?'PASS 4 reaction layouts: immediate feedback, explicit pending decisions, saved/cleared choice, pending/error/retry, hover/focus, stable text width and both themes':process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'?'PASS 4 model preferences shortcuts: visible compact control, bounded layout, focus, existing preferences route, popup dismissal and no send':process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'?'PASS 4 native message action layouts: text alignment, stable footer spacing, icon controls, hover, focus, draft reuse and explicit Send':'PASS 4 native composer layouts: engine/provider/model switching, bounded dropdowns, aligned controls, aurora activity, compact replies and keyboard selection');
     app.quit();
   } catch (error) {
     console.error(error);

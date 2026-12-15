@@ -119,7 +119,8 @@ import {
   websitePermissionCheckHandler,
 } from './websitePermissions';
 import { clearPageCookies } from './reload';
-import { menuAccelerator, matchShortcut } from '../browser/shortcuts';
+import { menuAccelerator, matchShortcut, capturesShortcutInDOM } from '../browser/shortcuts';
+import { registerShortcutHintInput } from './shortcutHintInput';
 import { nativeMenuLabels } from '../browser/menuLabels';
 import { excludedFromSleep } from '../browser/sleepingTabs';
 import { retainTabHistory, showsBrowserStartPage, tabResumeURL } from '../browser/tabDefaults';
@@ -289,8 +290,10 @@ export function registerElectronBrowser(
   const keyboardMenuResets = new Set<() => void>();
   window.on('blur', () => {
     keyboardMenuResets.forEach(reset => reset());
-    if (!window.isDestroyed())
+    if (!window.isDestroyed()) {
       window.webContents.send('browser-shortcut', 'tab-switcher-cancel');
+      window.webContents.send('browser-shortcut', 'shortcut-hints-end');
+    }
   });
   const pendingTabCleanup = new Set<() => void>();
   const storagePressure = registerStoragePressure(window);
@@ -306,6 +309,11 @@ export function registerElectronBrowser(
       registerTranslationPage(contents, () => !getGroupLocks().locked((dataScope() || '').replace(/^group:/, '')), () => { for (const [id, view] of views) if (view.webContents === contents) publish(id, view); }, (title, message, type) => { void showAppToast(window, {id:`page-translation-${contents.id}`, title, message, type}).catch(() => {}); });
     }
     const stopCapture = captureTabShortcuts(contents);
+    const stopHints = registerShortcutHintInput(contents, action => {
+      const target = tabId();
+      const host = target ? hostFor(target) : BrowserWindow.fromWebContents(contents) || window;
+      if (!host.isDestroyed()) host.webContents.send('browser-shortcut', action);
+    }, process.platform === 'darwin', BrowserWindow.fromWebContents(contents) || window);
     const resetMenuShortcuts = () => {
       if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(false);
     };
@@ -317,6 +325,8 @@ export function registerElectronBrowser(
       const host = target
         ? hostFor(target)
         : BrowserWindow.fromWebContents(contents) || window;
+      if ((input.type === 'keyUp' && (input.key === 'Meta' || input.code === 'MetaLeft' || input.code === 'MetaRight')) ||
+        !(input.meta || input.control || input.alt)) resetMenuShortcuts();
       if (
         input.type === 'keyUp' &&
         (input.key === 'Control' ||
@@ -341,6 +351,10 @@ export function registerElectronBrowser(
         getBrowserPreferences().shortcuts,
         process.platform === 'darwin'
       );
+      if (action && capturesShortcutInDOM(action) && input.isAutoRepeat) {
+        contents.setIgnoreMenuShortcuts(true);
+        return;
+      }
       if (
         (action === 'next-tab' || action === 'previous-tab') &&
         input.control &&
@@ -356,6 +370,7 @@ export function registerElectronBrowser(
         );
         return;
       }
+      if (action && !capturesShortcutInDOM(action)) stopHints.reset();
       if (action && contents !== window.webContents) {
         if (action === 'page-devtools') {
           event.preventDefault();
@@ -394,7 +409,8 @@ export function registerElectronBrowser(
         }
       }
       if (action) {
-        event.preventDefault();
+        if (capturesShortcutInDOM(action)) contents.setIgnoreMenuShortcuts(true);
+        else event.preventDefault();
         if (action === 'new-window' && windows)
           windows.open(host, 'workspace').catch(() => {});
         else
@@ -411,6 +427,7 @@ export function registerElectronBrowser(
     };
     contents.on('before-input-event', listener);
     const cleanup = () => {
+      stopHints();
       stopCapture();
       resetMenuShortcuts();
       keyboardMenuResets.delete(resetMenuShortcuts);

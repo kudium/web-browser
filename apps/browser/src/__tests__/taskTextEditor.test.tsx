@@ -12,7 +12,7 @@ jest.mock('../components/UI/MarkdownNoteEditor', () => ({
   ),
 }));
 
-it('opens the shared formatting editor on Shift+Enter and saves Markdown with a plain title', async () => {
+it('opens the shared formatting editor on Alt+Enter and saves Markdown with a plain title', async () => {
   const save = jest.fn();
   render(
     <TaskTextEditor
@@ -25,7 +25,7 @@ it('opens the shared formatting editor on Shift+Enter and saves Markdown with a 
   );
   const plain = screen.getByRole('textbox');
   fireEvent.change(plain, { target: { value: 'Buy milk and bread' } });
-  fireEvent.keyDown(plain, { key: 'Enter', shiftKey: true });
+  fireEvent.keyDown(plain, { key: 'Enter', altKey: true });
   await waitFor(() => expect(screen.getByRole('textbox')).not.toBe(plain));
   const formatted = screen.getByRole('textbox');
   expect(formatted).toHaveValue('Buy milk and bread');
@@ -37,6 +37,27 @@ it('opens the shared formatting editor on Shift+Enter and saves Markdown with a 
     '**Buy milk**\nand bread',
   );
   expect(save.mock.calls[0][0]).not.toContain('**');
+});
+
+it('keeps Shift+Enter in the plain editor and saves multiline text on Enter', () => {
+  const save = jest.fn();
+  render(
+    <TaskTextEditor
+      plain
+      title="First"
+      markdown="First"
+      disabled={false}
+      onSave={save}
+    />,
+  );
+  const input = screen.getByRole('textbox');
+  input.focus();
+  expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true);
+  expect(screen.getByRole('textbox')).toBe(input);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: 'First\nSecond' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(save).toHaveBeenCalledWith('First\nSecond');
 });
 
 it('preserves simple blur saving and does not treat IME confirmation as a shortcut', () => {

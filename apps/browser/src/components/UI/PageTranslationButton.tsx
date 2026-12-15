@@ -10,7 +10,7 @@ export function PageTranslationButton({ state, action }: {
   const loading = state.phase === 'downloading' ? 'Downloading language pack…' : 'Translating page…';
   return <Popover.Root>
     <Popover.Trigger>
-      <ChromeIconButton icon={state.translating ? LoaderCircle : Languages} className={`translation-toggle ${state.translating ? 'translation-busy' : ''}`} label={state.translating ? loading : 'Page translation'} aria-busy={state.translating} />
+      <ChromeIconButton shortcutAction="translation-options" icon={state.translating ? LoaderCircle : Languages} className={`translation-toggle ${state.translating ? 'translation-busy' : ''}`} label={state.translating ? loading : 'Page translation'} aria-busy={state.translating} />
     </Popover.Trigger>
     <Popover.Content className="page-translation-popover" sideOffset={8} align="end">
       <div className="translation-popup-heading">

@@ -1,5 +1,5 @@
 /** Explicit web-service release build; ordinary builds retain the GitHub feed. */
-const { build } = require('../../package.json');
+const build = require('./electron-builder.cjs');
 const { localPasskeySigning } = require('../scripts/local-passkey-signing.cjs');
 const origin = 'https://browser.kudium.com';
 const releaseChannel = process.env.RELEASE_CHANNEL || 'stable';
@@ -17,7 +17,7 @@ module.exports = {
   ...build,
   publish: null,
   beforeBuild: async () => { timing.begin('native-and-runtime-preparation'); return true; },
-  afterExtract: async () => { timing.end('native-and-runtime-preparation'); timing.begin('app-packaging'); },
+  afterExtract: async context => { await build.afterExtract(context); timing.end('native-and-runtime-preparation'); timing.begin('app-packaging'); },
   afterPack: '.erb/scripts/release-update-metadata.cjs',
   artifactName: 'Kudium-Browser-${version}-${arch}.${ext}',
   forceCodeSigning: signed,

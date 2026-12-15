@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { X } from 'lucide-react';
 
 const storageKey = 'kudiumbrowser-whats-new-seen';
 
@@ -19,15 +20,7 @@ export function WhatsNewButton({
     }
   });
   if (!version || seen === version) return null;
-  const open = () => {
-    if (
-      !onOpen?.(
-        `https://browser.kudium.com/whats-new#release-${encodeURIComponent(
-          version
-        )}`
-      )
-    )
-      return;
+  const dismiss = () => {
     try {
       localStorage.setItem(storageKey, version);
     } catch {
@@ -35,17 +28,40 @@ export function WhatsNewButton({
     }
     setSeen(version);
   };
+  const open = () => {
+    if (
+      onOpen?.(
+        `https://browser.kudium.com/whats-new#release-${encodeURIComponent(version)}`,
+      )
+    )
+      dismiss();
+  };
   return (
-    <div className="app-update-banner">
-      <button
-        type="button"
-        className="app-update-button"
-        title={`What’s New in ${version}`}
-        aria-label={`What’s New in ${version}`}
-        onClick={open}
-      >
-        {compact ? 'New' : 'What’s New'}
-      </button>
+    <div className={`app-update-banner${compact ? ' app-update-compact' : ''}`}>
+      <div className={compact ? undefined : 'app-update-reminder'}>
+        <button
+          type="button"
+          className="app-update-button"
+          title={`What’s New in ${version}`}
+          aria-label={`What’s New in ${version}`}
+          onClick={open}
+        >
+          <span className="app-update-copy">
+            {compact ? 'New' : 'What’s New'}
+          </span>
+        </button>
+        {!compact && (
+          <button
+            type="button"
+            className="chrome-icon-button workspace-row-action app-update-dismiss"
+            aria-label="Dismiss what’s new"
+            title="Dismiss what’s new"
+            onClick={dismiss}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

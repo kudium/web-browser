@@ -8,6 +8,7 @@ export interface AIComposerAttachment {
   preview?: string;
 }
 export interface AIComposerTask {
+  responseReaction?: { messageId: string; value: import('./ai').AIReaction; decision?: boolean };
   conversationId?: string;
   prompt: string;
   attachmentIds: string[];

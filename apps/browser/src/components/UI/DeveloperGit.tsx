@@ -189,6 +189,7 @@ function RepositoryGit({
       const current = revision.current;
       refreshing.current = true;
       setLoading(true);
+      let incomplete = false;
       try {
         const result = await requestGit({
           action: 'status',
@@ -200,9 +201,10 @@ function RepositoryGit({
               ? previous
               : result.state,
           );
-          setPartial(false);
+          incomplete = !!result.partial;
+          setPartial(incomplete);
           setError('');
-          if (result.notice) setReceipt(result.notice);
+          setReceipt((previous) => result.notice || (/^Repository (?:search|discovery)/.test(previous) ? '' : previous));
         }
       } catch (reason) {
         if (current === revision.current) setError(projectErrorMessage(reason));
@@ -210,7 +212,7 @@ function RepositoryGit({
         if (current === revision.current) {
           refreshing.current = false;
           setLoading(false);
-          setPartial(false);
+          setPartial(incomplete);
           if (refreshAgain.current) {
             refreshAgain.current = false;
             const nextForce = forceRefreshAgain.current;
@@ -560,7 +562,7 @@ function RepositoryGit({
           aria-label="Refresh Git"
           onClick={() => void refresh(true)}
         >
-          <RefreshCw size={15} className={loading ? 'loading-spinner' : ''} />
+          <RefreshCw size={15} className={loading || partial ? 'loading-spinner' : ''} />
         </IconButton>
         <IconButton
           type="button"
@@ -604,17 +606,17 @@ function RepositoryGit({
         </p>
       )}
       {!state ? (
-        <div role={loading ? 'status' : undefined}>
+        <div role={loading || partial ? 'status' : undefined}>
           <EmptyState
-            icon={loading ? <LoaderCircle size={16} className="loading-spinner" /> : undefined}
-            title={loading ? 'Loading changes…' : 'Git unavailable'}
+            icon={loading || partial ? <LoaderCircle size={16} className="loading-spinner" /> : undefined}
+            title={loading || partial ? 'Loading changes…' : 'Git unavailable'}
             description={
-              loading
+              loading || partial
                 ? ''
                 : 'Open a folder with a Git repository and ensure Git is installed.'
             }
             action={
-              loading
+              loading || partial
                 ? undefined
                 : { label: 'Retry', onClick: () => void refresh(true) }
             }
@@ -729,7 +731,13 @@ function RepositoryGit({
                         <p role="status">{notice}</p>
                       ) : (
                         <Suspense fallback={<p role="status">Loading diff…</p>}>
-                          <Diff text={diff} mode={diffMode} />
+                          <Diff text={diff} mode={diffMode} onError={setActionError}
+                            scopeKey={`${sourceId}:${projectPath}:${selected.side}:${selected.path}:${state.version}:${disabled}:${active}`}
+                            actions={[
+                              { label: 'Open in editor', disabled: selected.status === 'D' || !!selected.restricted, run: () => setEditing(true) },
+                              { label: selected.side === 'staged' ? 'Unstage file' : 'Stage file', disabled: disabled || !!selected.restricted, run: () => move(selected.side, [selected.path]) },
+                            ]}
+                          />
                         </Suspense>
                       )}
                     </section>

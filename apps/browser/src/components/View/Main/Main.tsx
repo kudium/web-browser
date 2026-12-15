@@ -154,6 +154,10 @@ import { AISidebar } from '../../UI/AISidebar';
 import { focusAssistantPanel } from '../../UI/AssistantPanelHost';
 import { hasFloatingAssistantPanels } from '../../../utils/assistantPanelPlacement';
 import { ChromeIconButton } from '../../UI/ChromeIconButton';
+import { sidebarShortcutPages, contextualShortcutActions, triggerShortcutControl, subscribeFeatureShortcuts } from '../../../browser/featureShortcuts';
+import { requestFocusedDeveloperFind } from '../../../utils/developerFind';
+import type { ShortcutAction } from '../../../browser/shortcuts';
+import { resetShortcutHints } from '../../../utils/shortcutHints';
 import { AIWorkingTabsBadge, type AIWorkingTab } from '../../UI/AIWorkingTabsBadge';
 import { updateAIActivities, type AIActivity } from '../../../browser/aiActivities';
 import { PictureInPictureButton } from '../../UI/PictureInPictureButton';
@@ -523,11 +527,15 @@ export function Main() {
   const [groupSearch, setGroupSearch] = useState<{
     spaceId: string;
     value: string | null;
+    groupId?: string;
   }>({ spaceId: active.id, value: null });
   const groupSearchValue =
     groupSearch.spaceId === active.id ? groupSearch.value : null;
   const searchingGroups = groupSearchValue !== null;
-  const filteringGroups = !!groupSearchValue?.trim();
+  const [spaceSearchFocusRequest, setSpaceSearchFocusRequest] = useState(0);
+  const groupSearchGroupId = groupSearch.spaceId === active.id ? groupSearch.groupId : undefined;
+  const filteringGroups = !!groupSearchValue?.trim() || !!groupSearchGroupId;
+  const [spaceSearchSuggestionsOpen,setSpaceSearchSuggestionsOpen] = useState(false);
   useEffect(() => {
     setGroupSearch({ spaceId: active.id, value: null });
     setScopePickerOpen(false);
@@ -537,6 +545,7 @@ export function Main() {
   );
   const [spaceBackground, setSpaceBackground] = useState(true);
   const [showSpaceSuggestions, setShowSpaceSuggestions] = useState(true);
+  const [favoritesLayout, setFavoritesLayout] = useState(defaultPreferences.favoritesLayout);
   const spaceDrag = useRef<string | undefined>(undefined);
   const [spaceDrop, setSpaceDrop] = useState<string>();
   const [translucentChrome, setTranslucentChrome] = useState(true);
@@ -1173,14 +1182,14 @@ export function Main() {
   const filteredGroups = useMemo(
     () =>
       filterSpaceGroups(
-        filteringGroups
+        (filteringGroups
           ? [
               ...scopedGroups,
               ...(!scopeActive ? favorites : []).filter(
                 (item) => (item.spaceId || 'default') === active.id
               ),
             ]
-          : scopedGroups,
+          : scopedGroups).filter(group => !groupSearchGroupId || groupKey(group) === groupSearchGroupId),
         active.folders,
         groupSearchValue || '',
         scopedSearchTabs
@@ -1191,6 +1200,7 @@ export function Main() {
       active.folders,
       active.id,
       groupSearchValue,
+      groupSearchGroupId,
       filteringGroups,
       favorites,
       scopedSearchTabs,
@@ -1235,6 +1245,11 @@ export function Main() {
     groupSearchValue,
     groupAccess,
   ]);
+  const searchSuggestionGroups = useMemo(() => {
+    if (!searchingGroups) return [];
+    const eligible = new Set(scopedSearchTabs.map(tab=>groupKey(tab)));
+    return tabGroups.filter(group=>eligible.has(groupKey(group)) && !lockedGroup(group));
+  },[tabGroups,scopedSearchTabs,groupAccess,searchingGroups]);
   const previewIndex = useMemo(() => {
     const byId = new Map<string, IApp>();
     const tabs = new Map<string, IApp[]>();
@@ -1934,6 +1949,7 @@ export function Main() {
       spaceFontSize?: number;
       spaceBackground?: boolean;
       showSpaceSuggestions?: boolean;
+      favoritesLayout?: BrowserPreferences['favoritesLayout'];
       translucentAI?: boolean;
       showExtensionIcons?: boolean;
       tabOverflowMode?: 'dropdown' | 'scroll';
@@ -1978,6 +1994,7 @@ export function Main() {
       );
       setSpaceBackground(preferences.spaceBackground !== false);
       setShowSpaceSuggestions(preferences.showSpaceSuggestions !== false);
+      setFavoritesLayout(preferences.favoritesLayout || defaultPreferences.favoritesLayout);
       setTranslucentChrome(preferences.translucentChrome !== false);
       setTranslucentAI(preferences.translucentAI === true);
       setSmartLabelsEnabled(preferences.smartTabLabels !== false);
@@ -1991,8 +2008,15 @@ export function Main() {
       );
     };
     let live = true;
+    const legacyFavoritesLayout = localStorage.getItem('kudiumbrowser-favorites-layout');
+    const loadPreferences = legacyFavoritesLayout === 'icons' || legacyFavoritesLayout === 'list'
+      ? browser.preferences('migrate-favorites-layout', { favoritesLayout: legacyFavoritesLayout }).then(preferences => {
+        localStorage.removeItem('kudiumbrowser-favorites-layout');
+        return preferences;
+      })
+      : browser.preferences('get');
     Promise.all([
-      browser.preferences('get'),
+      loadPreferences,
       browser.preferenceAction('info').catch(() => null),
     ])
       .then(([preferences, info]) => {
@@ -2025,15 +2049,44 @@ export function Main() {
     setSelectedId(active.selectedAppId);
   }, [active.id, active.selectedAppId, setSelectedId]);
   useEffect(() => setSplit(null), [active.id]);
+  useEffect(() => { resetShortcutHints(document); }, [active.id, selected?.id]);
+  const featureShortcutHandlers = useRef({ toggleSidebarPane, applySpaceMenuChoice });
+  featureShortcutHandlers.current = { toggleSidebarPane, applySpaceMenuChoice };
   useEffect(
     () =>
-      browser.onShortcut((action) => {
+      subscribeFeatureShortcuts((action, sourceDocument) => {
+        if (action === 'shortcut-hints-start' || action === 'shortcut-hints-end') return;
+        if (action === 'space-search') {
+          setCompact(false);
+          activateSidebarPage(active.id);
+          closePreview();
+          setGroupSearch(previous => ({spaceId:active.id,value:previous.spaceId === active.id ? previous.value ?? '' : '',groupId:previous.spaceId===active.id ? previous.groupId : undefined}));
+          setSpaceSearchFocusRequest(previous => previous + 1);
+          browser.command({id:'',action:'focus-chrome'});
+          return;
+        }
         if (tabSwitcherRef.current.handle(action)) return;
         if (
           action === 'sidebar-or-save' &&
           document.activeElement?.closest('.developer-files')
         ) {
           window.dispatchEvent(new Event('developer-save-file'));
+          return;
+        }
+        const shortcutPage = sidebarShortcutPages[action as ShortcutAction];
+        if (shortcutPage) {
+          if (shortcutPage === 'developer' && (!selected || lockedGroup(selected))) return;
+          featureShortcutHandlers.current.toggleSidebarPane(shortcutPage);
+          return;
+        }
+        if (action === 'today-todos') {
+          if (sourceDocument && triggerShortcutControl(sourceDocument, action)) return;
+          void featureShortcutHandlers.current.applySpaceMenuChoice('today-todos');
+          return;
+        }
+        if (contextualShortcutActions.has(action as ShortcutAction)) {
+          if (!sourceDocument || !triggerShortcutControl(sourceDocument, action as ShortcutAction))
+            triggerShortcutControl(document, action as ShortcutAction);
           return;
         }
         if (action === 'new-window')
@@ -2044,7 +2097,7 @@ export function Main() {
         if (action === 'new-session') openNewGroup(active.id);
         if (action === 'new-space') openCreateSpace();
         if (action === 'group-settings' && selected) setEditingGroup(selected);
-        if (action === 'site-settings' && selected) setSiteSettingsOpen(true);
+        if (action === 'site-settings' && selected && !lockedGroup(selected)) setSiteSettingsOpen(true);
         if (['assistant', 'ai-tasks', 'developer'].includes(action)) {
           setAIMounted(true);
           setAIPane(action === 'developer' ? 'developer' : action === 'ai-tasks' ? 'tasks' : 'assistant');
@@ -2082,7 +2135,10 @@ export function Main() {
             })
             .catch((error) => setMoveMessage(String(error)));
         }
-        if (action === 'find' && !downloadsOpen) setFindOpen(true);
+        if (action === 'find') {
+          if (requestFocusedDeveloperFind(sourceDocument || document)) return;
+          if (!downloadsOpen) setFindOpen(true);
+        }
         if (action === 'history')
           activateSidebarPage(
             sidebarPage === HISTORY_PAGE ? active.id : HISTORY_PAGE
@@ -2158,10 +2214,6 @@ export function Main() {
           setDownloadsOpen(false);
           setSidebarHidden((previous) => !previous);
         }
-        if (action === 'ai-sidebar') {
-          setAIMounted(true);
-          setAIOpen((previous) => !previous);
-        }
         if (action === 'next-tab' || action === 'previous-tab') {
           tabSwitcherRef.current.handle(
             action === 'next-tab'
@@ -2199,6 +2251,7 @@ export function Main() {
       swipeSidebar,
       setCompact,
       setAIOpen,
+      closePreview,
     ]
   );
   useEffect(
@@ -3368,11 +3421,11 @@ export function Main() {
   const revealSearchTab = (result: IApp, inGroup = false) => {
     const current = AppManager.getAll();
     const tab = current.find(item => item.id === result.id);
-    if (!tab || tab.archived || lockedGroup(tab) || (!inGroup && (tab.spaceId || 'default') !== active.id)) return;
+    if (!tab || tab.archived || lockedGroup(tab)) return;
     const members = groupTabs(current, tab);
     const group = members[0];
     const favorite = members.some(item => item.favorite) || (!inGroup && !!tab.tabFavorite);
-    if (inGroup && !favorite && (tab.spaceId || 'default') !== active.id) {
+    if (!favorite && (tab.spaceId || 'default') !== active.id) {
       closePreview(); select(tab);
       setRevealRequest({ tabId: tab.id, groupId: groupKey(tab), spaceId: tab.spaceId || 'default', favorite, inGroup, initialize: true });
       return;
@@ -3401,15 +3454,24 @@ export function Main() {
   };
   useLayoutEffect(() => {
     if (!revealRequest || filteringGroups) return;
-    if (revealRequest.inGroup && revealRequest.spaceId !== active.id && SpaceManager.activeId() === revealRequest.spaceId) return;
-    if (revealRequest.spaceId !== active.id || revealRequest.tabId !== selected?.id) {
+    if (revealRequest.initialize && revealRequest.spaceId !== active.id && SpaceManager.activeId() === revealRequest.spaceId) return;
+    if (revealRequest.spaceId !== active.id) {
       setRevealRequest(undefined);
       return;
     }
     if (revealRequest.initialize) {
-      const tab = appList.find(item => item.id === revealRequest.tabId);
+      // Selection can still refer to the preceding space in this layout pass.
+      // Expand from the current model before checking the rendered selected row.
+      const tab = AppManager.getAll().find(item => item.id === revealRequest.tabId);
       setRevealRequest(undefined);
-      if (tab) revealSearchTab(tab, true);
+      if (tab) revealSearchTab(tab, revealRequest.inGroup);
+      return;
+    }
+    if (revealRequest.tabId !== selected?.id) {
+      // The space selection arrives before the refreshed tab list. Retain the
+      // request while that same selection is pending, but cancel a later choice.
+      if (active.selectedAppId === revealRequest.tabId) return;
+      setRevealRequest(undefined);
       return;
     }
     const selector = revealRequest.favorite
@@ -3424,7 +3486,7 @@ export function Main() {
     browser.command({ id: '', action: 'focus-chrome' });
     element.focus({ preventScroll: true });
     setRevealRequest(undefined);
-  }, [revealRequest, filteringGroups, selected?.id, active.id, appList, favoriteTabs]);
+  }, [revealRequest, filteringGroups, selected?.id, active.id, active.selectedAppId, appList, favoriteTabs]);
   const renderApp = (item: IApp) => {
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
@@ -3898,6 +3960,7 @@ export function Main() {
       />
       <ChromeIconButton
         icon={SquareStack}
+        shortcutAction="panels-sidebar"
         className="ai-toolbar-toggle"
         label="Toggle sidebar panels"
         aria-expanded={visibleSidebarPages.includes('panels')}
@@ -3905,6 +3968,7 @@ export function Main() {
       />
       <ChromeIconButton
         icon={Code2}
+        shortcutAction="developer-sidebar"
         className="ai-toolbar-toggle"
         label="Toggle Developer sidebar"
         aria-expanded={visibleSidebarPages.includes('developer')}
@@ -3916,6 +3980,7 @@ export function Main() {
       />
       <ChromeIconButton
         icon={Bell}
+        shortcutAction="activity-sidebar"
         className="ai-toolbar-toggle"
         label={
           unreadActivity
@@ -3928,6 +3993,7 @@ export function Main() {
       />
       <ChromeIconButton
         icon={Mail}
+        shortcutAction="email-sidebar"
         className="ai-toolbar-toggle"
         label="Toggle Email sidebar"
         aria-expanded={visibleSidebarPages.includes('email')}
@@ -3935,6 +4001,7 @@ export function Main() {
       />
       <ChromeIconButton
         icon={StickyNote}
+        shortcutAction="notes-sidebar"
         className="ai-toolbar-toggle notes-toolbar-button"
         label={
           unreadNotes
@@ -3958,6 +4025,7 @@ export function Main() {
         }}
       ><ChromeIconButton
         icon={MessageCircle}
+        shortcutAction="ai-sidebar"
         text={aiNeedsReply ? 'Reply needed' : 'Chat'}
         className="ai-toolbar-toggle chat-toolbar-button"
         label={
@@ -4025,6 +4093,7 @@ export function Main() {
         (compact || sidebarHidden) && selected ? (
           <GroupPicker
             triggerClassName="address-group-badge"
+            shortcutAction="switch-group"
             showTriggerIcon={false}
             label="Switch group"
             value={aiGroupId(selected)}
@@ -4061,24 +4130,28 @@ export function Main() {
           <>
             <ChromeIconButton
               icon={ArrowLeft}
+              shortcutAction="back"
               label="Back"
               disabled={!state?.canGoBack}
               onClick={() => command('back')}
             />
             <ChromeIconButton
               icon={ArrowRight}
+              shortcutAction="forward"
               label="Forward"
               disabled={!state?.canGoForward}
               onClick={() => command('forward')}
             />
             <ChromeIconButton
               icon={state?.loading ? X : RotateCw}
+              shortcutAction={state?.loading ? undefined : 'reload'}
               label={state?.loading ? 'Stop loading' : 'Reload'}
               disabled={!selected}
               onClick={() => command(state?.loading ? 'stop' : 'reload')}
             />
             <ChromeIconButton
               icon={ChevronDown}
+              shortcutAction="reload-options"
               label="Reload options"
               aria-haspopup="menu"
               disabled={!selected}
@@ -5015,7 +5088,8 @@ export function Main() {
           ) : (
             <>
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
-              <FavoritesLayout enabled={!scopeActive && !compact} dropHandlers={{
+              <FavoritesLayout enabled={!scopeActive && !compact} layout={favoritesLayout}
+                onChange={async layout => { await browser.preferences('update', { favoritesLayout: layout }); }} dropHandlers={{
                 onDragOver: event => { if (dragged) favoriteDropHandlers.onDragOver(event); },
                 onDrop: event => { if (dragged) favoriteDropHandlers.onDrop(event); },
               }} onListMode={() => {
@@ -5070,9 +5144,21 @@ export function Main() {
                     name={active.name}
                     scopeLabel={scopeActive ? scopeSummary : undefined}
                     value={groupSearchValue}
+                    focusRequest={spaceSearchFocusRequest}
+                    groups={searchSuggestionGroups}
+                    tabs={scopedSearchTabs}
+                    groupId={groupSearchGroupId}
+                    onGroupChange={groupId=>setGroupSearch(previous=>({...previous,spaceId:active.id,groupId}))}
+                    onSuggestionsOpenChange={setSpaceSearchSuggestionsOpen}
+                    onFocus={()=>setScopePickerOpen(false)}
+                    onSelectTab={tab=>{
+                      const current=AppManager.getBy('id',tab.id);
+                      if(!current || current.archived || (current.spaceId || 'default')!==active.id || lockedGroup(current) || (scopeActive && !resolvedScope.included.has(groupKey(current)))) return;
+                      closePreview();select(current);
+                    }}
                     onChange={(value) => {
                       closePreview();
-                      setGroupSearch({ spaceId: active.id, value });
+                      setGroupSearch(previous=>({spaceId:active.id,value,groupId:value!==null && previous.spaceId===active.id ? previous.groupId : undefined}));
                     }}
                   />
                 }
@@ -5173,7 +5259,7 @@ export function Main() {
                   </IconButton>
                 </Tooltip>
               </SpaceHeading>
-              <div className="sidebar-tab-list-region">
+              <div className="sidebar-tab-list-region" data-search-suggestions-open={spaceSearchSuggestionsOpen || undefined}>
               <nav
                 id="space-group-list"
                 ref={scopeList}
@@ -5182,6 +5268,7 @@ export function Main() {
                 className="sidebar-apps"
               >
                 {filteringGroups ? (
+                  spaceSearchSuggestionsOpen ? null :
                   <SpaceSearchResults
                     tabs={searchResults}
                     selectedId={selected?.id}
@@ -5716,7 +5803,7 @@ export function Main() {
               </nav>
               {!compact && selected && !selected.archived && !selected.tabFavorite && !lockedGroup(selected) &&
                 !favorites.some(item => groupKey(item) === groupKey(selected)) &&
-                (selected.spaceId || 'default') === active.id && (
+                (
                 <ActiveTabLocator tab={selected} groupId={groupKey(selected)} list={scopeList}
                   onReveal={() => revealSearchTab(selected)} />
               )}
@@ -5900,6 +5987,7 @@ export function Main() {
               <ContextMenu.Trigger>
                 <ChromeIconButton
                   className="sidebar-header-toggle"
+                  shortcutAction="sidebar"
                   icon={sidebarHidden ? PanelLeftOpen : PanelLeftClose}
                   label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
                   aria-expanded={!sidebarHidden}

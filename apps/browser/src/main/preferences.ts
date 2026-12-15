@@ -72,7 +72,7 @@ const systemLanguages = new WeakMap<Session, string[]>();
 const filename = () =>
   path.join(app.getPath('userData'), 'browser-preferences.json');
 let cachedPreferences:
-  | { file: string; value: Readonly<BrowserPreferences> }
+  | { file: string; value: Readonly<BrowserPreferences>; favoritesLayoutConfigured: boolean }
   | undefined;
 
 function freezePreferences(value: BrowserPreferences) {
@@ -267,8 +267,10 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
   const file = filename();
   if (cachedPreferences?.file === file) return cachedPreferences.value;
   let preferences: BrowserPreferences;
+  let favoritesLayoutConfigured = false;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    favoritesLayoutConfigured = saved.favoritesLayout === 'icons' || saved.favoritesLayout === 'list';
     // Retire the old automatic chime. Users can opt into system sounds again.
     if (saved.activitySoundName === 'chime') {
       saved.activitySoundName = 'system';
@@ -305,7 +307,7 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
       cloudSync: defaultSyncSettings(process.platform),
     };
   }
-  cachedPreferences = { file, value: freezePreferences(preferences) };
+  cachedPreferences = { file, value: freezePreferences(preferences), favoritesLayoutConfigured };
   return cachedPreferences.value;
 }
 function apply(
@@ -361,7 +363,7 @@ function persist(preferences: BrowserPreferences) {
     throw error;
   }
   // Publish before callbacks so permission checks and reentrant reads are current.
-  cachedPreferences = { file, value: snapshot };
+  cachedPreferences = { file, value: snapshot, favoritesLayoutConfigured: true };
   browsers.forEach((contents) => apply(contents, snapshot, previous));
   BrowserWindow.getAllWindows().forEach((window) => {
     if (!window.isDestroyed() && trustedPreferenceWindow(window.webContents))
@@ -377,6 +379,12 @@ export function updateBrowserPreferences(patch: Partial<BrowserPreferences>) {
   if (!next.searchEngines.some((engine) => engine.id === next.searchEngine))
     throw new Error('Choose a default search engine from the list.');
   return persist(next);
+}
+/** Import the old renderer choice once; an existing file or AI/user update wins. */
+export function migrateFavoritesLayout(layout: unknown) {
+  const patch = validatePreferences({ favoritesLayout: layout } as Partial<BrowserPreferences>);
+  const current = getBrowserPreferences();
+  return cachedPreferences?.favoritesLayoutConfigured ? current : updateBrowserPreferences(patch);
 }
 export function showBrowserPreferences(
   _owner: BrowserWindow,
@@ -450,6 +458,7 @@ export function registerPreferences(
       }
     ) => {
       const owner = ownerOf(event);
+      if (action === 'migrate-favorites-layout') return migrateFavoritesLayout(patch?.favoritesLayout);
       if (action === 'open')
         showBrowserPreferences(
           owner,

@@ -149,7 +149,7 @@ test('published cleanup retains source, logs and installer retry pairs and refus
 
 test('builds both architectures with separate output, verification and collection', () => {
   const steps = buildSteps('/checkout with spaces', '/output with spaces', 'v1.2.3-beta.1');
-  assert.deepEqual(steps.slice(0, 8).map(([command, args]) => [command, args[0]]), [['npm', 'ci'], ['node', 'node_modules/electron/install.js'], ['node', '--test'], ['npx', 'tsc'], ['npm', 'test'], ['npm', 'run'], ['npm', 'run'], ['node', 'scripts/ci/prepare-browser-release.mjs']]);
+  assert.deepEqual(steps.slice(0, 8).map(([command, args]) => [command, args[0]]), [['npm', 'ci'], ['node', '.erb/scripts/browser-runtime.cjs'], ['node', '--test'], ['npx', 'tsc'], ['npm', 'test'], ['npm', 'run'], ['npm', 'run'], ['node', 'scripts/ci/prepare-browser-release.mjs']]);
   assert.deepEqual(steps[5][1], ['run', 'test:extension-side-panels']);
   assert.deepEqual(steps[4][1], ['test', '--', '--maxWorkers=2', '--workerIdleMemoryLimit=768MB', '--roots', 'src', '--config', '.erb/configs/jest.ci.cjs']);
   assert.ok(steps.some(([command, args, cwd]) => command === 'node' && args[0] === '.erb/scripts/run-extension-side-panel-smoke.cjs' && args.includes('--ui') && cwd === '/checkout with spaces/apps/browser'));
@@ -160,7 +160,7 @@ test('builds both architectures with separate output, verification and collectio
   assert.deepEqual(steps[2][1], ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs',
     'scripts/ci/github-release-uploads.test.mjs', 'scripts/ci/publish-browser-release.test.mjs',
     'scripts/ci/macos-architecture-jobs.test.mjs', 'scripts/native-architecture.test.cjs',
-    'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs']);
+    'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs', 'scripts/drm-runtime.test.cjs']);
   assert.equal(steps[2][2], '/checkout with spaces');
   const parallel = steps.at(-1);
   assert.deepEqual(parallel[1], ['scripts/ci/build-macos-architectures.mjs', '/checkout with spaces', '/output with spaces', 'v1.2.3-beta.1']);

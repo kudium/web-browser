@@ -1,7 +1,23 @@
 /** Application-scoped physical key bindings; Mod means Command on macOS. */
 export const shortcutActions = [
   { id: 'new-window', title: 'New browser window', keys: ['Mod+KeyN'] },
-  { id: 'extensions', title: 'Open extensions menu', keys: [] },
+  { id: 'extensions', title: 'Open extensions menu', keys: ['Mod+Alt+KeyX'] },
+  { id: 'browser-options', title: 'Open browser options', keys: ['Mod+Alt+KeyO'] },
+  { id: 'reload-options', title: 'Open reload options', keys: ['Mod+Alt+KeyR'] },
+  { id: 'panels-sidebar', title: 'Toggle sidebar panels', keys: ['Mod+Alt+KeyP'] },
+  { id: 'developer-sidebar', title: 'Toggle Developer sidebar', keys: ['Mod+Alt+KeyD'] },
+  { id: 'activity-sidebar', title: 'Toggle Activity sidebar', keys: ['Mod+Alt+KeyA'] },
+  { id: 'email-sidebar', title: 'Toggle Email sidebar', keys: ['Mod+Alt+KeyE'] },
+  { id: 'notes-sidebar', title: 'Toggle Notes sidebar', keys: ['Mod+Alt+KeyN'] },
+  { id: 'today-todos', title: 'Open Today todos', keys: ['Mod+Alt+KeyT'] },
+  { id: 'tasks-sidebar', title: 'Toggle Browser tasks', keys: ['Mod+Alt+KeyK'] },
+  { id: 'site-settings', title: 'Open site settings', keys: ['Mod+Alt+KeyS'] },
+  { id: 'copy-link-menu', title: 'Open copy link menu', keys: ['Mod+Alt+KeyL'] },
+  { id: 'translation-options', title: 'Open page translation', keys: ['Mod+Alt+KeyU'] },
+  { id: 'picture-in-picture', title: 'Toggle picture in picture', keys: ['Mod+Alt+KeyV'] },
+  { id: 'address-extensions', title: 'Toggle address bar extensions', keys: ['Mod+Alt+KeyB'] },
+  { id: 'switch-group', title: 'Open group picker', keys: ['Mod+Alt+KeyG'] },
+  { id: 'space-search', title: 'Search tabs and groups in the current space', keys: ['Mod+Alt+KeyF'] },
   { id: 'history', title: 'Browsing history', keys: ['Mod+KeyY'] },
   {
     id: 'downloads',
@@ -68,6 +84,16 @@ export type ShortcutBindings = Record<ShortcutAction, string[]>;
 export const defaultShortcuts = Object.fromEntries(
   shortcutActions.map((action) => [action.id, [...action.keys]])
 ) as ShortcutBindings;
+// Older exported snapshots predate these actions. Existing keys remain required.
+const addedActions = new Set<ShortcutAction>([
+  'ai-sidebar', 'browser-options', 'reload-options', 'panels-sidebar',
+  'developer-sidebar', 'activity-sidebar', 'email-sidebar', 'notes-sidebar',
+  'today-todos', 'tasks-sidebar',
+  'site-settings', 'copy-link-menu', 'translation-options', 'picture-in-picture',
+  'address-extensions', 'switch-group',
+  'space-search',
+]);
+export const capturesShortcutInDOM = (action: ShortcutAction) => addedActions.has(action) || action === 'extensions';
 const codes =
   /^(Key[A-Z]|Digit[0-9]|BracketLeft|BracketRight|Comma|Period|Slash|Backslash|Semicolon|Quote|Minus|Equal|Backquote|Tab|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|F(?:[1-9]|1[0-2]))$/;
 function canonical(binding: string, mac: boolean) {
@@ -168,6 +194,16 @@ export function restoreShortcuts(value: unknown, mac = true): ShortcutBindings {
     );
     saved['ai-sidebar'] = conflict ? [] : [...defaultShortcuts['ai-sidebar']];
   }
+  // Fill new actions only with keys that have not been explicitly assigned.
+  // Preserve empty arrays, including users who deliberately unbound an action.
+  const occupied = new Set(Object.values(saved).flatMap((keys) =>
+    Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string').map(key => canonical(key, mac)) : [],
+  ));
+  shortcutActions.forEach(action => {
+    if (Object.prototype.hasOwnProperty.call(saved, action.id)) return;
+    saved[action.id] = defaultShortcuts[action.id].filter(key => !occupied.has(canonical(key, mac)));
+    saved[action.id]?.forEach(key => occupied.add(canonical(key, mac)));
+  });
   return validateShortcuts(saved, mac);
 }
 export interface ShortcutInput {
@@ -308,7 +344,7 @@ export function importShortcuts(source: string, mac = true): ShortcutBindings {
   // Require a full snapshot so a truncated file cannot silently restore defaults.
   if (
     !shortcutActions
-      .filter((action) => action.id !== 'ai-sidebar')
+      .filter((action) => !addedActions.has(action.id))
       .every((action) =>
         Object.prototype.hasOwnProperty.call(document.bindings, action.id)
       )

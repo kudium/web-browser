@@ -1,5 +1,5 @@
 import { tabCompletion } from '../../utils/editorCompletion';
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import CodeMirror, {
   EditorView,
   ReactCodeMirrorRef,
@@ -23,6 +23,7 @@ import {
   DeveloperMenuItem,
 } from './developerContextMenu';
 import { useAppearance } from '../../utils/appearance';
+import { useDeveloperFind } from '../../utils/developerFind';
 
 export function developerFileLanguage(name: string) {
   const language = [];
@@ -58,6 +59,12 @@ export function DeveloperFileEditor({
   onError: (message: string) => void;
 }) {
   const editor = useRef<ReactCodeMirrorRef>(null);
+  const find = () => {
+    const view = editor.current?.view;
+    if (view) openSearchPanel(view);
+  };
+  const findTarget = useCallback(() => editor.current?.editor, []);
+  useDeveloperFind(findTarget, find);
   const { appearance } = useAppearance();
   const extensions = useMemo(() => {
     return [

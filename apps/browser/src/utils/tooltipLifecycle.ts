@@ -10,6 +10,7 @@ const documents = new WeakMap<
 >();
 
 export function tooltipInteractionAllowed(target: Document) {
+  if (target.documentElement.dataset.shortcutHints === 'true') return false;
   const state = documents.get(target);
   return !state || (state.active && !state.restoredFocus);
 }

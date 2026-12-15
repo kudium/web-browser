@@ -271,6 +271,7 @@ import { AIToolCatalog } from './aiToolCatalog';
 import { AIUsageTracker } from './aiUsage';
 import { aiSystemPrompt } from './aiSystemPrompt';
 import { conversationAIContext } from './aiConversationContext';
+import { resolveAIReaction } from '../browser/aiReactions';
 import { AIExecutionTracker } from './aiExecution';
 import { validAITaskMemory } from '../browser/aiTaskMemory';
 import { aiToolProgress } from '../browser/aiProgress';
@@ -2291,6 +2292,7 @@ return function registerScopedAI(
   };
   const emit = (event: AIEvent) => {
     if (configurationDisposed) return;
+    if (event.type === 'message') event = { ...event, messageId: randomUUID() };
     const owner = controllers.current();
     if (event.type === 'partial') executionState().streamingText = event.text;
     if (['message','error','handoff','done'].includes(event.type) && event.source !== 'external') executionState().streamingText = '';
@@ -8100,11 +8102,16 @@ return function registerScopedAI(
           'rename',
           'reorder',
           'clear-memory',
+          'react',
         ].includes(request.action)
       )
         throw new Error('Invalid chat request.');
       const store = conversationStore!;
       if (request.action === 'list') return chatSnapshot();
+      if (request.action === 'react') {
+        store.react(request.id, request.messageId, request.reaction);
+        return chatSnapshot();
+      }
       if (request.action === 'clear-memory') {
         if (
           executionState().run ||
@@ -8470,7 +8477,9 @@ return function registerScopedAI(
   ) => {
     refreshConfiguration();
     if (typeof input !== 'string' && input?.conversationId && input.conversationId !== currentConversation().id) throw new Error('Chat changed before sending. Return to the original conversation.');
-    const prompt = typeof input === 'string' ? input : input?.prompt;
+    const responseReaction = typeof input !== 'string' && input?.responseReaction
+      ? resolveAIReaction(currentConversation().history, input.responseReaction) : undefined;
+    const prompt = responseReaction?.prompt || (typeof input === 'string' ? input : input?.prompt);
     const ids = typeof input === 'string' ? [] : input?.attachmentIds;
 
     if (executionState().run || executionState().externalRun)
@@ -8544,6 +8553,7 @@ return function registerScopedAI(
     const userEvent: Extract<AIConversationEvent, { type: 'user' }> = {
       type: 'user',
       text: prompt.trim(),
+      ...(responseReaction ? { responseReaction: responseReaction.value, ...(responseReaction.decision ? {responseDecision:true} : {}) } : {}),
       attachments: composerAttachments
         .saved()
         .filter((file) => ids.includes(file.id))
@@ -8677,9 +8687,13 @@ return function registerScopedAI(
   });
   ipcMain.handle('ai-run', (event, input: string | AIComposerTask) => {
     trusted(event);
+    if (typeof input !== 'string' && input?.conversationId && input.conversationId !== currentConversation().id)
+      throw new Error('Chat changed before sending. Return to the original conversation.');
     if (!executionState().run && !executionState().externalRun && !executionState().composerQueue!.hasPending)
       return startComposerTask(input);
-    const prompt = typeof input === 'string' ? input : input?.prompt;
+    const responseReaction = typeof input !== 'string' && input.responseReaction
+      ? resolveAIReaction(currentConversation().history, input.responseReaction) : undefined;
+    const prompt = responseReaction?.prompt || (typeof input === 'string' ? input : input?.prompt);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000)
       throw new Error('Enter a task under 12,000 characters.');
     if (aiEngine(settings.engine) === 'direct' && !key && !isLocalAIEndpoint(settings.endpoint))
@@ -8691,7 +8705,7 @@ return function registerScopedAI(
     aiContextContent(access.tabs(), refs, executionState().groupId);
     bindReferences(prompt.trim());
     scopedAITabs(access.tabs(), executionState().groupId);
-    executionState().composerQueue!.add(prompt.trim(), {
+    executionState().composerQueue!.add(responseReaction?.caption || prompt.trim(), {
       input: queuedInput,
       chatId: currentConversation().id,
       scope: executionState().groupId,

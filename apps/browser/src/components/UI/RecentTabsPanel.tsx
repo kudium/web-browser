@@ -1,9 +1,16 @@
-import { useRef, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { History } from 'lucide-react';
 import type { IApp } from '../../types';
 import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
 import { TabThumbnail } from './TabThumbnail';
 import { EmptyState } from './EmptyState';
+import { useAssistantPanelDocument } from './AssistantPanelContext';
 
 export interface RecentTabsSource {
   read: (groupId?: string) => IApp[];
@@ -26,15 +33,71 @@ export function RecentTabsPanel({
   active: boolean;
   groupId?: string;
 }) {
+  const panelDocument = useAssistantPanelDocument();
   useSyncExternalStore(
     active ? source.subscribe : noSubscription,
     source.getSnapshot,
   );
   const retained = useRef<IApp[]>([]);
-  if (active) retained.current = source.read(groupId);
+  const hovered = useRef(false);
+  const focused = useRef(false);
+  const previousScope = useRef({ active, groupId });
+  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  const releaseFocus = useCallback(() => {
+    if (!focused.current) return;
+    focused.current = false;
+    if (!hovered.current) refresh();
+  }, []);
+  useEffect(() => {
+    const hostWindow = panelDocument.defaultView;
+    hostWindow?.addEventListener('blur', releaseFocus);
+    return () => hostWindow?.removeEventListener('blur', releaseFocus);
+  }, [panelDocument, releaseFocus]);
+  if (active) {
+    const latest = source.read(groupId);
+    if (
+      previousScope.current.active &&
+      previousScope.current.groupId === groupId &&
+      (hovered.current || focused.current)
+    ) {
+      // Keep targets in place, but remove unavailable tabs and use fresh metadata.
+      const available = new Map(latest.map((tab) => [tab.id, tab]));
+      retained.current = retained.current.flatMap((tab) => {
+        const current = available.get(tab.id);
+        return current ? [current] : [];
+      });
+    } else retained.current = latest;
+  } else {
+    hovered.current = false;
+    focused.current = false;
+  }
+  previousScope.current = { active, groupId };
   const tabs = retained.current;
   return (
-    <div className="recent-tabs-panel" hidden={!active}>
+    <div
+      className="recent-tabs-panel"
+      hidden={!active}
+      onMouseEnter={() => {
+        hovered.current = true;
+      }}
+      onPointerMove={(event) => {
+        if (event.pointerType === 'mouse') hovered.current = true;
+      }}
+      onPointerDownCapture={(event) => {
+        if (event.pointerType === 'mouse') hovered.current = true;
+      }}
+      onMouseLeave={() => {
+        hovered.current = false;
+        if (!focused.current) refresh();
+      }}
+      onFocusCapture={() => {
+        focused.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          releaseFocus();
+      }}
+    >
       {tabs.length ? (
         <div className="recent-tabs-list" aria-label="Recently visited tabs">
           {tabs.map((tab) => (

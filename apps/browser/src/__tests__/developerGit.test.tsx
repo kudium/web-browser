@@ -10,6 +10,7 @@ import {
 import { Theme } from '@radix-ui/themes';
 import { DeveloperGit } from '../components/UI/DeveloperGit';
 import type { ProjectGitState, ProjectGitRequest } from '../browser/projectGit';
+import type { DeveloperMenuItem } from '../components/UI/developerContextMenu';
 jest.mock('../components/UI/DeveloperGitWorkspace', () => ({
   DeveloperGitWorkspace: ({
     changes,
@@ -73,8 +74,9 @@ jest.mock('../components/UI/DeveloperGitTree', () => ({
 }));
 jest.mock('../components/UI/DeveloperGitDiff', () => ({
   __esModule: true,
-  default: ({ text }: { text: string }) => <pre>{text}</pre>,
+  default: ({ text, actions = [] }: { text: string; actions?: DeveloperMenuItem[] }) => <><pre>{text}</pre>{actions.map((action) => <button key={action.label} type="button" disabled={action.disabled} onClick={() => action.run?.()}>{action.label}</button>)}</>,
 }));
+jest.mock('../components/UI/DeveloperFiles', () => ({ DeveloperFiles: () => <div role="region" aria-label="Working editor"/> }));
 const snapshot: ProjectGitState = {
   version: 'a'.repeat(64),
   head: '1'.repeat(40),
@@ -87,6 +89,17 @@ const snapshot: ProjectGitState = {
   outsideStaged: 0,
   conflicts: false,
 };
+it('routes preview file actions through the existing editor and versioned Git mutation', async () => {
+  git.mockImplementation(async (_id, request) => request.action === 'status' ? {state:snapshot} : request.action === 'diff' ? {diff:'fixture patch'} : {state:snapshot});
+  render(<Theme><DeveloperGit sourceId="preview-actions" projectPath="/fixture" active/></Theme>);
+  await screen.findByText('main');
+  fireEvent.click(screen.getByRole('button',{name:'Select staged file'}));
+  await screen.findByText('fixture patch');
+  fireEvent.click(screen.getByRole('button',{name:'Unstage file'}));
+  await waitFor(() => expect(git).toHaveBeenCalledWith('preview-actions',expect.objectContaining({action:'unstage',paths:['a.ts'],version:snapshot.version})));
+  fireEvent.click(screen.getByRole('button',{name:'Open in editor'}));
+  expect(await screen.findByRole('region',{name:'Working editor'})).toBeInTheDocument();
+});
 it('counts partially staged files once in the compact changes summary', async () => {
   git.mockResolvedValue({
     state: {
@@ -136,6 +149,31 @@ beforeEach(() => {
     },
   });
 });
+it('keeps initial background discovery in the existing loading state without a banner', async () => {
+  let reads=0;
+  git.mockImplementation(async(_id,request)=>request.action==='status'?++reads===1?{partial:true}:{state:snapshot}:{});
+  render(<Theme><DeveloperGit sourceId="quiet-discovery" projectPath="/fixture" active/></Theme>);
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});
+  expect(screen.getByText('Loading changes…')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByText('Git unavailable')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Retry'})).not.toBeInTheDocument();
+  act(()=>changed('quiet-discovery'));
+  await screen.findByText('main');
+  expect(screen.queryByText('Loading changes…')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('clears an obsolete discovery notice when a background status update succeeds', async () => {
+  const notice='Repository discovery is still in progress.';
+  let reads=0;
+  git.mockImplementation(async(_id,request)=>request.action==='status'?{state:snapshot,...++reads===1?{notice}:{}}:{});
+  render(<Theme><DeveloperGit sourceId="clear-discovery" projectPath="/fixture" active/></Theme>);
+  await screen.findByText(notice);
+  act(()=>changed('clear-discovery'));
+  await waitFor(()=>expect(screen.queryByText(notice)).not.toBeInTheDocument());
+});
+
 it('loads the last message only when Amend is selected and restores the normal draft when cleared', async () => {
   git.mockImplementation(async (_id, request) =>
     request.action === 'status'
@@ -400,12 +438,12 @@ it('uses one shared commit message and no repository picker for grouped reposito
   ).toBeUndefined();
 });
 it('ignores delayed workspace status when the linked project changes', async () => {
-  let resolve: (result: unknown) => void = () => {};
+  let resolveStatus: (result: unknown) => void = () => {};
   git.mockImplementation(async (id, request) =>
     request.action === 'status'
       ? id === 'old'
-        ? new Promise((done) => {
-            resolve = done;
+        ? new Promise((resolve) => {
+            resolveStatus = resolve;
           })
         : { state: { ...snapshot, branch: 'new-workspace' } }
       : {},
@@ -422,7 +460,7 @@ it('ignores delayed workspace status when the linked project changes', async () 
   );
   await screen.findByText('new-workspace');
   await act(async () =>
-    resolve({ state: { ...snapshot, branch: 'old-workspace' } }),
+    resolveStatus({ state: { ...snapshot, branch: 'old-workspace' } }),
   );
   expect(screen.queryByText('old-workspace')).not.toBeInTheDocument();
 });

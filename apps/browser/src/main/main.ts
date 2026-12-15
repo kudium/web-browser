@@ -58,6 +58,7 @@ import { getBrowserPreferences, registerPreferences, onBrowserPreferencesChanged
 import { browserUserAgent } from './browserIdentity';
 import { registerPasswordManager } from './passwordManager';
 import { registerPasskeys } from './passkeys';
+import { startProtectedMedia } from './protectedMedia';
 import {
   configurePrivateWindowFactory,
   attachPrivateWindow,
@@ -677,6 +678,7 @@ app
 
     // createNewWindow(ADD_APP_WINDOW);
     if (!hasInstanceLock) return;
+    void startProtectedMedia();
     await registerPasskeys();
     const { advanced } = getBrowserPreferences();
     configureDNS(advanced);

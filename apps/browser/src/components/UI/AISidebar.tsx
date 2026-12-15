@@ -66,6 +66,7 @@ import type {
   AIConversationRequest,
   AIConversationsState,
 } from '../../browser/aiConversations';
+import { aiReactionCaption, aiReactionDecision, aiReactionDecisionAnswer, aiReactionDecisionCaption, aiReactionPrompt, aiReactionProposal } from '../../browser/aiReactions';
 /* Functional components use parameter defaults instead of deprecated defaultProps. */
 /* eslint-disable react/require-default-props */
 /* Attachment imports preserve order and report individual failures. */
@@ -237,6 +238,7 @@ export function AISidebar({
   const pane = sidebarPane ?? savedPane;
   const setPane = onSidebarPaneChange ?? setSavedPane;
   const [autofillRequest, setAutofillRequest] = useState(0);
+  const [recentTabsRequest, setRecentTabsRequest] = useState(0);
   const [activityLogOpen, setActivityLogOpen] = useState(false);
   const pageOpen = (page: SidebarPage) => openedPages ? openedPages.includes(page) : pane === page;
 
@@ -351,6 +353,8 @@ export function AISidebar({
     paused: false,
   });
   const [feedbackId, setFeedbackId] = useState<string>();
+  const currentFeedbackId = useRef(feedbackId);
+  currentFeedbackId.current = feedbackId;
   const [resumable, setResumable] = useState(false);
   const [events, setEvents] = useState<AIConversationEvent[]>([]);
   const followLog = useRef(true);
@@ -981,6 +985,7 @@ export function AISidebar({
     return () => clearTimeout(timer);
   }, [prompt, chatState?.selectedId, changingChat, showError]);
   const pendingQuestion = feedbackId ? [...events].reverse().find((event): event is AIEvent => event.type === 'message' && event.feedbackId === feedbackId) : undefined;
+  const pendingDecision = !!pendingQuestion?.messageId && pendingQuestion.source !== 'external' && !!chatState?.selectedId && aiReactionDecision(pendingQuestion, feedbackId);
   const latestReply = [...events]
     .reverse()
     .find(
@@ -1654,7 +1659,7 @@ export function AISidebar({
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}>
-      <SidebarPanels autofillRequest={autofillRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPanels autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
@@ -1668,6 +1673,7 @@ export function AISidebar({
             <SidebarPanels
               key={page}
               onOpenAutofill={() => { setAutofillRequest(request => request + 1); setPane('panels'); }}
+              onOpenRecentTabs={recentTabsSource ? () => { setRecentTabsRequest(request => request + 1); setPane('panels'); } : undefined}
               panel={page}
               layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])}
               state={{
@@ -1891,7 +1897,7 @@ export function AISidebar({
               .filter((event) => event.type !== 'status')
               .map((event, index) => (
                 <div
-                  key={index}
+                  key={'messageId' in event && event.messageId || index}
                   className={`ai-message ai-${event.type}${event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? ' ai-project-error' : ''}${
                     event.type === 'error' &&
                     /^(Run stopped\.|Task paused\.)/.test(event.text)
@@ -1901,11 +1907,50 @@ export function AISidebar({
                   role={event.type === 'error' ? 'alert' : undefined}
                 >
                   <AIMessage
-                    text={event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? 'Link a project folder to continue this chat.' : event.text}
+                    text={event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? 'Link a project folder to continue this chat.' : event.type === 'user' && event.responseReaction ? (event.responseDecision ? aiReactionDecisionCaption(event.responseReaction) : aiReactionCaption(event.responseReaction)) || event.text : event.text}
                     rich={event.type === 'message'}
                     onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
                     followUps={event.type === 'message' && !event.feedbackId}
                     reuseLabel={event.type === 'user' ? 'Edit' : 'Reply to'}
+                    reaction={event.type === 'message' ? event.reaction : undefined}
+                    reactionDecision={event.type === 'message' && (aiReactionDecision(event, feedbackId) || (event === latestReply && !busy && !feedbackId && aiReactionProposal(event)))}
+                    onReaction={event.type === 'message' && event.messageId &&
+                      (!event.feedbackId || event.feedbackId !== feedbackId || aiReactionDecision(event, feedbackId)) &&
+                      event.source !== 'external' && !changingChat && chatState?.selectedId
+                      ? async reaction => {
+                        const id = chatState.selectedId;
+                        const next = await window.electron.ai.conversations({ action: 'react', id, messageId: event.messageId!, reaction });
+                        if (selectedChatId.current !== id) return;
+                        const saved = next.history.find(item => item.type === 'message' && item.messageId === event.messageId);
+                        if (!saved || saved.type !== 'message') throw new Error('Response is no longer available.');
+                        setChatState(next);
+                        setEvents(previous => previous.map(item => item.type === 'message' && item.messageId === event.messageId ? { ...item, reaction: saved.reaction } : item));
+                        if (next.storageNotice) setNotice(next.storageNotice);
+                        if (reaction === null) return;
+                        if (aiReactionDecision(event, feedbackId)) {
+                          if (currentFeedbackId.current !== event.feedbackId) throw new Error('This decision is no longer waiting.');
+                          const answer = aiReactionDecisionAnswer(reaction);
+                          await window.electron.ai.feedback(event.feedbackId!, answer);
+                          if (selectedChatId.current !== id) return;
+                          setFeedbackId(previous => previous === event.feedbackId ? undefined : previous);
+                          setEvents(previous => [...previous, { type: 'user', text: answer }]);
+                          return;
+                        }
+                        const decision = event === latestReply && !busy && !feedbackId && aiReactionProposal(event);
+                        const task = aiReactionPrompt(event.text, reaction, decision);
+                        if (!busy && !queue.messages.length) setBusy(true);
+                        try {
+                          const accepted = await window.electron.ai.run({ conversationId: id, prompt: task, attachmentIds: [], responseReaction: { messageId: event.messageId!, value: reaction, ...(decision ? {decision:true} : {}) } });
+                          if (selectedChatId.current !== id) return;
+                          if (accepted !== false) setEvents(previous => [...previous, { type: 'user', text: task, responseReaction: reaction, ...(decision ? {responseDecision:true} : {}) }]);
+                          else {
+                            if (!busy) setBusy(false);
+                          }
+                        } catch (reason) {
+                          if (!busy) setBusy(false);
+                          throw reason;
+                        }
+                      } : undefined}
                     onReuse={
                       (event.type === 'user' || event.type === 'message') && !changingChat && !attaching
                         ? (text) => {
@@ -2140,7 +2185,7 @@ export function AISidebar({
             {feedbackId && (
               <div className="ai-reply-context" role="region" aria-label="Reply to assistant">
                 <span className="ai-reply-label">Your reply</span>
-                {!!pendingQuestion?.suggestions?.length && <AIReplyChoices key={feedbackId}
+                {!!pendingQuestion?.suggestions?.length && !pendingDecision && <AIReplyChoices key={feedbackId}
                   options={pendingQuestion.suggestions} disabled={changingChat || attaching}
                   onChoose={(answer,previous) => {
                     setPrompt(current => previous && (current === previous || current.endsWith(`\n${previous}`))

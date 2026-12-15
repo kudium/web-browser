@@ -10,14 +10,18 @@ export function conversationAIContext(
 ) {
   const entries = history
     .filter((event) => event.type === 'user' || event.type === 'message')
-    .map((event, index) => ({
-      index,
-      role: event.type === 'user' ? 'user' : 'assistant',
-      content:
-        event.type === 'message'
-          ? parseAISuggestions(event.text).text
-          : event.text,
-    }));
+    .map((event, index) => {
+      const label = event.type === 'message' ? ({ helpful: 'Helpful (thumbs up)', unhelpful: 'Missed the mark (thumbs down)', love: 'Loved it (heart)' }[event.reaction!]) : undefined;
+      return {
+        index,
+        role: event.type === 'user' ? 'user' : 'assistant',
+        reaction: label ? `User reaction to the preceding AI response: ${label}.` : undefined,
+        content:
+          event.type === 'message'
+            ? parseAISuggestions(event.text).text
+            : event.text,
+      };
+    });
   const selected = new Set<number>();
   let used = 0;
   const include = (index: number, required = false) => {
@@ -25,11 +29,11 @@ export function conversationAIContext(
     if (
       !entry ||
       selected.has(index) ||
-      (!required && used + entry.content.length > budget)
+      (!required && used + entry.content.length + (entry.reaction?.length || 0) > budget)
     )
       return;
     selected.add(index);
-    used += entry.content.length;
+    used += entry.content.length + (entry.reaction?.length || 0);
   };
   include(
     entries.findIndex((entry) => entry.role === 'user'),
@@ -53,7 +57,8 @@ export function conversationAIContext(
     : '';
   const messages = entries
     .filter((entry) => selected.has(entry.index))
-    .map(({ role, content }) => ({ role, content }));
+    .flatMap(({ role, content, reaction }) => [{ role, content },
+      ...(reaction ? [{ role: 'user', content: reaction }] : [])]);
   if (
     validAITaskMemory(memory) &&
     Object.values(memory).some((notes) => notes.length)

@@ -339,6 +339,7 @@ export function DeveloperGitTree({
     <Actions.Provider value={actions}>
       <div className="developer-git-tree" ref={host} aria-label="Git changes">
         <Tree
+          className="developer-git-tree-viewport"
           data={data}
           width={size.width}
           height={size.height}

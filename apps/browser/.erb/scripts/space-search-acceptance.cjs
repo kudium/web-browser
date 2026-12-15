@@ -108,6 +108,61 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     return;
   }
   const initialLayout = await headerLayout();
+  if (process.argv.includes('--space-search-autocomplete-only')) {
+    await click('.space-search-trigger');
+    main.focus();main.webContents.focus();
+    await evaluate(main, `document.querySelector('.space-group-search input')?.focus();undefined`);
+    await until(`document.activeElement?.matches('.space-group-search input')&&!!document.querySelector('.space-search-suggestions')`);
+    main.webContents.insertText('cafe');
+    await until(`document.querySelector('.space-group-search input')?.value==='cafe'&&document.querySelector('.space-search-suggestions [role=option]')?.textContent.includes('Café Research')`);
+    main.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+    main.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+    await until(`document.querySelector('[aria-label="Clear group filter"]')?.title.includes('Café Research')&&document.querySelector('.space-group-search input')?.value===''`);
+    await wait(300);
+    fs.writeFileSync(path.join(out,'space-search-geometry.json'),JSON.stringify(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading'),p=document.querySelector('.space-search-suggestions'),i=h.querySelector('input');return {header:h.getBoundingClientRect().toJSON(),popup:p?.getBoundingClientRect().toJSON(),input:i.getBoundingClientRect().toJSON(),clear:h.querySelector('.space-group-search >button:last-child').getBoundingClientRect().toJSON(),controls:[...h.querySelectorAll('.space-title-action,.space-scope-trigger')].map(e=>getComputedStyle(e).display),focus:document.activeElement?.outerHTML}})()`),null,2));
+    fs.writeFileSync(path.join(out,'space-search-autocomplete-geometry.png'),(await main.capturePage()).toPNG());
+    assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading'),p=document.querySelector('.space-search-suggestions'),i=h.querySelector('input'),x=h.querySelector('.space-group-search >button:last-child'),r=h.getBoundingClientRect(),d=p.getBoundingClientRect();return Math.abs(r.width-d.width)<.5&&Math.abs(r.left-d.left)<.5&&x.getBoundingClientRect().left>=i.getBoundingClientRect().right&&[...h.querySelectorAll('.space-title-action,.space-scope-trigger')].every(e=>getComputedStyle(e).display==='none')&&getComputedStyle(h.querySelector('.space-title-menu')).display!=='none';})()`),'Popup matches field bounds, clear trails input, creation and Focus hide while typing');
+    assert(await evaluate(main, `getComputedStyle(document.querySelector('.sidebar-tab-list-region')).visibility==='hidden'`),'Underlying controls cannot show through the glass');
+    assert(await evaluate(main, `!document.querySelector('.space-search-suggestions').textContent.includes('Planning')`),'Completion limits suggestions to selected group');
+    fs.writeFileSync(path.join(out,'space-search-autocomplete.png'),(await main.capturePage()).toPNG());
+    await evaluate(main, `document.querySelector('.space-group-search input').blur();undefined`);
+    assert(await evaluate(main, `[...document.querySelectorAll('.space-heading > .space-scope-trigger')].every(e=>getComputedStyle(e).display==='none')`),'Dismissing suggestions preserves input width');
+    assert(await evaluate(main, `getComputedStyle(document.querySelector('.sidebar-tab-list-region')).visibility==='visible'`),'Dismissal restores the existing list');
+    await click('.space-group-search input');
+    main.webContents.insertText('FAQ');
+    await until(`document.querySelector('.space-search-suggestions [role=option]')?.textContent.includes('Trading availability FAQ')`);
+    main.webContents.sendInputEvent({type:'keyDown',keyCode:'Return'});
+    main.webContents.sendInputEvent({type:'keyUp',keyCode:'Return'});
+    await until(`localStorage.getItem('user_last_app_id')==='faq'`);
+    console.log('PASS: Production space search completes groups with Tab, searches only their tabs, opens a tab with Enter, matches field geometry and preserves input width after dismissal.');
+    return;
+  }
+  if (process.argv.includes('--space-search-shortcut-only')) {
+    const shortcut = async () => {
+      main.focus();main.webContents.focus();await wait(100);
+      main.webContents.sendInputEvent({type:'keyDown',keyCode:'Meta',modifiers:['meta']});
+      main.webContents.sendInputEvent({type:'keyDown',keyCode:'f',modifiers:['meta','alt']});
+      await until(`document.activeElement?.matches('.space-group-search input')`);
+      main.webContents.sendInputEvent({type:'keyUp',keyCode:'f',modifiers:['meta','alt']});
+      main.webContents.sendInputEvent({type:'keyUp',keyCode:'Meta'});
+    };
+    for (const mode of ['compact','hidden']) {
+      await evaluate(main, `localStorage.setItem('kudiumbrowser-sidebar-visible-mode',${JSON.stringify(mode === 'compact' ? 'compact' : 'expanded')});localStorage.setItem('kudiumbrowser-sidebar-hidden',${JSON.stringify(String(mode === 'hidden'))});undefined`);
+      await main.reload();await until(`!!document.querySelector('.space-heading')`);await wait(350);
+      await shortcut();
+      assert(await evaluate(main, `!document.querySelector('.workspace-sidebar').hidden&&!document.querySelector('.workspace').classList.contains('compact-sidebar')`),'Shortcut reveals the expanded current-space sidebar');
+      assert.equal(await evaluate(main, `document.activeElement.getAttribute('aria-label')`),'Search Personal');
+      assert.equal(await evaluate(main, `document.activeElement.getAttribute('aria-keyshortcuts')`),'Meta+Alt+F');
+      main.webContents.insertText('research');await until(`document.querySelector('.space-group-search input')?.value==='research'`);
+      await evaluate(main, `document.querySelector('.space-group-search input').setSelectionRange(3,3);undefined`);
+      await shortcut();
+      await until(`(()=>{const input=document.querySelector('.space-group-search input');return input?.value==='research'&&input.selectionStart===0&&input.selectionEnd===8;})()`);
+      assert(await evaluate(main, `(()=>{const input=document.querySelector('.space-group-search input');return input.value==='research'&&input.selectionStart===0&&input.selectionEnd===8;})()`),'Repeated shortcut preserves and selects the query');
+      fs.writeFileSync(path.join(out,`space-search-shortcut-${mode}.png`),(await main.capturePage()).toPNG());
+    }
+    console.log('PASS: Command+Option+F reveals current-space search from compact/hidden sidebars, focuses the existing input, and preserves/selects its query.');
+    return;
+  }
 
   assert(await evaluate(main, `(()=>{const h=document.querySelector('.space-heading').getBoundingClientRect(),icon=document.querySelector('.space-title-search .space-search-icon > svg').getBoundingClientRect();const text=document.querySelector('.space-title-name').getBoundingClientRect();return Math.abs(icon.left-h.left-8)<.5&&Math.abs(text.left-icon.right-6)<.5})()`), 'Search icon keeps its compact left inset and its label aligns with the list rows');
   assert(await evaluate(main, `document.querySelector('.space-title-search').textContent==='Search Personal'&&Number(getComputedStyle(document.querySelector('.space-title-search .space-search-icon')).opacity)>.6&&!document.querySelector('.space-title-icon')`), 'Idle heading shows a single leading search icon and Search space name placeholder');

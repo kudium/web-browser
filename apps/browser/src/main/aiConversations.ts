@@ -11,6 +11,7 @@ import {
 import { AITaskMemory, validAITaskMemory } from '../browser/aiTaskMemory';
 import type { SynchronousSecureStorage } from './secureStorage';
 import type { AICheckpoint } from './aiCheckpoint';
+import type { AIReaction } from '../browser/ai';
 import type {
   AIConversationEvent,
   AIConversationsState,
@@ -127,6 +128,14 @@ export class AIConversationStore {
           }));
         if (this.chats.length !== saved.chats.length)
           throw new Error('Some chats need recovery');
+        for (const chat of this.chats) {
+          const ids = new Set<string>();
+          for (const event of chat.history) if (event.type === 'message') {
+            if (!event.messageId || typeof event.messageId !== 'string' || event.messageId.length > 80 || ids.has(event.messageId)) event.messageId = randomUUID();
+            ids.add(event.messageId);
+            if (!['helpful', 'unhelpful', 'love'].includes(event.reaction || '')) delete event.reaction;
+          }
+        }
         this.selectedId = saved.selectedId;
       }
     } catch {
@@ -223,6 +232,18 @@ export class AIConversationStore {
     if (source === 'ai' && chat.titleSource) return;
     chat.title = clean;
     chat.titleSource = source;
+    this.save();
+  }
+
+  react(id: string, messageId: string, reaction: AIReaction | null) {
+    if (typeof messageId !== 'string' || !messageId || messageId.length > 80 ||
+      (reaction !== null && !['helpful', 'unhelpful', 'love'].includes(reaction))) throw new Error('Invalid response reaction.');
+    const chat = this.find(id);
+    if (!chat) throw new Error('Chat is no longer available.');
+    const message = chat.history.find(event => event.type === 'message' && event.messageId === messageId);
+    if (!message || message.type !== 'message' || message.source === 'external') throw new Error('Response is no longer available.');
+    if (reaction === null) delete message.reaction;
+    else message.reaction = reaction;
     this.save();
   }
 

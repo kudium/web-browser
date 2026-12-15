@@ -168,3 +168,138 @@ test('reuses cached previews and falls back safely after a website or profile ch
   );
   expect(preview()).not.toHaveAttribute('data-captured');
 });
+
+test('keeps targets stable during pointer and keyboard interaction, then applies the latest order', () => {
+  let latest = [...tabs];
+  let revision = 0;
+  let notify = () => {};
+  const source = {
+    read: () => latest,
+    getSnapshot: () => revision,
+    subscribe: (listener: () => void) => {
+      notify = listener;
+      return () => {};
+    },
+    onSelect: jest.fn((id: string) => {
+      latest = [
+        latest.find((tab) => tab.id === id)!,
+        ...latest.filter((tab) => tab.id !== id),
+      ];
+      revision++;
+      notify();
+    }),
+  };
+  const view = render(<RecentTabsPanel active source={source} />);
+  const panel = view.container.querySelector('.recent-tabs-panel')!;
+  const order = () =>
+    screen
+      .getAllByRole('button')
+      .map(
+        (button) =>
+          button.querySelector('.recent-tabs-copy > span')?.textContent,
+      );
+  const two = screen.getByRole('button', { name: /Tab two/ });
+  fireEvent.mouseEnter(panel);
+  fireEvent.click(two);
+  expect(order()).toEqual(['Tab one', 'Tab two', 'Tab three']);
+  fireEvent.click(screen.getByRole('button', { name: /Tab three/ }));
+  expect(order()).toEqual(['Tab one', 'Tab two', 'Tab three']);
+  fireEvent.focus(two);
+  fireEvent.mouseLeave(panel);
+  expect(order()).toEqual(['Tab one', 'Tab two', 'Tab three']);
+  const one = screen.getByRole('button', { name: /Tab one/ });
+  fireEvent.blur(two, { relatedTarget: one });
+  fireEvent.focus(one);
+  expect(order()).toEqual(['Tab one', 'Tab two', 'Tab three']);
+  fireEvent.blur(one, { relatedTarget: document.body });
+  expect(order()).toEqual(['Tab three', 'Tab two', 'Tab one']);
+  expect(source.onSelect).toHaveBeenCalledTimes(2);
+});
+
+test('pending order does not survive a scope change or reopening, and unavailable tabs leave immediately', () => {
+  let latest = [...tabs];
+  const source = {
+    read: () => latest,
+    getSnapshot: () => 0,
+    subscribe: () => () => {},
+    onSelect: jest.fn(),
+  };
+  const view = render(<RecentTabsPanel active source={source} />);
+  fireEvent.mouseEnter(view.container.querySelector('.recent-tabs-panel')!);
+  latest = [tabs[2], tabs[0]];
+  view.rerender(<RecentTabsPanel active source={source} />);
+  const order = () =>
+    screen
+      .getAllByRole('button')
+      .map(
+        (button) =>
+          button.querySelector('.recent-tabs-copy > span')?.textContent,
+      );
+  expect(order()).toEqual(['Tab one', 'Tab three']);
+  view.rerender(<RecentTabsPanel active source={source} groupId="other" />);
+  expect(order()).toEqual(['Tab three', 'Tab one']);
+  latest = [tabs[0], tabs[2]];
+  view.rerender(
+    <RecentTabsPanel active={false} source={source} groupId="other" />,
+  );
+  view.rerender(<RecentTabsPanel active source={source} groupId="other" />);
+  expect(order()).toEqual(['Tab one', 'Tab three']);
+});
+
+test('moving keyboard focus to a browser view preserves order while the pointer remains in the panel', () => {
+  let latest = [...tabs];
+  const source = {
+    read: () => latest,
+    getSnapshot: () => 0,
+    subscribe: () => () => {},
+    onSelect: jest.fn(),
+  };
+  const view = render(<RecentTabsPanel active source={source} />);
+  const panel = view.container.querySelector('.recent-tabs-panel')!;
+  fireEvent.mouseEnter(panel);
+  fireEvent.focus(screen.getByRole('button', { name: /Tab two/ }));
+  latest = [...tabs].reverse();
+  view.rerender(<RecentTabsPanel active source={source} />);
+  fireEvent(window, new Event('blur'));
+  expect(screen.getAllByRole('button')[0]).toHaveTextContent('Tab one');
+  fireEvent.mouseLeave(panel);
+  expect(screen.getAllByRole('button')[0]).toHaveTextContent('Tab three');
+});
+
+test('a mouse press freezes targets even when the panel appeared beneath a stationary pointer', () => {
+  let latest = [...tabs];
+  const source = {
+    read: () => latest,
+    getSnapshot: () => 0,
+    subscribe: () => () => {},
+    onSelect: jest.fn(),
+  };
+  const view = render(<RecentTabsPanel active source={source} />);
+  const panel = view.container.querySelector('.recent-tabs-panel')!;
+  const press = new Event('pointerdown', { bubbles: true });
+  Object.defineProperty(press, 'pointerType', { value: 'mouse' });
+  fireEvent(screen.getByRole('button', { name: /Tab two/ }), press);
+  latest = [...tabs].reverse();
+  view.rerender(<RecentTabsPanel active source={source} />);
+  expect(screen.getAllByRole('button')[0]).toHaveTextContent('Tab one');
+  fireEvent.mouseLeave(panel);
+  expect(screen.getAllByRole('button')[0]).toHaveTextContent('Tab three');
+});
+
+test('new visits wait until the pointer leaves, then appear in the latest order', () => {
+  let latest = [...tabs];
+  const source = {
+    read: () => latest,
+    getSnapshot: () => 0,
+    subscribe: () => () => {},
+    onSelect: jest.fn(),
+  };
+  const view = render(<RecentTabsPanel active source={source} />);
+  const panel = view.container.querySelector('.recent-tabs-panel')!;
+  fireEvent.mouseEnter(panel);
+  latest = [{ ...tabs[0], id: 'four', name: 'Tab four' }, ...tabs];
+  view.rerender(<RecentTabsPanel active source={source} />);
+  expect(screen.queryByRole('button', { name: /Tab four/ })).toBeNull();
+  fireEvent.mouseLeave(panel);
+  expect(screen.getAllByRole('button')[0]).toHaveTextContent('Tab four');
+});

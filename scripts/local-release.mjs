@@ -8,6 +8,7 @@ import { selectRelease } from './ci/select-browser-release.mjs';
 import { validateManifests } from './ci/browser-release-targets.mjs';
 import localPasskeyProfiles from '../apps/browser/.erb/scripts/local-passkey-signing.cjs';
 import { architectureConcurrency } from './ci/macos-architecture-jobs.mjs';
+import protectedMedia from '../apps/browser/.erb/scripts/drm-signing.cjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const identity = 'Developer ID Application: Kudium LTD (79VCL28M9P)';
@@ -37,13 +38,12 @@ export function buildSteps(checkout, artifacts, tag) {
   const browser = path.join(checkout, 'apps/browser');
   const steps = [
     ['npm', ['ci', '--prefer-offline'], browser],
-    // Electron 45 no longer installs its runtime during npm ci.
-    // The installer checks the downloaded/cached distribution's upstream checksum.
-    ['node', ['node_modules/electron/install.js'], browser],
+    // Install the checksum-pinned ECS runtime while retaining stock ABI tooling.
+    ['node', ['.erb/scripts/browser-runtime.cjs'], browser],
     ['node', ['--test', 'scripts/release-update-metadata.test.cjs', 'scripts/local-passkey-signing.test.cjs',
       'scripts/ci/github-release-uploads.test.mjs', 'scripts/ci/publish-browser-release.test.mjs',
       'scripts/ci/macos-architecture-jobs.test.mjs', 'scripts/native-architecture.test.cjs',
-      'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs'], checkout],
+      'scripts/release-stage-timing.test.cjs', 'scripts/notarization-queue.test.cjs', 'scripts/drm-runtime.test.cjs'], checkout],
     ['npx', ['tsc', '--noEmit'], browser],
     // Recyclable workers bound transform-cache memory across the full
     // suite. In-band execution retains it until exit and can exhaust Mac swap.
@@ -111,6 +111,7 @@ function credentials(publicationOnly = false) {
   const env = releaseEnvironment(config, process.env, publicationOnly);
   if (!publicationOnly && env.KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE)
     localPasskeyProfiles.readLocalPasskeyProfile(env.KUDIUM_LOCAL_PASSKEY_PROVISIONING_PROFILE);
+  if (!publicationOnly) protectedMedia.preflight();
   const github = spawnSync('gh', ['auth', 'status'], { encoding: 'utf8' });
   if (github.error || github.status !== 0) throw new Error('Authenticate GitHub CLI with release write access before building');
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });

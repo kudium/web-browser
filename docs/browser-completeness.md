@@ -82,6 +82,13 @@ providers. Storage tests operate on the same origin across different sessions.
 - [ ] PDF viewing/printing, browser zoom, keyboard input and clipboard permissions.
 - [ ] Assess codec and DRM requirements, distribution rights and supported runtime
   options. Publish an honest support matrix before promising protected streaming.
+  The working implementation selects verified ECS runtimes, initializes Widevine
+  in the background, and gates signed releases on VMP verification. Both signed
+  Mac test installer pairs pass VMP, notarization and updater checks. The signed
+  arm64 app decoded protected video with production software verification; actual
+  provider playback and private/license-state isolation remain unverified. Native
+  folder cookie/local-storage isolation and protected playback pass. See
+  [protected media playback](../apps/browser/docs/drm.md) for evidence and setup.
 - [ ] Maintain a manual representative-site matrix for messaging, conferencing,
   productivity, shopping and streaming. Test navigation without purchasing,
   sending messages or modifying real accounts.

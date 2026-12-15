@@ -118,4 +118,4 @@ pair within 250 ms on the same target can rename. Slower pairs that still qualif
 as an OS double-click keep their normal toggle/selection behavior. Single clicks
 are never delayed, and keyboard/context-menu rename remains available.
 
-Todo text stays lightweight until editing. Shift+Enter on a task title opens the shared Markdown editor, including normal formatting shortcuts such as Command/Control+B. Enter saves a plain title; leaving the rich editor saves its Markdown and a plain title for search.
+Todo text stays lightweight until editing. Shift+Enter adds a new line when creating or editing a task. Alt+Enter on a task title opens the shared Markdown editor, including normal formatting shortcuts such as Command/Control+B. Enter adds a new task or saves a plain title; leaving the rich editor saves its Markdown and a plain title for search.

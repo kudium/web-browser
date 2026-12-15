@@ -42,5 +42,6 @@ exports.default = async (context) => {
   const channel = process.env.RELEASE_CHANNEL || 'stable';
   fs.writeFileSync(path.join(resources, 'app-update.yml'), yaml.dump(updateMetadata(platform, arch, channel)));
   verifyUpdateMetadata(resources, platform, arch, channel);
+  await timing.timed('widevine-vmp-signing', () => require('./drm-signing.cjs').afterPack(context));
   timing.begin('app-signing');
 };

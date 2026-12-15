@@ -30,6 +30,18 @@ beforeEach(() => {
   request.mockClear();
   Object.assign(window, { electron: { passwordManager: request } });
 });
+test('Today creation keeps Shift+Enter for new lines and Enter adds the multiline task', async () => {
+  render(<TodayTodos all={false} />);
+  const input = screen.getByLabelText('New task for Today');
+  expect(input.tagName).toBe('TEXTAREA');
+  fireEvent.change(input, { target: { value: 'First line' } });
+  expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true);
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: 'First line\nSecond line' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({action:'todoAdd',title:'First line\nSecond line',today:true})));
+  await waitFor(() => expect(input).toHaveValue(''));
+});
 test('Today uses editable shared rows without repeated labels or introductory copy', async () => {
   render(<TodayTodos all={false} />);
   expect(screen.queryByText('Tasks')).not.toBeInTheDocument();

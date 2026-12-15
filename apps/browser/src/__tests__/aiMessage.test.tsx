@@ -4,6 +4,62 @@ import { AIMessage, renderAIMessage } from '../components/UI/AIMessage';
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({ browser: { nativeMenu: jest.fn() } }));
+it('records one reaction and clears it on a second click, retaining Reply to', async () => {
+  const react = jest.fn(async () => {}), reply = jest.fn();
+  const view = render(<AIMessage text="A helpful answer" reuseLabel="Reply to" onReuse={reply} onReaction={react} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Helpful' }));
+  await waitFor(() => expect(react).toHaveBeenCalledWith('helpful'));
+  view.rerender(<AIMessage text="A helpful answer" reaction="helpful" reuseLabel="Reply to" onReuse={reply} onReaction={react} />);
+  expect(screen.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('button', { name: 'Loved it' })).toHaveAttribute('aria-pressed','false');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Helpful' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Helpful' }));
+  await waitFor(() => expect(react).toHaveBeenCalledWith(null));
+  fireEvent.click(screen.getByRole('button', { name: 'Reply to' }));
+  expect(reply).toHaveBeenCalledWith('A helpful answer');
+});
+
+it('keeps pending reaction controls disabled and makes failures retryable', async () => {
+  let reject!: (error: Error) => void;
+  const react = jest.fn(() => new Promise<void>((_resolve, _reject) => { reject = _reject; }));
+  render(<AIMessage text="An answer" onReaction={react} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Missed the mark' }));
+  expect(screen.getByRole('button', { name: 'Helpful' })).toBeDisabled();
+  reject(new Error('offline'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not send your feedback');
+  expect(screen.getByRole('button', { name: 'Missed the mark' })).toBeEnabled();
+});
+
+it('uses explicit decision labels and offers only the two decision actions', async () => {
+  const react = jest.fn(async () => {});
+  render(<AIMessage text="Should I continue?" reactionDecision onReaction={react} />);
+  expect(screen.queryByRole('button', { name:'Loved it' })).toBeNull();
+  expect(screen.getByRole('button', { name:'Revise' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name:'Go ahead' }));
+  await waitFor(() => expect(react).toHaveBeenCalledWith('helpful'));
+});
+
+it('retries sending a saved reaction after failure instead of clearing it', async () => {
+  const react = jest.fn().mockRejectedValueOnce(new Error('Send failed')).mockResolvedValueOnce(undefined);
+  const view = render(<AIMessage text="An answer" onReaction={react} />);
+  fireEvent.click(screen.getByRole('button', { name:'Helpful' }));
+  await screen.findByRole('alert');
+  view.rerender(<AIMessage text="An answer" reaction="helpful" onReaction={react} />);
+  fireEvent.click(screen.getByRole('button', { name:'Helpful' }));
+  await waitFor(() => expect(react).toHaveBeenLastCalledWith('helpful'));
+  expect(react).toHaveBeenCalledTimes(2);
+});
+
+it('shows no reactions while streaming and ignores a stale failed save', async () => {
+  let reject!: (error: Error) => void;
+  const react = jest.fn(() => new Promise<void>((_resolve, _reject) => { reject = _reject; }));
+  const view = render(<AIMessage text="First answer" onReaction={react} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Loved it' }));
+  view.rerender(<AIMessage text="New answer" onReaction={react} streaming />);
+  expect(screen.queryByRole('button', { name: 'Loved it' })).toBeNull();
+  reject(new Error('old response'));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
 it('opens explicit and automatic web links only after a click, using the workspace callback', () => {
   const open = jest.fn(() => true);
   const view = render(<AIMessage text="[**Release**](https://example.com/release) and http://localhost:3000" onOpenLink={open} />);

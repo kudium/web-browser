@@ -63,6 +63,7 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     searchingGroups: false,
     collapsedSpaces: [],
     filteringGroups: false,
+    spaceSearchSuggestionsOpen: false,
     compact: false,
     scopedGroups: items,
     filteredGroups: items,

@@ -53,7 +53,7 @@ test('retained hosts share mutations and preserve unavailable pins', () => {
   );
   fireEvent.click(screen.getAllByText('Toggle one')[0]);
   fireEvent.click(screen.getAllByText('Toggle two')[1]);
-  expect(readPanelPins()).toEqual(['unavailable', 'stable-one', 'stable-two']);
+  expect(readPanelPins()).toEqual(['stable-two', 'stable-one', 'unavailable']);
   expect(screen.getByRole('button', { name: 'Two' })).toBeVisible();
   view.rerender(
     <>
@@ -86,4 +86,29 @@ test('keyboard wraps, Home/End select and focus, menus build only on request', a
     fireEvent.contextMenu(two);
   });
   expect(readPanelPins()).toEqual(['stable-one']);
+});
+
+test('new pins appear first and unpinning keeps the active page and keyboard focus', () => {
+  render(<Fixture />);
+  fireEvent.click(screen.getByText('Toggle one'));
+  fireEvent.click(screen.getByText('Toggle two'));
+  const navigation = screen.getByRole('navigation', { name: 'Pinned panels' });
+  expect(
+    [...navigation.querySelectorAll('[data-panel-id]')].map(
+      (button) => button.textContent,
+    ),
+  ).toEqual(['Two', 'One']);
+  const close = screen.getByRole('button', { name: 'Unpin Two' });
+  close.focus();
+  fireEvent.click(close);
+  expect(readPanelPins()).toEqual(['stable-one']);
+  expect(screen.getByRole('button', { name: 'One' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'One' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Unpin One' }));
+  expect(
+    screen.queryByRole('navigation', { name: 'Pinned panels' }),
+  ).not.toBeInTheDocument();
 });

@@ -25,6 +25,9 @@ import { IApp } from '../../types';
 import { groupKey, loginProfileKey } from '../../utils/groups';
 import { GroupIcon } from './GroupIcon';
 import { AppIcon } from './AppIcon/AppIcon';
+import type { ShortcutAction } from '../../browser/shortcuts';
+import { useShortcutBinding } from '../../utils/hooks/useShortcutBinding';
+import { ShortcutHint, shortcutPresentation } from './ShortcutHint';
 
 export interface GroupOption {
   id: string;
@@ -65,7 +68,9 @@ export function GroupPicker({
   unselectedLabel = 'Choose a group',
   values,
   open: controlledOpen,
+  shortcutAction,
 }: {
+  shortcutAction?: ShortcutAction;
   /** Multi-selection keeps the picker open; the caller toggles IDs in onChange. */
   values?: readonly string[];
   open?: boolean;
@@ -96,6 +101,7 @@ export function GroupPicker({
   trigger?: ReactNode;
   unselectedLabel?: string;
 }) {
+  const shortcut = shortcutPresentation(useShortcutBinding(shortcutAction));
   const tabs = AppManager.getAll();
   const renderIcon = (option: GroupOption) => {
     if (optionIcon) return optionIcon(option);
@@ -196,11 +202,14 @@ export function GroupPicker({
             variant="soft"
             disabled={disabled}
             aria-label={label}
+            aria-keyshortcuts={shortcut?.aria}
+            data-shortcut-action={shortcutAction}
             onContextMenu={(event) => showContext(event, selected?.id)}
             onKeyDown={(event) => contextKey(event, selected?.id)}
             className={`group-picker-trigger ${triggerClassName}`}
-            title={`${label}: ${selected?.name || value}`}
+            title={`${label}: ${selected?.name || value}${shortcut ? ` (${shortcut.label})` : ''}`}
           >
+            {shortcutAction && <ShortcutHint action={shortcutAction} />}
             {triggerContent ||
               (selected && showTriggerIcon && renderIcon(selected))}
             {!triggerContent && (

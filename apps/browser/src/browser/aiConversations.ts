@@ -1,4 +1,4 @@
-import type { AIEvent } from './ai';
+import type { AIEvent, AIReaction } from './ai';
 import type { AITaskMemory } from './aiTaskMemory';
 
 export type AIConversationEvent =
@@ -6,6 +6,8 @@ export type AIConversationEvent =
   | {
       type: 'user';
       text: string;
+      responseReaction?: AIReaction;
+      responseDecision?: boolean;
       attachments?: Array<{
         id: string;
         name: string;
@@ -35,6 +37,7 @@ export interface AIConversationsState {
   storageNotice?: string;
 }
 export type AIConversationRequest =
+  | { action: 'react'; id: string; messageId: string; reaction: AIReaction | null }
   | { action: 'clear-memory'; id: string }
   | { action: 'list' }
   | { action: 'reorder'; id: string; beforeId: string | null }

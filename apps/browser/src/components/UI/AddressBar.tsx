@@ -233,7 +233,7 @@ export function AddressBar({
         {onTranslationAction && <PageTranslationButton state={translation} action={onTranslationAction} />}
         {mediaControl}
         <DropdownMenu.Root>
-          <DropdownMenu.Trigger><ChromeIconButton icon={Link} label="Copy link" disabled={toolsDisabled} /></DropdownMenu.Trigger>
+          <DropdownMenu.Trigger><ChromeIconButton icon={Link} label="Copy link" shortcutAction="copy-link-menu" disabled={toolsDisabled} /></DropdownMenu.Trigger>
           <PanelDropdownContent size="1">
             <DropdownMenu.Item onSelect={onCopy}>Copy page URL</DropdownMenu.Item>
             <DropdownMenu.Item disabled={!onCopyReference} onSelect={onCopyReference}>Copy for AI</DropdownMenu.Item>
@@ -247,6 +247,7 @@ export function AddressBar({
           <span className="address-site-settings-button">
             <ChromeIconButton
               icon={SlidersHorizontal}
+              shortcutAction="site-settings"
               label={
                 hasEnabledHooks
                   ? `Site settings — developer hooks ${developer.status}`
@@ -266,6 +267,7 @@ export function AddressBar({
           <ChromeIconButton
             icon={ChevronDown}
             className="address-bar-expand"
+            shortcutAction="address-extensions"
             label="Toggle address bar extensions"
             aria-expanded={expanded}
             aria-controls={extensionsId}

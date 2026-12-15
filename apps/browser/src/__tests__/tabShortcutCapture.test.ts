@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import type { WebContents } from 'electron';
 import { defaultShortcuts } from '../browser/shortcuts';
 import { captureTabShortcuts } from '../main/tabShortcutCapture';
+import { shortcutCaptureScript } from '../main/shortcutCaptureScript';
 
 let bindings = { ...defaultShortcuts };
 let changed: () => void;
@@ -77,4 +78,23 @@ test('updates custom bindings and reinstalls once after document navigation', ()
   expect(key('PageDown').defaultPrevented).toBe(true);
   dispose();
   expect(contents.listenerCount('dom-ready')).toBe(0);
+});
+
+test('consumes exact feature chords in the isolated DOM without consuming Command release', () => {
+  window.eval(shortcutCaptureScript(defaultShortcuts,true));
+  const send = (type: string, code: string, modifiers: object) => {
+    const event = new KeyboardEvent(type,{code,bubbles:true,cancelable:true,...modifiers});
+    window.dispatchEvent(event);return event;
+  };
+  expect(send('keydown','KeyD',{metaKey:true,altKey:true}).defaultPrevented).toBe(true);
+  expect(send('keydown','KeyD',{metaKey:true}).defaultPrevented).toBe(false);
+  expect(send('keydown','KeyD',{metaKey:true,altKey:true,shiftKey:true}).defaultPrevented).toBe(false);
+  expect(send('keyup','MetaLeft',{}).defaultPrevented).toBe(false);
+  const custom = {...defaultShortcuts,'developer-sidebar':['Mod+Shift+KeyD']};
+  window.eval(shortcutCaptureScript(custom,true));
+  expect(send('keydown','KeyD',{metaKey:true,altKey:true}).defaultPrevented).toBe(false);
+  expect(send('keydown','KeyD',{metaKey:true,shiftKey:true}).defaultPrevented).toBe(true);
+  const state=window as unknown as {kudiumTabShortcutCapture: EventListener};
+  window.removeEventListener('keydown',state.kudiumTabShortcutCapture,true);
+  delete (state as any).kudiumTabShortcutCapture;
 });

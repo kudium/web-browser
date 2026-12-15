@@ -85,9 +85,14 @@ Successful jobs remove their disposable dependency trees; successful publication
 removes duplicate architecture source copies while keeping the common source,
 logs, phase records and installers.
 
-The isolated build explicitly runs Electron's runtime installer after `npm ci`,
-before tests. Electron 45 no longer performs that step automatically; its installer
-verifies the upstream distribution checksum and can reuse the local download cache.
+The isolated build explicitly runs `.erb/scripts/browser-runtime.cjs` after
+`npm ci`, before tests. macOS uses checksum-pinned Castlabs Electron for Content
+Security (ECS) 45.5.0+wvcus. The npm Electron package remains pinned to base
+45.5.0 for tooling and ABI-compatible native headers. The installer verifies
+archives from Castlabs for both Mac architectures and caches them under
+`~/Library/Caches/Kudium/electron-runtime/`. Postinstall, predev and prebuild
+select that same verified runtime. Other source-build platforms retain stock
+Electron; protected playback on them remains unverified.
 
 The complete browser unit suite runs in at most two recyclable Jest workers. Workers above
 768 MiB are replaced between suites, limiting accumulated transform-cache memory
@@ -203,10 +208,33 @@ Custom Electron runtime preparation is separate from installer releases. The
 `runtime:prepare`, `runtime:sync`, `runtime:build` and `runtime:verify` commands
 prepare pinned source and local Mac distributions without pushing, signing or
 publishing. See [browser passkeys](../apps/browser/docs/passkeys.md) for disk
-requirements, target architectures and replay instructions. Current installer
-release commands still select stock Electron; verified custom distributions and
-Apple-approved provisioning must be integrated before releasing native passkey
-support.
+requirements, target architectures and replay instructions. Mac installer
+commands now select pinned ECS distributions; custom source-built distributions
+and Apple-approved provisioning still need integration before releasing native
+passkey support. Custom runtime patches also require separate VMP assessment.
+
+Protected media initialization runs once in the background, without delaying
+window creation. ECS installs/updates Widevine through its component API. Download
+failure preserves ordinary browsing. A protected page loaded before first-time
+installation completes may need reloading. Existing website permission handlers,
+user-agent identity and group/private session partitions remain in force.
+
+Signed Mac releases require a locally authenticated Castlabs EVS account. The
+preflight runs before building. VMP signing runs after packaging and updater
+metadata generation, before Apple code signing. ZIP and DMG verification checks
+the ECS target manifest and VMP signature as well as existing Apple and updater
+gates; publication retry repeats these checks. An invalid signature cannot be
+published through the local release commands.
+
+The EVS interpreter defaults to
+`~/Library/Application Support/Kudium/evs/bin/python3` when available, then
+`python3`. `KUDIUM_EVS_PYTHON` overrides it. Keep authentication in EVS's local
+credential storage, outside Git. The implementation was tested with
+`castlabs-evs==1.3.4`; account signup/confirmation is separate from installing the
+client. Never pass account passwords through release command arguments or chat.
+Unsigned `release:test` installers exercise ECS packaging without production VMP
+signing and do not establish Netflix or Spotify acceptance. See
+[protected media playback](../apps/browser/docs/drm.md) for validation and setup.
 
 Starting from stable `1.0.1`, beta commands create `1.0.2-beta.1`, then
 `1.0.2-beta.2`. Stable releases that pending version as `1.0.2`; the next beta

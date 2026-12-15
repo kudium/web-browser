@@ -20,7 +20,7 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await evaluate(main,`[...document.querySelectorAll('button')].find(node=>node.textContent.trim()==='Skip tour')?.click();undefined`);
   await until(`![...document.querySelectorAll('button')].some(node=>node.textContent.trim()==='Skip tour')`);
   await until(`!!document.querySelector('.address-display')`);
-  if (!process.argv.includes('--commit-layout-only')) {
+  if (!process.argv.includes('--commit-layout-only') && !process.argv.includes('--git-scroll-layout-only')) {
   main.webContents.sendInputEvent({type:'mouseMove',x:1,y:1}); await wait(50);
   assert(await evaluate(main,`!!document.querySelector('.address-page-title')&&getComputedStyle(document.querySelector('.address-url-suffix')).display==='none'`),'Resting address shows domain and page title');
   const addressBounds = await evaluate(main,`(()=>{const r=document.querySelector('.address-value').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
@@ -40,6 +40,10 @@ module.exports = async ({main,evaluate,runtimeDir,out,url,getMenu}) => {
   await until(`!document.querySelector('[role="menu"]')`);
   await evaluate(main,`document.querySelector('[aria-label="Git changes"]').click();undefined`);
   await until(`document.querySelectorAll('.developer-git-tree-label').length>=3 && !document.querySelector('.developer-git [aria-label="Refresh Git"]').disabled`);
+  if (process.argv.includes('--git-scroll-layout-only')) {
+    await require('./developer-git-scroll-layout-acceptance.cjs')({main,evaluate,out,folder});
+    return;
+  }
   await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.trim().startsWith('Atlas Git') && node.getAttribute('aria-expanded')==='false')?.click();undefined`);
   await until(`document.querySelectorAll('.developer-git-tree-label').length>=4`);
   await evaluate(main,`[...document.querySelectorAll('.developer-git-tree-label')].find(node=>node.textContent.startsWith('Unstaged')).click();undefined`);

@@ -1,40 +1,48 @@
-import { CSSProperties, DragEventHandler, ReactNode, useRef, useState } from 'react';
+import { CSSProperties, DragEventHandler, ReactNode, useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { browser } from '../../browser/client';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 
-const layoutKey = 'kudiumbrowser-favorites-layout';
 const widthKey = 'kudiumbrowser-favorites-width';
 
 /** Retain both navigation trees while changing their presentation. */
-export function FavoritesLayout({ favorites, children, enabled, onListMode, dropHandlers }: {
+export function FavoritesLayout({ favorites, children, enabled, layout, onChange, onListMode, dropHandlers }: {
   favorites: ReactNode;
   children: ReactNode;
   enabled: boolean;
+  layout: 'icons' | 'list';
+  onChange: (layout: 'icons' | 'list') => Promise<void>;
   onListMode: () => void;
   dropHandlers: { onDragOver: DragEventHandler<HTMLDivElement>; onDrop: DragEventHandler<HTMLDivElement> };
 }) {
-  const [layout, setLayout] = useState(() => localStorage.getItem(layoutKey) === 'list' ? 'list' : 'icons');
   const [width, setWidth] = useState(() => {
     const saved = Number(localStorage.getItem(widthKey));
     return Number.isFinite(saved) && saved >= 140 ? Math.min(saved, 224) : 176;
   });
   const [resizing, setResizing] = useState(false);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const current = useRef({ layout, enabled });
+  current.current = { layout, enabled };
+  const listMode = useRef(onListMode);
+  listMode.current = onListMode;
+  useEffect(() => { if (enabled && layout === 'list') listMode.current(); }, [enabled, layout]);
   const root = useRef<HTMLDivElement>(null);
   const list = enabled && layout === 'list';
   const showMenu = async () => {
+    if (!enabled || pending) return;
     try {
       const choice = await browser.nativeMenu([{ label: 'Layout', submenu: [
         { id: 'icons', label: 'Icons', type: 'checkbox', checked: layout === 'icons' },
         { id: 'list', label: 'List', type: 'checkbox', checked: layout === 'list' },
       ] }]);
       if (choice !== 'icons' && choice !== 'list') return;
-      localStorage.setItem(layoutKey, choice);
-      setLayout(choice);
+      if (!current.current.enabled || current.current.layout !== layout || choice === layout) return;
+      setPending(true);
+      await onChange(choice);
       setError('');
-      if (choice === 'list') onListMode();
     } catch (failure) { setError(String(failure)); }
+    finally { setPending(false); }
   };
   return <div className="favorites-layout-container">
     <div ref={root} className="favorites-space-layout" data-layout={list ? 'list' : 'icons'} data-resizing={resizing || undefined}
@@ -55,7 +63,7 @@ export function FavoritesLayout({ favorites, children, enabled, onListMode, drop
           }
         }}>
         {list && <div className="favorites-list-heading"><span>Favorites</span>
-          <button type="button" className="chrome-icon-button workspace-row-action" aria-label="Favorites layout options" aria-haspopup="menu" onClick={() => void showMenu()}><MoreHorizontal size={14} /></button>
+          <button type="button" className="chrome-icon-button workspace-row-action" aria-label="Favorites layout options" aria-haspopup="menu" disabled={pending} onClick={() => void showMenu()}><MoreHorizontal size={14} /></button>
         </div>}
         {favorites}
         {error && <p className="favorites-layout-error" role="alert">{error}</p>}

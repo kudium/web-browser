@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import metadata from '../../apps/browser/.erb/scripts/release-update-metadata.cjs';
 import localPasskeys from '../../apps/browser/.erb/scripts/local-passkey-signing.cjs';
 import nativeArchitecture from '../../apps/browser/.erb/scripts/verify-native-architecture.cjs';
+import protectedMedia from '../../apps/browser/.erb/scripts/drm-signing.cjs';
 
 export function verifySignedApp(app, arch, expectedVersion) {
   const version = execFileSync('/usr/libexec/PlistBuddy', [
@@ -23,6 +24,7 @@ export function verifySignedApp(app, arch, expectedVersion) {
     throw new Error('Release must be signed by Kudium Developer ID with hardened runtime');
   }
   localPasskeys.verifyLocalPasskeyApp(app);
+  protectedMedia.verifyApp(app, undefined, arch);
   nativeArchitecture.verifyOptionalCanvas(path.join(app, 'Contents/Resources'), 'darwin', arch);
   execFileSync('/usr/bin/xcrun', ['stapler', 'validate', app], { stdio: 'inherit' });
   execFileSync('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=2', app], { stdio: 'inherit' });

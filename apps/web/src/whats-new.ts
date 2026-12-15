@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.54', date: '2026-12-15', title: 'Clearer changes, calmer panels and faster navigation',
+    highlights: [
+      ['Review code changes comfortably', 'The Developer commit preview adds syntax highlighting, search, word wrapping and a context menu. File lists and previews use one scroll area, action buttons stay clear of scrollbars, and unified diffs show one line-number column. Command-F searches inside the file editor.'],
+      ['Keep project discovery out of the way', 'Repository discovery continues in the background for larger linked folders. Repositories appear as they are found without time-limit or refresh-to-continue banners.'],
+      ['Compact pinned panels', 'Newly pinned panels appear first in a compact tab strip. Hover or focus a tab to unpin it. Recent tabs is available from extension panel pickers and keeps its order stable while you interact, applying pending visits after the pointer and keyboard focus leave.'],
+      ['Navigate with familiar shortcuts', 'Hold Command to reveal shortcuts for available controls. Space search includes group suggestions and keyboard navigation, and Favorites layout is shared across browser windows.'],
+      ['More expressive conversations and todos', 'Chat reactions can be updated or removed, and todo titles support multiple lines while preserving completion controls.'],
+      ['Protected-media runtime on Mac', 'Mac installers include the pinned Castlabs Electron runtime and verified VMP signing. Widevine initializes in the background; a protected page opened before initialization completes may need a reload.'],
+    ],
+  },
+  {
     version: '1.0.53', date: '2026-12-13', title: 'Reliable todo actions in the sidebar',
     highlights: [
       ['Complete tasks from Suggestions', 'Hovering a todo in the space sidebar reveals its Complete button again. Click it or use the keyboard to complete the task and move to the next one.'],

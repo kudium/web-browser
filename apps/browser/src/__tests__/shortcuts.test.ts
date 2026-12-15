@@ -70,7 +70,7 @@ it('matches shifted brackets, respects exact modifiers and platform-specific Mod
   ).toBeUndefined();
   expect(
     matchShortcut({ key: 'r', meta: true, alt: true }, defaultShortcuts, true)
-  ).toBeUndefined();
+  ).toBe('reload-options');
   expect(matchShortcut({ key: 'r' }, defaultShortcuts, true)).toBeUndefined();
   expect(
     bindingFromInput({ key: 'Tab', control: true, shift: true }, true)
@@ -181,4 +181,40 @@ it('opens page DevTools with Chrome-style shortcuts and restores them for older 
   const older = { ...defaultShortcuts } as Partial<typeof defaultShortcuts>;
   delete older['page-devtools'];
   expect(restoreShortcuts(older)['page-devtools']).toEqual(defaultShortcuts['page-devtools']);
+});
+
+it('adds feature defaults without taking saved custom keys or losing old imports', () => {
+  const older = { ...defaultShortcuts } as Partial<typeof defaultShortcuts>;
+  const added = ['browser-options', 'reload-options', 'panels-sidebar', 'developer-sidebar',
+    'activity-sidebar', 'email-sidebar', 'notes-sidebar', 'today-todos', 'tasks-sidebar',
+    'site-settings', 'copy-link-menu', 'translation-options', 'picture-in-picture',
+    'address-extensions', 'switch-group'] as const;
+  added.forEach(id => { delete older[id]; });
+  older.history = ['Mod+Alt+KeyD'];
+  older.extensions = [];
+  const restored = restoreShortcuts(older);
+  expect(restored.history).toEqual(['Mod+Alt+KeyD']);
+  expect(restored['developer-sidebar']).toEqual([]);
+  expect(restored['notes-sidebar']).toEqual(['Mod+Alt+KeyN']);
+  expect(restored.extensions).toEqual([]);
+  expect(importShortcuts(JSON.stringify({format:'kudiumbrowser-shortcuts',version:1,bindings:older}))).toEqual(restored);
+  expect(restoreShortcuts({...restored,'notes-sidebar':[]})['notes-sidebar']).toEqual([]);
+  added.forEach(id => {
+    const input = defaultShortcuts[id][0].split('+').at(-1)!;
+    expect(matchShortcut({key:'ignored',code:input,meta:true,alt:true},defaultShortcuts,true)).toBe(id);
+    expect(matchShortcut({key:'ignored',code:input,control:true,alt:true},defaultShortcuts,false)).toBe(id);
+  });
+});
+
+it('adds current-space search without changing page find or taking a custom binding', () => {
+  expect(matchShortcut({key:'f',code:'KeyF',meta:true,alt:true},defaultShortcuts,true)).toBe('space-search');
+  expect(matchShortcut({key:'f',code:'KeyF',control:true,alt:true},defaultShortcuts,false)).toBe('space-search');
+  expect(matchShortcut({key:'f',code:'KeyF',meta:true},defaultShortcuts,true)).toBe('find');
+  const older = {...defaultShortcuts} as Partial<typeof defaultShortcuts>;
+  delete older['space-search'];
+  expect(restoreShortcuts(older)['space-search']).toEqual(['Mod+Alt+KeyF']);
+  expect(importShortcuts(JSON.stringify({format:'kudiumbrowser-shortcuts',version:1,bindings:older}))['space-search']).toEqual(['Mod+Alt+KeyF']);
+  older.find = ['Mod+Alt+KeyF'];
+  expect(restoreShortcuts(older)['space-search']).toEqual([]);
+  expect(restoreShortcuts({...defaultShortcuts,'space-search':[]})['space-search']).toEqual([]);
 });

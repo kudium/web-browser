@@ -17,6 +17,7 @@ export interface BrowserPreferences {
   startPageURL: string;
   spaceFontSize: number;
   spaceBackground: boolean;
+  favoritesLayout: 'icons' | 'list';
   showSpaceSuggestions: boolean;
   linkRoutingRules: LinkRoutingRule[];
   systemSpaceRetentionDays: number;
@@ -83,6 +84,7 @@ export const defaultPreferences: BrowserPreferences = {
   spaceFontSize:14,
   showSpaceSuggestions: true,
   spaceBackground:true,
+  favoritesLayout: 'icons',
   linkRoutingRules: [],
   systemSpaceRetentionDays: 14,
   advanced: defaultAdvanced,
@@ -154,6 +156,7 @@ export const preferenceControls: PreferenceControl[] = [
   {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of collection names, group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
   {key:'showSpaceSuggestions',section:'appearance',title:'Space suggestions',description:'Show Today tasks and discovery suggestions above the space footer.',kind:'toggle'},
   {key:'spaceBackground',section:'appearance',title:'Space container background',description:'Show the background behind space content. Turn off for a lighter sidebar.',kind:'toggle'},
+  {key:'favoritesLayout',section:'appearance',title:'Favorites layout',description:'Show Favorites as icons or a vertical list beside the current space.',kind:'select',options:[{label:'Icons',value:'icons'},{label:'List',value:'list'}]},
   {
     key: 'automaticPictureInPicture', section: 'websites',
     title: 'Automatic picture in picture',

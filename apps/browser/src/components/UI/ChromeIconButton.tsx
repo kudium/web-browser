@@ -7,6 +7,9 @@ import {
   tooltipInteractionAllowed,
 } from '../../utils/tooltipLifecycle';
 import { browser } from '../../browser/client';
+import type { ShortcutAction } from '../../browser/shortcuts';
+import { useShortcutBinding } from '../../utils/hooks/useShortcutBinding';
+import { ShortcutHint, shortcutPresentation } from './ShortcutHint';
 
 type ChromeIconButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -17,6 +20,7 @@ type ChromeIconButtonProps = Omit<
   badgeCount?: number;
   text?: string;
   tooltip?: boolean;
+  shortcutAction?: ShortcutAction;
 };
 
 /** Shared chrome control; forwards Radix trigger events and the native ref. */
@@ -31,10 +35,13 @@ export const ChromeIconButton = forwardRef<
     badgeCount = 0,
     text,
     tooltip = true,
+    shortcutAction,
     ...props
   },
   ref,
 ) {
+  const shortcut = shortcutPresentation(useShortcutBinding(shortcutAction));
+  const tooltipLabel = shortcut ? `${label} (${shortcut.label})` : label;
   const tooltipId = useRef<string | undefined>(undefined);
   if (!tooltipId.current) tooltipId.current = crypto.randomUUID();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -50,7 +57,7 @@ export const ChromeIconButton = forwardRef<
     clearTimeout(timer.current);
     if (button.disabled || !tooltip) return;
     if (button.ownerDocument !== document) {
-      button.title = label;
+      button.title = tooltipLabel;
       return;
     }
     timer.current = setTimeout(() => {
@@ -63,7 +70,7 @@ export const ChromeIconButton = forwardRef<
       browser
         .tooltip?.({
           id: tooltipId.current!,
-          label,
+          label: tooltipLabel,
           anchor: {
             x: rect.x,
             y: rect.y,
@@ -75,7 +82,7 @@ export const ChromeIconButton = forwardRef<
         .catch(() => {});
     }, 500);
   };
-  useEffect(() => hide, [label, props.disabled]);
+  useEffect(() => hide, [tooltipLabel, props.disabled]);
   useEffect(() => subscribeTooltipLifecycle(document, hide), []);
   return (
     <button
@@ -85,6 +92,8 @@ export const ChromeIconButton = forwardRef<
       ref={ref}
       type="button"
       aria-label={label}
+      aria-keyshortcuts={shortcut?.aria}
+      data-shortcut-action={shortcutAction}
       className={`chrome-icon-button ${className}`.trim()}
       onPointerEnter={(event) => {
         props.onPointerEnter?.(event);
@@ -118,6 +127,7 @@ export const ChromeIconButton = forwardRef<
     >
       <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
       {text && <span className="chrome-button-text">{text}</span>}
+      {shortcutAction && <ShortcutHint action={shortcutAction} />}
       {badgeCount > 0 && (
         <span className="ai-count-badge" aria-hidden="true">
           {badgeCount > 99 ? '99+' : badgeCount}

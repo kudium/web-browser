@@ -13,6 +13,7 @@ import {
 } from './preferences';
 import { menuAccelerator } from '../browser/shortcuts';
 import type { BrowserShortcut } from '../browser/contracts';
+import { capturesShortcutInDOM, type ShortcutAction } from '../browser/shortcuts';
 import type { NewWindowParams } from '../types';
 import { shellContextMenu } from './shellContextMenu';
 import { getBrowserWindows } from './browserWindows';
@@ -57,7 +58,7 @@ export default class MenuBuilder {
           : undefined,
       // before-input-event owns these keys. A native accelerator dispatches
       // next-tab as an immediate commit, cancelling the held MRU chooser.
-      ...(['sidebar', 'next-tab', 'previous-tab'].includes(action)
+      ...(['sidebar', 'next-tab', 'previous-tab'].includes(action) || capturesShortcutInDOM(action as ShortcutAction)
         ? { registerAccelerator: false }
         : {}),
       click: () => {
@@ -203,6 +204,13 @@ export default class MenuBuilder {
         separator,
         this.action('Show / Hide Space Sidebar', 'sidebar'),
         this.action('Show / Hide Assistant', 'ai-sidebar'),
+        this.action('Show / Hide Panels', 'panels-sidebar'),
+        this.action('Show / Hide Developer', 'developer-sidebar'),
+        this.action('Show / Hide Activity', 'activity-sidebar'),
+        this.action('Show / Hide Email', 'email-sidebar'),
+        this.action('Show / Hide Notes', 'notes-sidebar'),
+        this.action('Show / Hide Browser Tasks', 'tasks-sidebar'),
+        this.action('Today Todos', 'today-todos'),
         {
           label: 'Task Manager…',
           accelerator: 'Shift+Esc',
@@ -228,6 +236,7 @@ export default class MenuBuilder {
       label: 'Workspace',
       submenu: [
         this.action('Current Group Settings…', 'group-settings', false),
+        this.action('Search Current Space', 'space-search'),
         this.action('Next Tab', 'next-tab'),
         this.action('Previous Tab', 'previous-tab'),
         separator,

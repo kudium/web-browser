@@ -80,7 +80,7 @@ const descriptions: Record<MCPTool, string> = {
   setup_project:
     'Create or reuse the group for a project folder, link it, open the manifest’s tabs, register scripts and site permissions, and write kudium.workspace.json, the AGENTS.md reference and a project-level .mcp.json bridge entry in one approved step. Only when the user asks to set up a project.',
   get_preferences:
-    'Read browser-wide preferences. Account sync and advanced network settings are not returned.',
+    'Read browser-wide preferences, including favoritesLayout (icons or list). Account sync and advanced network settings are not returned.',
   export_audit_log:
     'Export the AI run audit log as JSON lines (agent, group, intent, steps, approvals, outcome). Without auditPath the lines are returned; with an absolute .jsonl auditPath they are written after native review; auditSince limits the range.',
   set_preferences:

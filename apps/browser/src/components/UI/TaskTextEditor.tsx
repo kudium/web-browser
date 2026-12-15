@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useId, useMemo, useRef, useState } from 'react';
 import { renderAIMessage } from './AIMessage';
 const MarkdownNoteEditor = lazy(() =>
   import('./MarkdownNoteEditor').then((module) => ({
@@ -20,6 +20,7 @@ export function TaskTextEditor({
   onSave: (title: string, markdown?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const hintId = useId();
   const [error, setError] = useState('');
   const value = useRef(markdown);
   const html = useMemo(
@@ -73,15 +74,20 @@ export function TaskTextEditor({
           rows={1}
           className="todo-title"
           aria-label={`Task title: ${title}`}
-          aria-description="Enter to save. Shift+Enter to format text; use Command or Control+B for bold."
+          aria-describedby={hintId}
           key={title}
           defaultValue={title}
           maxLength={500}
           disabled={disabled}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+            if (
+              event.key !== 'Enter' ||
+              event.nativeEvent.isComposing ||
+              event.shiftKey
+            )
+              return;
             event.preventDefault();
-            if (event.shiftKey) {
+            if (event.altKey) {
               value.current = event.currentTarget.value.replace(
                 /([\\`*_[\]{}<>])/g,
                 '\\$1',
@@ -117,6 +123,12 @@ export function TaskTextEditor({
           }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
+      )}
+      {plain && (
+        <span id={hintId} className="visually-hidden">
+          Enter to save. Shift+Enter for a new line. Alt+Enter to format text;
+          use Command or Control+B for bold.
+        </span>
       )}
       {error && <small role="alert">{error}</small>}
     </div>

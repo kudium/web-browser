@@ -15,6 +15,7 @@ export function PictureInPictureButton({
   return (
     <ChromeIconButton
       icon={PictureInPicture2}
+      shortcutAction="picture-in-picture"
       className="picture-in-picture-button"
       label={state.active ? 'Exit picture in picture' : 'Picture in picture'}
       aria-pressed={state.active}
