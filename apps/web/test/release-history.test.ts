@@ -65,10 +65,10 @@ test('invalid queries are rejected and empty pages provide useful navigation', a
 });
 
 
-test('Get Browser links open the download page', async () => {
+test('Download links open the download page', async () => {
   const app = createApp({ db: fakeDatabase([]), assetOrigins: [origin] });
   const html = await (await app.request('/')).text();
-  const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*>\s*Get Browser/g)].map(match => match[1]);
+  const links = [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*>\s*Download for Mac/g)].map(match => match[1]);
   expect(links.length).toBeGreaterThan(0);
   expect(links.every(href => href === '/download')).toBe(true);
 });

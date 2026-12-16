@@ -42,6 +42,8 @@ describe("browser tutorials", () => {
       "/tutorials/missing-guide",
       "/assets/product/demo/manifest.json",
       "/assets/product/demo/workspace-light.png",
+      "/assets/product/demo/home-trip-1.png",
+      "/assets/product/demo/home-manifest.json",
       "/assets/product/demo/appearance-aurora.png",
       "/assets/product/demo/developer-git.png",
       "/assets/product/demo/toast-stack.png",
@@ -53,31 +55,28 @@ describe("browser tutorials", () => {
     }
   });
 
-  test("the homepage serves refreshed screenshots and only its public recording", async () => {
+  test("the homepage shows published captures of real websites and links to its guides", async () => {
     const homepage = await (await app.request("/")).text();
-    expect(homepage.match(/class="hero-slide"[\s\S]*?<img[^>]+src="([^"]+)"/)?.[1]).toBe("/assets/product/demo/developer-terminal.webp?v=16");
-    expect(homepage.match(/class="home-feature-story"/g)).toHaveLength(11);
-    expect(homepage).toContain('aria-label="Footer navigation"');
-    expect(homepage).toContain('class="nav-menu"');
-    expect(homepage).toContain('class="whats-new-fab"');
-    expect(homepage).toContain('aria-label="Preview browser appearances"');
+    for (const marker of ['aria-label="Footer navigation"', 'class="nav-menu"', 'class="whats-new-fab"', 'aria-label="Preview browser appearances"', 'aria-label="Kudium on GitHub"', 'href="/use-cases"', 'href="/download"']) {
+      expect(homepage).toContain(marker);
+    }
     expect(homepage.match(/data-appearance="/g)).toHaveLength(3);
-    expect(homepage).toContain('aria-label="Kudium on GitHub"');
-    expect(homepage).toContain('href="/use-cases#developers"');
-    for (const removed of ["Designed in the open", "Coming next", "Coming soon", "Available now", "Real browser UI.", "Spaces, groups &amp; collections", "↗"]) {
-      expect(homepage).not.toContain(removed);
+    expect(homepage.match(/data-step="/g)).toHaveLength(4);
+    for (const removed of ["Coming soon", "Atlas Studio", "launch-film", "hero-slide"]) expect(homepage).not.toContain(removed);
+    const images = new Set([...homepage.matchAll(/\/assets\/product\/demo\/[\w-]+\.webp\?v=\w+/g)].map(match => match[0]));
+    expect(images.size).toBeGreaterThan(20);
+    for (const image of images) {
+      expect(image).toContain("/home-");
+      const response = await app.request(image);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/webp");
     }
-    for (const name of ["favorites-list-detail", "favorites-list-dark", "appearance-aurora", "appearance-dusk", "appearance-sand", "developer-git", "developer-git-detail", "horizontal-previews-detail", "design-workspace", "focus-workspace", "ai-context", "today-workspace", "notes-workspace", "developer-terminal", "developer-files", "external-ai-workspace", "custom-panels-workspace", "email-workspace"]) {
-      expect(homepage).toContain(`/assets/product/demo/${name}.webp?v=16`);
-      expect((await app.request(`/assets/product/demo/${name}.webp`)).status).toBe(200);
+    // Every image needs a description and reserved space, so the page never shifts while loading.
+    for (const [image] of homepage.matchAll(/<img[^>]*\/demo\/[^>]*>/g)) expect(image).toMatch(/(?=.*alt="[^"]+")(?=.*width="\d+")(?=.*height="\d+")/);
+    for (const [, slug] of homepage.matchAll(/href="(\/tutorials\/[\w-]+)"/g)) expect((await app.request(slug)).status).toBe(200);
+    for (const asset of ["home.css", "home.js"]) {
+      expect(homepage).toContain(`/assets/${asset}?v=`);
+      expect((await app.request(`/assets/${asset}`)).status).toBe(200);
     }
-    for(const slug of ["appearance", "developer-git", "tab-previews", "focus-mode", "external-ai", "email-aliases"]) {
-      expect(homepage).toContain(`/tutorials/${slug}`);
-      expect((await app.request(`/tutorials/${slug}`)).status).toBe(200);
-    }
-    const video = await app.request("/assets/product/demo/space-search.mp4");
-    expect(video.status).toBe(200);
-    expect(video.headers.get("content-type")).toBe("video/mp4");
-    expect((await video.arrayBuffer()).byteLength).toBeGreaterThan(1000);
   });
 });

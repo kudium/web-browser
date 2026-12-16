@@ -8,6 +8,8 @@ demo = product / 'demo'
 frames = Path(__file__).parent / 'frames'
 
 for filename in demo.glob('*.png'):
+    if filename.name.startswith('home-'):
+        continue  # prepare-home-images.py makes responsive sizes for these.
     Image.open(filename).convert('RGB').save(filename.with_suffix('.webp'), quality=93)
 
 favorites_list = demo / 'favorites-list-dark.png'

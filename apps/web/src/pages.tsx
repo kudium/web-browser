@@ -1,3 +1,4 @@
+import { homeImageUrl } from "./demo-images";
 import { useCases } from './use-cases';
 import { Theme } from "@radix-ui/themes";
 import { createHash } from "node:crypto";
@@ -6,7 +7,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { serviceOrigin } from "./config";
 import { tutorials, type Tutorial } from "./tutorials";
-import { whatsNew } from "./whats-new";
 import type { groupReleaseHistory, ReleaseHistoryEntry } from "./releases";
 const radixStylesheetVersion = createHash("sha256").update(readFileSync(new URL("../node_modules/@radix-ui/themes/styles.css", import.meta.url))).digest("hex").slice(0, 12);
 const stylesheetVersion = createHash("sha256").update(readFileSync(new URL("../public/site.css", import.meta.url))).digest("hex").slice(0, 12);
@@ -17,30 +17,11 @@ const passkeyScriptVersion = createHash("sha256").update(readFileSync(new URL(".
 const uiStylesheetVersion = createHash("sha256").update(readFileSync(new URL("../public/ui.css", import.meta.url))).digest("hex").slice(0, 12);
 const analyticsScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/analytics.js", import.meta.url))).digest("hex").slice(0, 12);
 const navigationScriptVersion = createHash("sha256").update(readFileSync(new URL("../public/navigation.js", import.meta.url))).digest("hex").slice(0, 12);
-const githubUrl = "https://github.com/kudium/web-browser";
+export const githubUrl = "https://github.com/kudium/web-browser";
+/** Content hash for a file in public/, so a deploy replaces cached copies. */
+export const assetVersion = (file: string) => createHash("sha256").update(readFileSync(new URL(`../public/${file}`, import.meta.url))).digest("hex").slice(0, 12);
 const hooksGithubUrl = "https://github.com/kudium/web-browser-hooks";
 const sponsorsUrl = "https://github.com/sponsors/kudium";
-const homeShowcase = [
-  {image: "developer-terminal", title: "Your terminal. Your files. Your browser.", description: "Project files and a built-in terminal beside your documentation and live preview.", guide: "developer-project", label: "Terminal"},
-  {image: "appearance-aurora", title: "A browser that feels like you.", description: "Aurora gradients, thumbnail tabs and project files in a customized Kudium workspace.", guide: "appearance", label: "Make it yours"},
-  {image: "developer-git", title: "From first change to final commit.", description: "Real staged and unstaged changes with a side-by-side diff in Kudium Developer.", guide: "developer-git", label: "Git"},
-  {image: "favorites-list-dark", title: "Your favorites. Always within reach.", description: "Keep favorite tabs and groups in a readable list beside your current space. Reorder them, or jump straight to a tab’s group.", guide: "spaces-and-groups", label: "Favorites"},
-  {image: "ai-context", title: "Keep your page in the conversation.", description: "An AI sidebar with a project brief attached, ready for your next question.", guide: "ai-assistant", label: "AI chat"},
-] as const;
-const homeFeatures = [
-  {id:"terminal", title:"Build without switching apps.", description:"Link a local folder. Browse and edit your files, run commands, and keep your documentation and live preview beside you.", image:"developer-terminal", alt:"Bun documentation beside project files and a terminal test", secondaryImage:"developer-files", secondaryAlt:"Kudium’s file manager browsing a linked local project", href:"/tutorials/developer-project", link:"Explore the terminal and file manager"},
-  {id:"appearance", title:"Make it yours.", description:"Choose your colors, backgrounds and layout. Make every space feel like yours.", image:"appearance-aurora", alt:"Kudium with an Aurora gradient frame, thumbnail tabs and a forest-green Developer panel", href:"/tutorials/appearance", link:"Explore appearance"},
-  {id:"git", title:"Every change.\nIn the picture.", description:"Review your diff. Stage what’s ready. Write a message, or let your AI help. Commit and push without leaving your browser.", image:"developer-git", alt:"Kudium Developer showing staged app changes, unstaged documentation, before and after code, and a commit message draft", href:"/tutorials/developer-git", link:"Explore Git"},
-  {id:"tab-previews", title:"See your tabs.\nFind your place.", description:"Turn your horizontal tabs into visual previews. Cached snapshots keep the last page in view, so you can recognize a tab before opening it.", image:"horizontal-previews-detail", alt:"Horizontal Kudium tabs with cached previews of Stripe, MDN, Apple, React, Bun and Tailwind CSS", href:"/tutorials/tab-previews", link:"Explore tab previews"},
-  {id:"favorites", title:"Your favorites.\nAlways close.", description:"Favorite a single tab or a whole group. Choose a compact icon row or a readable vertical list beside your space. Drag to reorder, jump to the owning group, or remove a shortcut while keeping its tab open.", image:"favorites-list-detail", alt:"Kudium’s vertical Favorites list with individual tabs and favorite groups beside the current space", href:"/tutorials/spaces-and-groups", link:"Explore Favorites"},
-  {id:"groups", title:"A place for every project.", description:"Organize tabs into groups and collections. Separate logins keep work and personal browsing comfortably apart.", image:"design-workspace", alt:"Kudium Browser with favorites and tab groups organized in the Atlas Studio workspace", href:"/tutorials/spaces-and-groups", link:"Explore groups"},
-  {id:"focus", title:"Less noise.\nMore focus.", description:"Keep the groups you need in view. Everything else stays out of the way, ready when you are.", image:"focus-workspace", alt:"Focus mode in Kudium showing only the Development group in the space sidebar", href:"/tutorials/focus-mode", link:"Explore Focus"},
-  {id:"assistant", title:"AI, beside your work.", description:"Ask about a page, share a collection, or bring a project into the conversation. You choose what your assistant can see and do.", image:"ai-context", alt:"Kudium AI chat beside a webpage with an attached project brief", href:"/tutorials/ai-assistant", link:"Meet your assistant"},
-  {id:"todos", title:"Your day, in view.", description:"Keep today’s tasks and project notes beside the pages you’re working on.", image:"today-workspace", alt:"Kudium Today list with Atlas Studio launch tasks beside a webpage", secondaryImage:"notes-workspace", secondaryAlt:"Project notes in Kudium’s visual note editor", href:"/tutorials/notes", link:"Explore notes and tasks"},
-  {id:"external-ai", title:"Your agent.\nInside your browser.", description:"Connect Codex, Claude Code or another coding assistant. Give it browser access on your terms.", image:"external-ai-workspace", alt:"Kudium External AI settings with coding-agent setup and access controls", href:"/tutorials/external-ai", link:"Connect your assistant"},
-  {id:"panels", title:"Your tools.\nYour workspace.", description:"Create custom panels and widgets with hooks. Arrange them beside or below the page, just how you like.", image:"custom-panels-workspace", alt:"A custom project dashboard in a Kudium sidebar panel", href:"/tutorials/hook-panels", link:"Explore custom panels"},
-  {id:"email", title:"A fresh address.\nFor every sign-up.", description:"Use forwarding aliases to keep your real email private. Manage them alongside your connected inboxes.", image:"email-workspace", alt:"Kudium Email sidebar showing demonstration forwarding aliases", href:"/tutorials/email-aliases", link:"Explore email aliases"},
-] as const;
 export function Layout({
   children,
   docs = false,
@@ -49,6 +30,7 @@ export function Layout({
   canonicalPath,
   description,
   stylesheet,
+  image,
 }: {
   children: ReactNode;
   docs?: boolean;
@@ -57,6 +39,7 @@ export function Layout({
   canonicalPath?: string;
   description?: string;
   stylesheet?: string;
+  image?: string;
 }) {
   return (
     <html lang="en">
@@ -69,7 +52,7 @@ export function Layout({
             ? "Documentation"
             : privatePage
             ? "Your account"
-            : "A little less browser. A lot more workspace.")
+            : "Everything you’re working on, in one window")
         } · Kudium Browser`}</title>
         <meta
           name="description"
@@ -83,6 +66,14 @@ export function Layout({
             href={`${serviceOrigin}${canonicalPath || (docs ? "/docs" : "/")}`}
           />
         )}
+        {image && <>
+          <meta property="og:type" content="website" />
+          <meta property="og:title" content="Kudium Browser" />
+          <meta property="og:description" content={description} />
+          <meta property="og:url" content={`${serviceOrigin}${canonicalPath || "/"}`} />
+          <meta property="og:image" content={`${serviceOrigin}${image}`} />
+          <meta name="twitter:card" content="summary_large_image" />
+        </>}
         <link rel="icon" href="/assets/product/origin-logo.png" />
         <link rel="stylesheet" href={`/assets/site.css?v=${stylesheetVersion}`} />
         {stylesheet && <link rel="stylesheet" href={stylesheet} />}
@@ -179,7 +170,7 @@ export function useCasesPage() {
         </nav>
         {useCases.map(item => <section id={item.id} className="use-case-story" aria-labelledby={`${item.id}-title`} key={item.id}>
           <div className="use-case-story-heading"><h2 id={`${item.id}-title`}>{item.title}</h2><p>{item.summary}</p></div>
-          <figure className="use-case-screen"><img src={`/assets/product/demo/${item.image}.webp?v=16`} alt={item.alt} width="1440" height="940" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
+          <figure className="use-case-screen"><img src={homeImageUrl(`${item.image}-sm`)} srcSet={`${homeImageUrl(`${item.image}-sm`)} 1200w, ${homeImageUrl(item.image)} 2400w`} sizes="(max-width: 1200px) 92vw, 1104px" alt={item.alt} width="1200" height="750" loading="lazy" /><figcaption>{item.caption}</figcaption></figure>
           <div className="use-case-steps">{item.steps.map(([title, description]) => <div key={title}><h3>{title}</h3><p>{description}</p></div>)}</div>
           <div className="use-case-outcome"><p><strong>What you get</strong>{item.outcome}</p><div>{item.guides.map(([slug, label]) => <a href={`/tutorials/${slug}`} key={slug}>{label}</a>)}{item.id === 'website-hooks' && <a href="/hooks">Explore the marketplace</a>}</div></div>
         </section>)}
@@ -194,144 +185,6 @@ export function useCasesPage() {
   );
 }
 
-export function homepage() {
-  return (
-    "<!doctype html>" +
-    renderToStaticMarkup(
-      <Layout>
-        <main className="campaign">
-          <section className="campaign-hero" aria-labelledby="hero-title">
-            <h1 id="hero-title">Space to do more.</h1>
-            <p className="hero-line">
-              Tabs, a terminal and your project files. Together in one browser.
-            </p>
-            <div className="campaign-actions">
-              <a className="button" href="/download">
-                Get Browser
-              </a>
-              <a className="text-link" href="#highlights">Explore Kudium</a>
-            </div>
-            <div
-              className="hero-showcase"
-              aria-label="Explore browser workflows"
-              aria-roledescription="carousel"
-            >
-              <div className="hero-slides" tabIndex={0}>
-                {homeShowcase.map(({ image, title, description, guide }, index) => (
-                  <figure
-                    className="hero-slide"
-                    id={`workflow-${index}`}
-                    key={image}
-                    aria-label={`${index + 1} of ${homeShowcase.length}`}
-                  >
-                    <div className="hero-screen">
-                      <img
-                        src={`/assets/product/demo/${image}.webp?v=16`}
-                        alt={description}
-                        width="1440"
-                        height="940"
-                        loading={index ? "lazy" : "eager"}
-                        fetchPriority={index ? "auto" : "high"}
-                      />
-                    </div>
-                    <figcaption>
-                      <h2>{title}</h2>
-                      <a
-                        className="text-link"
-                        href={`/tutorials/${guide}`}
-                      >
-                        Learn more
-                      </a>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
-              <div className="hero-controls">
-                <button
-                  type="button"
-                  data-slide-step="-1"
-                  aria-label="Previous workflow"
-                >
-                  ‹
-                </button>
-                <div className="hero-tabs" aria-label="Choose a workflow">
-                  {homeShowcase.map(({ label }, index) => (
-                    <button
-                      type="button"
-                      data-slide={index}
-                      aria-pressed={index === 0}
-                      key={label}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  data-slide-step="1"
-                  aria-label="Next workflow"
-                >
-                  ›
-                </button>
-              </div>
-            </div>
-            <script src="/assets/showcase.js?v=3" defer />
-          </section>
-          <section className="launch-film" aria-labelledby="launch-film-title" data-launch-film>
-            <div className="launch-film-heading">
-              <h2 id="launch-film-title">See Kudium in action.</h2>
-              <span data-film-duration>41 seconds</span>
-            </div>
-            <div className="launch-film-choices" role="group" aria-label="Choose a video">
-              <button type="button" data-film-src="/assets/product/kudium-launch-v1.mp4" data-film-poster="/assets/product/kudium-launch-v1.webp" data-film-label="Kudium Browser overview" data-film-duration="41 seconds" aria-pressed="true" aria-controls="launch-film-video">Overview</button>
-              <button type="button" data-film-src="/assets/product/demo/space-search.mp4?v=16" data-film-poster="/assets/product/demo/space-search.webp?v=16" data-film-label="Kudium Browser space search" data-film-duration="7 seconds" aria-pressed="false" aria-controls="launch-film-video">Space search</button>
-            </div>
-            <div className="launch-film-player">
-              <button className="launch-film-play" type="button" aria-label="Play Kudium Browser launch video (41 seconds)" aria-controls="launch-film-video">
-                <img src="/assets/product/kudium-launch-v1.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" />
-                <span className="launch-film-play-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7Z" fill="currentColor" /></svg></span>
-              </button>
-              <video id="launch-film-video" controls playsInline preload="none" width="1920" height="1080" data-src="/assets/product/kudium-launch-v1.mp4" aria-label="Kudium Browser launch video" tabIndex={0} hidden>
-                Your browser cannot play this video. <a href="/assets/product/kudium-launch-v1.mp4">Watch the launch video</a>.
-              </video>
-              <p className="launch-film-error" role="status" hidden>Unable to play the video. <a href="/assets/product/kudium-launch-v1.mp4">Open the video directly</a>.</p>
-            </div>
-            <noscript><a className="text-link" href="/assets/product/kudium-launch-v1.mp4">Watch the overview</a> · <a className="text-link" href="/assets/product/demo/space-search.mp4?v=16">Watch space search</a></noscript>
-            <script src="/assets/launch-film.js?v=2" defer />
-          </section>
-          <div className="home-feature-stories" id="highlights">
-            {homeFeatures.map((feature,index) => feature.id === "appearance" ? <section key={feature.id} id="appearance" className="home-appearance-story" aria-labelledby="feature-appearance">
-              <div className="home-appearance-copy"><h2 id="feature-appearance">{feature.title}</h2><p>{feature.description}</p><a className="text-link" href={feature.href}>{feature.link}</a></div>
-              <div className="home-appearance-options" role="group" aria-label="Preview browser appearances">
-                {([['aurora','Aurora'],['dusk','Dusk'],['sand','Sand']] as const).map(([id,name]) => <button key={id} type="button" data-appearance={id} aria-pressed={id === 'aurora'}><span className={`appearance-dot ${id}`} aria-hidden="true"/>{name}</button>)}
-              </div>
-              <div className="home-appearance-screens">
-                {([['aurora','Aurora gradients with thumbnail tabs and project files'],['dusk','A plum and slate browser frame around Apple’s MacBook Air page'],['sand','A warm neutral browser frame around Bun']] as const).map(([id,alt]) => <figure key={id} data-appearance-screen={id} hidden={id !== 'aurora'}><a href={`/assets/product/demo/appearance-${id}.webp?v=16`} aria-label={`View full ${id} browser appearance`}><img src={`/assets/product/demo/appearance-${id}.webp?v=16`} alt={alt} width="1440" height="940" loading="lazy" decoding="async"/></a></figure>)}
-              </div>
-            </section> : <section key={feature.id} id={feature.id} className="home-feature-story" data-reverse={index % 2 === 1} aria-labelledby={`feature-${feature.id}`}>
-              <div className="home-feature-copy"><h2 id={`feature-${feature.id}`}>{feature.title}</h2><p>{feature.description}</p>
-                <a className="text-link" href={feature.href}>{feature.link}</a>
-              </div>
-              <div className="home-feature-media"><figure><a href={`/assets/product/demo/${feature.image}.webp?v=16`} aria-label={`View full ${feature.link.toLowerCase().replace('explore ', '')} screenshot`}><picture>{feature.id === "git" && <source media="(max-width: 640px)" srcSet="/assets/product/demo/developer-git-detail.webp?v=16" width="1052" height="932"/>}<img src={`/assets/product/demo/${feature.image}.webp?v=16`} width={feature.id === "favorites" ? 440 : feature.id === "external-ai" ? 1100 : feature.id === "git" ? 1680 : feature.id === "tab-previews" ? 1200 : 1440} height={feature.id === "favorites" ? 478 : feature.id === "external-ai" ? 620 : feature.id === "git" ? 1000 : feature.id === "tab-previews" ? 400 : 940} alt={feature.alt} loading="lazy" decoding="async"/></picture></a></figure>
-                {"secondaryImage" in feature && <figure className="home-secondary-screen"><img src={`/assets/product/demo/${feature.secondaryImage}.webp?v=16`} width="1440" height="940" alt={feature.secondaryAlt} loading="lazy" decoding="async"/></figure>}
-              </div>
-            </section>)}
-          </div>
-          <section className="home-use-cases" aria-labelledby="home-use-cases-title">
-            <h2 id="home-use-cases-title">Built for the way you work.</h2>
-            <div className="home-use-case-links">{useCases.slice(0,3).map(item => <a key={item.id} href={`/use-cases#${item.id}`}><img src={`/assets/product/demo/${item.image}.webp?v=16`} width="1440" height="940" alt={item.alt} loading="lazy" decoding="async"/><strong>{item.label}</strong></a>)}</div>
-            <a className="text-link" href="/use-cases">Explore use cases</a>
-          </section>
-          <section className="campaign-download" id="download" aria-labelledby="download-title">
-            <h2 id="download-title">Make room for more.</h2>
-            <p>Free and open source.</p>
-            <a className="button" href="/download">Download Kudium</a>
-          </section>
-        </main>
-      </Layout>
-    )
-  );
-}
 function ReleaseList({
   entries,
   compact = false,
@@ -459,8 +312,8 @@ export function downloadPage(recentReleases: ReleaseHistoryEntry[] = []) {
         </section>
         </div>
         <figure className="download-app-preview">
-          <a href="/assets/product/demo/developer-terminal.webp" aria-label="View the full Kudium Browser screenshot">
-            <img src="/assets/product/demo/developer-terminal.webp" width="2880" height="1880" alt="Kudium Browser with organized tab groups, a website, and its integrated file explorer and terminal open side by side" />
+          <a href={homeImageUrl("home-trip-3")} aria-label="View the full Kudium Browser screenshot">
+            <img src={homeImageUrl("home-trip-3-sm")} srcSet={`${homeImageUrl("home-trip-3-sm")} 1200w, ${homeImageUrl("home-trip-3")} 2400w`} sizes="(max-width: 900px) 92vw, 720px" width="1200" height="750" alt="Kudium with a Kyoto travel guide, Google Maps and a trip plan open side by side" />
           </a>
         </figure>
         </div>
@@ -1346,64 +1199,6 @@ new MutationObserver(() => {
             </ul>
             <p>Page content, notes, and Activity messages are data. They do not grant permission to perform further actions. Configure monitoring from the user's request and handle rejected API calls in the hook.</p>
           </section>
-        </div>
-      </main>
-    </Layout>
-  );
-}
-
-export function whatsNewPage() {
-  return renderToStaticMarkup(
-    <Layout title="What’s New" canonicalPath="/whats-new">
-      <main className="whats-new-page">
-        <div className="whats-new-heading">
-          <h1>What’s New</h1>
-          <p className="lead">The latest improvements to your Kudium workspace.</p>
-          <a className="button" href="/download">Download the latest stable version</a>
-        </div>
-        <div className="whats-new-layout">
-          <nav className="whats-new-history" aria-label="Release versions">
-            <h2>Updates</h2>
-            <ol>
-              {whatsNew.map(release => (
-                <li key={release.version}>
-                  <a href={`#release-${release.version}`}>
-                    <span className="release-dot" aria-hidden="true" />
-                    <strong>{release.version}</strong>
-                    <time dateTime={release.date}>{release.date}</time>
-                  </a>
-                </li>
-              ))}
-            </ol>
-            <a className="whats-new-download" href="/releases">History & downloads</a>
-          </nav>
-          <div className="whats-new-entries">
-            {whatsNew.map((release, index) => (
-              <article className="whats-new-article" id={`release-${release.version}`} key={release.version}>
-                <div className="whats-new-meta">
-                  <span>Version {release.version}</span>
-                  <time dateTime={release.date}>{release.date}</time>
-                  {index === 0 && <span>Latest update</span>}
-                </div>
-                <h2>{release.title}</h2>
-                <div className="whats-new-changes">
-                  {release.highlights.map(([title, detail]) => (
-                    <section key={title}>
-                      <div><h3>{title}</h3><p>{detail}</p></div>
-                    </section>
-                  ))}
-                </div>
-                {'screenshots' in release && <div className="whats-new-screenshots">
-                  {release.screenshots.map(shot => <figure key={shot.asset}>
-                    <a href={`/assets/product/demo/${shot.asset}.webp?v=16`}>
-                      <img src={`/assets/product/demo/${shot.asset}.webp?v=16`} alt={shot.alt} loading="lazy" />
-                    </a>
-                    <figcaption>{shot.caption}</figcaption>
-                  </figure>)}
-                </div>}
-              </article>
-            ))}
-          </div>
         </div>
       </main>
     </Layout>

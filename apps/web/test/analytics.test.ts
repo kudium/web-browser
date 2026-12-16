@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
-import { homepage, accountPage } from '../src/pages';
+import { accountPage } from '../src/pages';
+import { homepage } from '../src/home';
 import { createApp } from '../src/app';
 import type { Database } from '../src/db';
 const source = await Bun.file(new URL('../public/analytics.js', import.meta.url)).text();

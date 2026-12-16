@@ -6,10 +6,13 @@ const path = require('path'),
   fs = require('fs'),
   ts = require('typescript'),
   http = require('http');
+const rendererURL = process.env.KUDIUM_PHOTO_RENDERER || 'http://localhost:1212';
 const runtimeDir = fs.mkdtempSync(
   '/tmp/kudium-showcase-'
 );
 const out = path.resolve('../web/public/product/demo');
+// Homepage scenes: real public websites and a real public repository.
+const homeOnly = process.env.KUDIUM_PHOTO_HOME_ONLY === '1';
 const designOnly = process.env.KUDIUM_PHOTO_DESIGN_ONLY === '1';
 const favoritesOnly = process.env.KUDIUM_PHOTO_FAVORITES_ONLY === '1';
 fs.mkdirSync(out, { recursive: true });
@@ -337,7 +340,7 @@ app
     demoWindows.register(main);
     registerBrowser(main);
     const production = require(path.join(runtimeDir,'electronBrowser.js'));
-    if (designOnly) {
+    if (designOnly || homeOnly) {
       build({entryPoints:['src/main/appTheme.ts'],bundle:true,platform:'node',external:['electron','./dialogs'],outfile:path.join(runtimeDir,'appTheme.js')});
       require(path.join(runtimeDir,'appTheme.js')).registerAppThemeWindow(main,{producer:true});
     }
@@ -349,8 +352,15 @@ app
       return {available:true,unavailable:[],aliasProviders:[{id:'atlas-aliases',providerId:'simplelogin',label:'SimpleLogin',summary:'studio@atlas.example',configuredAt:Date.now()}],mailboxes:[],aliases:['research','design','updates'].map((name,index)=>({id:'atlas-'+name,email:name+'@atlas.example',providerId:'simplelogin',accountId:'atlas-aliases',forwardTo:['studio@atlas.example'],name:['Research tools','Design workspace','Product updates'][index],enabled:true,createdAt:Date.now()-index*86400000})),messages:[]};
     });
     require(path.join(runtimeDir, 'preferences.js')).updateBrowserPreferences({setupCompleted:true});
-    await main.loadURL('http://localhost:1212/?view=main');
+    await main.loadURL(rendererURL + '/?view=main');
     await wait(900);
+    if (homeOnly) {
+      await require('./home-photography.cjs')({ main, production, evaluate, out, runtimeDir, preferences: require(path.join(runtimeDir, 'preferences.js')) });
+      main.destroy();
+      server.close();
+      app.quit();
+      return;
+    }
     const groups = [
       [
         'Social',
@@ -622,7 +632,7 @@ app
     const manager = new BrowserWindow({width:1100,height:720,show:true,parent:main,titleBarStyle:'hiddenInset',webPreferences:{preload:path.join(runtimeDir,'preload.js'),contextIsolation:true,backgroundThrottling:false}});
     windows['task-manager']=manager;
     production.registerTaskManagerWindow(manager);
-    await manager.loadURL('http://localhost:1212/?view=task-manager');
+    await manager.loadURL(rendererURL + '/?view=task-manager');
     await wait(1800);
     await capture(manager,'task-manager','Task Manager');
     manager.destroy();

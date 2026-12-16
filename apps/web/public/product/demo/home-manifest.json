@@ -1,0 +1,204 @@
+{
+  "createdAt": "2026-12-16T23:53:00.068Z",
+  "source": "Production React components and native views in Electron, around real public websites in a disposable signed-out profile. The linked project is a fresh clone of https://github.com/kudium/web-browser-hooks; its terminal output is a real test run and its change is uncommitted. Notes are written for the photographs. Chat shows an unsent draft and no invented answers. A flat tint stands in for the desktop behind the glass window, and the system window buttons are drawn at their configured position.",
+  "checks": [
+    {
+      "image": "home-trip-1.png",
+      "expectedText": [
+        "Kyoto trip",
+        "Wikivoyage"
+      ],
+      "pages": [
+        {
+          "url": "https://en.wikivoyage.org/wiki/Kyoto",
+          "title": "Kyoto – Travel guide at Wikivoyage"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-trip-2.png",
+      "expectedText": [
+        "Google Maps"
+      ],
+      "pages": [
+        {
+          "url": "https://en.wikivoyage.org/wiki/Kyoto",
+          "title": "Kyoto – Travel guide at Wikivoyage"
+        },
+        {
+          "url": "https://www.google.com/maps/place/Kyoto,+Japan/@35.0116,135.7681,13z/data=!4m6!3m5!1s0x6001a8d6cd3cc3f1:0xc0961d366bbb1d3d!8m2!3d35.011564!4d135.7681489!16zL20vMDlkNF8?hl=en&entry=ttu&g_ep=EgoyMDI2MTIxNS4wIKXMDSoASAFQAw%3D%3D",
+          "title": "Kyoto - Google Maps"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-trip-3.png",
+      "expectedText": [
+        "Seats on the Shinkansen"
+      ],
+      "pages": [
+        {
+          "url": "https://en.wikivoyage.org/wiki/Kyoto",
+          "title": "Kyoto – Travel guide at Wikivoyage"
+        },
+        {
+          "url": "https://www.google.com/maps/place/Kyoto,+Japan/@35.0116,135.7681,13z/data=!4m6!3m5!1s0x6001a8d6cd3cc3f1:0xc0961d366bbb1d3d!8m2!3d35.011564!4d135.7681489!16zL20vMDlkNF8?hl=en&entry=ttu&g_ep=EgoyMDI2MTIxNS4wIKXMDSoASAFQAw%3D%3D",
+          "title": "Kyoto - Google Maps"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-trip-4.png",
+      "expectedText": [
+        "Which of these temples"
+      ],
+      "pages": [
+        {
+          "url": "https://en.wikivoyage.org/wiki/Kyoto",
+          "title": "Kyoto – Travel guide at Wikivoyage"
+        },
+        {
+          "url": "https://www.google.com/maps/place/Kyoto,+Japan/@35.0116,135.7681,13z/data=!4m6!3m5!1s0x6001a8d6cd3cc3f1:0xc0961d366bbb1d3d!8m2!3d35.011564!4d135.7681489!16zL20vMDlkNF8?hl=en&entry=ttu&g_ep=EgoyMDI2MTIxNS4wIKXMDSoASAFQAw%3D%3D",
+          "title": "Kyoto - Google Maps"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-accounts.png",
+      "expectedText": [
+        "Personal accounts",
+        "Work accounts"
+      ],
+      "pages": [
+        {
+          "url": "https://workspace.google.com/intl/en/gmail/",
+          "title": "Gmail: Secure, AI-Powered Email for Everyone | Google Workspace"
+        },
+        {
+          "url": "https://www.whatsapp.com/",
+          "title": "WhatsApp | Secure and Reliable Free Private Messaging and Calling"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-three-up.png",
+      "expectedText": [
+        "MDN"
+      ],
+      "pages": [
+        {
+          "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model",
+          "title": "Document Object Model (DOM) - Web APIs | MDN"
+        },
+        {
+          "url": "https://react.dev/learn",
+          "title": "Quick Start – React"
+        },
+        {
+          "url": "https://tailwindcss.com/",
+          "title": "Tailwind CSS - Rapidly build modern websites without ever leaving your HTML."
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-look-aurora.png",
+      "expectedText": [
+        "Design ideas"
+      ],
+      "pages": [
+        {
+          "url": "https://linear.app/",
+          "title": "Linear – Plan, build, and review software"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-look-dusk.png",
+      "expectedText": [
+        "Design ideas"
+      ],
+      "pages": [
+        {
+          "url": "https://www.apple.com/macbook-air/",
+          "title": "MacBook Air 13-inch and MacBook Air 15-inch - Apple"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-look-sand.png",
+      "expectedText": [
+        "Design ideas"
+      ],
+      "pages": [
+        {
+          "url": "https://stripe.com/en-ca",
+          "title": "Stripe | Financial Infrastructure to Grow Your Revenue"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-today.png",
+      "expectedText": [
+        "Reply to the hook review"
+      ],
+      "pages": [
+        {
+          "url": "https://www.figma.com/",
+          "title": "Figma: The collaborative canvas for design, code, and AI"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-switcher.png",
+      "expectedText": [
+        "Apple"
+      ],
+      "pages": [],
+      "verified": true
+    },
+    {
+      "image": "home-git.png",
+      "expectedText": [
+        "Report how long"
+      ],
+      "pages": [
+        {
+          "url": "https://tailwindcss.com/",
+          "title": "Tailwind CSS - Rapidly build modern websites without ever leaving your HTML."
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-terminal.png",
+      "expectedText": [
+        "Validated"
+      ],
+      "pages": [
+        {
+          "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model",
+          "title": "Document Object Model (DOM) - Web APIs | MDN"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "image": "home-search.png",
+      "expectedText": [
+        "Kyoto trip"
+      ],
+      "pages": [],
+      "verified": true
+    }
+  ]
+}

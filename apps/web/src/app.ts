@@ -19,9 +19,11 @@ import { authenticateSession, syncAccountId, webSession, type Authenticate, type
 import { envelopeSchema, opaqueId, targetSchema } from './validation';
 import { expectedRevision, syncStore } from './sync';
 import { latestRelease, updateAvailable, updaterManifest, releaseHistory } from './releases';
-import { useCasesPage, homepage, downloadPage, documentation, notesAndActivityDocumentation, unavailablePage, authPage, accountPage, accountSettingsPage, tutorialIndex, tutorialPage, devicePage, releaseHistoryPage } from './pages';
+import { useCasesPage, downloadPage, documentation, notesAndActivityDocumentation, unavailablePage, authPage, accountPage, accountSettingsPage, tutorialIndex, tutorialPage, devicePage, releaseHistoryPage } from './pages';
 import { tutorials } from './tutorials';
-import { whatsNewPage } from './pages';
+import { whatsNewPage } from './whats-new-page';
+import { homepage } from './home';
+import { homeImageNames } from './demo-images';
 import { privacyPage } from './privacy';
 import { managedSync, managedKeyRecord } from './managed-sync';
 import { analyticsConsentRequired } from './analytics-policy';
@@ -123,7 +125,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/docs/notes-and-activity', c => c.html(notesAndActivityDocumentation()));
   app.get('/tutorials', c => c.html(tutorialIndex()));
   app.get('/tutorials/:slug', c => { const tutorial = tutorials.find(t => t.slug === c.req.param('slug')); return tutorial ? c.html(tutorialPage(tutorial)) : c.notFound(); });
-  const demoAssets = new Set(['favorites-list-detail', 'favorites-list-light', 'favorites-list-dark', 'appearance-aurora', 'appearance-dusk', 'appearance-sand', 'horizontal-previews', 'horizontal-previews-detail', 'developer-git', 'developer-git-detail', 'focus-workspace', 'today-workspace', 'email-workspace', 'custom-panels-workspace', 'external-ai-workspace', 'toast-stack', 'toast-error', 'sidebar-expanded', 'sidebar-collapsed', 'address-group-picker', 'workspace-light', 'workspace-dark', 'project-files-light', 'project-files-dark', 'project-editor-light', 'project-editor-dark', 'file-filter', 'project-scripts', 'site-hooks-light', 'site-hooks-dark', 'ai-context', 'ai-glassy', 'ai-mentions', 'ai-active-tabs', 'project-terminal', 'developer-workspace', 'developer-files', 'developer-terminal', 'design-workspace', 'social-workspace', 'space-search', 'notes-workspace', 'task-manager', 'favorites-workspace', 'folder-group']);
+  const demoAssets = new Set([...homeImageNames, 'favorites-list-detail', 'favorites-list-light', 'favorites-list-dark', 'appearance-aurora', 'appearance-dusk', 'appearance-sand', 'horizontal-previews', 'horizontal-previews-detail', 'developer-git', 'developer-git-detail', 'focus-workspace', 'today-workspace', 'email-workspace', 'custom-panels-workspace', 'external-ai-workspace', 'toast-stack', 'toast-error', 'sidebar-expanded', 'sidebar-collapsed', 'address-group-picker', 'workspace-light', 'workspace-dark', 'project-files-light', 'project-files-dark', 'project-editor-light', 'project-editor-dark', 'file-filter', 'project-scripts', 'site-hooks-light', 'site-hooks-dark', 'ai-context', 'ai-glassy', 'ai-mentions', 'ai-active-tabs', 'project-terminal', 'developer-workspace', 'developer-files', 'developer-terminal', 'design-workspace', 'social-workspace', 'space-search', 'notes-workspace', 'task-manager', 'favorites-workspace', 'folder-group']);
   app.get('/assets/product/demo/:filename', async c => {
     const filename = c.req.param('filename');
     const recording = filename === 'space-search.mp4';
@@ -163,8 +165,11 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/assets/analytics.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/analytics.js', import.meta.url)).text()); });
   app.get('/assets/download.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/download.js', import.meta.url)).text()); });
   app.get('/assets/whats-new-fab.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/whats-new-fab.js', import.meta.url)).text()); });
-  app.get('/assets/showcase.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/showcase.js', import.meta.url)).text()); });
-  app.get('/assets/launch-film.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/launch-film.js', import.meta.url)).text()); });
+  for (const [name, type] of [['home.css', 'text/css'], ['home.js', 'text/javascript'], ['whats-new.css', 'text/css'], ['whats-new.js', 'text/javascript']] as const) app.get(`/assets/${name}`, async c => {
+    c.header('Content-Type', `${type}; charset=utf-8`);
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.body(await Bun.file(new URL(`../public/${name}`, import.meta.url)).text());
+  });
   app.get('/assets/navigation.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/navigation.js', import.meta.url)).text()); });
   app.get('/assets/radix-themes.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../node_modules/@radix-ui/themes/styles.css', import.meta.url)).text()); });
   app.get('/assets/ui.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../public/ui.css', import.meta.url)).text()); });

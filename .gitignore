@@ -39,3 +39,6 @@ apps/browser/assets/native/kudiumbrowser-password-auth
 .env
 .env.*
 !.env.example
+
+# Large, reproducible homepage capture masters; only their WebP files are published
+apps/web/public/product/demo/home-*.png

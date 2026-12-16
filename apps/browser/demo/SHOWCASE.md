@@ -1,6 +1,34 @@
 # Refresh the website showcase
 
-Use this runbook whenever the browser UI changes or homepage images become stale.
+Use this runbook whenever the browser UI changes or website images become stale.
+
+## Homepage, use cases and download page: real websites
+
+These pages use the `home-*` images: the production browser around real,
+signed-out public websites, not Atlas Studio. Tutorials still use the Atlas set.
+
+1. Start a renderer and run the capture from `apps/browser`:
+   `KUDIUM_PHOTO_HOME_ONLY=1 npx electron .erb/scripts/demo-photography.cjs`.
+   Set `KUDIUM_PHOTO_RENDERER` when the renderer is not on port 1212, and
+   `KUDIUM_PHOTO_SCENES=trip,search` to retake only the named scenes.
+   Scenes live in `.erb/scripts/home-photography-scenes.cjs`.
+2. Do not type or switch apps while it runs. The capture window takes keyboard
+   focus, so stray typing lands in the picture. Never run it during a release:
+   focus-sensitive release tests share the same screen.
+3. Run `python3 apps/browser/demo/prepare-home-images.py` for the 2400px, 1200px
+   and cropped WebP files. The `home-*.png` masters are ignored by Git.
+4. Read every image. Check `home-manifest.json` for the pages shown. Never publish
+   a login QR code, a signed-in account or an invented AI answer.
+5. Names and sizes are listed in `apps/web/src/demo-images.ts`, which also
+   supplies the public allowlist and content-hashed URLs. Update it when adding
+   or re-cropping an image; no manual cache version is needed.
+
+The desktop behind the glass window is a flat tint and the system window buttons
+are drawn at their configured position. Everything else is captured.
+
+The homepage is `apps/web/src/home.tsx` with `public/home.css` and `home.js`. It
+must read fully without JavaScript and with reduced motion. The picture for the
+latest release on `/whats-new` is chosen in `src/whats-new-page.tsx`.
 
 ## Fixture
 
@@ -25,8 +53,7 @@ Add meaningful project files here rather than seeding personal projects or accou
    Glassy AI panel defaults off. Enable it via the production preferences service
    only in the disposable profile; restore it before other scenarios.
 8. When adding a scenario, update the `demoAssets` allowlist in `apps/web/src/app.ts`,
-   homepage image/caption/tutorial/control mappings in `pages.tsx`, and image cache
-   query versions. Run `npm run check:web` and the relevant web tests.
+   its image, caption and tutorial mappings, and image cache query versions. Run `npm run check:web` and the relevant web tests.
 
 ## Truth and privacy
 
