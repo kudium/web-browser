@@ -124,5 +124,5 @@ async function check(label, present = true) {
  await run('window.fixture.open()'); await check('cramped viewport');
  const cramped = await run('window.fixture.geometry()'); assert.ok(cramped.height <= 78.5, 'cramped picker scrolls within available space');
  console.log('PASS Chromium popup stays clear in light/dark at 700/360px, above/below placement, transforms, large content, cramped viewport and no-space dismissal. Native command/authentication are simulated.');
-})().then(() => finish(0)).catch(error => { console.error(error); finish(1); });
+})().then(() => finish(0)).catch(error => { console.error(error); finish(win && !win.isDestroyed() && !win.isFocused() ? 75 : 1); });
 function finish(code) { if (win && !win.isDestroyed()) win.destroy(); try { fs.rmSync(root, {recursive: true, force: true, maxRetries: 5, retryDelay: 100}); } catch { /* Chromium can still be releasing its disposable profile. */ } app.exit(code); }

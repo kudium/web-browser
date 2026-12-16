@@ -120,5 +120,5 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
   for(const toast of window.getChildWindows())toast.destroy();
  }
  console.log(JSON.stringify({passed:true,checks:['capture-phase password focus','reopen focused input after typing','lazy redacted password browsing','selected field only','save popup closes immediately', 'shared five-second toast countdown', 'confirmation expires automatically'],screenshot:'/tmp/kudium-autofill-password-browser.png'}));
-})().then(()=>finish(0)).catch(error=>{console.error(error);finish(1);});
+})().then(()=>finish(0)).catch(error=>{console.error(error);finish(window&&!window.isDestroyed()&&!window.isFocused()?75:1);});
 function finish(code){if(window&&!window.isDestroyed())window.destroy();app.exit(code);}
