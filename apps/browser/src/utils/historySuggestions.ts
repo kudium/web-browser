@@ -16,6 +16,17 @@ export const historyURLKey = (value: string) => {
   }
 };
 
+/** History is matched on every keystroke; parse each address only once. */
+const recordKeys = new WeakMap<HistoryRecord, string>();
+const recordKey = (record: HistoryRecord) => {
+  let key = recordKeys.get(record);
+  if (key === undefined) {
+    key = historyURLKey(record.url);
+    recordKeys.set(record, key);
+  }
+  return key;
+};
+
 /**
  * Match locally; combine repeat visits without merging distinct paths or
  * queries.
@@ -49,7 +60,7 @@ export function historySuggestions(
       (profile && record.profile !== profile)
     )
       return;
-    const key = historyURLKey(record.url);
+    const key = recordKey(record);
     if (!key || excluded.has(key)) return;
     const address = key
       .toLowerCase()

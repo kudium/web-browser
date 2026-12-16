@@ -1,33 +1,41 @@
-# Todo notes, Today and suggested actions
+# Tasks, Today and suggested actions
 
-Notes and todo lists share the existing Notes panel, group picker, encrypted note
-store and backup path. New todo creates a note containing structured task records;
-ordinary notes remain Markdown. Tasks have stable IDs, titles, optional completion
-timestamps and an optional local calendar date for Today. The encrypted title index
-contains the note type and inbox marker, never task titles or completion content.
+## One document, one date
 
-Today is a permanent view pinned by default in the notes list, including empty
-libraries. Every note supports Pin/Unpin through its lazy native context menu.
-Pins use the existing local page-preference store, remain above other notes, and
-survive reopening. Today can also be unpinned; it remains available in the list. It opens the shared checklist without creating a new note every day. Direct additions go into the
-browser-wide Tasks inbox, or the selected group's inbox when filtering that group.
-Tasks from other todo notes can be added to Today without copying them. Yesterday's
-unfinished tasks remain in their owning lists; the daily selection resets at
-local midnight. Today shows only selected tasks. Use the date picker on a task to schedule Today or another calendar date.
-Future tasks appear in Today and its suggestion queue only on their scheduled
-local date. The saved `today` field holds this date and survives encrypted backup.
-Quick choices include Today, Tomorrow and Next week; the calendar stages changes
-until Apply. Clear removes the date. Previous dates remain on the task in its
-owning list; they are not automatically rolled forward. Focus and group-lock events refresh the view.
-Protected todo notes retain normal authentication and editing, but are excluded
-from Today and the suggestion surface. Task titles can be edited, reordered,
-completed, restored and deleted through the same checklist in Today and their
-owning todo note. Drag handles appear on hover or focus; Alt + arrow keys provide
-keyboard reordering. Drops save one task mutation. Note order follows the saved
-items array; Today has a separate encrypted numeric rank (`todayOrder`) so tasks
-from different lists can be ordered without changing their owning lists. Manual
-Today ordering refreshes the suggestion queue; Next still rotates only the session
-queue.
+A note is one Markdown document, and its checkboxes are tasks. There is no separate
+to-do editor: **New To-do** opens a note that starts with a checkbox. Text,
+headings, tables and tasks mix freely. `src/browser/noteDocument.ts` owns the model.
+
+Each fact has one home. Stored Markdown keeps a task's place (`- [ ] task:ID`);
+`todo.items` keeps its words, date and completion. `expandNote` builds the document
+that the editor, Markdown view and AI read. `splitNote` turns an edit back into
+places and records, matching tasks by words and then by position, so renaming or
+moving a line keeps its ID. Only differences from what the writer was shown are
+saved: a task completed or added elsewhere meanwhile is kept. Notes without tasks
+are stored exactly as before, and older to-do notes open with active tasks first.
+Beyond 500 tasks, a checkbox stays as text. Opening a note never saves it.
+
+A task has at most one local day (`today`). There are no reminders, times or
+repeats; the former timed Today reminders and their settings were removed, and a
+saved `todoReminders` preference is ignored.
+
+- A task written by hand is for today. It takes after the task beside it: next to
+  an undated task it has no date, and next to a later day it joins that day.
+- Checked, edited or previously stored checkboxes never gain a date. Neither do
+  checkboxes in notes saved by AI or hooks, nor in locked notes.
+- The date control after a task changes or removes its day. **Show tasks in Today**
+  in Note options dates or clears every open task, for a plain list.
+- `isForToday` is the single rule for Today, suggestions and AI: a task appears on
+  its day and stays until it is done, moved or undated. Its original day remains
+  visible. A task completed today stays under Completed until midnight.
+
+Today is a permanent view, pinned by default, of every dated task. Later days appear
+under Upcoming. Rows from a written note name that note and open it. Tasks added in
+Today go to the shared Tasks note, or the selected group's. Locked notes and locked
+groups are excluded. Rows can be reordered by drag or Alt + arrow keys; the encrypted
+`todayOrder` rank is separate from the order inside each note. Focus, task and
+group-lock events refresh the view. The encrypted title index holds the note type
+and inbox marker, never task titles or completion.
 
 The bottom sidebar hosts separate Today and Hooks queues, with one expanded card.
 Today comes first unless the user selects Hooks. New entries append behind the
@@ -35,8 +43,18 @@ current action. Next rotates the current entry to the end of its session queue; 
 never completes a task or removes it from Today. The queue count opens a compact
 picker. Clicking a task opens its owning note and focuses that checkbox. Complete
 persists the change and advances immediately without a completion card. Completed
-tasks can be unchecked in their owning todo note. With one entry, Next is disabled. Discover
+tasks can be unchecked in their note. With one entry, Next is disabled. Discover
 recommendations return when both action queues are empty.
+
+Every suggestion has a context menu about itself. `SuggestionMenu` requires an
+`actions` builder, so a new kind of suggestion must describe what can be done with
+it; Hide Suggestions is appended for all of them. Builders run only when the menu
+opens and must not load, save or connect. Tasks offer Complete, Open Note, Snooze,
+Remove From Today, Copy (with the task's link, email or phone) and Delete. Snooze
+for 1 Hour hides only the card, storing opaque IDs and times in
+`src/utils/suggestionSnoozes.ts`; Until Tomorrow and Until Next Week move the task's
+day. Hook suggestions offer Run, Snooze, Dismiss and Details; recommendations offer
+their action, Not Now and Don't Suggest This Again.
 
 Todo suggestions recognize website URLs, common bare domains, email addresses and
 phone numbers in the task title. `My Email: me@example.com`, `Mobile: +1 (416)
@@ -115,8 +133,8 @@ live page hooks, not the short-lived context-menu action sandbox.
 The `todos` AI family exposes `create_todo` to the assistant and external MCP
 clients. User requests mentioning Today, todos, checklists or creating tasks load
 it automatically. It creates one task per call through the same `addTodo` path as
-the UI, defaulting to the current local date and group. `today:false` leaves the
-task unscheduled; `destination:browser` explicitly chooses the shared inbox.
+the UI, defaulting to the current local date and group. `date:"YYYY-MM-DD"` picks
+another day and `today:false` leaves the task undated, for plain lists; `destination:browser` explicitly chooses the shared inbox.
 Optional `todoDetails` stores Markdown details. The response supplies the task ID,
 owning note ID, selected date and note link without reading other task content.
 It preserves existing task lists' AI-access settings and group locks. Creation

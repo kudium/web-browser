@@ -147,6 +147,7 @@ import { hookNotifications, hookScriptHash } from './hookNotifications';
 import { browserActivity } from './activity';
 import { emailService } from './email';
 import { createAITodo, validateAITodo } from './aiTodos';
+import { localDay } from '../browser/todos';
 import { EMAIL_LIMITS, isEmailAddress } from '../browser/email';
 import { browserEmailContexts } from '../browser/emailGroups';
 import { AIInputAttention } from './aiInputAttention';
@@ -1429,7 +1430,11 @@ return function registerScopedAI(
       id: string,
       action: 'pause' | 'resume' | 'cancel'
     ) => Promise<DownloadRecord[]>;
-    createTab?: (item: IApp, signal: AbortSignal) => Promise<WebContents>;
+    /** Opens behind the user's current tab unless show is true. */
+    createTab?: (item: IApp, signal: AbortSignal, show?: boolean) => Promise<WebContents>;
+    wakeTab?: (id: string) => void;
+    /** Point out a ready tab with a toast instead of switching to it. */
+    offerTab?: (id: string, title: string, message: string) => void;
     /** Persist group or tab field changes through the renderer-owned workspace. */
     updateGroup?: (
       changes: { id: string; changes: Partial<IApp> }[]
@@ -3776,7 +3781,7 @@ return function registerScopedAI(
       return bindAction(tab, signal, async (checkOwner) => {
         const answer = await approve(name, {
           type: 'question', signal,
-          message: todo.today ? `Add “${todo.title}” to Today?` : `Create todo “${todo.title}”?`,
+          message: todo.date === localDay() ? `Add “${todo.title}” to Today?` : todo.date ? `Add “${todo.title}” for ${new Date(`${todo.date}T12:00:00`).toLocaleDateString(undefined, {dateStyle: 'medium'})}?` : `Create todo “${todo.title}”?`,
           detail: `${todo.destination === 'browser' || !currentScope ? 'Shared tasks' : 'Current group tasks'}${todo.details ? `\n${todo.details}` : ''}`,
           buttons: ['Cancel', 'Add todo'], defaultId: 1, cancelId: 0,
         });
@@ -3938,6 +3943,7 @@ return function registerScopedAI(
               .some((entry) => entry.id === item.id && !entry.archived)
           )
             throw new Error('The file preview tab was not confirmed.');
+          access.offerTab?.(item.id, 'Preview ready', item.name);
           return { ...file, tabId: item.id, opened: true };
         }
         return result;
@@ -4060,7 +4066,7 @@ return function registerScopedAI(
           executionState().workingTabId = newId;
           emit({ type: 'status', tabId: newId, text: 'Opening a new tab…' });
           created = await bindAction(tab, signal, async (check) => {
-            const contents = await access.createTab!(item, signal);
+            const contents = await access.createTab!(item, signal, args.show === true);
             check();
             return contents;
           });
@@ -4141,6 +4147,7 @@ return function registerScopedAI(
       emit({ type: 'status', tabId: newId, text: 'Opening a new tab…' });
       sendUI('browser-tab-request', {
         action: 'create',
+        background: args.show !== true,
         app: item,
       });
       for (let count = 0; count < 40 && !access.contents(newId); count += 1)
@@ -4657,6 +4664,16 @@ return function registerScopedAI(
       }
     }
     if (tab && isGroupLocked(tab)) throw new Error('Group is locked.');
+    if (name === 'select_tab' && args.show !== true) {
+      // The user keeps their own tab; this page only has to be loaded.
+      if (!access.contents(id)) access.wakeTab?.(id);
+      for (let count = 0; count < 40 && !access.contents(id); count += 1)
+        await wait(signal);
+      signal.throwIfAborted();
+      if (!access.contents(id))
+        throw new Error('Tab could not be loaded. List tabs before retrying.');
+      return { tabId: id, awake: true, focused: access.focused() === id };
+    }
     if (name === 'select_tab') {
       sendUI('browser-tab-request', { action: 'select', id });
       for (let count = 0; count < 40; count += 1) {

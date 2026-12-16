@@ -1,42 +1,59 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Popover } from '@radix-ui/themes';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { localDay } from '../../browser/todos';
 import { PanelPopoverContent } from './PanelDialog';
+import type { NoteTaskAnchor } from './noteTaskItem';
+
+const dayFromNow = (days: number) => {
+  const next = new Date();
+  next.setDate(next.getDate() + days);
+  return localDay(next);
+};
+export function taskDateLabel(date?: string) {
+  const today = localDay();
+  if (!date) return 'Set date';
+  if (date === today) return 'Today';
+  if (date === dayFromNow(1)) return 'Tomorrow';
+  if (date === dayFromNow(-1)) return 'Yesterday';
+  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.slice(0, 4) !== today.slice(0, 4)
+      ? { year: 'numeric' as const }
+      : {}),
+  });
+}
 
 export function TodoDatePicker({
   title,
   date,
   disabled,
   onSave,
+  anchor,
+  onClose,
 }: {
   title: string;
   date?: string;
   disabled: boolean;
   onSave: (date: string) => Promise<boolean>;
+  /** Opens at once beside a control drawn by the note editor. */
+  anchor?: NoteTaskAnchor;
+  onClose?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!anchor);
+  const anchorRef = useRef(anchor || null);
   const [selected, setSelected] = useState(date || '');
-  const [month, setMonth] = useState(new Date());
+  const [month, setMonth] = useState(
+    date ? new Date(`${date}T12:00:00`) : new Date(),
+  );
   const today = localDay();
-  const offset = (days: number) => {
-    const next = new Date();
-    next.setDate(next.getDate() + days);
-    return localDay(next);
+  const offset = dayFromNow;
+  const label = taskDateLabel(date);
+  const close = () => {
+    setOpen(false);
+    onClose?.();
   };
-  const label = !date
-    ? 'Set date'
-    : date === today
-      ? 'Today'
-      : date === offset(1)
-        ? 'Tomorrow'
-        : new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            ...(date.slice(0, 4) !== today.slice(0, 4)
-              ? { year: 'numeric' as const }
-              : {}),
-          });
   const start = new Date(month.getFullYear(), month.getMonth(), 1, 12);
   const first = new Date(start);
   first.setDate(1 - start.getDay());
@@ -55,24 +72,53 @@ export function TodoDatePicker({
           setMonth(date ? new Date(`${date}T12:00:00`) : new Date());
         }
         setOpen(next);
+        if (!next) onClose?.();
       }}
     >
-      <Popover.Trigger>
-        <button
-          className="todo-date-trigger"
-          data-scheduled={!!date}
-          disabled={disabled}
-          aria-label={`Set date for ${title}`}
-          title={date ? `Scheduled for ${date}` : 'Set date'}
-        >
-          <CalendarDays size={14} />
-          {date && <span>{label}</span>}
-        </button>
-      </Popover.Trigger>
+      {anchor ? (
+        <Popover.Anchor virtualRef={anchorRef} />
+      ) : (
+        <Popover.Trigger>
+          <button
+            className="todo-date-trigger"
+            data-scheduled={!!date}
+            disabled={disabled}
+            aria-label={`Set date for ${title}`}
+            title={date ? `Scheduled for ${date}` : 'Set date'}
+          >
+            <CalendarDays size={14} />
+            {date && <span>{label}</span>}
+          </button>
+        </Popover.Trigger>
+      )}
       <PanelPopoverContent
         className="todo-date-popover"
         size="1"
+        collisionPadding={8}
         aria-label={`Schedule ${title}`}
+        onOpenAutoFocus={(event) => {
+          // Start on the chosen day, so no shortcut looks selected.
+          const content = event.currentTarget as HTMLElement;
+          const day =
+            content.querySelector<HTMLElement>('[aria-pressed=true]') ||
+            content.querySelector<HTMLElement>('[data-today=true]');
+          if (!day) return;
+          event.preventDefault();
+          day.focus({ preventScroll: true });
+          // A short panel scrolls the calendar; its height is known next frame.
+          requestAnimationFrame(() =>
+            day.scrollIntoView?.({ block: 'nearest' }),
+          );
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!anchor) return;
+          event.preventDefault();
+          const editor = anchor.contextElement;
+          const { activeElement, body } = editor.ownerDocument;
+          // Return to writing unless another control was chosen meanwhile.
+          if (!activeElement || activeElement === body)
+            editor.focus({ preventScroll: true });
+        }}
       >
         <div className="todo-date-shortcuts">
           {[
@@ -150,16 +196,16 @@ export function TodoDatePicker({
           <button
             disabled={disabled}
             onClick={async () => {
-              if (await onSave('')) setOpen(false);
+              if (await onSave('')) close();
             }}
           >
-            Clear
+            No date
           </button>
           <button
             className="todo-date-apply"
             disabled={!selected || disabled}
             onClick={async () => {
-              if (await onSave(selected)) setOpen(false);
+              if (await onSave(selected)) close();
             }}
           >
             Apply

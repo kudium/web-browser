@@ -3,7 +3,7 @@ import { aiProjectGroups, aiProjectReference } from '../main/aiGroupProjects';
 import { linkedProjectFolder } from '../main/developerProject';
 import { isGroupLocked } from '../main/groupLocks';
 import { aiGroupId } from '../browser/aiGroups';
-import { tabDeepLink, collectionDeepLink } from '../browser/tabReferences';
+import { tabDeepLink, tabAIReference, collectionDeepLink } from '../browser/tabReferences';
 import type { IApp } from '../types';
 
 jest.mock('../main/developerProject', () => ({
@@ -59,6 +59,16 @@ it('returns collection group metadata within current scope and preserves locked 
 it('resolves deep links through the shared scope and project path, while rejecting locked or moved tabs', () => {
   const link = tabDeepLink(tabs[0]);
   expect(aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toMatchObject({tabId:'work-page',project:{path:'/path/to/user/project'}});
+  expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[1]))).toThrow('outside AI scope');
+  (isGroupLocked as jest.Mock).mockReturnValue(true);
+  expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toThrow('unavailable');
+});
+
+it('keeps closed-tab recovery scoped and rejects locked groups before returning fallback data', () => {
+  const missing = { ...tabs[0], id: 'closed-page', url: 'https://example.com/closed' };
+  const link = tabAIReference(missing);
+  expect(aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toMatchObject({ unavailable: true,
+    recovery: { tool: 'new_tab', arguments: { tabId: tabs[0].id, url: missing.url } } });
   expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[1]))).toThrow('outside AI scope');
   (isGroupLocked as jest.Mock).mockReturnValue(true);
   expect(() => aiProjectReference(tabs, link, aiGroupId(tabs[0]))).toThrow('unavailable');

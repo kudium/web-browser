@@ -16,7 +16,7 @@ jest.mock('../browser/client', () => ({
   },
 }));
 const startPageURL = process.env.NODE_ENV === 'development'
-  ? new URL('/kudium-new-tab?v=7', window.location.origin).href
+  ? new URL('/kudium-new-tab?v=8', window.location.origin).href
   : 'https://browser.kudium.com/new-tab';
 const startPageOrigin = new URL(startPageURL).origin;
 
@@ -112,7 +112,7 @@ it('remembers completed onboarding', async () => {
   ).not.toBeInTheDocument();
 });
 
-it('shows a blank start page with browser shortcuts after setup', async () => {
+it('shows a blank start page with one quiet way to change it', async () => {
   (browser.preferences as jest.Mock).mockResolvedValue({
     setupCompleted: true,
     startPage: 'blank',
@@ -124,9 +124,10 @@ it('shows a blank start page with browser shortcuts after setup', async () => {
     ),
   ).toBeInTheDocument();
   expect(screen.queryByTitle('Start page website')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Manage global hooks' }));
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Change start page' }));
   expect(browser.preferences).toHaveBeenCalledWith('open', {
-    section: 'hooks',
+    section: 'appearance',
   });
 });
 
@@ -180,25 +181,39 @@ it('uses a custom HTTP(S) start page and rejects privileged URLs even in saved d
   );
 });
 
-it('replays the tour without changing a saved custom start page', async () => {
+it('puts nothing over a custom start page', async () => {
   (browser.preferences as jest.Mock).mockResolvedValue({
     setupCompleted: true,
     startPage: 'custom',
     startPageURL: 'https://example.com/start',
   });
   render(<BrowserWelcome />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Take a tour' }));
-  await screen.findByRole('heading', { name: 'A place for everything.' });
-  fireEvent.click(screen.getByRole('button', { name: 'Skip tour' }));
-  expect(await screen.findByTitle('Start page website')).toHaveAttribute(
-    'src',
-    'https://example.com/start',
-  );
-  expect(browser.preferences).not.toHaveBeenCalledWith(
-    'update',
-    expect.anything(),
-  );
-  expect(browser.preferenceAction).not.toHaveBeenCalled();
+  await screen.findByTitle('Start page website');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+it('opens start page Preferences only for the Kudium page it embeds', async () => {
+  (browser.preferences as jest.Mock).mockResolvedValue({ setupCompleted: true });
+  render(<BrowserWelcome />);
+  const frame = (await screen.findByTitle(
+    'Start page website',
+  )) as HTMLIFrameElement;
+  const send = (origin: string, source: Window | null) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'kudium-new-tab-preferences' },
+          origin,
+          source,
+        }),
+      );
+    });
+  send('https://example.com', frame.contentWindow);
+  send(startPageOrigin, window);
+  expect(browser.preferences).not.toHaveBeenCalledWith('open', expect.anything());
+  send(startPageOrigin, frame.contentWindow);
+  expect(browser.preferences).toHaveBeenCalledWith('open', {
+    section: 'appearance',
+  });
 });
 it('does not launch setup or load websites for the passive first-launch placeholder', async () => {
   render(<BrowserWelcome passive />);
@@ -293,8 +308,7 @@ it('recognizes the dedicated hosted start page saved as a custom URL', async () 
   render(<BrowserWelcome />);
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   expect(frame.src).toBe(startPageURL);
-  expect(screen.queryByText('Take a tour')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Change start page' })).toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 
 it('updates the embedded accent when the space color changes, including settings previews', async () => {
@@ -303,11 +317,11 @@ it('updates the embedded accent when the space color changes, including settings
   const frame = await screen.findByTitle('Start page website') as HTMLIFrameElement;
   const post = jest.spyOn(frame.contentWindow!, 'postMessage');
   fireEvent.load(frame);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#568fe0' }, startPageOrigin);
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#568fe0', preferences: false }, startPageOrigin);
   view.rerender(<BrowserWelcome preview accentColor="#df6363" />);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#df6363' }, startPageOrigin);
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: '#df6363', preferences: false }, startPageOrigin);
   view.rerender(<BrowserWelcome preview accentColor="url(javascript:bad)" />);
-  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: null }, startPageOrigin);
+  expect(post).toHaveBeenLastCalledWith({ type: 'kudium-new-tab-appearance', accent: null, preferences: false }, startPageOrigin);
   expect(post.mock.calls.some(([data]) => data.type === 'kudium-new-tab-sites')).toBe(false);
 });
 

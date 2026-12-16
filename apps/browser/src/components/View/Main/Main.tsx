@@ -1,7 +1,7 @@
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
 import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
-import { parseTabReference, resolveTabReference, tabDeepLink, collectionDeepLink } from '../../../browser/tabReferences';
+import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink } from '../../../browser/tabReferences';
 import {
   shouldShowOnboarding,
   type OnboardingAction,
@@ -14,7 +14,7 @@ import { useSpaceScope } from '../../../utils/hooks/useSpaceScope';
 import { SpaceScopePicker } from '../../UI/SpaceScopePicker';
 import { EMPTY_SPACE_SCOPE, type SpaceScope } from '../../../utils/spaceScope';
 import {HookVisuals} from '../../UI/HookVisuals';
-import { fittedSidebarPageWidth } from '../../../utils/hooks/useSidebarPageWidths';
+import { fittedSidebarPageWidths, sidebarAreaWidth } from '../../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageAreaResizeHandle } from '../../UI/SidebarPageAreaResizeHandle';
 import { isPanelRow, panelDockMaxWidth, panelDockMaxHeight } from '../../../utils/panelDock';
 import { useSidebarLayout } from '../../../utils/hooks/useSidebarLayout';
@@ -62,6 +62,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Button,
   Dialog,
@@ -95,6 +96,7 @@ import {
   MessageCircle,
   Terminal,
   X,
+  GripVertical,
 } from 'lucide-react';
 import { HorizontalTabList } from '../../UI/HorizontalTabList';
 import { FindBar } from '../../UI/FindBar';
@@ -103,6 +105,7 @@ import { useArchiveRetention } from '../../../utils/hooks/useArchiveRetention';
 import { Archive } from '../Settings/tabs/Archive';
 import { spaceFooterMenu } from '../../../browser/spaceFooterMenu';
 import { SpaceQuickAccess } from '../../UI/SpaceQuickAccess';
+import { BrowserNotice } from '../../UI/BrowserNotice';
 import { StorageRecoveryBanner } from '../../UI/StorageRecoveryBanner';
 import { AppUpdateBanner } from '../../UI/AppUpdateBanner';
 import { SpaceSettingsForm } from '../../UI/SpaceSettingsForm';
@@ -169,6 +172,10 @@ import {
   recoveryData,
 } from '../../../utils/storageRecovery';
 import { AddressBar } from '../../UI/AddressBar';
+import { PagePanelControls } from '../../UI/PagePanelControls';
+import { MinimizedPages, PageFlight, minimizedPageElement, type MinimizedPageAction, type PageFlightState } from '../../UI/MinimizedPages';
+import { minimizePage, remainingMinimizedPages, type MinimizedPage } from '../../../utils/minimizedPages';
+import { PANEL_GAP, PANEL_HEADER_HEIGHT, pageDividerLeft, pageFrameStyle, pageSlots } from '../../../browser/panelFrame';
 import { AnchoredTabPreview } from '../../UI/AnchoredTabPreview';
 import { BrowserCaptureImage } from '../../UI/BrowserCaptureImage';
 import { useAnchoredPreview } from '../../../utils/useAnchoredPreview';
@@ -186,13 +193,27 @@ import {
 } from '../../../utils/sessionFolders';
 import { nativeMenuLabels } from '../../../browser/menuLabels';
 import {
-  SplitView,
-  SplitSide,
-  selectSplitTab,
+  type PagePlace,
+  type PaneKey,
+  type SplitView,
+  MIN_PAGE_WIDTH,
+  createSplit,
+  filterSplit,
+  focusedPageId,
+  paneAt,
+  placeSplitTab,
   repairSplitView,
+  resizeSplit,
+  selectSplitTab,
+  splitCapacity,
+  splitIds,
+  splitWeights,
 } from '../../../utils/splitView';
+import { PageDropLayer } from '../../UI/PageDropLayer';
 import { SpaceIcon } from '../../UI/SpaceIcon';
 import { SpaceGroupSearch } from '../../UI/SpaceGroupSearch';
+import { SpaceTitleButton } from '../../UI/SpaceTitleButton';
+import { favoriteMarkers } from '../../../utils/favoriteMarkers';
 import { SpaceHeading } from '../../UI/SpaceHeading';
 import { FavoritesLayout } from '../../UI/FavoritesLayout';
 import { SpaceSearchResults } from '../../UI/SpaceSearchResults';
@@ -212,8 +233,8 @@ import {
 import { browser } from '../../../browser/client';
 import { History } from '../Downloads/History';
 import { Downloads } from '../Downloads/Downloads';
-import { smartTabLabels } from '../../../utils/smartTabLabels';
-import { GroupIcon } from '../../UI/GroupIcon';
+import { createTabLabelCache, tabPageTitle } from '../../../utils/smartTabLabels';
+import { GroupIcon, groupIconTabs, tabIconKey } from '../../UI/GroupIcon';
 import { SidebarFolderLabel } from '../../UI/SidebarFolderLabel';
 import { GroupPicker } from '../../UI/GroupPicker';
 import { SpaceDownloadsButton } from '../../UI/SpaceDownloadsButton';
@@ -254,11 +275,29 @@ import { EVENT_KEY } from '../../../utils/constant';
 
 import { useAIPagePreference } from '../../../utils/useAIPagePreference';
 
+const FeatureTour = lazy(() =>
+  import('../../UI/FeatureTour').then(module => ({ default: module.FeatureTour }))
+);
 const BrowserOnboarding = lazy(() =>
   import('../../UI/BrowserOnboarding').then(module => ({
     default: module.BrowserOnboarding,
   }))
 );
+
+/** Each split page has its own address field; use the one being worked in. */
+function focusAddressField() {
+  const input =
+    document.querySelector<HTMLInputElement>('.page-panel[data-focused] .address-bar input') ||
+    document.querySelector<HTMLInputElement>('.address-bar input');
+  if (!input || input.readOnly) return;
+  browser.command({ id: '', action: 'focus-chrome' });
+  input.focus({ preventScroll: true });
+  input.select();
+}
+
+/** A sleeping page leaves the split; when it was in use, its split ends with it. */
+const withoutSleepingPage = (split: SplitView | null, id: string) =>
+  split && focusedPageId(split) !== id ? filterSplit(split, (pane) => pane.id !== id) : split && null;
 
 export function Main() {
   const groupAccess = useGroupAccess();
@@ -473,16 +512,15 @@ export function Main() {
   const [aiResizing, setAIResizing] = useState(false);
   const [bodyWidth, setBodyWidth] = useState(800);
   const body = useRef<HTMLDivElement>(null);
-  const aiMaxWidth = panelDockMaxWidth(bodyWidth, Number(!!leftDockPages.length) + Number(!!rightDockPages.length));
+  const [split, setSplit] = useState<SplitView | null>(null);
+  // Side panels give way until every page and panel is at its minimum width.
+  const pageCapacity = splitCapacity(bodyWidth - (leftDockPages.length + rightDockPages.length) * 248);
+  const aiMaxWidth = panelDockMaxWidth(bodyWidth, Number(!!leftDockPages.length) + Number(!!rightDockPages.length), split?.panes.length);
   const effectiveAIWidth = Math.min(aiWidth, aiMaxWidth);
-  const firstSidebarPage = rightDockPages[0] || aiPane;
-  const firstSidebarWidth = fittedSidebarPageWidth(firstSidebarPage, pageWidths, effectiveAIWidth, aiMaxWidth);
-  const totalSidebarWidth = rightDockPages.reduce((total, page) => total + fittedSidebarPageWidth(page, pageWidths, effectiveAIWidth, aiMaxWidth), 0) + Math.max(0, rightDockPages.length - 1) * 8;
-  const rightPanelsWidth = Math.min(aiMaxWidth, totalSidebarWidth || effectiveAIWidth);
-  const firstLeftPage = leftDockPages[0] || aiPane;
-  const firstLeftWidth = fittedSidebarPageWidth(firstLeftPage, pageWidths, effectiveAIWidth, aiMaxWidth);
-  const totalLeftWidth = leftDockPages.reduce((total, page) => total + fittedSidebarPageWidth(page, pageWidths, effectiveAIWidth, aiMaxWidth), 0) + Math.max(0, leftDockPages.length - 1) * 8;
-  const leftPanelsWidth = Math.min(aiMaxWidth, totalLeftWidth || effectiveAIWidth);
+  const rightPageWidths = fittedSidebarPageWidths(rightDockPages, pageWidths, effectiveAIWidth, aiMaxWidth);
+  const rightPanelsWidth = rightDockPages.length ? Math.min(aiMaxWidth, sidebarAreaWidth(rightDockPages, rightPageWidths)) : effectiveAIWidth;
+  const leftPageWidths = fittedSidebarPageWidths(leftDockPages, pageWidths, effectiveAIWidth, aiMaxWidth);
+  const leftPanelsWidth = leftDockPages.length ? Math.min(aiMaxWidth, sidebarAreaWidth(leftDockPages, leftPageWidths)) : effectiveAIWidth;
   useEffect(() => {
     if (aiResizing) return;
     try {
@@ -571,8 +609,21 @@ export function Main() {
   const preview = useAnchoredPreview();
   const { target: previewTarget, close: closePreview } = preview;
   const [preferredAddressBarPlacement, setAddressBarPlacement] = useState<
-    'sidebar' | 'header'
-  >('sidebar');
+    'page' | 'sidebar' | 'header'
+  >(() => {
+    // Last known position, so the address bar does not move while preferences load.
+    try {
+      const saved = localStorage.getItem('kudiumbrowser-address-placement');
+      return saved === 'sidebar' || saved === 'header' ? saved : 'page';
+    } catch {
+      return 'page';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('kudiumbrowser-address-placement', preferredAddressBarPlacement);
+    } catch { /* Storage can be unavailable; preferences remain authoritative. */ }
+  }, [preferredAddressBarPlacement]);
   const [addressBarFullUrl, setAddressBarFullUrl] = useState(false);
   const [showLinkPreview, setShowLinkPreview] = useState(true);
   const [autofillExcludedSites, setAutofillExcludedSites] = useState<string[]>(
@@ -664,6 +715,8 @@ export function Main() {
   );
   const favoriteTabs = useMemo(() => singleFavoriteTabs(appList), [appList]);
   const favoriteItems = useMemo(() => orderedFavoriteItems(appList), [appList]);
+  const tabLabelCache = useRef(createTabLabelCache());
+  const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const spaceApps = useMemo(
     () =>
       appList.filter(
@@ -686,7 +739,8 @@ export function Main() {
     setTabSelection((previous) => previous.spaceId === active.id && previous.id === id
       ? previous : { spaceId: active.id, id });
   }, [active.id]);
-  const [split, setSplit] = useState<SplitView | null>(null);
+  const [minimizedPages, setMinimizedPages] = useState<MinimizedPage[]>([]);
+  const [pageFlight, setPageFlight] = useState<PageFlightState | null>(null);
   const [snapshots, setSnapshots] = useState<BrowserSnapshot[]>([]);
   const [windowMirrors, setWindowMirrors] = useState<BrowserSnapshot[]>([]);
   const windowDrag = useRef<
@@ -790,6 +844,8 @@ export function Main() {
   const [groupPersonalData, setGroupPersonalData] = useState(false);
   useEffect(() => setGroupPersonalData(false), [editingGroup?.id]);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [wakeRevision, setWakeRevision] = useState(0);
+  const [featureTourOpen, setFeatureTourOpen] = useState(false);
   const [onboardingError, setOnboardingError] = useState('');
   const onboardingCompletion = useRef<Promise<void> | undefined>(undefined);
   const onboardingCompleted = useRef(false);
@@ -973,7 +1029,10 @@ export function Main() {
     }
   });
   const addressBarPlacement =
-    sidebarHidden || compact ? 'header' : preferredAddressBarPlacement;
+    preferredAddressBarPlacement !== 'page' && (sidebarHidden || compact)
+      ? 'header'
+      : preferredAddressBarPlacement;
+  const pageHeaderHeight = addressBarPlacement === 'page' ? PANEL_HEADER_HEIGHT : 0;
   const setCompact = useCallback((value: boolean) => {
     updateCompact(value);
     setSidebarHidden(false);
@@ -1099,13 +1158,7 @@ export function Main() {
   useEffect(() => {
     if (!pendingAddressFocus.current || pendingAddressFocus.current !== selected?.id) return;
     pendingAddressFocus.current = undefined;
-    const frame = requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLInputElement>('.address-bar input');
-      if (!input || input.readOnly) return;
-      browser.command({ id: '', action: 'focus-chrome' });
-      input.focus({ preventScroll: true });
-      input.select();
-    });
+    const frame = requestAnimationFrame(focusAddressField);
     return () => cancelAnimationFrame(frame);
   }, [selected?.id]);
   const externalSource = useRef(selected);
@@ -1195,7 +1248,7 @@ export function Main() {
           : scopedGroups).filter(group => !groupSearchGroupId || groupKey(group) === groupSearchGroupId),
         active.folders,
         groupSearchValue || '',
-        scopedSearchTabs
+        groupSearchGroupId ? scopedSearchTabs : []
       ),
     [
       scopedGroups,
@@ -1221,7 +1274,7 @@ export function Main() {
     return index;
   }, [filteredGroups]);
   const searchResults = useMemo(() => {
-    if (!filteringGroups) return [];
+    if (!filteringGroups || !groupSearchGroupId) return [];
     const byGroup = new Map(
       filteredGroups.map((group) => [groupKey(group), group])
     );
@@ -1240,6 +1293,7 @@ export function Main() {
       });
   }, [
     filteringGroups,
+    groupSearchGroupId,
     filteredGroups,
     scopedSearchTabs,
     active.id,
@@ -1372,9 +1426,7 @@ export function Main() {
     return () => document.removeEventListener('wheel', scrollTabs);
   }, []);
   useLayoutEffect(() => {
-    const ids = split
-      ? [`left-${split.left}`, `right-${split.right}`]
-      : [selected?.id];
+    const ids = split ? splitIds(split) : [selected?.id];
     const observers: ResizeObserver[] = [];
     ids.forEach((id) => {
       const tab = id
@@ -1393,7 +1445,7 @@ export function Main() {
     return () => observers.forEach((observer) => observer.disconnect());
   }, [selected?.id, split, activeGroupTabs.length, tabOverflowMode]);
   const select = useCallback(
-    (item: IApp, side?: SplitSide) => {
+    (item: IApp, side?: PaneKey) => {
       if (lockedGroup(item)) {
         groupAccessAction('unlock', item)
           .then(() => {
@@ -1617,6 +1669,17 @@ export function Main() {
   };
   const showSpaceMenu = async () => {
     const choice = await browser.nativeMenu([
+      ...(spaces.length > 1
+        ? [
+            ...spaces.map((space) => ({
+              id: `space:${space.id}`,
+              label: space.name,
+              type: 'checkbox' as const,
+              checked: space.id === active.id,
+            })),
+            { type: 'separator' as const },
+          ]
+        : []),
       {
         id: 'collapse-groups',
         label: 'Collapse Groups',
@@ -1647,7 +1710,8 @@ export function Main() {
       { type: 'separator' },
       { id: 'delete', label: 'Delete Space…', enabled: spaces.length > 1 },
     ]);
-    if (choice) await applySpaceMenuChoice(choice);
+    if (choice?.startsWith('space:')) activateSidebarPage(choice.slice(6));
+    else if (choice) await applySpaceMenuChoice(choice);
   };
   const createFromQuickAccess = async (choice: string) => {
     const target = active;
@@ -1706,8 +1770,12 @@ export function Main() {
   useEffect(() => {
     if (selected) rememberGroupTab(selected);
   }, [selected]);
-  const openGroupTab = (item: IApp, side?: SplitSide) => {
+  const openGroupTab = (item: IApp, side?: PaneKey) => {
     if (lockedGroup(item)) return;
+    if (side && addressBarPlacement === 'page') {
+      openPanelTab(item, { pane: side });
+      return;
+    }
     setPaletteGroup(item);
     if (side) select(item, side);
     else selectGroup(item);
@@ -1736,7 +1804,8 @@ export function Main() {
     switchableTabs,
     selected?.id,
     select,
-    active.id
+    active.id,
+    new URL(window.location.href).searchParams.has('private') ? undefined : 'kudiumbrowser-recent-tabs'
   );
   recentTabsReader.current = tabSwitcher.getRecentTabs;
   const completeOnboarding = () => {
@@ -1793,11 +1862,7 @@ export function Main() {
   const unloadPageTab = (item: IApp) => {
     tabSwitcherRef.current.remove([item.id], false);
     setClosedTabs((previous) => new Set([...previous, item.id]));
-    setSplit((previous) =>
-      previous && [previous.left, previous.right].includes(item.id)
-        ? null
-        : previous
-    );
+    setSplit((previous) => withoutSleepingPage(previous, item.id));
     browser.command({ id: item.id, action: 'unload-tab' });
   };
   const tabSwitcherOpen = !!tabSwitcher.shown;
@@ -1920,11 +1985,11 @@ export function Main() {
   const panelSuspended = panelOverlayOpen || panelDragging;
   const state = selected && states[selected.id];
   const focusedTab = split
-    ? appList.find((tab) => tab.id === split[split.focused])
+    ? appList.find((tab) => tab.id === focusedPageId(split))
     : selected;
   const focusedCollectionId = activeCollectionId(tabGroups, focusedTab);
   const spaceThemeColor = split
-    ? states[split[split.focused]]?.themeColor
+    ? states[focusedPageId(split) || '']?.themeColor
     : state?.themeColor;
   const setSpaceTheme = useContext(SpaceThemeContext);
   useEffect(() => {
@@ -1965,7 +2030,7 @@ export function Main() {
       showUnpinnedGroups?: boolean;
       autoCollapseGroups?: BrowserPreferences['autoCollapseGroups'];
       autoCollapseGroupsAfterMinutes?: number;
-      addressBarPlacement?: 'sidebar' | 'header';
+      addressBarPlacement?: 'page' | 'sidebar' | 'header';
       addressBarFullUrl?: boolean;
       showLinkPreview?: boolean;
       personalDataAutofillExcludedSites?: string[];
@@ -1987,7 +2052,7 @@ export function Main() {
         preferences.showUnpinnedGroups === true ||
           windowWorkspace.state()?.kind === 'temporary'
       );
-      setAddressBarPlacement(preferences.addressBarPlacement || 'sidebar');
+      setAddressBarPlacement(preferences.addressBarPlacement || 'page');
       setAddressBarFullUrl(preferences.addressBarFullUrl === true);
       setShowLinkPreview(preferences.showLinkPreview !== false);
       setAutofillExcludedSites(
@@ -2300,6 +2365,12 @@ export function Main() {
       value === 'about:blank' ? '' : value
     );
   }, [state?.url, selected, groupAccess, editingAddress]);
+  useEffect(() => {
+    // A page removed while its address was being edited never sends a blur.
+    if (!addressEditingTab.current || document.activeElement?.closest('.address-bar, .address-suggestions')) return;
+    addressEditingTab.current = undefined;
+    setEditingAddress(false);
+  }, [split]);
   const browserLayoutApps = useMemo(
     () => appList.filter((item) => !item.archived).map((item) => ({
       ...item,
@@ -2309,15 +2380,25 @@ export function Main() {
     })),
     [appList, spaces]
   );
+  // A native page covers the canvas, so it waits until a moving preview lands.
+  const held = pageFlight?.direction === 'minimize' && pageFlight.weights.length === (split?.panes.length || 1) + 1
+    ? pageFlight
+    : undefined;
+  const pageWeights = held?.weights || splitWeights(split);
+  const syncPageWeights = useRef<(weights: readonly number[]) => void>(() => {});
+  /** The remaining pages keep their columns until the leaving one has landed. */
+  const pageColumn = (position: number) => position + Number(!!held && position >= held.index);
+  const arrivingPage = pageFlight?.direction === 'restore' ? pageFlight.item.tab.id : undefined;
   useEffect(() => {
     const element = viewport.current;
     if (!element) return undefined;
-    const ids = (split ? [split.left, split.right] : [selected?.id]).filter(
+    const ids = (split ? splitIds(split) : [selected?.id]).filter(
       (id, index, all) =>
         id && all.indexOf(id) === index && appList.some((item) => item.id === id)
     ) as string[];
-    const sync = (geometryOnly = false) => {
+    const sync = (geometryOnly = false, weights: readonly number[] = pageWeights) => {
       const bounds = element.getBoundingClientRect();
+      const slots = pageSlots(bounds, weights, pageHeaderHeight);
       browser.sync({
         geometryOnly,
         suspended: pageSuspended,
@@ -2331,16 +2412,11 @@ export function Main() {
         apps: geometryOnly ? [] : browserLayoutApps,
         visible: pageSuspended
           ? []
-          : ids.map((id, index) => ({
-              id,
-              x:
-                bounds.x +
-                ((bounds.width + (ids.length > 1 ? 2 : 0)) / ids.length) *
-                  index,
-              y: bounds.y,
-              width: (bounds.width - (ids.length > 1 ? 2 : 0)) / ids.length,
-              height: bounds.height,
-            })),
+          : ids.flatMap((id) => {
+              const position = split ? split.panes.findIndex((pane) => pane.id === id) : 0;
+              const slot = slots[pageColumn(position)];
+              return slot && id !== arrivingPage ? [{ id, ...slot }] : [];
+            }),
       });
     };
     const resize = () => sync(true);
@@ -2348,6 +2424,7 @@ export function Main() {
     observer.observe(element);
     window.addEventListener('resize', resize);
     sync();
+    syncPageWeights.current = (weights) => sync(true, weights);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', resize);
@@ -2358,6 +2435,9 @@ export function Main() {
     selected?.id,
     appList.map(tab=>`${states[tab.id]?.devToolsDock || ''}:${states[tab.id]?.devToolsFraction || .4}`).join('|'),
     split,
+    held,
+    arrivingPage,
+    pageHeaderHeight,
     pageSuspended,
     sidebarOverlay.open,
     sidebarOverlay.token,
@@ -2365,6 +2445,7 @@ export function Main() {
     panelOverlay.token,
     panelSuspended,
     tabSwitcher.shown,
+    wakeRevision,
     spaces,
     compact,
     sidebarHidden,
@@ -2391,7 +2472,7 @@ export function Main() {
 
       if (
         split &&
-        [split.left, split.right].some((id) =>
+        splitIds(split).some((id) =>
           appList.some(
             (tab) => tab.id === id && aiGroupId(tab) === aiGroupId(item)
           )
@@ -2416,7 +2497,7 @@ export function Main() {
     const groups = new Set(targets.map(aiGroupId));
     tabSwitcherRef.current.remove(targets.map(tab => tab.id), false);
     setClosedGroups(previous => new Set([...previous, ...groups]));
-    if (spaceId !== active.id && split && [split.left, split.right].some(id => targets.some(tab => tab.id === id))) setSplit(null);
+    if (spaceId !== active.id && split && splitIds(split).some(id => targets.some(tab => tab.id === id))) setSplit(null);
     AppManager.set(AppManager.getAll().map(tab => groups.has(aiGroupId(tab)) ? { ...tab, sessionChromeCollapsed:true } : tab));
     browser.command({ id:targets[0].id, action:'unload-space-groups' });
   };
@@ -2428,7 +2509,7 @@ export function Main() {
     closeGroupPreview();
     tabSwitcherRef.current.remove(others.map(tab => tab.id), false);
     setClosedGroups(previous => new Set([...previous, ...groups]));
-    if (split && [split.left, split.right].some(id => others.some(tab => tab.id === id))) setSplit(null);
+    if (split && splitIds(split).some(id => others.some(tab => tab.id === id))) setSplit(null);
     AppManager.set(AppManager.getAll().map(tab => groups.has(aiGroupId(tab)) ? { ...tab, sessionChromeCollapsed: true } : tab));
     if (!selected || groups.has(aiGroupId(selected))) select(item);
     browser.command({ id: item.id, action: 'unload-other-groups' });
@@ -2453,11 +2534,7 @@ export function Main() {
         if (request.action === 'task-ended' && request.id) {
           tabSwitcherRef.current.remove([request.id], false);
           setClosedTabs((previous) => new Set([...previous, request.id!]));
-          setSplit((previous) =>
-            previous && [previous.left, previous.right].includes(request.id!)
-              ? null
-              : previous
-          );
+          setSplit((previous) => withoutSleepingPage(previous, request.id!));
           return;
         }
         if ((request.action === 'open-external' || request.action === 'open-sidebar') && request.url) {
@@ -2558,6 +2635,13 @@ export function Main() {
           return;
         }
         if (item && request.action === 'select') select(item);
+        if (item && request.action === 'wake' && !item.archived && !lockedGroup(item)) {
+          const without = (id: string) => (previous: Set<string>) =>
+            previous.has(id) ? new Set([...previous].filter((entry) => entry !== id)) : previous;
+          setClosedTabs(without(item.id));
+          setClosedGroups(without(aiGroupId(item)));
+          setWakeRevision((previous) => previous + 1);
+        }
         if (request.action === 'select-group' && request.groupId) {
           const group = AppManager.getAll().find(
             (entry) => !entry.archived && groupKey(entry) === request.groupId
@@ -2745,22 +2829,25 @@ export function Main() {
     // Workspace events may arrive after selecting a freshly created tab.
     const latest = AppManager.getAll();
     const repaired = repairSplitView(split, latest);
-    if (!repaired) {
-      const survivor = latest.find(
-        (item) =>
-          !item.archived && (item.id === split.left || item.id === split.right)
-      );
-      setSplit(null);
-      if (survivor) select(survivor);
-    } else if (repaired.left !== split.left || repaired.right !== split.right) {
-      setSplit(repaired);
-      setSelectedId(repaired[repaired.focused]);
-    }
+    if (repaired === split) return;
+    setSplit(repaired);
+    const next = latest.find((item) => !item.archived && (repaired
+      ? item.id === focusedPageId(repaired)
+      : splitIds(split).includes(item.id)));
+    if (next) select(next);
   }, [appList, split, select]);
-  const openBeside = (item: IApp, side: SplitSide) => {
+  const showSplit = (next: SplitView) => {
+    const id = focusedPageId(next)!;
+    setSplit(next);
+    setSelectedId(id);
+    ScreenManager.saveLastAppId(id);
+    SpaceManager.update(active.id, { selectedAppId: id });
+  };
+  /** Put a page beside the others, or move one that is already on screen. */
+  const openBeside = (item: IApp, place: PagePlace) => {
     if (!selected) {
       select(item);
-      return;
+      return undefined;
     }
     let target = item;
     if (!split && item.id === selected.id) {
@@ -2774,25 +2861,97 @@ export function Main() {
       const apps = AppManager.getAll();
       AppManager.set([...apps, { ...target, position: apps.length + 1 }]);
     }
-    const next: SplitView = split
-      ? selectSplitTab(split, target.id, side)
-      : {
-          left: side === 'left' ? target.id : selected.id,
-          right: side === 'right' ? target.id : selected.id,
-          focused: side,
-        };
-    setSplit(next);
-    setSelectedId(target.id);
-    ScreenManager.saveLastAppId(target.id);
-    SpaceManager.update(active.id, { selectedAppId: target.id });
+    const placed = split
+      ? placeSplitTab(split, target.id, place, pageCapacity)
+      : { split: createSplit(selected.id, target.id, place), replaced: undefined };
+    showSplit(placed.split);
+    return placed;
   };
-  const closeSide = (side: SplitSide) => {
+  /** Start a tab inside its panel, with the same frame, header and start page. */
+  const openPanelTab = (item: IApp, place: { pane: PaneKey } | 'right') => {
+    if (lockedGroup(item)) return;
+    preview.close();
+    const pane = typeof place === 'object' ? paneAt(split, place.pane) : undefined;
+    const current = pane && appList.find((tab) => tab.id === pane.id);
+    if (pane && current && groupKey(current) === groupKey(item) && showsBrowserStartPage(current, states[current.id])) {
+      // An unused start page is already waiting here.
+      select(current, pane.key);
+      requestAnimationFrame(focusAddressField);
+      return;
+    }
+    const target = newPageTab(item, 'about:blank', crypto.randomUUID());
+    AppManager.add(target);
+    pendingAddressFocus.current = target.id;
+    if (split && pane) showSplit(selectSplitTab(split, target.id, pane.key));
+    else openBeside(target, 'right');
+  };
+  const closeSide = (side: PaneKey) => {
     if (!split) return;
-    const other = side === 'left' ? split.right : split.left;
-    setSplit(null);
-    const item = appList.find((entry) => entry.id === other);
+    const next = filterSplit(split, (pane) => pane.key !== side);
+    const id = next ? focusedPageId(next) : split.panes.find((pane) => pane.key !== side)?.id;
+    setSplit(next);
+    const item = appList.find((entry) => entry.id === id);
     if (item) select(item);
   };
+  const minimizedPageItem = (tab: IApp) => ({
+    tab,
+    title: tab.customName || tabPageTitle(states[tab.id]?.title, tab.name),
+    url: states[tab.id]?.url || tab.url,
+    thumbnail: tabThumbnails[tab.id],
+  });
+  const startPageFlight = (tab: IApp, layout: SplitView, direction: PageFlightState['direction']) => {
+    const area = viewport.current?.getBoundingClientRect();
+    const tray = minimizedPageElement(tab.id)?.getBoundingClientRect();
+    if (!area || pageSuspended || (direction === 'restore' && !tray) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const index = layout.panes.findIndex((pane) => pane.id === tab.id);
+    const weights = splitWeights(layout);
+    setPageFlight({
+      item: minimizedPageItem(tab),
+      panel: pageSlots(area, weights)[index],
+      index,
+      weights,
+      direction,
+      tray: direction === 'restore' ? tray : undefined,
+    });
+  };
+  /** Set a page aside. Its tab stays open and its preview waits in the toolbar. */
+  const minimizeSide = (side: PaneKey) => {
+    const index = split ? split.panes.findIndex((pane) => pane.key === side) : -1;
+    const item = split && appList.find((tab) => tab.id === split.panes[index]?.id);
+    if (!item) return;
+    preview.close();
+    startPageFlight(item, split, 'minimize');
+    setMinimizedPages((pages) => minimizePage(pages, { id: item.id, index }));
+    closeSide(side);
+    if (document.documentElement.dataset.inputModality !== 'pointer')
+      requestAnimationFrame(() => minimizedPageElement(item.id)?.focus());
+  };
+  const minimizedPageAction = (tab: IApp, action: MinimizedPageAction) => {
+    const page = minimizedPages.find((entry) => entry.id === tab.id);
+    if (!page || lockedGroup(tab)) return;
+    const discard = (pages: MinimizedPage[]) => pages.filter((entry) => entry.id !== tab.id);
+    if (action === 'dismiss') { setMinimizedPages(discard); return; }
+    if (action === 'close') { closePageTab(tab); return; }
+    if (action === 'open') { setSplit(null); select(tab); return; }
+    const { index } = page;
+    const placed = openBeside(tab, index);
+    if (placed) startPageFlight(tab, placed.split, 'restore');
+    // Without room for another, the page that was here takes the empty place.
+    const displaced = placed?.replaced;
+    setMinimizedPages((pages) => displaced ? minimizePage(discard(pages), { id: displaced, index }) : discard(pages));
+  };
+  const trayPages = minimizedPages.flatMap((page) => {
+    const tab = switchableTabs.find((entry) => entry.id === page.id);
+    return tab ? [minimizedPageItem(tab)] : [];
+  });
+  useEffect(() => {
+    // Reaching the page another way, or closing it, empties its place.
+    setMinimizedPages((pages) => remainingMinimizedPages(
+      pages,
+      split ? splitIds(split) : [selected?.id],
+      (id) => appList.some((tab) => tab.id === id && !tab.archived)
+    ));
+  }, [appList, selected?.id, split]);
   const dragPreview = useRef<HTMLElement | undefined>(undefined);
   const previousTabBounds = useRef(new Map<string, DOMRect>());
   const tabMotion = useRef(new Map<string, Animation>());
@@ -3426,9 +3585,9 @@ export function Main() {
   };
   const rapidRename = useRapidDoubleClick();
   const activeCollapseKeys = useMemo(() => {
-    const ids = new Set([selected?.id, split?.left, split?.right].filter(Boolean));
+    const ids = new Set([selected?.id, ...splitIds(split)].filter(Boolean));
     return [...new Set(appList.filter(tab => ids.has(tab.id)).map(groupExpansionKey))];
-  }, [selected?.id, split?.left, split?.right, appList]);
+  }, [selected?.id, split, appList]);
   const groupExpansion = useGroupExpansion(appList, error => setMoveMessage(String(error)), { mode: autoCollapseGroups, minutes: autoCollapseGroupsAfterMinutes, activeKeys: activeCollapseKeys });
   touchGroupActivity.current = groupExpansion.touch;
   const revealSearchTab = (result: IApp, inGroup = false) => {
@@ -3500,6 +3659,37 @@ export function Main() {
     element.focus({ preventScroll: true });
     setRevealRequest(undefined);
   }, [revealRequest, filteringGroups, selected?.id, active.id, active.selectedAppId, appList, favoriteTabs]);
+  // The tab strip and the sidebar name the same tab the same way.
+  const labelsFor = (item: IApp, tabs: IApp[]) =>
+    tabLabelCache.current(
+      groupKey(item),
+      tabs.map((tab) => ({
+        id: tab.id,
+        title: states[tab.id]?.title || tab.name,
+        url: states[tab.id]?.url || tab.url,
+        customName: tab.customName,
+      })),
+      smartLabelsEnabled
+    );
+  const favoriteMarks = favoriteMarkers(
+    favoriteItems.map(({ tab, kind }) => {
+      const locked = lockedGroup(tab);
+      const icons = kind === 'group' && !locked ? groupIconTabs(tab, tabsForPreview(tab), 2) : [tab];
+      return {
+        key: favoriteKey(tab, kind),
+        name: kind === 'group' ? tab.sessionName || tab.name : tab.customName || tab.name,
+        icon: locked
+          ? undefined
+          : kind === 'group'
+            ? tab.sessionIconEmoji || tab.sessionIconImage || (icons.length === 1 ? tabIconKey(icons[0]) : undefined)
+            : tabIconKey(tab),
+      };
+    })
+  );
+  const shownBeside = new Set(splitIds(split).filter((id) => id !== focusedTab?.id));
+  const groupsShownBeside = new Set(
+    appList.filter((tab) => shownBeside.has(tab.id)).map(groupKey)
+  );
   const renderApp = (item: IApp) => {
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
@@ -3523,6 +3713,8 @@ export function Main() {
       (tabDisplayMode !== 'horizontal-only' || (compact && folderView)) &&
       !locked &&
       groupPreviewTabs.length > 0;
+    const tabLabels = folderView && expanded && !locked ? labelsFor(item, groupPreviewTabs) : undefined;
+    const shownHere = !isActive && !locked && groupsShownBeside.has(groupKey(item));
     let ariaExpanded: boolean | undefined;
     if (folderView && !compact) ariaExpanded = expanded && !locked;
     else if (hasPreview)
@@ -3538,6 +3730,7 @@ export function Main() {
                       }`}
                       style={focusColorStyle(itemFocusColor(tab, 'tab'))}
                       data-focus-color={!!itemFocusColor(tab, 'tab') || undefined}
+                      data-shown={shownBeside.has(tab.id) || undefined}
                       draggable={!renameTarget}
                       data-dragging={dragged?.id === tab.id || undefined}
                       data-drop-target={dropTarget === tab.id || undefined}
@@ -3584,7 +3777,7 @@ export function Main() {
                         className="sidebar-group-tab-select"
                         data-sidebar-tab-id={tab.id}
                         data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
-                        title={hoverTabPreviews ? undefined : tab.url}
+                        title={hoverTabPreviews ? undefined : `${tab.customName || states[tab.id]?.title || tab.name}\n${tab.url}`}
                         role={
                           renameTarget?.id === tab.id &&
                           renameTarget.axis === 'folder'
@@ -3628,7 +3821,7 @@ export function Main() {
                           />
                         ) : (
                           <span>
-                            {tab.customName || sidebarLabel(tab.name)}
+                            {tab.customName || sidebarLabel(tabLabels?.get(tab.id) || tab.name)}
                           </span>
                         )}
                       </div>
@@ -3692,6 +3885,7 @@ export function Main() {
                   ...focusColorStyle(itemFocusColor(item)),
                 }}
                 data-background-color={!!itemFocusColor(item) || undefined}
+                data-shown={shownHere || undefined}
                 title={dragged ? undefined : tooltip}
                 aria-haspopup={hasPreview ? 'dialog' : undefined}
                 aria-expanded={ariaExpanded}
@@ -3775,6 +3969,9 @@ export function Main() {
                   compact={compact || !!item.favorite}
                   expanded={expanded}
                 />
+                {item.favorite && !locked && favoriteMarks.has(favoriteKey(item, 'group')) && (
+                  <span className="favorite-marker" aria-hidden="true">{favoriteMarks.get(favoriteKey(item, 'group'))}</span>
+                )}
                 {protectedGroup && (
                   <LockKeyhole
                     size={12}
@@ -3798,6 +3995,7 @@ export function Main() {
                       title={displayName}
                       expanded={expanded && !locked}
                       showChevron={!locked}
+                      quiet={!item.sessionIconEmoji && !item.sessionIconImage}
                     />
                   ) : (
                     <strong>{displayName}</strong>
@@ -3922,8 +4120,20 @@ export function Main() {
       </ContextMenu.Root>
     );
   };
+  const manageHooks = (item: IApp, url = states[item.id]?.url || item.url) =>
+    browser.command({
+      id: item.id,
+      action: 'open-site-developer',
+      url: new URL(url).origin,
+    });
   const renderBrowserTools = () => (
     <>
+      <MinimizedPages
+        items={trayPages}
+        flying={pageFlight?.direction === 'minimize' ? pageFlight.item.tab.id : undefined}
+        onAction={minimizedPageAction}
+        onError={(error) => setMoveMessage(String(error))}
+      />
       {windowWorkspace.state()?.private && (
         <span
           className="private-browsing-badge"
@@ -3937,7 +4147,7 @@ export function Main() {
       <BrowserOptionsMenu
         pageAvailable={!!selected && !lockedGroup(selected)}
         onSelect={(option) => {
-          if (option === 'tour') { setOnboardingError(''); setOnboardingOpen(true); }
+          if (option === 'tour') setFeatureTourOpen(true);
           else if (option === 'reset-hook-visuals') void browser.visualRequest({action:'reset'}).catch(error=>setMoveMessage(String(error)));
           else if (option === 'new-tab') setPaletteOpen(true);
           else if (option === 'new-window')
@@ -4057,7 +4267,7 @@ export function Main() {
       /></AIWorkingTabsBadge>
     </>
   );
-  const navigateAddress = (value: string) => {
+  const navigateAddress = (value: string, target = selected) => {
     try {
         const url = resolveAddress(value);
         if (parseTabReference(url)) {
@@ -4066,7 +4276,7 @@ export function Main() {
           window.electron.hookMarketplace
             .request({ action: 'open-install', url })
             .catch((error) => setMoveMessage(String(error)));
-        } else if (selected) command('navigate', url);
+        } else if (target) browser.command({ id: target.id, action: 'navigate', url });
         else {
           const item: IApp = {
             id: crypto.randomUUID(),
@@ -4081,39 +4291,68 @@ export function Main() {
         setEditingAddress(false);
     } catch (error) { setMoveMessage(String(error)); }
   };
-  const renderAddressBar = () => (
+  const renderAddressBar = (pane: { item?: IApp; side?: PaneKey } = { item: selected }) => {
+    const { item: target, side } = pane;
+    const targetState = target && states[target.id];
+    const locked = !!target && lockedGroup(target);
+    const paneFocused = !side || split?.focused === side;
+    const onPage = addressBarPlacement === 'page';
+    const editing = editingAddress && paneFocused;
+    const paneCommand: typeof command = (action, url) => {
+      if (target) browser.command({ id: target.id, action, url });
+    };
+    const copyURL = () => {
+      if (target) navigator.clipboard.writeText(targetState?.url || target.url);
+    };
+    const copyReference = windowWorkspace.state()?.private ? undefined : () => {
+      if (target) void browser.copyForAI(tabAIReference({ ...target, url: targetState?.url || target.url })).catch(error => setMoveMessage(String(error)));
+    };
+    const toggleExtensions = () => {
+      const expanded = !addressBarExtensionsExpanded;
+      setAddressBarExtensionsExpanded(expanded);
+      closeExtensionPicker();
+      browser
+        .preferences('update', { addressBarExtensionsExpanded: expanded })
+        .catch((error) => setMoveMessage(String(error)));
+    };
+    const changePlacement = (placement: 'sidebar' | 'header') => {
+      browser
+        .preferences('update', { addressBarPlacement: placement })
+        .catch((error) => setMoveMessage(String(error)));
+    };
+    return (
     <AddressBar
-      url={selected && !lockedGroup(selected) ? state?.url || selected.url : undefined}
-      pageTitle={selected && !lockedGroup(selected) ? selected.customName || state?.title || selected.name : undefined}
+      url={target && !lockedGroup(target) ? targetState?.url || target.url : undefined}
+      pageTitle={target && !lockedGroup(target) ? target.customName || targetState?.title || target.name : undefined}
       fullUrl={addressBarFullUrl}
       suggestionTabs={windowWorkspace.state()?.private ? [] : appList.filter(tab => !lockedGroup(tab, groupAccess))}
       hiddenHistoryProfiles={new Set(appList.filter(tab => lockedGroup(tab, groupAccess)).map(loginProfileKey))}
       privateMode={!!windowWorkspace.state()?.private}
       onSuggestionTab={tab => { select(tab); setEditingAddress(false); }}
-      onSuggestionNavigate={navigateAddress}
+      onSuggestionNavigate={value => navigateAddress(value, target)}
       onEditValue={setAddress}
       onChat={text => { setAIPane('assistant'); setAIMounted(true); setAIPromptRequest(previous=>({text,token:(previous?.token||0)+1})); }}
-      onNewGroup={value => { try { const destination=commandDestination(AppManager.getAll().filter(tab=>!lockedGroup(tab)), selected, resolveAddress(value), true, active.id); if(destination.app){AppManager.add(destination.app);select(destination.app);}setEditingAddress(false); } catch(error){setMoveMessage(String(error));} }}
+      onNewGroup={value => { try { const destination=commandDestination(AppManager.getAll().filter(tab=>!lockedGroup(tab)), target, resolveAddress(value), true, active.id); if(destination.app){AppManager.add(destination.app);select(destination.app);}setEditingAddress(false); } catch(error){setMoveMessage(String(error));} }}
       onMoreActions={text=>{setPaletteQuery(text);setPaletteOpen(true);}}
       placement={addressBarPlacement}
-      translation={state?.translation}
-      onTranslationAction={(action, translationTarget) => { if (selected) browser.command({id: selected.id, action, translationTarget}); }}
-      themeColor={state?.themeColor}
+      translation={targetState?.translation}
+      onTranslationAction={(action, translationTarget) => { if (target) browser.command({id: target.id, action, translationTarget}); }}
+      themeColor={targetState?.themeColor}
       mediaControl={
         <PictureInPictureButton
-          state={state?.pictureInPicture}
-          disabled={!selected || lockedGroup(selected)}
-          onToggle={() => command('toggle-picture-in-picture')}
+          state={targetState?.pictureInPicture}
+          disabled={!target || lockedGroup(target)}
+          onToggle={() => paneCommand('toggle-picture-in-picture')}
         />
       }
       groupBadge={
-        (compact || sidebarHidden) && selected ? (
+        (compact || sidebarHidden) && target && paneFocused ? (
           <GroupPicker
             triggerClassName="address-group-badge"
             shortcutAction="switch-group"
             showTriggerIcon={false}
             label="Switch group"
-            value={aiGroupId(selected)}
+            value={aiGroupId(target)}
             disabled={false}
             options={Array.from(
               new Map(
@@ -4133,7 +4372,7 @@ export function Main() {
               ).values()
             )}
             onChange={(id) => {
-              if (id === aiGroupId(selected)) return;
+              if (id === aiGroupId(target)) return;
               const item = appList.find(
                 (tab) => !tab.archived && aiGroupId(tab) === id
               );
@@ -4143,75 +4382,107 @@ export function Main() {
         ) : null
       }
       navigation={
-        addressBarPlacement === 'header' ? (
+        addressBarPlacement !== 'sidebar' ? (
           <>
+            {onPage && side && target && !locked && (
+              <span
+                className="page-panel-grip"
+                draggable
+                title="Drag to move this page"
+                aria-hidden="true"
+                onDragStart={(event) => startDrag(event, target, 'horizontal')}
+                onDragEnd={endWindowDrag}
+              >
+                <GripVertical size={14} />
+              </span>
+            )}
             <ChromeIconButton
               icon={ArrowLeft}
               shortcutAction="back"
               label="Back"
-              disabled={!state?.canGoBack}
-              onClick={() => command('back')}
+              disabled={!targetState?.canGoBack}
+              onClick={() => paneCommand('back')}
             />
             <ChromeIconButton
               icon={ArrowRight}
+              className="address-forward"
               shortcutAction="forward"
               label="Forward"
-              disabled={!state?.canGoForward}
-              onClick={() => command('forward')}
+              disabled={!targetState?.canGoForward}
+              onClick={() => paneCommand('forward')}
             />
             <ChromeIconButton
-              icon={state?.loading ? X : RotateCw}
-              shortcutAction={state?.loading ? undefined : 'reload'}
-              label={state?.loading ? 'Stop loading' : 'Reload'}
-              disabled={!selected}
-              onClick={() => command(state?.loading ? 'stop' : 'reload')}
+              icon={targetState?.loading ? X : RotateCw}
+              shortcutAction={targetState?.loading ? undefined : 'reload'}
+              label={targetState?.loading ? 'Stop loading' : 'Reload'}
+              onContextMenu={(event) => { event.preventDefault(); if (target) paneCommand('reload-menu'); }}
+              disabled={!target}
+              onClick={() => paneCommand(targetState?.loading ? 'stop' : 'reload')}
             />
             <ChromeIconButton
               icon={ChevronDown}
+              className="address-secondary"
               shortcutAction="reload-options"
               label="Reload options"
               aria-haspopup="menu"
-              disabled={!selected}
-              onClick={() => command('reload-menu')}
+              disabled={!target}
+              onClick={() => paneCommand('reload-menu')}
             />
           </>
         ) : null
       }
+      trailing={onPage ? (
+        <PagePanelControls
+          available={!!target && !locked}
+          canGoForward={!!targetState?.canGoForward}
+          canCopyReference={!!copyReference}
+          canManageHooks={/^https?:\/\//i.test(targetState?.url || target?.url || '')}
+          extensionsExpanded={addressBarExtensionsExpanded}
+          canSplit={!split || split.panes.length < pageCapacity}
+          split={side && target && split ? {
+            canMoveLeft: split.panes[0].key !== side,
+            canMoveRight: split.panes.at(-1)?.key !== side,
+            onMove: (place) => openBeside(target, place),
+            onMinimize: () => minimizeSide(side),
+            onClose: () => closePageTab(target),
+          } : undefined}
+          onError={(error) => setMoveMessage(String(error))}
+          onAction={(action) => {
+            if (action === 'split-new-tab') { if (target) openPanelTab(target, 'right'); return; }
+            if (action === 'forward' || action === 'reload-ignore-cache') paneCommand(action);
+            else if (action === 'copy-url') copyURL();
+            else if (action === 'copy-reference') copyReference?.();
+            else if (action === 'site-settings') setSiteSettingsOpen(true);
+            else if (action === 'hooks') { if (target) manageHooks(target); }
+            else if (action === 'extensions') toggleExtensions();
+            else changePlacement(action === 'placement-sidebar' ? 'sidebar' : 'header');
+          }}
+        />
+      ) : null}
       insecure={
-        !!state?.siteSettings &&
-        (state.siteSettings.origin.startsWith('http:') ||
-          !!state.siteSettings.certificateError)
+        !!targetState?.siteSettings &&
+        (targetState.siteSettings.origin.startsWith('http:') ||
+          !!targetState.siteSettings.certificateError)
       }
-      developer={state?.siteSettings?.developer}
+      developer={targetState?.siteSettings?.developer}
       tools={addressBarPlacement === 'header' ? renderBrowserTools() : null}
-      toolsDisabled={!selected || lockedGroup(selected)}
-      expanded={addressBarExtensionsExpanded}
-      onToggleExtensions={() => {
-        const expanded = !addressBarExtensionsExpanded;
-        setAddressBarExtensionsExpanded(expanded);
-        closeExtensionPicker();
-        browser
-          .preferences('update', { addressBarExtensionsExpanded: expanded })
-          .catch((error) => setMoveMessage(String(error)));
-      }}
-      onCopy={() => {
-        if (selected) navigator.clipboard.writeText(state?.url || selected.url);
-      }}
-      onCopyReference={windowWorkspace.state()?.private ? undefined : () => {
-        if (selected) void browser.copyForAI(tabDeepLink(selected)).catch(error => setMoveMessage(String(error)));
-      }}
+      toolsDisabled={!target || lockedGroup(target)}
+      expanded={addressBarExtensionsExpanded && paneFocused}
+      onToggleExtensions={toggleExtensions}
+      onCopy={copyURL}
+      onCopyReference={copyReference}
       onSiteSettings={() => setSiteSettingsOpen(true)}
       onSubmit={(event) => {
         event.preventDefault();
-        navigateAddress(address);
+        navigateAddress(address, target);
       }}
       inputProps={{
         // Editing retains the native input; the shared bar styles the resting address.
-        value: editingAddress
+        value: editing
           ? address
           : (() => {
-              if (selected && lockedGroup(selected)) return 'Locked group';
-              const url = state?.url || selected?.url || '';
+              if (target && lockedGroup(target)) return 'Locked group';
+              const url = targetState?.url || target?.url || '';
               if (addressBarFullUrl) return url;
               try {
                 return new URL(url).hostname.replace(/^www\./, '');
@@ -4219,11 +4490,11 @@ export function Main() {
                 return '';
               }
             })(),
-        readOnly: !!selected && lockedGroup(selected),
+        readOnly: !!target && lockedGroup(target),
         onFocus: (event) => {
-          if (selected && lockedGroup(selected)) return;
-          addressEditingTab.current = selected?.id;
-          const value = state?.url || selected?.url || '';
+          if (target && lockedGroup(target)) return;
+          addressEditingTab.current = target?.id;
+          const value = targetState?.url || target?.url || '';
           setAddress(value === 'about:blank' ? '' : value);
           setEditingAddress(true);
           const input = event.currentTarget;
@@ -4233,16 +4504,16 @@ export function Main() {
         onBlur: () => {
           addressEditingTab.current = undefined;
           setEditingAddress(false);
-          setAddress(state?.url || selected?.url || '');
+          setAddress(targetState?.url || target?.url || '');
         },
         onKeyDown: (event) => {
           if (event.key === 'Escape') event.currentTarget.blur();
         },
       }}
-      extensions={
+      extensions={!paneFocused ? null :
         <ExtensionToolbar
-          onExtensionMenu={(extensionId) => browser.command({id: selected?.id || '', action: 'extensions', extensionId})}
-          context={state?.extensionContext}
+          onExtensionMenu={(extensionId) => browser.command({id: target?.id || '', action: 'extensions', extensionId})}
+          context={targetState?.extensionContext}
           order={extensionToolbarOrder}
           showPinned={showExtensionIcons}
           open={extensionPickerOpen}
@@ -4250,21 +4521,22 @@ export function Main() {
           onClose={closeExtensionPicker}
           onManage={() => {
             closeExtensionPicker();
-            browser.command({ id: selected?.id || '', action: 'extensions' });
+            browser.command({ id: target?.id || '', action: 'extensions' });
           }}
           onStore={() => {
             closeExtensionPicker();
             browser
               .preferenceAction(
                 'store',
-                selected ? loginProfileKey(selected) : undefined
+                target ? loginProfileKey(target) : undefined
               )
               .catch(() => {});
           }}
         />
       }
     />
-  );
+    );
+  };
   useEffect(() => {
     const focus = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -4297,9 +4569,24 @@ export function Main() {
       );
     };
   });
+  const pageAreaWidth = Math.max(0, bodyWidth
+    - (leftDockPages.length ? leftPanelsWidth + PANEL_GAP : 0)
+    - (rightDockPages.length ? rightPanelsWidth + PANEL_GAP : 0));
+  /** Move frames, dividers and native pages together without a window render. */
+  const showPageWeights = (weights: number[]) => {
+    const element = viewport.current;
+    if (!element) return;
+    element.querySelectorAll<HTMLElement>(':scope > .page-panel').forEach((frame, index) => {
+      Object.assign(frame.style, pageFrameStyle(index, weights));
+    });
+    element.querySelectorAll<HTMLElement>(':scope > .page-resize-handle').forEach((divider, index) => {
+      divider.style.left = pageDividerLeft(index, weights);
+    });
+    syncPageWeights.current(weights);
+  };
   const renderTabMenu = (
     item: IApp,
-    side?: SplitSide,
+    side?: PaneKey,
     fromDeveloper = false,
     renameAxis: 'horizontal' | 'folder' = 'horizontal'
   ) => {
@@ -4356,16 +4643,10 @@ export function Main() {
       }}>
         {item.tabFavorite ? 'Remove tab from Favorites' : 'Add tab to Favorites'}
       </ContextMenu.Item>
-      <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void browser.copyForAI(tabDeepLink(item)).catch(error => setMoveMessage(String(error))); }}>Copy for AI</ContextMenu.Item>
+      <ContextMenu.Item disabled={!!windowWorkspace.state()?.private} onSelect={() => { void browser.copyForAI(tabAIReference({ ...item, url: states[item.id]?.url || item.url })).catch(error => setMoveMessage(String(error))); }}>Copy for AI</ContextMenu.Item>
       <ContextMenu.Item
         disabled={!/^https?:\/\//i.test(item.url)}
-        onSelect={() =>
-          browser.command({
-            id: item.id,
-            action: 'open-site-developer',
-            url: new URL(item.url).origin,
-          })
-        }
+        onSelect={() => manageHooks(item, item.url)}
       >
         Manage hooks…
       </ContextMenu.Item>
@@ -4514,27 +4795,35 @@ export function Main() {
     }));
     closePreview();
   };
-  const renderTabStrip = (paneSelected: IApp, side?: SplitSide) => {
+  // Pages of one group share a strip, which acts on the page being worked in.
+  const tabStripPanes = (() => {
+    const groups = new Map<string, { key: PaneKey; item: IApp }>();
+    split?.panes.forEach(({ key, id }) => {
+      const item = appList.find((entry) => entry.id === id && !entry.archived);
+      if (!item) return;
+      const group = groupKey(item);
+      if (!groups.has(group) || key === split.focused) groups.set(group, { key, item });
+    });
+    return [...groups.values()];
+  })();
+  const renderTabStrip = (paneSelected: IApp, side?: PaneKey) => {
     if (lockedGroup(paneSelected)) return null;
     const paneTabs = groupTabs(appList, paneSelected);
-    const labels = smartTabLabels(
-      paneTabs.map((item) => ({
-        id: item.id,
-        title: states[item.id]?.title || item.name,
-        url: states[item.id]?.url || item.url,
-        customName: item.customName,
-      })),
-      smartLabelsEnabled
-    );
+    const shownTabs = new Set(split ? splitIds(split) : [paneSelected.id]);
+    const stripFocused = split?.focused === side;
+    const strips = new Set(splitIds(split).map((id) => appList.find((tab) => tab.id === id)).map((tab) => tab && groupKey(tab))).size;
+    // A page already on screen is focused; any other opens in this strip's panel.
+    const pick = (item: IApp) => select(item, shownTabs.has(item.id) ? undefined : side);
+    const labels = labelsFor(paneSelected, paneTabs);
     return (
       <div
         className={`session-tab-strip ${
           side
-            ? `pane-tab-strip ${split?.focused === side ? 'focused' : ''}`
+            ? `pane-tab-strip ${stripFocused ? 'focused' : ''}`
             : ''
         }`}
         data-tab-previews={horizontalTabPreviews || undefined}
-        data-pane={side}
+        data-pane={side && split ? split.panes.findIndex((pane) => pane.key === side) : undefined}
         onContextMenu={(event) => {
           if ((event.target as HTMLElement).closest('.horizontal-tab')) return;
           event.preventDefault();
@@ -4604,7 +4893,7 @@ export function Main() {
             .catch((error) => setMoveMessage(String(error)));
         }}
         onPointerDown={() => {
-          if (side) select(paneSelected, side);
+          if (side && !stripFocused) select(paneSelected, side);
         }}
         style={
           side
@@ -4629,7 +4918,7 @@ export function Main() {
           event.stopPropagation();
           dropLocalFiles(files).catch(reason => setMoveMessage(String(reason)));
         }}
-        aria-label={side ? `Tabs on ${side}` : 'Tabs in current group'}
+        aria-label={strips > 1 ? `Tabs in ${paneSelected.sessionName || paneSelected.name}` : 'Tabs in current group'}
       >
         <PageLoading
           loading={!!states[paneSelected.id]?.loading}
@@ -4651,12 +4940,12 @@ export function Main() {
           }))}
           onSelect={(id) => {
             const item = paneTabs.find((tab) => tab.id === id);
-            if (item) select(item, side);
+            if (item) pick(item);
           }}
           className="horizontal-tabs"
           role="tablist"
           tabIndex={-1}
-          aria-label={side ? `Group tabs on ${side}` : 'Group pages'}
+          aria-label="Group pages"
           onKeyDown={(event) => {
             if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
@@ -4670,9 +4959,9 @@ export function Main() {
                   paneTabs.length
               ];
             if (next) {
-              select(next, side);
+              pick(next);
               document
-                .getElementById(`page-tab-${side ? `${side}-` : ''}${next.id}`)
+                .getElementById(`page-tab-${next.id}`)
                 ?.focus({ preventScroll: true });
             }
           }}
@@ -4709,7 +4998,8 @@ export function Main() {
                     data-website-color={
                       !!websiteThemeStyle(tabState?.themeColor) || undefined
                     }
-                    data-tab-motion={`horizontal-${side || 'main'}-${item.id}`}
+                    data-shown={(split && shownTabs.has(item.id)) || undefined}
+                    data-tab-motion={`horizontal-${item.id}`}
                     data-dragging={dragged?.id === item.id || undefined}
                     draggable={!renaming}
                     onDragStart={(event) =>
@@ -4732,28 +5022,28 @@ export function Main() {
                     <TabLabel
                       type="button"
                       role="tab"
-                      id={`page-tab-${side ? `${side}-` : ''}${item.id}`}
+                      id={`page-tab-${item.id}`}
                       aria-controls={
-                        side ? `browser-content-${side}` : 'browser-content'
+                        side ? `browser-content-${split?.panes.find((pane) => pane.id === item.id)?.key || side}` : 'browser-content'
                       }
                       tabIndex={paneSelected.id === item.id ? 0 : -1}
                       aria-selected={paneSelected.id === item.id}
                       aria-label={
-                        item.customName || states[item.id]?.title || item.name
+                        item.customName || tabPageTitle(states[item.id]?.title, item.name)
                       }
                       data-tab-hover-id={hoverTabPreviews && !renaming ? item.id : undefined}
                       title={hoverTabPreviews ? undefined :
                         states[item.id]?.discarded
                           ? `${
-                              states[item.id]?.title || item.name
+                              tabPageTitle(states[item.id]?.title, item.name)
                             } — Sleeping tab, reloads when selected`
-                          : states[item.id]?.title || item.name
+                          : tabPageTitle(states[item.id]?.title, item.name)
                       }
                       className="horizontal-tab-select"
                       onClick={(event) => {
                         if (!renaming) {
                           rapidRename.record(`horizontal:${item.id}`, event);
-                          select(item, side);
+                          pick(item);
                         }
                       }}
                       onDoubleClick={(event) => {
@@ -4826,10 +5116,10 @@ export function Main() {
             );
           })}
         </HorizontalTabList>
-        {side && (
+        {side && addressBarPlacement !== 'page' && (
           <ChromeIconButton
             icon={X}
-            label={`Close ${side} pane`}
+            label="Remove page from split"
             onClick={() => closeSide(side)}
           />
         )}
@@ -4844,6 +5134,116 @@ export function Main() {
       </div>
     );
   };
+  // The window-button row is free unless the address bar keeps its buttons there.
+  const titleLine = addressBarPlacement !== 'sidebar' && !compact;
+  const spaceHeading = (
+    <SpaceHeading
+      groupDropActive={!!dragged}
+      data-empty-favorite-drop={dragged?.axis === 'horizontal' && !scopeActive && favorites.length === 0 && favoriteTabs.length === 0 || undefined}
+      search={
+        <SpaceGroupSearch
+          key={active.id}
+          name={active.name}
+          value={groupSearchValue}
+          focusRequest={spaceSearchFocusRequest}
+          groups={searchSuggestionGroups}
+          tabs={scopedSearchTabs}
+          groupId={groupSearchGroupId}
+          onGroupChange={groupId=>setGroupSearch(previous=>({...previous,spaceId:active.id,groupId}))}
+          onSuggestionsOpenChange={setSpaceSearchSuggestionsOpen}
+          onFocus={()=>setScopePickerOpen(false)}
+          onSelectTab={tab=>{
+            const current=AppManager.getBy('id',tab.id);
+            if(!current || current.archived || (current.spaceId || 'default')!==active.id || lockedGroup(current) || (scopeActive && !resolvedScope.included.has(groupKey(current)))) return;
+            closePreview();select(current);
+          }}
+          onChange={(value) => {
+            closePreview();
+            setGroupSearch(previous=>({spaceId:active.id,value,groupId:value!==null && previous.spaceId===active.id ? previous.groupId : undefined}));
+          }}
+        />
+      }
+      data-favorite-drop={
+        dropTarget === 'section-favorites' || undefined
+      }
+      onDragOver={(event) => {
+        if (dragged)
+          sectionDropProps('favorites').onDragOver(event);
+      }}
+      onDrop={(event) => {
+        if (dragged)
+          sectionDropProps('favorites').onDrop(event);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        showSpaceMenu().catch((error) =>
+          setMoveMessage(String(error))
+        );
+      }}
+    >
+      <SpaceTitleButton
+        name={active.name}
+        focusLabel={scopeActive ? scopeSummary : undefined}
+        onOpen={() => {
+          showSpaceMenu().catch((error) => setMoveMessage(String(error)));
+        }}
+      />
+      <SpaceScopePicker
+        key={`scope:${active.id}`}
+        open={scopePickerOpen}
+        onOpenChange={setScopePickerOpen}
+        groups={tabGroups}
+        collections={active.folders}
+        scope={resolvedScope.scope}
+        onChange={changeScope}
+        onCreate={() => {
+          closePreview();
+          openNewGroup(active.id);
+        }}
+      />
+    </SpaceHeading>
+  );
+  const sidebarToggle = (
+    <ContextMenu.Root menu={() => (
+      <ContextMenu.Content>
+        <ContextMenu.Item
+          disabled={!sidebarHidden && !compact}
+          onSelect={() => setCompact(false)}
+        >
+          Expanded sidebar
+        </ContextMenu.Item>
+        <ContextMenu.Item
+          disabled={!sidebarHidden && compact}
+          onSelect={() => setCompact(true)}
+        >
+          Compact sidebar
+        </ContextMenu.Item>
+        <ContextMenu.Item
+          disabled={sidebarHidden}
+          onSelect={() => setSidebarHidden(true)}
+        >
+          Hidden sidebar
+        </ContextMenu.Item>
+      </ContextMenu.Content>
+    )}>
+      <ContextMenu.Trigger>
+        <ChromeIconButton
+          className="sidebar-header-toggle"
+          shortcutAction="sidebar"
+          icon={sidebarHidden ? PanelLeftOpen : PanelLeftClose}
+          label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
+          aria-expanded={!sidebarHidden}
+          aria-controls="workspace-sidebar"
+          onClick={(event) => {
+          // The button moves between the sidebar and the tab row; keep keyboard focus on it.
+          const keyboard = event.detail === 0;
+          setSidebarHidden((previous) => !previous);
+          if (keyboard) requestAnimationFrame(() => document.querySelector<HTMLElement>('.sidebar-header-toggle')?.focus());
+        }}
+        />
+      </ContextMenu.Trigger>
+    </ContextMenu.Root>
+  );
   return (
     <div
       onKeyDownCapture={(event) => {
@@ -4968,7 +5368,7 @@ export function Main() {
         <div className="sidebar-navigation">
           <div
             className="navigation-history"
-            hidden={addressBarPlacement === 'header'}
+            hidden={addressBarPlacement !== 'sidebar'}
           >
             <Tooltip
               collisionBoundary={sidebarBoundary}
@@ -5035,7 +5435,11 @@ export function Main() {
               </Tooltip>
             </div>
           </div>
+          <div className="space-title-slot" ref={setTitleSlot} hidden={!titleLine || downloadsOpen} />
           <div className="space-widget-header-slot" data-space-widget-controls />
+          {titleLine && (!sidebarHidden || sidebarOverlay.visible) && (
+            <div className="sidebar-title-toggle">{sidebarToggle}</div>
+          )}
         </div>
         <HookVisuals groupId={selected ? groupKey(selected) : undefined} paused={compact || sidebarHidden || overlayOpen || sidebarPage !== active.id} theme={theme} />
         <SidebarPager
@@ -5106,7 +5510,10 @@ export function Main() {
             <>
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
               <FavoritesLayout enabled={!scopeActive && !compact} layout={favoritesLayout}
-                onChange={async layout => { await browser.preferences('update', { favoritesLayout: layout }); }} dropHandlers={{
+                onChange={async layout => { await browser.preferences('update', { favoritesLayout: layout }); }}
+                onAutoSwitch={shown => {
+                  if (favorites.length || favoriteTabs.length) void browser.favoritesLayoutSwitched(shown).catch(() => {});
+                }} dropHandlers={{
                 onDragOver: event => { if (dragged) favoriteDropHandlers.onDragOver(event); },
                 onDrop: event => { if (dragged) favoriteDropHandlers.onDrop(event); },
               }} onListMode={() => {
@@ -5139,6 +5546,8 @@ export function Main() {
                 {!scopeActive && favoriteItems.map(({ tab, kind }) => kind === 'group' ? renderApp(tab) : (
                   <FavoriteTab key={`tab:${tab.id}`} tab={tab}
                     selected={focusedTab?.id === tab.id} locked={lockedGroup(tab)}
+                    shown={shownBeside.has(tab.id)}
+                    marker={favoriteMarks.get(favoriteKey(tab, 'tab'))}
                     hoverPreview={hoverTabPreviews}
                     placement={favoritePlacement(favoriteKey(tab, 'tab'))}
                     dragging={!!dragged}
@@ -5152,130 +5561,7 @@ export function Main() {
                     onContextMenu={() => showTabContextMenu(tab.id, false)} />
                 ))}
               </nav>}>
-              <SpaceHeading
-                groupDropActive={!!dragged}
-                data-empty-favorite-drop={dragged?.axis === 'horizontal' && !scopeActive && favorites.length === 0 && favoriteTabs.length === 0 || undefined}
-                search={
-                  <SpaceGroupSearch
-                    key={active.id}
-                    name={active.name}
-                    scopeLabel={scopeActive ? scopeSummary : undefined}
-                    value={groupSearchValue}
-                    focusRequest={spaceSearchFocusRequest}
-                    groups={searchSuggestionGroups}
-                    tabs={scopedSearchTabs}
-                    groupId={groupSearchGroupId}
-                    onGroupChange={groupId=>setGroupSearch(previous=>({...previous,spaceId:active.id,groupId}))}
-                    onSuggestionsOpenChange={setSpaceSearchSuggestionsOpen}
-                    onFocus={()=>setScopePickerOpen(false)}
-                    onSelectTab={tab=>{
-                      const current=AppManager.getBy('id',tab.id);
-                      if(!current || current.archived || (current.spaceId || 'default')!==active.id || lockedGroup(current) || (scopeActive && !resolvedScope.included.has(groupKey(current)))) return;
-                      closePreview();select(current);
-                    }}
-                    onChange={(value) => {
-                      closePreview();
-                      setGroupSearch(previous=>({spaceId:active.id,value,groupId:value!==null && previous.spaceId===active.id ? previous.groupId : undefined}));
-                    }}
-                  />
-                }
-                data-favorite-drop={
-                  dropTarget === 'section-favorites' || undefined
-                }
-                onDragOver={(event) => {
-                  if (dragged)
-                    sectionDropProps('favorites').onDragOver(event);
-                }}
-                onDrop={(event) => {
-                  if (dragged)
-                    sectionDropProps('favorites').onDrop(event);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  showSpaceMenu().catch((error) =>
-                    setMoveMessage(String(error))
-                  );
-                }}
-              >
-                <SpaceScopePicker
-                  key={`scope:${active.id}`}
-                  open={scopePickerOpen}
-                  onOpenChange={setScopePickerOpen}
-                  groups={tabGroups}
-                  collections={active.folders}
-                  scope={resolvedScope.scope}
-                  onChange={changeScope}
-                  onCreate={() => {
-                    closePreview();
-                    openNewGroup(active.id);
-                  }}
-                />
-                {!scopeActive && <>
-                <Tooltip
-                  collisionBoundary={sidebarBoundary}
-                  collisionPadding={8}
-                  className="sidebar-tooltip"
-                  content="Add tab in current group"
-                >
-                  <IconButton
-                    className="space-title-action"
-                    size="1"
-                    variant="ghost"
-                    aria-label="Add tab"
-                    onClick={() => {
-                      if (scopeActive) addTabInFocus();
-                      else if (selected) openGroupTab(selected);
-                      else {
-                        closePreview();
-                        setPaletteOpen(true);
-                      }
-                    }}
-                  >
-                    <Plus size={15} />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip
-                  collisionBoundary={sidebarBoundary}
-                  collisionPadding={8}
-                  className="sidebar-tooltip"
-                  content="Add group"
-                >
-                  <IconButton
-                    className="space-title-action"
-                    size="1"
-                    variant="ghost"
-                    aria-label="Add group"
-                    onClick={() => {
-                      closePreview();
-                      if (scopeActive) setScopePickerOpen(true);
-                      else openNewGroup(active.id);
-                    }}
-                  >
-                    <FolderPlus size={15} />
-                  </IconButton>
-                </Tooltip>
-                </>}
-                <Tooltip
-                  collisionBoundary={sidebarBoundary}
-                  collisionPadding={8}
-                  className="sidebar-tooltip"
-                  content={`Customize ${active.name}`}
-                >
-                  <IconButton
-                    className="space-title-menu"
-                    size="1"
-                    variant="ghost"
-                    aria-label={`Space options for ${active.name}`}
-                    onClick={() => {
-                      showSpaceMenu().catch((error) =>
-                        setMoveMessage(String(error))
-                      );
-                    }}
-                  >
-                    <MoreHorizontal size={15} />
-                  </IconButton>
-                </Tooltip>
-              </SpaceHeading>
+              {titleLine ? titleSlot && createPortal(spaceHeading, titleSlot) : spaceHeading}
               <div className="sidebar-tab-list-region" data-search-suggestions-open={spaceSearchSuggestionsOpen || undefined}>
               <nav
                 id="space-group-list"
@@ -5284,7 +5570,7 @@ export function Main() {
                 aria-label={`Groups in ${active.name}`}
                 className="sidebar-apps"
               >
-                {filteringGroups ? (
+                {filteringGroups && groupSearchGroupId ? (
                   spaceSearchSuggestionsOpen ? null :
                   <SpaceSearchResults
                     tabs={searchResults}
@@ -5300,6 +5586,9 @@ export function Main() {
                   />
                 ) : (
                   <>
+                    {filteringGroups && <div className="space-search-status" role="status">
+                      {filteredGroups.length ? `${filteredGroups.length} matching group${filteredGroups.length === 1 ? '' : 's'}` : 'No matching groups'}
+                    </div>}
                     {scopeActive && !scopedGroups.length && !compact && <EmptyState title="No groups in this focus" description="Create a group or add existing groups below." className="space-focus-empty" />}
                     {!scopeActive && tabGroups.length === 0 && !compact && (
                       <EmptySpaceWelcome
@@ -5977,44 +6266,9 @@ export function Main() {
           data-tab-previews={horizontalTabPreviews && showHorizontalTabs || undefined}
           data-inline-address={addressBarPlacement === 'header' && !showHorizontalTabs || undefined}
         >
-          <div className="sidebar-header-control">
-            {' '}
-            <ContextMenu.Root menu={() => (
-              <ContextMenu.Content>
-                <ContextMenu.Item
-                  disabled={!sidebarHidden && !compact}
-                  onSelect={() => setCompact(false)}
-                >
-                  Expanded sidebar
-                </ContextMenu.Item>
-                <ContextMenu.Item
-                  disabled={!sidebarHidden && compact}
-                  onSelect={() => setCompact(true)}
-                >
-                  Compact sidebar
-                </ContextMenu.Item>
-                <ContextMenu.Item
-                  disabled={sidebarHidden}
-                  onSelect={() => setSidebarHidden(true)}
-                >
-                  Hidden sidebar
-                </ContextMenu.Item>
-              </ContextMenu.Content>
-            )}>
-              <ContextMenu.Trigger>
-                <ChromeIconButton
-                  className="sidebar-header-toggle"
-                  shortcutAction="sidebar"
-                  icon={sidebarHidden ? PanelLeftOpen : PanelLeftClose}
-                  label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
-                  aria-expanded={!sidebarHidden}
-                  aria-controls="workspace-sidebar"
-                  onClick={() => setSidebarHidden((previous) => !previous)}
-                />
-              </ContextMenu.Trigger>
-
-            </ContextMenu.Root>
-          </div>
+          {(!titleLine || sidebarHidden) && (
+            <div className="sidebar-header-control">{sidebarToggle}</div>
+          )}
           {sidebarHidden && (
             <AppUpdateBanner compact onWhatsNew={openDiscoveryLink} />
           )}
@@ -6023,16 +6277,11 @@ export function Main() {
               className={`pane-tab-strips ${split ? 'split-tab-strips' : ''}`}
             >
               {split
-                ? (['left', 'right'] as const).map((side) => {
-                    const item = appList.find(
-                      (entry) => entry.id === split[side] && !entry.archived
-                    );
-                    return item ? (
-                      <div className="pane-tabs" key={side}>
-                        {renderTabStrip(item, side)}
-                      </div>
-                    ) : null;
-                  })
+                ? tabStripPanes.map(({ key, item }) => (
+                    <div className="pane-tabs" key={groupKey(item)}>
+                      {renderTabStrip(item, key)}
+                    </div>
+                  ))
                 : selected && renderTabStrip(selected)}
             </div>
           )}
@@ -6041,7 +6290,7 @@ export function Main() {
             <div className="browser-address-header">{renderAddressBar()}</div>
           )}
           <div className="browser-window-drag-handle" aria-hidden="true" />
-          {addressBarPlacement === 'sidebar' && (
+          {addressBarPlacement !== 'header' && (
             <div
               className="browser-actions"
               role="group"
@@ -6056,53 +6305,57 @@ export function Main() {
         )}
         {!windowWorkspace.state()?.private && <StorageRecoveryBanner />}
         {hasStorageRecovery() && !recoveryDismissed && (
-          <div className="tab-move-message" role="status">
+          <BrowserNotice
+            onDismiss={() => setRecoveryDismissed(true)}
+            actions={
+              <Button
+                type="button"
+                size="1"
+                variant="soft"
+                color="gray"
+                onClick={() => {
+                  navigator.clipboard
+                    .writeText(recoveryData())
+                    .then(() => setRecoveryCopyStatus('Recovery data copied'))
+                    .catch(() =>
+                      setRecoveryCopyStatus('Could not copy recovery data')
+                    );
+                }}
+              >
+                {recoveryCopyStatus}
+              </Button>
+            }
+          >
             Some saved layout data needed recovery. Your original data is kept
             locally.
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard
-                  .writeText(recoveryData())
-                  .then(() => setRecoveryCopyStatus('Recovery data copied'))
-                  .catch(() =>
-                    setRecoveryCopyStatus('Could not copy recovery data')
-                  );
-              }}
-            >
-              {recoveryCopyStatus}
-            </button>
-            <button type="button" onClick={() => setRecoveryDismissed(true)}>
-              Dismiss
-            </button>
-          </div>
+          </BrowserNotice>
         )}
         {closedGroupUndo?.kind === 'group' && (
-          <div className="tab-move-message" role="status">
+          <BrowserNotice
+            onDismiss={() => setClosedGroupUndo(undefined)}
+            dismissLabel="Dismiss undo"
+            actions={
+              <Button
+                type="button"
+                size="1"
+                variant="soft"
+                color="gray"
+                onClick={undoCloseGroup}
+              >
+                Undo
+              </Button>
+            }
+          >
             Closed “{closedGroupUndo.name}”.
-            <button type="button" onClick={undoCloseGroup}>
-              Undo
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss undo"
-              onClick={() => setClosedGroupUndo(undefined)}
-            >
-              Dismiss
-            </button>
-          </div>
+          </BrowserNotice>
         )}
         {moveMessage && (
-          <div className="tab-move-message" role="status">
+          <BrowserNotice
+            onDismiss={() => setMoveMessage('')}
+            dismissLabel="Dismiss message"
+          >
             {moveMessage}
-            <button
-              type="button"
-              aria-label="Dismiss tab move message"
-              onClick={() => setMoveMessage('')}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
+          </BrowserNotice>
         )}
         {findOpen && (
           <FindBar
@@ -6140,84 +6393,118 @@ export function Main() {
             className="browser-viewport"
             data-split-dragging={!!dragged || undefined}
           >
-            {(split ? [split.left, split.right] : [selected?.id]).filter(Boolean).map((id, index) => {
-              const dock = states[id!]?.devToolsDock;
-              if (!dock || dock === 'window' || dock === 'panel') return null;
-              return <PageDevToolsFrame key={`devtools-${id}`} mode={dock} fraction={states[id!]?.devToolsFraction || .4} style={{left:split && index ? 'calc(50% + 1px)' : 0,width:split?'calc(50% - 1px)':'100%'}} menu={()=>browser.command({id:id!,action:'page-devtools-menu'})} close={()=>browser.command({id:id!,action:'page-devtools-close'})} resize={(fraction,live)=>browser.command({id:id!,action:'page-devtools-resize',devToolsFraction:fraction,devToolsLive:live})}/>;
-            })}
-            {!split && selected && !lockedGroup(selected) && !showsBrowserStartPage(selected, state) && (
-              <PageStatus
-                state={state}
-                url={selected.url}
-                retry={() => command('reload')}
-                back={() => command('back')}
-              />
-            )}
-            {split && <div className="split-divider" aria-hidden="true" />}
-            {split &&
-              (['left', 'right'] as const).map((side) => {
-                const item = appList.find((entry) => entry.id === split[side]);
-                return (
+            {(split
+              ? split.panes.map((pane) => ({ side: pane.key, item: appList.find((entry) => entry.id === pane.id) }))
+              : [{ side: undefined, item: selected }]
+            ).map(({ side, item }, position) => {
+              const index = pageColumn(position);
+              const paneState = item && states[item.id];
+              const locked = !!item && lockedGroup(item);
+              const dock = paneState?.devToolsDock;
+              const paneCommand = (command: Partial<import('../../../types').BrowserCommand> & { action: import('../../../types').BrowserCommand['action'] }) => {
+                if (item) browser.command({ id: item.id, ...command });
+              };
+              let content = null;
+              if (item && locked) content = <GroupAccessGate item={item}><span aria-hidden="true" /></GroupAccessGate>;
+              else if (!item || showsBrowserStartPage(item, paneState)) content = (
+                <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? (side ? groupTabs(appList, item) : activeGroupTabs) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} />
+              );
+              else content = <PageStatus state={paneState} url={item.url} retry={() => paneCommand({ action: 'reload' })} back={() => paneCommand({ action: 'back' })} />;
+              return (
+                <div
+                  key={side || 'page'}
+                  className="page-panel"
+                  data-focused={!side || split?.focused === side || undefined}
+                  data-arriving={!!item && item.id === arrivingPage || undefined}
+                  style={pageFrameStyle(index, pageWeights)}
+                  onPointerDownCapture={() => {
+                    if (side && item && !locked && split?.focused !== side) select(item, side);
+                  }}
+                  onFocusCapture={() => {
+                    if (side && item && !locked && split?.focused !== side) select(item, side);
+                  }}
+                >
+                  {addressBarPlacement === 'page' && renderAddressBar({ item, side })}
                   <div
-                    key={side}
-                    id={`browser-content-${side}`}
-                    role="tabpanel"
-                    aria-busy={!!states[split[side]]?.loading}
-                    aria-labelledby={`page-tab-${side}-${split[side]}`}
-                    className={`split-pane-frame ${
-                      split.focused === side ? 'focused' : ''
-                    }`}
-                    style={{ left: side === 'left' ? 0 : '50%', width: '50%' }}
+                    className="page-panel-content"
+                    id={side ? `browser-content-${side}` : undefined}
+                    role={side ? 'tabpanel' : undefined}
+                    aria-busy={side ? !!paneState?.loading : undefined}
+                    aria-labelledby={side && item ? `page-tab-${item.id}` : undefined}
                   >
-                    {item && lockedGroup(item) ? (
-                      <GroupAccessGate item={item}>
-                        <span aria-hidden="true" />
-                      </GroupAccessGate>
-                    ) : showsBrowserStartPage(item, states[split[side]]) ? (
-                      <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? groupTabs(appList, item) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
-                    ) : (
-                      <PageStatus
-                        state={states[split[side]]}
-                        url={item?.url || ''}
-                        retry={() =>
-                          browser.command({ id: split[side], action: 'reload' })
-                        }
-                        back={() =>
-                          browser.command({ id: split[side], action: 'back' })
-                        }
-                      />
+                    {content}
+                    {/* Each capture stays clipped to its own page, never across a panel gap. */}
+                    {item && !locked && !paneState?.error && !showsBrowserStartPage(item, paneState) && snapshots
+                      .filter((frame) => frame.id === item.id && !!frame.image && !frame.previewOnly)
+                      .map((frame) => {
+                        const area = viewport.current?.getBoundingClientRect();
+                        const slot = area && pageSlots(area, pageWeights, pageHeaderHeight)[index];
+                        return (
+                          <BrowserCaptureImage
+                            alt=""
+                            key={`${frame.id}:${frame.surface || 'page'}`}
+                            className="browser-snapshot"
+                            data-presentation-id={frame.presentationId}
+                            src={frame.image}
+                            style={{
+                              left: frame.x - (slot?.x || 0),
+                              top: frame.y - (slot?.y || 0),
+                              width: frame.width,
+                              height: frame.height,
+                            }}
+                          />
+                        );
+                      })}
+                    {item && dock && dock !== 'window' && dock !== 'panel' && (
+                      <PageDevToolsFrame key={`devtools-${item.id}`} mode={dock} fraction={paneState?.devToolsFraction || .4} style={{ left: 0, width: '100%' }} menu={() => paneCommand({ action: 'page-devtools-menu' })} close={() => paneCommand({ action: 'page-devtools-close' })} resize={(fraction, live) => paneCommand({ action: 'page-devtools-resize', devToolsFraction: fraction, devToolsLive: live })} />
                     )}
                   </div>
-                );
-              })}
+                </div>
+              );
+            })}
             {dragged && !reorderingFavorites && (
-              <div className="split-drop-targets">
-                {(['left', 'right'] as const).map((side) => (
-                  <div
-                    key={side}
-                    className="split-drop-target"
-                    onDragOver={(event) => {
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = 'move';
-                    }}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const id = event.dataTransfer.getData(
-                        'application/x-kudiumbrowser-tab'
-                      );
-                      const item = appList.find(
-                        (entry) => entry.id === id && id === dragged.id
-                      );
-                      if (item) openBeside(item, side);
-                      finishDrag();
-                    }}
-                  >
-                    <span>Open on {side}</span>
-                  </div>
-                ))}
-              </div>
+              <PageDropLayer
+                dragged={dragged.id}
+                full={!!split && split.panes.length >= pageCapacity}
+                pages={(area) => {
+                  const ids = split ? splitIds(split) : [selected?.id];
+                  return pageSlots(area, splitWeights(split)).map((rect, index) => ({ id: ids[index], rect }));
+                }}
+                onDrop={(event, slot) => {
+                  const id = event.dataTransfer.getData('application/x-kudiumbrowser-tab');
+                  const item = appList.find((entry) => entry.id === id && id === dragged.id);
+                  if (item && slot) openBeside(item, slot.index);
+                  finishDrag();
+                }}
+              />
             )}
+            {split && !held && split.panes.slice(1).map((pane, index) => {
+              const frames = pageSlots({ x: 0, y: 0, width: pageAreaWidth, height: 0 }, pageWeights);
+              const [before, after] = [frames[index], frames[index + 1]];
+              const total = before.width + after.width;
+              const minimum = Math.min(MIN_PAGE_WIDTH, Math.floor(total / 2));
+              const resized = (width: number) => resizeSplit(pageWeights, index, width / total);
+              return (
+                <SidebarResizeHandle
+                  key={`resize-${pane.key}`}
+                  className="page-resize-handle"
+                  label={`Resize pages ${index + 1} and ${index + 2}`}
+                  width={before.width}
+                  minWidth={minimum}
+                  maxWidth={total - minimum}
+                  resetWidth={Math.round(total / 2)}
+                  left={pageDividerLeft(index, pageWeights)}
+                  liveResize={{ target: viewport, property: '--page-resize' }}
+                  onLiveChange={(width) => showPageWeights(resized(width))}
+                  onChange={(width) => setSplit((current) => {
+                    if (!current) return current;
+                    const weights = resized(width);
+                    return { ...current, panes: current.panes.map((entry, position) => ({ ...entry, weight: weights[position] })) };
+                  })}
+                  onResizingChange={setAIResizing}
+                />
+              );
+            })}
             {windowMirrors
               .filter(
                 (frame) =>
@@ -6249,48 +6536,6 @@ export function Main() {
                   <span>Continue here</span>
                 </button>
               ))}
-            {snapshots
-              .filter((frame) => {
-                const item = appList.find((tab) => tab.id === frame.id);
-                return (
-                  item &&
-                  !showsBrowserStartPage(item, states[frame.id]) &&
-                  !!frame.image &&
-                  !states[frame.id]?.error &&
-                  !lockedGroup(item) &&
-                  !frame.previewOnly &&
-                  (split
-                    ? [split.left, split.right].includes(frame.id)
-                    : selected?.id === frame.id)
-                );
-              })
-              .map((frame) => (
-                <BrowserCaptureImage
-                  alt=""
-                  key={`${frame.id}:${frame.surface || 'page'}`}
-                  className="browser-snapshot"
-                  data-presentation-id={frame.presentationId}
-                  src={frame.image}
-                  style={{
-                    left:
-                      frame.x -
-                      (viewport.current?.getBoundingClientRect().x || 0),
-                    top:
-                      frame.y -
-                      (viewport.current?.getBoundingClientRect().y || 0),
-                    width: frame.width,
-                    height: frame.height,
-                  }}
-                />
-              ))}
-            {!split && selected && lockedGroup(selected) && (
-              <GroupAccessGate item={selected}>
-                <span aria-hidden="true" />
-              </GroupAccessGate>
-            )}
-            {!split && (!selected || (!lockedGroup(selected) && showsBrowserStartPage(selected, state))) && (
-              <BrowserWelcome passive accentColor={startPageAccent} groupSites={selected ? activeGroupTabs : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, selected)} privateMode={windowWorkspace.state()?.private} onShowTour={() => setOnboardingOpen(true)} />
-            )}
           </div>
           {aiMounted && (
             <div
@@ -6302,12 +6547,11 @@ export function Main() {
               }}
             >
               <SidebarPageAreaResizeHandle
-                page={firstSidebarPage}
-                width={firstSidebarWidth}
-                totalWidth={totalSidebarWidth}
+                pages={rightDockPages}
+                widths={rightPageWidths}
                 maxAreaWidth={aiMaxWidth}
                 target={workspaceResizeTarget}
-                onChange={width => changePageWidths({ [firstSidebarPage]: width })}
+                onChange={changePageWidths}
                 onResizingChange={setAIResizing}
               />
               <AISidebar
@@ -6336,6 +6580,7 @@ export function Main() {
                 selectedPage={rightPages.activePage}
                 pageWidths={pageWidths}
                 defaultPageWidth={effectiveAIWidth}
+                maxPageAreaWidth={aiMaxWidth}
                 dockPosition={panelDock}
                 pageDocks={pageDock.docks}
                 onPageDockChange={pageDock.changeDock}
@@ -6391,8 +6636,8 @@ export function Main() {
             </div>
           )}
           {aiMounted && <div className={`ai-left-panel-slot ${leftDockPages.length ? 'ai-panel-open' : ''}`} aria-hidden={!leftDockPages.length}>
-            <SidebarPageAreaResizeHandle side="left" page={firstLeftPage} width={firstLeftWidth} totalWidth={totalLeftWidth} maxAreaWidth={aiMaxWidth} target={workspaceResizeTarget}
-              onChange={width => changePageWidths({ [firstLeftPage]: width })} onResizingChange={setAIResizing} />
+            <SidebarPageAreaResizeHandle side="left" pages={leftDockPages} widths={leftPageWidths} maxAreaWidth={aiMaxWidth} target={workspaceResizeTarget}
+              onChange={changePageWidths} onResizingChange={setAIResizing} />
             <aside className="ai-sidebar ai-sidebar-multi" aria-label="Left sidebar pages"><div className="sidebar-page-columns" ref={setLeftColumns} /></aside>
           </div>}
           {aiMounted && (['top', 'bottom'] as const).map(dock => {
@@ -6405,6 +6650,7 @@ export function Main() {
           })}
         </div>
       </main>
+      {pageFlight && <PageFlight flight={pageFlight} onFinish={() => setPageFlight(null)} />}
       <SiteSettingsDialog
         open={siteSettingsOpen}
         onOpenChange={setSiteSettingsOpen}
@@ -6657,6 +6903,7 @@ export function Main() {
             <Suspense fallback={<div className="browser-window-loading">Opening your tour…</div>}>
               <BrowserOnboarding
                 onComplete={completeOnboarding}
+                onShowAround={() => setFeatureTourOpen(true)}
                 onAction={async action => {
                   try { await tryOnboardingFeature(action); }
                   catch (error) {
@@ -6670,7 +6917,15 @@ export function Main() {
           {onboardingError && <p role="alert" className="onboarding-tour-error">{onboardingError}</p>}
         </Dialog.Content>
       </Dialog.Root>
-      <TabHoverPreview enabled={hoverTabPreviews} blocked={menuOpen || quickAccessOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />
+      {featureTourOpen && (
+        <Suspense fallback={null}>
+          <FeatureTour
+            onClose={() => setFeatureTourOpen(false)}
+            onShowAll={() => { setFeatureTourOpen(false); setOnboardingError(''); setOnboardingOpen(true); }}
+          />
+        </Suspense>
+      )}
+      <TabHoverPreview enabled={hoverTabPreviews} blocked={featureTourOpen || menuOpen || quickAccessOpen || overlayOpen || !!preview.target || sidebarResizing} scope={active.id} tabs={availableTabs} states={states} thumbnails={tabThumbnails} isAllowed={tab => !tab.archived && !lockedGroup(tab)} />
       {tabSwitcher.shown && (
         <TabSwitcher
           tabs={tabSwitcher.shown.tabs.filter((tab) =>
@@ -6683,6 +6938,7 @@ export function Main() {
             tabSwitcher.finish(false);
             select(tab);
           }}
+          onHighlight={tabSwitcher.highlight}
           onCancel={() => tabSwitcher.finish(false)}
         />
       )}

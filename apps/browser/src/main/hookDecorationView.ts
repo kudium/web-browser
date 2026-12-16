@@ -11,7 +11,7 @@ export class HookDecorationView extends EventEmitter {
     preferences: WebPreferences,
   ) {
     super();
-    this.view = new WebContentsView({ webPreferences: preferences });
+    this.view = new WebContentsView({ webPreferences: { ...preferences, focusOnNavigation: false } });
     this.view.setBackgroundColor('#00000000');
     this.view.setVisible(false);
     owner.contentView.addChildView(this.view);

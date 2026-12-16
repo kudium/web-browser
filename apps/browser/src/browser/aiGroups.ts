@@ -146,7 +146,15 @@ export function resolveAIReference(
   const deep = parseTabReference(reference);
   if (deep) {
     const tab = resolveTabReference(reference, allowedTabs);
-    if (!tab) throw new Error('Reference is unavailable or outside AI scope.');
+    if (!tab) {
+      const source = deep.tab && deep.fallbackURL && allowedTabs.find(item => groupKey(item) === deep.group && (item.spaceId || 'default') === deep.space);
+      if (!source) throw new Error('Reference is unavailable or outside AI scope.');
+      const group = aiGroups(allowedTabs).find(entry => entry.id === aiGroupId(source))!;
+      return { groupId: group.id, groupName: group.name, tabCount: group.tabs.length,
+        reference: `@${group.slug}`, deepLink: reference, tabId: undefined, unavailable: true,
+        fallbackURL: deep.fallbackURL,
+        recovery: { tool: 'new_tab', arguments: { tabId: source.id, url: deep.fallbackURL } } };
+    }
     const group = aiGroups(tabs).find((entry) => entry.id === aiGroupId(tab))!;
     return { groupId: group.id, groupName: group.name, tabCount: allowedTabs.filter(item => aiGroupId(item) === group.id).length,
       reference: `@${group.slug}`, deepLink: tabDeepLink(tab, !deep.tab),

@@ -85,11 +85,18 @@
   window.addEventListener('storage', event => { if (event.key === key) { readSettings(event.newValue); apply(); } });
   input.addEventListener('input', () => form.classList.toggle('has-value', !!input.value.trim()));
   const embedded = window.parent !== window;
+  const preferences = document.querySelector('#preferences');
+  preferences.addEventListener('click', () => {
+    closeSettings(true);
+    window.parent.postMessage({ type: 'kudium-new-tab-preferences' }, '*');
+  });
   const shortcuts = document.querySelector('#shortcuts');
   const defaultShortcuts = Array.from(shortcuts.children, link => link.cloneNode(true));
   window.addEventListener('message', event => {
     if (!embedded || event.source !== window.parent) return;
     if (event.data?.type === 'kudium-new-tab-appearance') {
+      // Only a browser that can open its own Preferences offers this.
+      preferences.hidden = event.data.preferences !== true;
       if (event.data.accent === null) {
         document.body.style.removeProperty('--space-accent');
         delete document.body.dataset.spaceAccent;

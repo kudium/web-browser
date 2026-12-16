@@ -2,7 +2,7 @@ import { getGroupLocks } from './groupLocks';
 import { randomUUID } from 'crypto';
 import { passwordVault } from './passwordManager';
 import type { VaultItem } from '../browser/passwordManager';
-import { localDay, isTodoDate, type TodoEntry } from '../browser/todos';
+import { localDay, isForToday, isTodoDate, type TodoEntry } from '../browser/todos';
 
 export function listTodos(scope?: string, all = false): TodoEntry[] {
   const vault = passwordVault();
@@ -38,7 +38,8 @@ function assertUnlocked(scope?: string) {
 }
 export function addTodo(
   title: string,
-  today: boolean,
+  /** True for the current local day, or a chosen YYYY-MM-DD. */
+  today: boolean | string,
   scope?: string,
   id?: string,
   sourceKey?: string,
@@ -49,6 +50,8 @@ export function addTodo(
 ) {
   if (typeof title !== 'string' || !title.trim() || title.length > 500)
     throw new Error('Provide a task title up to 500 characters.');
+  if (typeof today === 'string' && !isTodoDate(today))
+    throw new Error('Invalid task date.');
   assertUnlocked(scope);
   const vault = passwordVault();
   let note: VaultItem;
@@ -118,7 +121,7 @@ export function addTodo(
     ...(details === undefined ? {} : {details}),
     ...(today
       ? {
-          today: localDay(),
+          today: today === true ? localDay() : today,
           todayOrder: nextTodayOrder(scope),
         }
       : {}),
@@ -198,7 +201,7 @@ export function changeTodo(
           typeof todayOrder !== 'number' ||
           !Number.isFinite(todayOrder) ||
           Math.abs(todayOrder) > Number.MAX_SAFE_INTEGER ||
-          task.today !== localDay()
+          !isForToday(task)
         )
           throw new Error('Invalid Today position.');
         task.todayOrder = todayOrder;

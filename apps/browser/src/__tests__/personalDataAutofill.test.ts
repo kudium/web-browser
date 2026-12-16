@@ -133,7 +133,7 @@ it('captures stopped focus events and reopens the picker on an already focused i
   } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
 });
 
-it('saves a named password with its form account and explains a failed save before retry', async () => {
+it.each(['visible', 'hidden', 'readonly', 'without form'])('saves a named password with its %s account and explains a failed save before retry', async mode => {
   let shadow!: ShadowRoot;
   const attachOriginal = HTMLElement.prototype.attachShadow;
   const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
@@ -158,6 +158,9 @@ it('saves a named password with its form account and explains a failed save befo
   }), on: jest.fn() };
   document.body.innerHTML = '<form><input type="email" value="second@example.com"><input type="password" name="login-secret" aria-label="Account password" value="existing-secret"></form>';
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input'));
+  if (mode === 'hidden') { inputs[0].type = 'hidden'; inputs[0].autocomplete = 'username'; }
+  if (mode === 'readonly') inputs[0].readOnly = true;
+  if (mode === 'without form') document.querySelector('form')!.replaceWith(...inputs);
   inputs.forEach((input) => { input.getClientRects = () => [{}] as any; });
   const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
   const click = async (selector: string) => {
@@ -172,6 +175,7 @@ it('saves a named password with its form account and explains a failed save befo
       name: 'Password', aliases: ['login-secret', 'Account password'], value: 'existing-secret', secret: true, username: 'second@example.com',
     });
     expect(shadow.querySelector('[role=alert]')?.textContent).toBe('Choose or fill your username first, then save the password again.');
+    expect(shadow.querySelector('.loading')).toBeNull();
     await click('[aria-label="Save input for this website"]');
     expect(shadow.querySelectorAll('[role=alert]')).toHaveLength(1);
     await click('[aria-label="Save input for this website"]');
@@ -181,6 +185,60 @@ it('saves a named password with its form account and explains a failed save befo
   } finally {
     dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = '';
   }
+});
+
+it.each(['choose', 'cancel', 'type'])('keeps an ambiguous save usable while suggestions load: %s', async mode => {
+  let shadow!: ShadowRoot;
+  const attachOriginal = HTMLElement.prototype.attachShadow;
+  const attach = jest.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function(this: HTMLElement, init) {
+    shadow = attachOriginal.call(this, init); return shadow;
+  });
+  const clicks = new Map<EventTarget, Function>();
+  const onOriginal = HTMLButtonElement.prototype.addEventListener;
+  const on = jest.spyOn(HTMLButtonElement.prototype, 'addEventListener').mockImplementation(function(this: HTMLButtonElement, type, listener: any, options) {
+    if (type === 'click') clicks.set(this, listener);
+    onOriginal.call(this, type, listener, options);
+  });
+  let resolveRecords!: (records: any[]) => void;
+  let typing!: Function;
+  const documentOnOriginal = document.addEventListener;
+  const documentOn = jest.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'input') typing = listener as Function;
+    documentOnOriginal.call(document, type, listener, options);
+  });
+  const bridge = { invoke: jest.fn(async (channel: string, input?: any) => {
+    if (channel.endsWith('enabled') || channel.endsWith('focus')) return true;
+    if (channel.endsWith('records')) return new Promise<any[]>(resolve => { resolveRecords = resolve; });
+    if (channel.endsWith('save-field')) return input.username ? { saved: true } : { saved: false, needsAccount: true, accounts: ['first@example.test', 'second@example.test'] };
+    return null;
+  }), on: jest.fn() };
+  document.body.innerHTML = '<form><input type="password" value="unchanged-secret"></form>';
+  const input = document.querySelector('input')!;
+  input.getClientRects = () => [{}] as any;
+  const dispose = installPersonalDataAutofill(bridge, personalDataMatching.score);
+  const click = async (element: Element) => { clicks.get(element)!({ isTrusted: true }); await settle(); };
+  try {
+    await settle(); input.focus(); await settle();
+    await click(shadow.querySelector('[aria-label="Save input for this website"]')!);
+    expect(shadow.textContent).toContain('Save password for which account?');
+    expect(shadow.querySelector('.loading')).toBeNull();
+    expect(shadow.textContent).not.toContain('unchanged-secret');
+    resolveRecords([]); await settle();
+    expect(shadow.textContent).toContain('Save password for which account?');
+    if (mode === 'type') {
+      input.focus(); input.value = 'typed-secret'; typing({ isTrusted: true, target: input });
+      expect(shadow.querySelector('.panel')).toBeNull();
+      expect(input.value).toBe('typed-secret');
+    } else {
+      const label = mode === 'cancel' ? 'Cancel' : 'second@example.test';
+      await click(Array.from(shadow.querySelectorAll('button')).find(button => button.textContent === label)!);
+      expect(shadow.host.isConnected).toBe(false);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe('unchanged-secret');
+      expect(bridge.invoke.mock.calls.filter(([channel]) => channel.endsWith('save-field'))).toHaveLength(mode === 'cancel' ? 1 : 2);
+      if (mode === 'choose') expect(bridge.invoke).toHaveBeenLastCalledWith('personal-data-autofill-save-field', expect.objectContaining({ username: 'second@example.test', value: 'unchanged-secret', secret: true }));
+    }
+  } finally { dispose(); attach.mockRestore(); on.mockRestore(); documentOn.mockRestore(); document.body.innerHTML = ''; }
 });
 
 it('offers autofill on matching fields and passwords, and removes it when disabled', async () => {

@@ -1,5 +1,18 @@
 export const whatsNew = [
   {
+    version: '1.0.56', date: '2026-12-16', title: 'A calmer, more solid browser',
+    highlights: [
+      ['Pages as clean panels', 'Websites and side panels share one quiet frame and header. Drag panels to any side, keep up to six websites side by side, resize them reliably, or minimize a page to a small preview.'],
+      ['AI works without interrupting you', 'AI opens and uses its tabs in the background. Your current tab stays in front and your typing stays where it is. The browser comes forward only when you ask to see a tab or your decision is needed.'],
+      ['A better Ctrl+Tab', 'Recent tabs appear in an even grid with larger previews, page names and groups. The shortcut also works from side panels and the inspector, across spaces and after a restart.'],
+      ['Notes and to-dos together', 'Every checkbox in a note is a to-do, dated today unless you change or remove the date. Snooze suggestions from their menu. This replaces separate to-do reminders. Tables add rows and columns from any edge.'],
+      ['Faster search', 'Space search and the address bar complete websites as you type and can offer suggestions from your search engine. Turn Search suggestions off in Preferences; private windows never send what you type for suggestions.'],
+      ['A tidier space sidebar', 'Search uses the full header width. Favorites can switch between icons and a list to fit the sidebar, with Undo when it changes, and a clear line separates them from your groups.'],
+      ['Take a tour', 'Browser options → Take a tour highlights useful features on the real controls, with your own shortcuts.'],
+      ['Developer commits work again', 'Committing from the Developer page is fixed.'],
+    ],
+  },
+  {
     version: '1.0.55', date: '2026-12-15', title: 'Project knowledge and clearer Developer tools',
     highlights: [
       ['Keep project knowledge alongside your code', 'Linked projects can keep durable facts, decisions and public links in .kudium/project.md, referenced by the workspace JSON and AGENTS.md. Chat and project tools read scoped notes, and AI instructions encourage verified updates while preserving existing notes.'],

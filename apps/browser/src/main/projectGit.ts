@@ -362,9 +362,6 @@ async function scanRepositories(
         ? [{ path: '', name: path.basename(linked) }]
         : [],
   };
-  const compareRoots = (a: { path: string }, b: { path: string }) =>
-    (a.path ? a.path.split('/').length : 0) -
-      (b.path ? b.path.split('/').length : 0) || a.path.localeCompare(b.path);
   const publish = () =>
     onCatalog({
       ...result,
@@ -1180,6 +1177,10 @@ async function commitInput(
     parts.push('[Additional staged files omitted by the 50-file limit]');
   return redactCommitData(parts.join('\n\n'));
 }
+/** Parents first, then by name. The review version depends on this one order. */
+const compareRoots = (a: { path: string }, b: { path: string }) =>
+  (a.path ? a.path.split('/').length : 0) -
+    (b.path ? b.path.split('/').length : 0) || a.path.localeCompare(b.path);
 const reviewedWorkspaces = new Map<
   string,
   {
@@ -1229,7 +1230,9 @@ function rememberWorkspace(
   input: WorkspaceRoot[],
   notice?: string,
 ) {
-  const roots = input.map((root) => ({ ...root, state: { ...root.state } }));
+  const roots = input
+    .map((root) => ({ ...root, state: { ...root.state } }))
+    .sort(compareRoots);
   for (const root of roots) {
     const keep = (file: ProjectGitFile) =>
       !roots.some((child) => {
@@ -1392,7 +1395,6 @@ async function progressiveStatus(
           catalog.notice ||
           'No Git repositories found in this folder.',
       );
-    roots.sort((a, b) => a.path.localeCompare(b.path));
     const snapshot = rememberWorkspace(
       linked,
       roots,

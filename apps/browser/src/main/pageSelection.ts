@@ -17,8 +17,9 @@ export function savePageSelection(kind: 'note' | 'today' | 'append', text: strin
     const vault=passwordVault();
     if(!vault.isOrdinaryNote(target.id)) throw new Error('The current note is unavailable.');
     const note=vault.edit(target.id,target.scope);
-    if((target.kind==='todo') !== !!note.todo) throw new Error('The current note changed.');
-    if(note.todo) return addTodo(title,false,target.scope,target.id,undefined,undefined,long ? undefined : plainText === undefined ? undefined : selection,undefined,long ? selection : undefined);
+    // A checklist gains a task; a written note gains the text itself.
+    if(target.kind==='todo' && !note.todo) throw new Error('The current note changed.');
+    if(target.kind==='todo') return addTodo(title,false,target.scope,target.id,undefined,undefined,long ? undefined : plainText === undefined ? undefined : selection,undefined,long ? selection : undefined);
     vault.save({...note,notes:[note.notes,selection].filter(Boolean).join('\n\n')},target.scope);
     return {recordId:note.id};
   }

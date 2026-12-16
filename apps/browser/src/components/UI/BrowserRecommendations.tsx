@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Cloud, Download, Palette, Keyboard, Leaf, Globe, Sparkles, Blocks } from 'lucide-react';
 import { HookIcon } from './HookIcon';
+import { SuggestionMenu } from './SuggestionMenu';
 import { browser } from '../../browser/client';
 import { useSyncSuggestionEligibility } from './AccountSyncSuggestion';
 
@@ -54,22 +55,28 @@ export function BrowserRecommendations({ onMarketplace }: { onMarketplace: () =>
   const introduced = Math.min(recommendations.length, 3 + Math.floor(Math.max(0, now - state.started) / day) * 2);
   const item = recommendations.slice(0, introduced).find(item => !state.done.includes(item.id) && (item.id !== 'sync' || syncEligible));
   if (now < state.hiddenUntil || !item) return null;
-  return <section className="browser-recommendations" aria-label="Discover Kudium">
+  const done = () => save({ ...read(), done: [...new Set([...read().done, ...state.done, item.id])] });
+  const later = () => save({ ...state, hiddenUntil: Date.now() + 3 * day });
+  const open = async () => {
+    try {
+      if (item.id === 'hooks') { if (!onMarketplace()) { setError('Select an unlocked tab to explore the marketplace.'); return; } }
+      else await browser.preferences('open', { section: item.section });
+      setError(''); done();
+    } catch { setError('Could not open this feature. Please try again.'); }
+  };
+  return <SuggestionMenu actions={() => [
+    [{ label: item.action, run: open }],
+    [{ label: 'Not Now', sublabel: 'Returns in 3 days', run: later }, { label: 'Don’t Suggest This Again', run: done }],
+  ]}><section className="browser-recommendations" aria-label="Discover Kudium">
     <div className="recommendation-stack">
       <article className="onboarding-suggestion recommendation-card" data-front key={item.id}>
         <item.icon size={16} aria-hidden="true" /><div><strong>{item.title}</strong><p>{item.description}</p>
-          <div className="recommendation-actions"><button type="button" onClick={async () => {
-            try {
-              if (item.id === 'hooks') { if (!onMarketplace()) { setError('Select an unlocked tab to explore the marketplace.'); return; } }
-              else await browser.preferences('open', { section: item.section });
-              setError(''); save({ ...read(), done: [...new Set([...read().done, ...state.done, item.id])] });
-            } catch { setError('Could not open this feature. Please try again.'); }
-          }}>{item.action}</button>
-            <button className="recommendation-later" type="button" title="Hide recommendations for 3 days" onClick={() => save({ ...state, hiddenUntil: Date.now() + 3 * day })}>Later</button>
+          <div className="recommendation-actions"><button type="button" onClick={open}>{item.action}</button>
+            <button className="recommendation-later" type="button" title="Hide recommendations for 3 days" onClick={later}>Later</button>
           </div>
         </div>
       </article>
     </div>
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </section></SuggestionMenu>;
 }

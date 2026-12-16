@@ -304,8 +304,11 @@ function SetupOptions() {
 export function BrowserOnboarding({
   onComplete,
   onAction,
+  onShowAround,
 }: {
   onComplete: () => Promise<void> | void;
+  /** Finish here, then point out the same features in the real window. */
+  onShowAround?: () => void;
   onAction?: (action: OnboardingAction) => Promise<void> | void;
 }) {
   const [index, setIndex] = useState(0);
@@ -335,7 +338,7 @@ export function BrowserOnboarding({
     if (!busy)
       setIndex(Math.max(0, Math.min(onboardingSteps.length - 1, next)));
   }
-  async function finish(action?: OnboardingAction) {
+  async function finish(action?: OnboardingAction, showAround = false) {
     if (finishing.current) return;
     finishing.current = true;
     setBusy(true);
@@ -343,6 +346,7 @@ export function BrowserOnboarding({
     try {
       await onComplete();
       if (action) await onAction?.(action);
+      if (showAround) onShowAround?.();
     } catch (failure) {
       if (live.current)
         setError(
@@ -543,6 +547,16 @@ export function BrowserOnboarding({
             </button>
           ))}
         </nav>
+        {onShowAround && index === onboardingSteps.length - 1 && (
+          <button
+            type="button"
+            className="onboarding-skip onboarding-show-around"
+            disabled={busy}
+            onClick={() => void finish(undefined, true)}
+          >
+            Show me around
+          </button>
+        )}
         <button
           type="button"
           className="browser-onboarding-primary"

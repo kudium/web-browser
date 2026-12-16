@@ -25,7 +25,15 @@ Developer project links reuse the existing file preview/editor and shared Git re
 
 Workspace JSON changes use event-driven folder watchers and the existing project attention popover for an in-place review. Safe project metadata can refresh immediately; changed scripts and terminal definitions remain pending until approved. Validation reports line and column numbers. Loading project definitions does not execute commands, and existing running terminals retain their directories.
 
-Auto-collapse is an Appearance preference with a one-hour default, custom minute durations, End of day and Never. It changes group expansion only and protects active groups. Its scheduler shares the reminder system’s single-deadline timer, with no polling or filesystem reads while waiting.
+Auto-collapse is an Appearance preference with a one-hour default, custom minute durations, End of day and Never. It changes group expansion only and protects active groups. Its scheduler keeps one timer for the next deadline, with no polling or filesystem reads while waiting.
+
+Notes and to-dos are one feature. A note is a Markdown document whose checkboxes are tasks (`apps/browser/src/browser/noteDocument.ts`). Each task has at most one day: today by default, changeable or removable, and it stays in Today and suggestions until done. Timed to-do reminders were removed in favor of this single date. See `apps/browser/docs/specs/todos-and-suggestions.md`.
+
+Websites can sit side by side as page panels: an ordered, resizable list of up to six, at least 240px each (`apps/browser/src/utils/splitView.ts`). Websites stay together; side panels can be dragged to any side or order around them. See `apps/browser/docs/specs/panel-frames.md`.
+
+AI work stays in the background. It never changes the selected tab or takes keyboard focus unless the user asked to see a tab (`show: true`) or their attention is needed (hand-off, approval); other news uses a toast. Page views are created with `focusOnNavigation: false`, and only the page the user is on takes focus when it loads. See `apps/browser/docs/mcp-connector.md`.
+
+Favorites layout defaults to Automatic: icons in a narrow sidebar, a list when it is wide enough, with an Undo toast when it switches.
 
 ## Brand and communication
 

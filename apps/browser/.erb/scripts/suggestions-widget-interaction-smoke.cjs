@@ -20,7 +20,7 @@ await require('esbuild').build({
     window.electron={passwordManager:async request=>{
       if(request.action==='todoChange'){window.changes.push(request);return new Promise((resolve,reject)=>{window.finish=resolve;window.fail=()=>reject(new Error('Could not save task'));});}
       return [];
-    },siteDeveloper:{onSuggestionsChanged:()=>()=>{}},setReminderTask:async()=>{}};
+    },siteDeveloper:{onSuggestionsChanged:()=>()=>{}}};
     window.changes=[];window.opened=0;window.addEventListener('kudiumbrowser-open-note',()=>window.opened++);
     function Fixture(){const [expanded,setExpanded]=React.useState(true);window.collapse=()=>setExpanded(false);return <Theme appearance={window.appearance}><main className="workspace" style={{height:'100vh'}}><aside className="workspace-sidebar" style={{width:window.sidebarWidth,minWidth:0,height:'100vh',padding:8,boxSizing:'border-box'}}><header className="sidebar-navigation">Window chrome</header><div style={{flex:1}}/><SuggestionsWidget expanded={expanded} onHide={()=>setExpanded(false)}><ActionSuggestions onMarketplace={()=>true}/></SuggestionsWidget><footer className="sidebar-bottom">Workspace</footer></aside></main></Theme>}
     createRoot(document.getElementById('root')).render(<Fixture/>);

@@ -48,6 +48,8 @@ export class AIActivityLayer {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        // A decoration must never take the keyboard from the page.
+        focusOnNavigation: false,
       },
     });
     this.view = view;

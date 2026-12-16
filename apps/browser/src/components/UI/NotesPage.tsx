@@ -1,6 +1,15 @@
 import type { NotesScopeRequest } from '../../browser/sidebarActions';
 import { lastNoteView, rememberNoteView } from './lastNoteView';
-import { TodoList, TodayTodos } from './TodoList';
+import { TodayTodos } from './TodoList';
+import { TodoDatePicker } from './TodoDatePicker';
+import type { NoteTaskAnchor } from './noteTaskItem';
+import { localDay, type TodoItem } from '../../browser/todos';
+import {
+  describeDocument,
+  documentTasks,
+  expandNote,
+  splitNote,
+} from '../../browser/noteDocument';
 import { takeTodoNavigation } from './noteNavigation';
 import {
   RenderErrorBoundary,
@@ -8,7 +17,6 @@ import {
 } from './RenderErrorBoundary';
 import { AssistantPageHeader } from './AssistantPageHeader';
 import { ChromeIconButton } from './ChromeIconButton';
-import { EditorViewSwitch } from './EditorViewSwitch';
 /* Native controls have visible or accessible labels. */
 /* eslint-disable react/require-default-props, jsx-a11y/label-has-associated-control */
 import {
@@ -31,16 +39,15 @@ import {
   Trash2,
   Minus,
   Plus,
-  Bold,
-  Italic,
-  Code,
-  Heading,
-  List,
-  MoreHorizontal,
+  ALargeSmall,
+  Check,
+  Copy,
+  ListChecks,
+  SlidersHorizontal,
   LockKeyhole,
   FileText,
-  StickyNotePlus,
-  ListPlus,
+  SquarePen,
+  Table,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { useAIPagePreference } from '../../utils/useAIPagePreference';
@@ -54,13 +61,18 @@ import { GroupPicker } from './GroupPicker';
 import { HistorySearchInput } from './HistorySearchInput';
 import { NotesHistoryList } from './NotesHistoryList';
 import { useAssistantPanelVisible, useAssistantPanelDocument } from './AssistantPanelContext';
-import type { NoteEditorHandle, NoteFormat } from './MarkdownNoteEditor';
+import type { NoteEditorHandle } from './MarkdownNoteEditor';
 
 const MarkdownNoteEditor = lazy(() =>
   import('./MarkdownNoteEditor').then((module) => ({
     default: module.MarkdownNoteEditor,
   })),
 );
+
+/** Detects a note changed elsewhere without comparing editor formatting. */
+const ignoreSelection = () => {};
+const signature = (item?: Pick<VaultItem, 'notes' | 'todo'>) =>
+  JSON.stringify([item?.notes || '', item?.todo?.items || []]);
 
 export function NotesPage({
   tabs = [],
@@ -83,8 +95,38 @@ export function NotesPage({
   const [notes, setNotes] = useState<VaultSummary[]>([]);
   const [draft, setDraft] = useState<VaultItem>();
   const [externalNoteRevision,setExternalNoteRevision]=useState(0);
+  /** `draft.notes` is the document; its task records are kept beside it. */
   const currentDraft = useRef<VaultItem | undefined>(undefined);
   currentDraft.current = draft;
+  const [tasks, setTasks] = useState<TodoItem[]>([]);
+  const knownTasks = useRef<TodoItem[]>([]);
+  const retiredTasks = useRef<TodoItem[]>([]);
+  const stored = useRef('');
+  const storedText = useRef('');
+  const rememberTasks = (items: TodoItem[]) => {
+    knownTasks.current = items;
+    setTasks(items);
+  };
+  const openDocument = (item: VaultItem): VaultItem => {
+    stored.current = signature(item);
+    storedText.current = item.notes || '';
+    rememberTasks(documentTasks(item.notes || '', item.todo?.items));
+    return {
+      ...item,
+      notes: expandNote(item.notes || '', item.todo?.items),
+    };
+  };
+  const [scheduling, setScheduling] = useState<{
+    task: TodoItem;
+    anchor: NoteTaskAnchor;
+  }>();
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const [hideCompleted, setHideCompleted] = useAIPagePreference(
+    'noteHideCompleted',
+    false,
+  );
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState(
     scopeRequest?.scope || initialScope || 'all',
@@ -106,7 +148,6 @@ export function NotesPage({
     if (!historyPinned || (width > 0 && width < 540)) setHistoryOpen(false);
   };
   const historyToggle = useRef<HTMLButtonElement>(null);
-  const [textSelected, setTextSelected] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -145,15 +186,20 @@ export function NotesPage({
     } else if (editor.current) editor.current.focusStart();
     else pendingBodyFocus.current = true;
   };
+  const startInBody = useRef(false);
   useEffect(() => {
     pendingBodyFocus.current = false;
-    if (
-      currentDraft.current &&
-      !currentDraft.current.todo &&
-      !currentDraft.current.title
-    )
+    if (startInBody.current) {
+      startInBody.current = false;
+      focusBody();
+    } else if (currentDraft.current && !currentDraft.current.title)
       titleInput.current?.focus();
   }, [draft?.id]);
+  const documentState = useMemo(
+    () => describeDocument(draft?.notes || ''),
+    [draft?.notes],
+  );
+  const checklist = documentState.checklist;
   const groups = useMemo(
     () =>
       Array.from(
@@ -215,10 +261,10 @@ export function NotesPage({
   }, [refresh]);
   useEffect(() => {
     const target = panelVisible && !dirty && !busy && draft && notes.some(note=>note.id===draft.id) && !draft.sensitive
-      ? {id:draft.id,scope:draft.scope,kind:draft.todo ? 'todo' as const : 'note' as const} : undefined;
+      ? {id:draft.id,scope:draft.scope,kind:checklist && tasks.length ? 'todo' as const : 'note' as const} : undefined;
     window.electron.setActiveNote?.(target);
     return () => window.electron.setActiveNote?.(undefined);
-  },[panelVisible,dirty,busy,draft?.id,draft?.scope,!!draft?.todo,draft?.sensitive,notes]);
+  },[panelVisible,dirty,busy,draft?.id,draft?.scope,checklist && !!tasks.length,draft?.sensitive,notes]);
   useEffect(() => {
     if(!panelVisible) return;
     let alive=true;
@@ -232,8 +278,11 @@ export function NotesPage({
       try {
         const updated=await window.electron.passwordManager({action:'edit',id:note.id,scope:note.scope}) as VaultItem;
         if(alive && revision===generation && currentDraft.current?.id===note.id && currentDraft.current?.scope===note.scope && version===editVersion.current) {
-          if(updated.notes !== currentDraft.current?.notes) setExternalNoteRevision(value=>value+1);
-          setDraft(updated);
+          if(signature(updated) === stored.current) setDraft(current => current && { ...updated, notes: current.notes });
+          else {
+            setDraft(openDocument(updated));
+            setExternalNoteRevision(value=>value+1);
+          }
         }
       } catch { /* A deleted or locked target must not overwrite the editor. */ }
     });
@@ -241,29 +290,75 @@ export function NotesPage({
   },[refresh,dirty,busy,panelVisible]);
   const save = useCallback(async () => {
     if (!draft || !dirty) return;
-    if (!draft.title.trim() && !draft.notes?.trim() && !draft.todo?.items.length) { setDirty(false); return; }
+    const saved = notes.find((note) => note.id === draft.id);
+    if (!saved && !draft.title.trim() && documentState.empty) {
+      setDirty(false);
+      return;
+    }
     const version = editVersion.current;
     const epoch = privacyEpoch.current;
-    const latest = draft.todo && notes.some(note => note.id === draft.id)
-      ? ((await window.electron.passwordManager({
-          action: 'edit',
-          id: draft.id,
-          scope: draft.scope,
-        })) as VaultItem)
-      : undefined;
+    const known = knownTasks.current;
+    // Today and AI may have changed these tasks while this was open.
+    const latest =
+      saved && (known.length || draft.todo || saved.noteType === 'todo')
+        ? ((await window.electron.passwordManager({
+            action: 'edit',
+            id: draft.id,
+            scope: draft.scope,
+          })) as VaultItem)
+        : undefined;
+    const parts = splitNote(draft.notes || '', known, {
+      latest: latest?.todo?.items || [],
+      retired: retiredTasks.current,
+      // A locked note never reaches Today, so its tasks start without a date.
+      day: draft.sensitive ? undefined : localDay(),
+      written: storedText.current,
+    });
+    const list = latest?.todo || draft.todo;
+    const { todo: _records, ...written } = draft;
+    const item: VaultItem = {
+      ...written,
+      notes: parts.notes,
+      ...(parts.items.length || list?.inbox || list?.sourceKey
+        ? { todo: { ...list, items: parts.items } }
+        : {}),
+      title: draft.title.trim() || 'Untitled note',
+    };
     await window.electron.passwordManager({
       action: 'save',
       scope: draft.scope,
-      item: {
-        ...draft,
-        ...(latest?.todo ? { todo: latest.todo } : {}),
-        title: draft.title.trim() || 'Untitled note',
-      },
+      item,
     });
     if (epoch !== privacyEpoch.current) return;
+    if (currentDraft.current?.id === draft.id) {
+      const changedElsewhere =
+        !!latest && signature(latest) !== stored.current;
+      retiredTasks.current = [
+        ...known.filter(
+          (task) => !parts.items.some((entry) => entry.id === task.id),
+        ),
+        ...retiredTasks.current,
+      ].slice(0, 100);
+      stored.current = signature(item);
+      storedText.current = item.notes || '';
+      if (version === editVersion.current && changedElsewhere) {
+        const title = currentDraft.current.title;
+        setDraft({ ...openDocument(item), title });
+        setExternalNoteRevision((value) => value + 1);
+      } else {
+        rememberTasks(parts.shown);
+        setDraft(
+          (current) =>
+            current && {
+              ...current,
+              todo: item.todo,
+            },
+        );
+      }
+    }
     if (version === editVersion.current) setDirty(false);
     await refresh();
-  }, [draft, dirty, refresh, notes]);
+  }, [draft, dirty, refresh, notes, documentState.empty]);
   const run = useCallback(
     async (work: () => Promise<void>) => {
       if (busy) return;
@@ -334,12 +429,14 @@ export function NotesPage({
         username: '',
         password: '',
         fields: [],
-        notes: '',
-        ...(todo ? { todo: { items: [] } } : {}),
+        notes: todo ? '- [ ] ' : '',
         sensitive: false,
         allowAI: false,
       };
-      setDraft(item);
+      startInBody.current = todo;
+      retiredTasks.current = [];
+      setFocusTask(undefined);
+      setDraft(openDocument(item));
       setDirty(false);
       await refresh();
       revealEditor();
@@ -357,11 +454,126 @@ export function NotesPage({
     await refresh();
   });
   const create = () => createTyped(false);
-  const createTodo = () => createTyped(true);
-  const noteCreateActions = <>
-    <ChromeIconButton icon={StickyNotePlus} label="New note" disabled={busy} onClick={create} />
-    <ChromeIconButton icon={ListPlus} label="New to-do" disabled={busy} onClick={createTodo} />
-  </>;
+  const noteCreateActions = (
+    <ChromeIconButton
+      icon={SquarePen}
+      label="New note"
+      disabled={busy}
+      onClick={create}
+    />
+  );
+  /** Tasks have IDs once saved, so scheduling first settles the text. */
+  const scheduleTask = (index: number, anchor: NoteTaskAnchor) =>
+    run(async () => {
+      await save();
+      const task = knownTasks.current[index];
+      if (task) setScheduling({ task, anchor });
+    });
+  const changeTasks = async (
+    work: (note: VaultItem) => Promise<unknown>,
+  ): Promise<boolean> => {
+    let done = false;
+    await run(async () => {
+      await save();
+      const note = currentDraft.current;
+      if (!note) return;
+      await work(note);
+      const updated = (await window.electron.passwordManager({
+        action: 'edit',
+        id: note.id,
+        scope: note.scope,
+      })) as VaultItem;
+      if (currentDraft.current?.id !== note.id) return;
+      const opened = openDocument(updated);
+      setDraft(opened);
+      // A date alone leaves the words, and so the editor, untouched.
+      if (opened.notes !== note.notes)
+        setExternalNoteRevision((value) => value + 1);
+      await refresh();
+      done = true;
+    });
+    return done;
+  };
+  const planned = tasks.some((task) => !task.completedAt && task.today);
+  /** One switch turns a to-do list into a plain list, and back. */
+  const planList = (on: boolean) =>
+    changeTasks(async (note) => {
+      const item = (await window.electron.passwordManager({
+        action: 'edit',
+        id: note.id,
+        scope: note.scope,
+      })) as VaultItem;
+      const day = localDay();
+      await window.electron.passwordManager({
+        action: 'save',
+        scope: note.scope,
+        item: {
+          ...item,
+          todo: item.todo && {
+            ...item.todo,
+            items: item.todo.items.map((task, index) => {
+              if (task.completedAt || (on && task.today)) return task;
+              const { today: _day, todayOrder: _order, ...plain } = task;
+              return on
+                ? { ...plain, today: day, todayOrder: Date.now() + index }
+                : plain;
+            }),
+          },
+        },
+      });
+    });
+  const deleteCompleted = async () => {
+    const count = documentState.completed;
+    if (
+      !(await browser.confirm({
+        message: `Delete ${count} completed ${count === 1 ? 'task' : 'tasks'}?`,
+        detail: 'Only checked tasks in this note are removed.',
+        confirm: 'Delete',
+      }))
+    )
+      return;
+    await changeTasks(async (note) => {
+      const completed = knownTasks.current.filter((task) => task.completedAt);
+      if (completed.length)
+        await window.electron.passwordManager({
+          action: 'todoDeleteCompleted',
+          tasks: completed.map((task) => ({
+            noteId: note.id,
+            taskId: task.id,
+            scope: note.scope,
+          })),
+        });
+    });
+  };
+  const copyNote = async () => {
+    const note = currentDraft.current;
+    if (!note) return;
+    const text = [note.title && `# ${note.title}`, note.notes]
+      .filter(Boolean)
+      .join('\n\n');
+    const target = panelDocument.defaultView || window;
+    try {
+      const html = editor.current?.html();
+      if (html && target.ClipboardItem) {
+        const heading = panelDocument.createElement('h1');
+        heading.textContent = note.title;
+        await target.navigator.clipboard.write([
+          new target.ClipboardItem({
+            'text/plain': new Blob([text], { type: 'text/plain' }),
+            'text/html': new Blob(
+              [note.title ? heading.outerHTML + html : html],
+              { type: 'text/html' },
+            ),
+          }),
+        ]);
+      } else await target.navigator.clipboard.writeText(text);
+      setCopied(true);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setError('Could not copy this note.');
+    }
+  };
   const openToday = () =>
     run(async () => {
       restoredView.current = true;
@@ -401,7 +613,8 @@ export function NotesPage({
       const opened = item as VaultItem;
       rememberNoteView(scope, opened.id);
       setShowToday(false);
-      setDraft(opened);
+      retiredTasks.current = [];
+      setDraft(openDocument(opened));
       setDirty(false);
       revealEditor();
       if (opened.asRead === false) {
@@ -418,7 +631,7 @@ export function NotesPage({
     const open = (event: Event) => {
       directNavigation.current = true;
       const navigation = takeTodoNavigation();
-      if (navigation) setFocusTask(navigation.taskId);
+      setFocusTask(navigation?.taskId);
       const id = navigation?.id || (event as CustomEvent<string>).detail;
       window.electron
         .passwordManager({ action: 'notes' })
@@ -483,14 +696,11 @@ export function NotesPage({
     await run(async () => {
       const epoch = privacyEpoch.current;
       await save();
-      const item =
-        currentDraft.current?.id === note.id && !currentDraft.current.todo
-          ? currentDraft.current
-          : ((await window.electron.passwordManager({
-              action: 'edit',
-              id: note.id,
-              scope: note.scope,
-            })) as VaultItem);
+      const item = (await window.electron.passwordManager({
+        action: 'edit',
+        id: note.id,
+        scope: note.scope,
+      })) as VaultItem;
       if (epoch !== privacyEpoch.current) return;
       await window.electron.passwordManager({
         action: 'save',
@@ -561,62 +771,53 @@ export function NotesPage({
         ) : (
           <h2>Notes</h2>
         )}
-        {!historyOpen && groupFilter}
+        {/* An open note shows its place in Note options instead. */}
+        {!historyOpen && !draft && groupFilter}
         <div className="notes-toolbar-spacer" />
+        {draft && !markdownMode && (
+          // Only keeps the caret in place; the buttons inside do the work.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+          <div
+            className="notes-tools"
+            role="group"
+            aria-label="Formatting"
+            // Keep the caret where the format will apply.
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <ChromeIconButton
+              icon={ALargeSmall}
+              label="Text format"
+              aria-haspopup="menu"
+              onClick={() => editor.current?.showFormatMenu()}
+            />
+            <ChromeIconButton
+              icon={ListChecks}
+              label="Checklist"
+              onClick={() => editor.current?.format('checklist')}
+            />
+            <ChromeIconButton
+              icon={Table}
+              label="Table"
+              onClick={() => editor.current?.format('table')}
+            />
+          </div>
+        )}
+        {draft && (
+          <ChromeIconButton
+            icon={copied ? Check : Copy}
+            label={copied ? 'Copied' : 'Copy note'}
+            onClick={copyNote}
+          />
+        )}
         {!historyOpen && noteCreateActions}
         {draft && (
           <>
-            {!draft.todo && (
-              <EditorViewSwitch
-                label="Change note view"
-                value={markdownMode ? 'markdown' : 'visual'}
-                onChange={(view) => {
-                  setMarkdownMode(view === 'markdown');
-                  setTextSelected(false);
-                }}
-              />
-            )}
             <Popover.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
               <Popover.Trigger>
-                <ChromeIconButton icon={MoreHorizontal} label="Note options" />
+                <ChromeIconButton icon={SlidersHorizontal} label="Note options" />
               </Popover.Trigger>
-              <PanelPopoverContent className="notes-options-popup" size="1">
+              <PanelPopoverContent className="notes-options-popup" size="1" collisionPadding={8}>
                 <div className="notes-display-options">
-                  {!draft.todo && !markdownMode && (
-                    <div
-                      className="notes-format"
-                      aria-label={
-                        textSelected
-                          ? 'Format selected text'
-                          : 'Note formatting'
-                      }
-                    >
-                      {[
-                        [Bold, 'Bold', 'bold'],
-                        [Italic, 'Italic', 'italic'],
-                        [Heading, 'Heading', 'heading'],
-                        [List, 'List', 'list'],
-                        [Code, 'Code snippet', 'code'],
-                      ].map(([Icon, label, command]) => {
-                        const Glyph = Icon as typeof Bold;
-                        return (
-                          <IconButton
-                            size="1"
-                            variant="ghost"
-                            key={String(label)}
-                            aria-label={String(label)}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => {
-                              editor.current?.format(command as NoteFormat);
-                              setOptionsOpen(false);
-                            }}
-                          >
-                            <Glyph size={14} />
-                          </IconButton>
-                        );
-                      })}
-                    </div>
-                  )}
                   <div className="notes-font-size">
                     <span>Text size</span>
                     <IconButton
@@ -651,6 +852,25 @@ export function NotesPage({
                       <Plus size={14} />
                     </IconButton>
                   </div>
+                  {!draft.sensitive && tasks.some((task) => !task.completedAt) && (
+                    <label className="notes-option-row">
+                      <span>Show tasks in Today</span>
+                      <Switch
+                        size="1"
+                        checked={planned}
+                        disabled={busy}
+                        onCheckedChange={planList}
+                      />
+                    </label>
+                  )}
+                  <label className="notes-option-row">
+                    <span>Edit as Markdown</span>
+                    <Switch
+                      size="1"
+                      checked={markdownMode}
+                      onCheckedChange={setMarkdownMode}
+                    />
+                  </label>
                   {markdownMode && (
                     <label className="notes-option-row">
                       <span>Wrap text</span>
@@ -726,12 +946,19 @@ export function NotesPage({
                     run(async () => {
                       await save();
                       const sensitive = !draft.sensitive;
+                      const item = notes.some((note) => note.id === draft.id)
+                        ? ((await window.electron.passwordManager({
+                            action: 'edit',
+                            id: draft.id,
+                            scope: draft.scope,
+                          })) as VaultItem)
+                        : draft;
                       await window.electron.passwordManager({
                         action: 'save',
                         scope: draft.scope,
                         item: {
-                          ...draft,
-                          title: draft.title.trim() || 'Untitled note',
+                          ...item,
+                          title: item.title.trim() || 'Untitled note',
                           sensitive,
                         },
                       });
@@ -843,16 +1070,38 @@ export function NotesPage({
           {error}
         </div>
       )}
+      {/* A pointer shortcut only: the keyboard reaches the editor directly. */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div
-        className={`notes-editor ${showToday || draft?.todo ? 'notes-editor-todos' : ''}`}
+        className={`notes-editor ${showToday ? 'notes-editor-todos' : draft ? 'notes-document' : ''}`}
+        data-hide-completed={(draft && hideCompleted) || undefined}
         hidden={!draft && !showToday && historyOpen && !historyPinned}
         style={{ '--note-font-size': `${fontSize}px` } as CSSProperties}
+        onMouseDown={(event) => {
+          // The empty paper below the last line belongs to the writing.
+          if (!draft || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (markdownMode) sourceInput.current?.focus();
+          else editor.current?.focusEnd();
+        }}
       >
         {showToday ? (
-          <TodayTodos
-            scope={scope !== 'all' && scope !== 'browser' ? scope : undefined}
-            all={scope === 'all'}
-          />
+          <>
+            <div className="notes-today-heading">
+              <h1>Today</h1>
+              <p>
+                {new Date().toLocaleDateString(undefined, {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                })}
+              </p>
+            </div>
+            <TodayTodos
+              scope={scope !== 'all' && scope !== 'browser' ? scope : undefined}
+              all={scope === 'all'}
+            />
+          </>
         ) : draft ? (
           <>
             <textarea
@@ -889,29 +1138,7 @@ export function NotesPage({
                 }
               }}
             />
-            {draft.todo ? (
-              <TodoList
-                noteId={draft.id}
-                data={draft.todo}
-                initialNote={notes.some(note => note.id === draft.id) ? undefined : draft}
-                scope={draft.scope}
-                focusTask={focusTask}
-                onChanged={async () => {
-                  const id = draft.id;
-                  const item = (await window.electron.passwordManager({
-                    action: 'edit',
-                    id,
-                    scope: draft.scope,
-                  })) as VaultItem;
-                  setDraft((current) =>
-                    current?.id === id
-                      ? { ...current, todo: item.todo }
-                      : current,
-                  );
-                  await refresh();
-                }}
-              />
-            ) : markdownMode ? (
+            {markdownMode ? (
               <TextArea
                 key={draft.id}
                 ref={sourceInput}
@@ -980,13 +1207,53 @@ export function NotesPage({
                     key={draft.id}
                     ref={setEditorHandle}
                     onFocusTitle={focusTitle}
-                    onSelectionChange={setTextSelected}
+                    onSelectionChange={ignoreSelection}
+                    tasks={tasks}
+                    focusTask={focusTask}
+                    onSchedule={draft.sensitive ? undefined : scheduleTask}
                     markdown={draft.notes || ''}
                     externalRevision={externalNoteRevision}
                     onChange={(markdown) => update({ notes: markdown })}
                   />
                 </Suspense>
               </RenderErrorBoundary>
+            )}
+            {!!documentState.completed && !markdownMode && (
+              <footer className="notes-completed">
+                <span>{documentState.completed} completed</span>
+                <button
+                  type="button"
+                  aria-pressed={hideCompleted}
+                  onClick={() => setHideCompleted(!hideCompleted)}
+                >
+                  {hideCompleted ? 'Show' : 'Hide'}
+                </button>
+                <button type="button" disabled={busy} onClick={deleteCompleted}>
+                  Delete
+                </button>
+              </footer>
+            )}
+            {scheduling && (
+              <TodoDatePicker
+                key={scheduling.task.id}
+                title={scheduling.task.title}
+                date={scheduling.task.today}
+                anchor={scheduling.anchor}
+                disabled={busy}
+                onClose={() => setScheduling(undefined)}
+                onSave={(date) =>
+                  changeTasks((note) =>
+                    window.electron.passwordManager({
+                      action: 'todoChange',
+                      id: note.id,
+                      taskId: scheduling.task.id,
+                      scope: note.scope,
+                      change: 'schedule',
+                      date,
+                    }),
+                  )
+                }
+              />
             )}
           </>
         ) : historyOpen && historyPinned ? (

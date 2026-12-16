@@ -18,13 +18,13 @@ installPersonalDataAutofill({invoke:(...args)=>ipcRenderer.invoke(...args),on:(.
 `,loader:'ts',resolveDir:path.resolve(__dirname,'../..')},bundle:true,platform:'node',external:['electron'],outfile:preload,logLevel:'error'});
 buildSync({stdin:{contents:"export {autofillIdentity} from './src/main/passwordManager/autofillIdentity';export {deduplicateAutofill,compareAutofillPriority} from './src/browser/autofillPriority';",loader:'ts',resolveDir:path.resolve(__dirname,'../..')},bundle:true,platform:'node',outfile:path.join(directory,'dedup.cjs'),logLevel:'error'});
 const {autofillIdentity,deduplicateAutofill,compareAutofillPriority}=require(path.join(directory,'dedup.cjs'));
-let window, passwordRequests=0;let suggestions=[];
+let window, passwordRequests=0;let suggestions=[];let ambiguousSave=false;
 for(const suffix of ['enabled','focus','popup-position','position','records','browse-passwords','password','save-field']) ipcMain.handle(`personal-data-autofill-${suffix}`,async(_event,request)=>{
  if(['enabled','focus'].includes(suffix))return true;
  if(suffix==='records')return suggestions;
  if(suffix==='browse-passwords')return[{id:'saved',title:'Personal',username:'saved@example.com',origin:'https://other.example.com',sourceLabel:'Browser data',fields:[{name:'Password'}]}];
  if(suffix==='password'){passwordRequests++;assert.equal(request.id,'saved');return 'disposable-secret';}
- if(suffix==='save-field'){const result={saved:true};notifyAutofillSaved(_event.sender,result,'field');return result;}return null;
+ if(suffix==='save-field'){if(ambiguousSave&&!request.username)return{saved:false,needsAccount:true,accounts:['first@example.test','second@example.test']};const result={saved:true};notifyAutofillSaved(_event.sender,result,'field');return result;}return null;
 });
 ipcMain.handle('personal-data-login-identity',()=>true);
 ipcMain.handle('personal-data-autofill-secret',(_event,r)=>{assert.equal(r.fieldIndex,1);return 'disposable-form-secret';});
@@ -95,6 +95,29 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
   await query('shadow.querySelector(".copy-value").focus()');await capture('focus');assert.equal(await query('getComputedStyle(shadow.querySelector(".copy-value")).opacity'),'1');
   const bounds=await query('(()=>{const e=shadow.querySelector(".panel"),r=e.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,overflow:e.scrollWidth>e.clientWidth};})()');assert.ok(bounds.left>=0&&bounds.right<=bounds.viewport);assert.equal(bounds.overflow,false);
   await click('Array.from(shadow.querySelectorAll(".suggestion-card")).find(card=>card.querySelector(".account-source")?.textContent.includes("Sales · @sales")).querySelector(".saved-value")');await until('document.querySelector("#email").value==="sales@example.test"');assert.equal(await query('document.querySelector("#password").value'),'disposable-form-secret');assert.equal(await query('submissions'),0);
+ }
+ ambiguousSave=true;suggestions=[];
+ for(const theme of ['light','dark'])for(const width of [700,360]){
+  nativeTheme.themeSource=theme;window.setSize(width,560);
+  await window.loadURL('data:text/html,'+encodeURIComponent('<style>body{margin:24px;background:'+ (theme==='dark'?'#202225':'#fafafa')+';color:'+ (theme==='dark'?'#eee':'#202124')+';font:15px system-ui}input{box-sizing:border-box;width:100%;padding:12px;margin:12px 0}</style><form><label>Password<input id="password" type="password" value="disposable-new-secret" autocomplete="current-password"></label></form>'));
+  await click('document.querySelector("#password")');await until('!!shadow?.querySelector(".panel")');
+  await click('shadow.querySelector("[aria-label=\\\"Save input for this website\\\"]")');
+  await until('shadow.textContent.includes("Save password for which account?")');
+  assert.equal(await query('!!shadow.querySelector(".loading")'),false);
+  assert.ok(!(await query('shadow.textContent')).includes('disposable-new-secret'));
+  const account='Array.from(shadow.querySelectorAll("button")).find(button=>button.textContent==="second@example.test")';
+  window.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await wait(100);await query(account+'.focus()');await wait(150);assert.equal(await query('shadow.activeElement.textContent'),'second@example.test');
+  if(evidence)fs.writeFileSync(path.join(evidence,`${theme}-${width}-save-account-focus.png`),(await window.webContents.capturePage()).toPNG());
+  const bounds=await query('(()=>{const e=shadow.querySelector(".panel"),r=e.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,overflow:e.scrollWidth>e.clientWidth};})()');
+  assert.ok(bounds.left>=0&&bounds.right<=bounds.viewport);assert.equal(bounds.overflow,false);
+  const hoverPoint=await query('(()=>{const r=('+account+').getBoundingClientRect();return{x:Math.round(r.x+20),y:Math.round(r.y+r.height/2)}})()');window.webContents.sendInputEvent({type:'mouseMove',...hoverPoint});await wait(150);
+  if(evidence)fs.writeFileSync(path.join(evidence,`${theme}-${width}-save-account-hover.png`),(await window.webContents.capturePage()).toPNG());
+  await click('document.querySelector("#password")');await window.webContents.insertText('typed');await until('!shadow.querySelector(".panel")');
+  assert.ok((await query('document.querySelector("#password").value')).includes('typed'));
+  await click('document.querySelector("#password")');await until('!!shadow.querySelector(".panel")');
+  await click('shadow.querySelector("[aria-label=\\\"Save input for this website\\\"]")');await until('shadow.textContent.includes("Save password for which account?")');
+  await click(account);await until('!shadow.host.isConnected');assert.equal(await query('document.activeElement.id'),'password');
+  for(const toast of window.getChildWindows())toast.destroy();
  }
  console.log(JSON.stringify({passed:true,checks:['capture-phase password focus','reopen focused input after typing','lazy redacted password browsing','selected field only','save popup closes immediately', 'shared five-second toast countdown', 'confirmation expires automatically'],screenshot:'/tmp/kudium-autofill-password-browser.png'}));
 })().then(()=>finish(0)).catch(error=>{console.error(error);finish(1);});

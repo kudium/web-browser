@@ -108,6 +108,7 @@ it('has no active polling timer and reuses the renderer on resume', () => {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      focusOnNavigation: false,
     },
   });
   expect(view().setVisible).toHaveBeenLastCalledWith(true);

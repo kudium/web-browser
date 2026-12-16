@@ -1,3 +1,4 @@
+import { registerTabNavigationKeys } from './tabNavigationKeys';
 import { BrowserWindow, ipcMain, WebContentsView } from 'electron';
 import type { Session } from 'electron';
 import { capturePagePNG } from './aiScreenshot';
@@ -5,6 +6,7 @@ import { presentSnapshots, withinSnapshotDeadline } from './snapshotPresentation
 import type { BrowserSnapshot } from '../browser/contracts';
 import { clipSidebarPanelBounds } from '../browser/sidebarPanels';
 import { isWebsiteFullscreen } from './websiteFullscreen';
+import { PANEL_INNER_RADIUS } from '../browser/panelFrame';
 import type {
   SidebarPanelInfo,
   SidebarPanelRequest,
@@ -389,6 +391,7 @@ export class SidebarPanelRegistry {
       try {
         entry.view = entry.provider.createView();
         const view = entry.view;
+        registerTabNavigationKeys(view.webContents, () => this.window);
         const failed = () => {
           if (entry.view !== view) return;
           view.setVisible(false);
@@ -408,7 +411,7 @@ export class SidebarPanelRegistry {
           this.destroyView(view);
           entry.view = undefined;
         });
-        entry.view.setBorderRadius(8);
+        entry.view.setBorderRadius(PANEL_INNER_RADIUS);
         entry.view.setVisible(false);
         this.window.contentView.addChildView(entry.view);
       } catch {

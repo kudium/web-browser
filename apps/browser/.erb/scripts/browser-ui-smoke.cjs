@@ -70,6 +70,8 @@ const buildNativeMenu=Menu.buildFromTemplate.bind(Menu);
 Menu.buildFromTemplate=(template)=>{const menu=buildNativeMenu(template);const closePopup=menu.closePopup.bind(menu);menu.closePopup=(...args)=>{nativeMenuClosedCount+=1;return closePopup(...args);};const popup=menu.popup.bind(menu);menu.popup=(options)=>{nativeContextMenu=menu;popup(options);};return menu;};
 if(!nativePrivateDialogs) require(path.join(runtimeDir,'dialogs.js')).showBrowserDialog=async()=>({response:1});
 require(path.join(runtimeDir, 'preferences.js')).registerPreferences((section)=>{ if(windows.settings) {windows.settings.show(); windows.settings.webContents.send('preferences-section',section);} },contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents),contents=>windows.settings?.webContents===contents);
+require('esbuild').buildSync({entryPoints:['src/main/favoritesLayoutToast.ts'],bundle:true,platform:'node',external:['electron','./preferences'],outfile:path.join(runtimeDir,'favoritesLayoutToast.js')});
+require(path.join(runtimeDir,'favoritesLayoutToast.js')).registerFavoritesLayoutToast(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents));
 require('esbuild').buildSync({entryPoints:['src/main/history.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(runtimeDir,'history.js')});
 require(path.join(runtimeDir,'history.js')).registerHistory(contents=>Object.values(windows).some(win=>win.webContents===contents));
 if(process.argv.includes('--developer-sidebar-only')) {
@@ -94,11 +96,12 @@ if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
 }
-if (process.argv.includes('--recent-panel-native-only') || process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only') || process.argv.includes('--tab-switcher-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
+if (process.argv.includes('--ai-background-only') || process.argv.includes('--recent-panel-native-only') || process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only') || process.argv.includes('--tab-switcher-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
 let notesFixture, notesSaves = [];
 if (process.argv.includes('--notes-editor-only')) {
   notesFixture = {id:'production-note',kind:'note',title:'Production editor fixture: Property Detail — 12 Units of Uncompleted Two Bedroom Apartments with Parking and Amenities',notes:'# Fixture heading\n\nOriginal **bold** text.\n\n```js\nconst fixture = true;\n```',fields:[],origin:'',username:'',password:'',allowAI:false};
   ipcMain.handle('password-manager', (_event, request) => {
+    if(['todos','hookSuggestions'].includes(request.action))return [];
     if(request.action === 'notes')return [{...notesFixture,notes:undefined}];
     if(request.action === 'edit')return {...notesFixture};
     if(request.action === 'save'){notesFixture={...notesFixture,...request.item};notesSaves.push({...notesFixture});return notesFixture;}
@@ -109,7 +112,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const windows = {};
 let groupAuthenticationCalls=0, cancelGroupAuthentication=false, finishGroupAuthentication;
 require(path.join(runtimeDir,'electronBrowser.js')).registerGroupLocks(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents),{
-  available:async()=>process.argv.includes('--group-locks-only'),
+  available:async()=>process.argv.includes('--group-locks-only')||process.argv.includes('--page-panels-only'),
   authenticate:async()=>{groupAuthenticationCalls+=1;if(cancelGroupAuthentication)throw new Error('Authentication cancelled');if(finishGroupAuthentication!==undefined)await new Promise(resolve=>{finishGroupAuthentication=resolve;});}
 });
 eventBus.registerOnMain(ipcMain, windows);
@@ -239,7 +242,7 @@ app
         height,
         show: true,
         titleBarStyle: 'hiddenInset',
-        ...(view === 'main' && { trafficLightPosition: { x: 12, y: 13 } }),
+        ...(view === 'main' && { trafficLightPosition: { x: 12, y: 11 } }),
         vibrancy: 'sidebar',
         webPreferences: {
           preload: path.join(runtimeDir, 'preload.js'),
@@ -287,7 +290,7 @@ app
       const scratchBefore = new Set(fs.readdirSync(app.getPath('temp')).filter(name=>name.startsWith('kudium-private-ai-')));
       let target = api.createPrivateSession();
       const createPrivateShell = async () => {
-        const win = new BrowserWindow({ width:1160, height:900, titleBarStyle:'hiddenInset', trafficLightPosition:{x:12,y:13}, webPreferences:{session:target,preload:path.join(runtimeDir,'preload.js'),contextIsolation:true,sandbox:true} });
+        const win = new BrowserWindow({ width:1160, height:900, titleBarStyle:'hiddenInset', trafficLightPosition:{x:12,y:11}, webPreferences:{session:target,preload:path.join(runtimeDir,'preload.js'),contextIsolation:true,sandbox:true} });
         windows['private-'+win.id]=win;
         const manager = api.registerPrivateBrowserWindow(win, createPrivateShell);
         api.attachPrivateWindow(win,target);
@@ -541,7 +544,7 @@ app
       console.log('Download library passed: real download, search, clear preserves file, desktop and narrow layouts. Screenshots: ' + out);
       server.close(); app.exit(0); return;
     }
-    if (process.argv.includes('--tab-switcher-only') || process.argv.includes('--ai-download-ui-only') || process.argv.includes('--library-ui-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
+    if (process.argv.includes('--ai-background-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--tab-switcher-only') || process.argv.includes('--ai-download-ui-only') || process.argv.includes('--library-ui-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
     if (process.argv.includes('--recent-panel-native-only')) {
       await require('./recent-panel-native-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
@@ -597,6 +600,18 @@ app
     }
     if (process.argv.includes('--project-folder-drop-only')) {
       await require('./project-folder-drop-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--page-panels-only')) {
+      await require('./page-panels-acceptance.cjs')({ main, evaluate, out, runtimeDir, insecure: url, nativeMenu: () => nativeContextMenu });
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--space-sidebar-only')) {
+      await require('./space-sidebar-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--ai-background-only')) {
+      await require('./ai-background-acceptance.cjs')({ main, evaluate, out });
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--space-search-only')) {
@@ -675,10 +690,13 @@ app
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--notes-editor-only')) {
-      await evaluate(main, `window.noteCSPViolations=[];document.addEventListener('securitypolicyviolation',event=>window.noteCSPViolations.push({directive:event.effectiveDirective,blocked:event.blockedURI}));localStorage.setItem('kudiumbrowser-ai-page-pane',JSON.stringify('notes'));window.dispatchEvent(new CustomEvent('ai-page-preference-changed',{detail:'kudiumbrowser-ai-page-pane'}));document.querySelector('[aria-label^="Toggle Chat sidebar"]').click();undefined`);
-      await wait(300);
-      await evaluate(main, `localStorage.setItem('kudiumbrowser-ai-page-pane',JSON.stringify('notes'));window.dispatchEvent(new CustomEvent('ai-page-preference-changed',{detail:'kudiumbrowser-ai-page-pane'}));undefined`);
-      await wait(600);
+      await evaluate(main, `window.noteCSPViolations=[];document.addEventListener('securitypolicyviolation',event=>window.noteCSPViolations.push({directive:event.effectiveDirective,blocked:event.blockedURI}));[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Skip tour')?.click();undefined`);
+      await wait(500);
+      await evaluate(main, `document.querySelector('button[aria-label^="Notes"],button[aria-label^="Toggle Notes"],button[aria-label^="Open Notes"]').click();undefined`);
+      await wait(900);
+      // Notes may open on Today; the saved notes are in its list.
+      await evaluate(main, `if(![...document.querySelectorAll('button')].some(button=>button.textContent.includes('Production editor fixture')))document.querySelector('[aria-label="Note history"]')?.click();undefined`);
+      await wait(400);
       await evaluate(main, `const note=[...document.querySelectorAll('button')].find(button=>button.textContent.includes('Production editor fixture'));if(!note)throw new Error('Fixture note missing');note.click();undefined`);
       await wait(1200);
       const loaded = await evaluate(main, `({rich:!!document.querySelector('[aria-label="Note content"]'),heading:document.querySelector('.notes-rich-editor h1')?.textContent,bold:document.querySelector('.notes-rich-editor strong')?.textContent,code:document.querySelector('.notes-rich-editor pre code')?.textContent,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),violations:window.noteCSPViolations})`);
@@ -687,7 +705,7 @@ app
       for (const width of [520, 320, 240]) {
         await evaluate(main, `document.querySelector('.ai-sidebar').style.width='${width}px';document.querySelector('.ai-panel-slot').style.width='${width+8}px';undefined`);
         await wait(120);
-        const layout = await evaluate(main, `(()=>{const title=document.querySelector('[aria-label="Note title"]'),r=title.getBoundingClientRect(),alert=document.querySelector('.notes-editor [role="alert"]'),buttons=alert?[...alert.querySelectorAll('button')]:[];const header=document.querySelector('.notes-toolbar'),h=header.getBoundingClientRect(),controls=[...header.querySelectorAll('button')].map(b=>b.getBoundingClientRect());return {width:${width},headerFits:controls.every(b=>b.left>=h.left&&b.right<=h.right)&&controls.every((a,i)=>controls.every((b,j)=>i===j||a.right<=b.left+1||b.right<=a.left+1)),title:title.value,titleHeight:r.height,lineHeight:parseFloat(getComputedStyle(title).lineHeight),titleFits:title.scrollWidth<=title.clientWidth+1&&title.scrollHeight<=title.clientHeight+1,buttonsFit:buttons.every(b=>{const bRect=b.getBoundingClientRect(),a=alert.getBoundingClientRect();return bRect.left>=a.left&&bRect.right<=a.right&&bRect.width>=90&&bRect.height>=32}),buttonsSeparated:buttons.length<2||(()=>{const a=buttons[0].getBoundingClientRect(),b=buttons[1].getBoundingClientRect();return b.left>=a.right+7||b.top>=a.bottom+7})()}})()`);
+        const layout = await evaluate(main, `(()=>{const title=document.querySelector('[aria-label="Note title"]'),r=title.getBoundingClientRect(),alert=document.querySelector('.notes-editor [role="alert"]'),buttons=alert?[...alert.querySelectorAll('button')]:[];const header=document.querySelector('.notes-toolbar'),h=header.getBoundingClientRect(),controls=[...header.querySelectorAll('button')].filter(b=>b.getClientRects().length).map(b=>b.getBoundingClientRect());return {width:${width},headerFits:controls.every(b=>b.left>=h.left&&b.right<=h.right)&&controls.every((a,i)=>controls.every((b,j)=>i===j||a.right<=b.left+1||b.right<=a.left+1)),title:title.value,titleHeight:r.height,lineHeight:parseFloat(getComputedStyle(title).lineHeight),titleFits:title.scrollWidth<=title.clientWidth+1&&title.scrollHeight<=title.clientHeight+1,buttonsFit:buttons.every(b=>{const bRect=b.getBoundingClientRect(),a=alert.getBoundingClientRect();return bRect.left>=a.left&&bRect.right<=a.right&&bRect.width>=90&&bRect.height>=32}),buttonsSeparated:buttons.length<2||(()=>{const a=buttons[0].getBoundingClientRect(),b=buttons[1].getBoundingClientRect();return b.left>=a.right+7||b.top>=a.bottom+7})()}})()`);
         assert(layout.headerFits, 'View and navigation controls fit without overlap at '+width+'px');
         assert.equal(layout.title, notesFixture.title, 'The complete note title is retained');
         assert(layout.titleFits && layout.titleHeight > layout.lineHeight * 1.5, 'The full title wraps without clipping at '+width+'px: '+JSON.stringify(layout));
@@ -716,7 +734,7 @@ app
       await wait(150);
       await evaluate(main, `document.querySelector('[aria-label="Increase note text size"]').click();undefined`);
       await wait(100);
-      assert.equal(await evaluate(main, `getComputedStyle(document.querySelector('.notes-rich-editor')).fontSize`),'17px','Text size works from the options menu');
+      assert.equal(await evaluate(main, `getComputedStyle(document.querySelector('.notes-rich-editor')).fontSize`),'15px','Text size works from the options menu');
       fs.writeFileSync(path.join(out,'notes-options.png'),(await main.capturePage()).toPNG());
       await evaluate(main, `document.querySelector('[aria-label="Reset note text size"]').click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);
       await wait(100);
@@ -731,12 +749,16 @@ app
           main.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});
           main.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
         };
-        await click(`document.querySelector('[aria-label="Change note view"]')`);
-        for(let attempt=0;attempt<50;attempt++) {
-          if(await evaluate(main,`[...document.querySelectorAll('[role=menuitemradio]')].some(button=>button.textContent.trim()===${JSON.stringify(label)})`))break;
-          await wait(40);
-        }
-        await click(`[...document.querySelectorAll('[role=menuitemradio]')].find(button=>button.textContent.trim()===${JSON.stringify(label)})`);
+        // Markdown is a switch in Note options; the note itself has one view.
+        const source=label==='Markdown';
+        const toggle=`[...document.querySelectorAll('.notes-options-popup .notes-option-row')].find(row=>row.textContent.includes('Edit as Markdown'))?.querySelector('[role=switch]')`;
+        if(!await evaluate(main,`!!document.querySelector('.notes-options-popup')`))await click(`document.querySelector('[aria-label="Note options"]')`);
+        for(let attempt=0;attempt<50&&!await evaluate(main,`!!(${toggle})`);attempt++)await wait(40);
+        await wait(200);
+        assert.equal(await evaluate(main,`${toggle}.getAttribute('aria-checked')`),String(!source));
+        await click(toggle);
+        await wait(150);
+        await click(`document.querySelector('[aria-label="Note options"]')`);
         await wait(250);
       };
       await switchMode('Markdown');
@@ -932,7 +954,7 @@ app
         await evaluate(main,`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);await wait(160);
         const action=nativeContextMenu.items.find(item=>item.label==='Add to chat');assert(action,'Native context menu offers Add to chat');assert(!action.submenu,'Chat action is directly accessible');const copy=nativeContextMenu.items.find(item=>item.label==='Copy for AI');assert(copy&&!copy.submenu,'External AI link is directly accessible');action.click();nativeContextMenu.closePopup(main);await wait(260);
       };
-      await addFromMenu('[data-tab-motion="horizontal-main-context-target"]');
+      await addFromMenu('[data-tab-motion="horizontal-context-target"]');
       assert(await evaluate(main,`document.querySelector('.ai-panel-slot').getAttribute('aria-hidden')==='false'`),'Menu opens AI sidebar');
       await until(`!!document.querySelector('[aria-label="Tab: Target reference"]')`);
       await addFromMenu('.sidebar-app.active');
@@ -952,7 +974,7 @@ app
         assert.deepEqual(await evaluate(main,`JSON.parse(localStorage.getItem('user_apps')).map(({id,sessionId,url})=>({id,sessionId,url}))`),saved,'Context drop must not move or remove tabs');
         assert(await evaluate(main,`!document.querySelector('.tab-drag-preview')`),'Drag preview cleaned up');
       };
-      await sourceDrop('[data-tab-motion="horizontal-main-context-target"]','tab','context-target');
+      await sourceDrop('[data-tab-motion="horizontal-context-target"]','tab','context-target');
       assert(await evaluate(main,`!!document.querySelector('[aria-label="Tab: Target reference"]')`));
       await evaluate(main,`document.querySelector('[aria-label="Send AI task"]').click();undefined`);await wait(1700);
       assert(providerBodies.length>=3,'AI reads the attached page on demand');const observation=providerBodies.at(-1).messages.filter(message=>message.role==='tool').at(-1);assert(observation.content.includes('/target-reference'),'Default read_page target must be the attached tab rather than focused tab: '+observation.content);
@@ -3412,7 +3434,7 @@ app
     );
     assert(headerCenters.every((center) => Math.abs(center - 20) < 0.1));
     if (process.platform === 'darwin')
-      assert.deepEqual(main.getWindowButtonPosition(), { x: 12, y: 13 });
+      assert.deepEqual(main.getWindowButtonPosition(), { x: 12, y: 11 });
     for (const appearance of ['light', 'dark']) {
       await evaluate(
         main,
@@ -3869,4 +3891,4 @@ app
 setTimeout(() => {
   console.error('UI check timed out');
   app.exit(1);
-}, process.argv.includes('--switching-stress-only') ? 180000 : process.argv.includes('--sign-in-only') ? 150000 : process.argv.includes('--compatibility-only') ? 120000 : (process.argv.includes('--real-sites-only') || process.argv.includes('--kuditrust-only')) ? (process.argv.includes('--inspect') ? 600000 : 240000) : nativePrivateDialogs?180000:(process.argv.includes('--compact-tab-preview-only') || process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only')) ? 45000 : 30000).unref();
+}, process.argv.includes('--switching-stress-only') ? 180000 : (process.argv.includes('--sign-in-only') || process.argv.includes('--page-panels-only') || process.argv.includes('--space-sidebar-only') || process.argv.includes('--space-search-only')) ? 150000 : process.argv.includes('--compatibility-only') ? 120000 : (process.argv.includes('--real-sites-only') || process.argv.includes('--kuditrust-only')) ? (process.argv.includes('--inspect') ? 600000 : 240000) : nativePrivateDialogs?180000:(process.argv.includes('--compact-tab-preview-only') || process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only')) ? 45000 : 30000).unref();

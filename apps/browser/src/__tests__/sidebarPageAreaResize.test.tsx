@@ -6,7 +6,9 @@ import { SidebarPageAreaResizeHandle } from '../components/UI/SidebarPageAreaRes
 import { SidebarPageColumns } from '../components/UI/SidebarPageColumns';
 import {
   useSidebarPageWidths,
-  fittedSidebarPageWidth,
+  fittedSidebarPageWidths,
+  resizedSidebarPageWidths,
+  sidebarAreaWidth,
 } from '../utils/hooks/useSidebarPageWidths';
 
 beforeEach(() => {
@@ -43,12 +45,11 @@ it('clears outer drag overrides so later divider resizing and preference resets 
       >
         <button onClick={state.resetWidths}>Reset</button>
         <SidebarPageAreaResizeHandle
-          page="developer"
-          width={width}
-          totalWidth={total}
+          pages={['developer', 'email']}
+          widths={{ developer: width, email: state.widths.email ?? 368 }}
           maxAreaWidth={1000}
           target={target}
-          onChange={(next) => state.changeWidths({ developer: next })}
+          onChange={state.changeWidths}
           onResizingChange={() => {}}
         />
         <SidebarPageColumns
@@ -96,9 +97,87 @@ it('clears outer drag overrides so later divider resizing and preference resets 
 
 it('fits saved widths to the available dock while preserving their preference for a wider window', () => {
   const widths = { developer: 1100 };
-  expect(fittedSidebarPageWidth('developer', widths, 368, 636)).toBe(636);
-  expect(fittedSidebarPageWidth('developer', widths, 368, 1200)).toBe(1100);
+  expect(
+    fittedSidebarPageWidths(['developer'], widths, 368, 636).developer,
+  ).toBe(636);
+  expect(
+    fittedSidebarPageWidths(['developer'], widths, 368, 1200).developer,
+  ).toBe(1100);
   expect(widths.developer).toBe(1100);
+});
+
+it('shrinks every column together so a dock fills its area without scrolling', () => {
+  const pages = ['developer', 'email', 'assistant'] as const;
+  const fitted = fittedSidebarPageWidths(
+    pages,
+    { developer: 900, email: 300, assistant: 240 },
+    368,
+    1000,
+  );
+  expect(sidebarAreaWidth(pages, fitted)).toBe(1000);
+  expect(Object.values(fitted).every((width) => width! >= 240)).toBe(true);
+  expect(fitted.developer).toBeGreaterThan(fitted.email!);
+  // Below every minimum the columns keep a usable size and may scroll.
+  expect(fittedSidebarPageWidths(pages, {}, 368, 600)).toEqual({
+    developer: 240,
+    email: 240,
+    assistant: 240,
+  });
+});
+
+it('pushes the next column once the nearest reaches its minimum', () => {
+  expect(
+    resizedSidebarPageWidths(
+      ['developer', 'email'],
+      { developer: 300, email: 400 },
+      -100,
+    ),
+  ).toEqual({ developer: 240, email: 360 });
+});
+
+it('stops the outer edge at the website minimum instead of overflowing the panels', () => {
+  const change = jest.fn();
+  function Fixture() {
+    const target = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={target} data-testid="area">
+        <SidebarPageAreaResizeHandle
+          pages={['developer', 'email']}
+          widths={{ developer: 368, email: 368 }}
+          maxAreaWidth={900}
+          target={target}
+          onChange={change}
+          onResizingChange={() => {}}
+        />
+      </div>
+    );
+  }
+  render(<Fixture />);
+  const edge = screen.getByRole('separator', { name: 'Resize panel' });
+  fireEvent.pointerDown(edge, { button: 0, clientX: 900 });
+  expect(edge).toHaveAttribute('data-dragging');
+  fireEvent.pointerMove(window, { clientX: 100 });
+  act(() => jest.advanceTimersByTime(20));
+  const { style } = screen.getByTestId('area');
+  expect(style.getPropertyValue('--right-panels-width')).toBe('900px');
+  expect(style.getPropertyValue('--sidebar-page-developer-width')).toBe(
+    '524px',
+  );
+  fireEvent.pointerUp(window, { clientX: 100 });
+  expect(change).toHaveBeenCalledWith({ developer: 524, email: 368 });
+  expect(edge).not.toHaveAttribute('data-dragging');
+});
+
+it('leaves keyboard focus where it was when the edge is dragged', () => {
+  render(
+    <SidebarResizeHandle
+      width={300}
+      onChange={() => {}}
+      onResizingChange={() => {}}
+    />,
+  );
+  // fireEvent returns false when the default (moving focus) was prevented.
+  expect(fireEvent.mouseDown(screen.getByRole('separator'))).toBe(false);
 });
 
 it('grows the left area from its inner edge without starting from the combined area width', () => {
@@ -109,9 +188,8 @@ it('grows the left area from its inner edge without starting from the combined a
       <div ref={target} data-testid="left-area">
         <SidebarPageAreaResizeHandle
           side="left"
-          page="developer"
-          width={300}
-          totalWidth={600}
+          pages={['email', 'developer']}
+          widths={{ email: 292, developer: 300 }}
           maxAreaWidth={900}
           target={target}
           onChange={change}
@@ -131,7 +209,7 @@ it('grows the left area from its inner edge without starting from the combined a
       .style.getPropertyValue('--left-panels-width'),
   ).toBe('650px');
   fireEvent.pointerUp(window, { clientX: 350 });
-  expect(change).toHaveBeenCalledWith(350);
+  expect(change).toHaveBeenCalledWith({ email: 292, developer: 350 });
   expect(
     screen
       .getByTestId('left-area')

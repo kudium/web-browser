@@ -1,9 +1,11 @@
 import {
   defaultSearchEngines,
+  searchUrl,
   validateSearchEngines,
 } from '../browser/searchEngines';
 import { IApp } from '../types';
 import { parseTabReference } from '../browser/tabReferences';
+import { isLocalServer, isNavigationAddress } from './addressDetection';
 import { isLocalFileURL, localPathURL } from './localFileURL';
 
 export function cachedSearchEngines() {
@@ -14,6 +16,11 @@ export function cachedSearchEngines() {
     /* Built-in engines remain available while preferences load. */
   }
   return defaultSearchEngines;
+}
+
+export function defaultSearchEngine(engines = cachedSearchEngines()) {
+  const id = localStorage.getItem('kudiumbrowser-search-engine');
+  return engines.find((entry) => entry.id === id) || engines[0];
 }
 
 export function resolveAddress(value: string): string {
@@ -28,16 +35,10 @@ export function resolveAddress(value: string): string {
   if (parseTabReference(input)) return new URL(input).href;
   if (/^kudium:\/\/install-hook(?:[/?#]|$)/i.test(input)) return new URL(input).href;
   if (/^kudium:/i.test(input)) throw new Error('Unsupported or invalid Kudium reference.');
-  const address = /^(https?:\/\/|localhost[:/]|[\w-]+\.[\w.-]+)/i.test(input);
-  if (!address) {
-    const engines = cachedSearchEngines();
-    const engine =
-      engines.find(
-        (entry) => entry.id === localStorage.getItem('kudiumbrowser-search-engine')
-      ) || engines[0];
-    return engine.url.replaceAll('%s', encodeURIComponent(input));
-  }
-  const url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
+  if (!isNavigationAddress(input)) return searchUrl(defaultSearchEngine(), input);
+  const url = new URL(
+    /^https?:\/\//i.test(input) ? input : `${isLocalServer(input) ? 'http' : 'https'}://${input}`
+  );
   if (!['https:', 'http:'].includes(url.protocol))
     throw new Error('Use HTTP or HTTPS.');
   return url.href;

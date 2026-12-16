@@ -210,7 +210,7 @@ module.exports = async ({
               height: 850,
               show: true,
               titleBarStyle: 'hiddenInset',
-              trafficLightPosition: { x: 12, y: 13 },
+              trafficLightPosition: { x: 12, y: 11 },
               webPreferences: {
                 session: target,
                 preload: path.join(runtimeDir, 'preload.js'),

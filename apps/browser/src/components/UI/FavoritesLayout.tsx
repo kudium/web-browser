@@ -1,18 +1,29 @@
-import { CSSProperties, DragEventHandler, ReactNode, useEffect, useRef, useState } from 'react';
+import { CSSProperties, DragEventHandler, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { browser } from '../../browser/client';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
+import type { BrowserPreferences } from '../../browser/preferences';
+
+type Layout = BrowserPreferences['favoritesLayout'];
+// Both columns fit from 400px, the same width as the stylesheet's container query.
+// The gap below it stops the layout flickering while the edge is dragged.
+const LIST_FROM = 400, ICONS_BELOW = 380;
 
 const widthKey = 'kudiumbrowser-favorites-width';
+const shownKey = 'kudiumbrowser-favorites-shown';
+// Wait for a drag to settle so crossing the limit and returning says nothing.
+const SETTLE_MS = 600;
 
 /** Retain both navigation trees while changing their presentation. */
-export function FavoritesLayout({ favorites, children, enabled, layout, onChange, onListMode, dropHandlers }: {
+export function FavoritesLayout({ favorites, children, enabled, layout, onChange, onListMode, onAutoSwitch, dropHandlers }: {
   favorites: ReactNode;
   children: ReactNode;
   enabled: boolean;
-  layout: 'icons' | 'list';
-  onChange: (layout: 'icons' | 'list') => Promise<void>;
+  layout: Layout;
+  onChange: (layout: Layout) => Promise<void>;
   onListMode: () => void;
+  /** Automatic settled on a different layout than the user last saw. */
+  onAutoSwitch?: (shown: 'icons' | 'list') => void;
   dropHandlers: { onDragOver: DragEventHandler<HTMLDivElement>; onDrop: DragEventHandler<HTMLDivElement> };
 }) {
   const [width, setWidth] = useState(() => {
@@ -28,15 +39,54 @@ export function FavoritesLayout({ favorites, children, enabled, layout, onChange
   listMode.current = onListMode;
   useEffect(() => { if (enabled && layout === 'list') listMode.current(); }, [enabled, layout]);
   const root = useRef<HTMLDivElement>(null);
-  const list = enabled && layout === 'list';
+  const container = useRef<HTMLDivElement>(null);
+  const [roomy, setRoomy] = useState(false);
+  const automatic = enabled && layout === 'auto';
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!automatic || !element) return undefined;
+    const measure = () => {
+      const available = element.clientWidth;
+      // A hidden sidebar has no width; keep the layout it will return to.
+      if (available) setRoomy(wide => available >= (wide ? ICONS_BELOW : LIST_FROM));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [automatic]);
+  const list = enabled && (layout === 'list' || (automatic && roomy));
+  const autoSwitch = useRef(onAutoSwitch);
+  autoSwitch.current = onAutoSwitch;
+  // Remembered across restarts, so only a real change is announced.
+  const chosen = useRef(false), settled = useRef(false);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const now = list ? 'list' : 'icons';
+    if (layout !== 'auto') {
+      chosen.current = true;
+      localStorage.setItem(shownKey, now);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const changed = now !== (localStorage.getItem(shownKey) || 'icons');
+      // Choosing Automatic is the user's own change, and a window may open narrow.
+      const quiet = chosen.current || (!settled.current && now === 'icons');
+      chosen.current = false; settled.current = true;
+      localStorage.setItem(shownKey, now);
+      if (changed && !quiet) autoSwitch.current?.(now);
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [enabled, layout, list]);
   const showMenu = async () => {
     if (!enabled || pending) return;
     try {
       const choice = await browser.nativeMenu([{ label: 'Layout', submenu: [
+        { id: 'auto', label: 'Automatic', type: 'checkbox', checked: layout === 'auto' },
         { id: 'icons', label: 'Icons', type: 'checkbox', checked: layout === 'icons' },
         { id: 'list', label: 'List', type: 'checkbox', checked: layout === 'list' },
       ] }]);
-      if (choice !== 'icons' && choice !== 'list') return;
+      if (choice !== 'auto' && choice !== 'icons' && choice !== 'list') return;
       if (!current.current.enabled || current.current.layout !== layout || choice === layout) return;
       setPending(true);
       await onChange(choice);
@@ -44,7 +94,7 @@ export function FavoritesLayout({ favorites, children, enabled, layout, onChange
     } catch (failure) { setError(String(failure)); }
     finally { setPending(false); }
   };
-  return <div className="favorites-layout-container">
+  return <div ref={container} className="favorites-layout-container">
     <div ref={root} className="favorites-space-layout" data-layout={list ? 'list' : 'icons'} data-resizing={resizing || undefined}
       style={{ '--favorites-width': `${width}px` } as CSSProperties}>
       {/* Keyboard context menu access for the empty navigation area. */}

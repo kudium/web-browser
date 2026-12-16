@@ -1,5 +1,5 @@
 import type { PasswordVault } from './passwordManager/vault';
-import { localDay } from '../browser/todos';
+import { isForToday, localDay } from '../browser/todos';
 
 /** Bounded snapshots through the same encrypted note storage used by the UI. */
 export function listAINoteData(
@@ -43,7 +43,7 @@ export function listAINoteData(
     (note.todo?.items || [])
       .filter((task) =>
         args.today === true
-          ? task.today === day && !task.completedAt
+          ? isForToday(task, day) && !task.completedAt
           : args.today === false
             ? !task.today && !task.completedAt
             : true,

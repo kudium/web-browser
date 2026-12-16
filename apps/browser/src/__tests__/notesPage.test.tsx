@@ -11,6 +11,7 @@ import { NotesPage as ActualNotesPage } from '../components/UI/NotesPage';
 const NotesPage = (props: React.ComponentProps<typeof ActualNotesPage>) => <ActualNotesPage initialView="library" {...props} />;
 import { browser } from '../browser/client';
 import type { VaultItem } from '../browser/passwordManager';
+import { localDay } from '../browser/todos';
 
 jest.mock('../browser/client', () => ({
   browser: { nativeMenu: jest.fn(async () => undefined) },
@@ -85,9 +86,10 @@ test('loads titles without opening contents, then formats and saves the selected
   const editor = (await screen.findByRole('textbox', {
     name: 'Note content',
   })) as HTMLTextAreaElement;
+  // The filter belongs to the list; an open note keeps its header to itself.
   expect(
-    screen.getByRole('button', { name: 'Filter notes by group' })
-  ).toBeInTheDocument();
+    screen.queryByRole('button', { name: 'Filter notes by group' })
+  ).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledWith({
     action: 'edit',
     id: 'n',
@@ -224,6 +226,8 @@ test('formats selected note text through the native context menu and preserves u
   const body = await screen.findByRole('textbox', { name: 'Note content' });
   fireEvent.keyDown(body, { key: 'a', ctrlKey: true });
   (browser.nativeMenu as jest.Mock).mockResolvedValueOnce('bold');
+  // jsdom has no layout, so the pointer finds no text and the selection stays.
+  document.elementFromPoint = () => null;
   fireEvent.contextMenu(body);
   await waitFor(() =>
     expect(body.querySelector('strong')).toHaveTextContent('Hello'),
@@ -261,10 +265,11 @@ const openPlan = async () => {
   return screen.findByRole('textbox', { name: 'Note content' });
 };
 const changeView = async (view: 'Visual' | 'Markdown') => {
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Change note view' }), {
-    key: 'ArrowDown',
-  });
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: view }));
+  fireEvent.click(screen.getByRole('button', { name: 'Note options' }));
+  const toggle = await screen.findByRole('switch', { name: 'Edit as Markdown' });
+  expect(toggle.getAttribute('aria-checked')).toBe(String(view === 'Visual'));
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole('button', { name: 'Note options', hidden: true }));
 };
 const twoNotes = () =>
   request.mockImplementation(async (input) => {
@@ -660,14 +665,68 @@ test('refreshes note titles on changes without recurring idle requests', async (
 });
 
 
-test('creates a structured todo note and exposes the permanent Today view', async () => {
-  render(<Theme><NotesPage /></Theme>);
-  fireEvent.click(screen.getByRole('button', { name: 'New to-do' }));
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'New task' })).toBeInTheDocument());
-  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({action:'save'}));
-  if (!screen.queryByRole('button', { name: 'Today todo' })) fireEvent.click(screen.getByRole('button', { name: 'Note history' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Today todo' }));
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'New task for Today' })).toBeInTheDocument());
+/** A small store, so saves are read back as the page would see them. */
+const storeNotes = (saved: VaultItem[]) => {
+  request.mockImplementation(async (input) => {
+    if (input.action === 'todos') return [];
+    if (input.action === 'notes')
+      return saved.map((item) => ({ ...item, notes: undefined, todo: undefined, fieldCount: 0, noteType: item.todo ? 'todo' : 'note' }));
+    if (input.action === 'edit') return saved.find((item) => item.id === input.id);
+    if (input.action === 'save') {
+      const index = saved.findIndex((item) => item.id === input.item.id);
+      saved.splice(index < 0 ? saved.length : index, index < 0 ? 0 : 1, input.item);
+    }
+    return {};
+  });
+  return saved;
+};
+const writeSource = async (value: string) => {
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Note Markdown source' }), { target: { value } });
+};
+
+test('a to-do list is a note: its checkboxes are stored as tasks for today', async () => {
+  const saved = storeNotes([{ ...note }]);
+  renderNotes();
+  await openPlan();
+  await changeView('Markdown');
+  await writeSource('Hello\n\n- [ ] Call Sam\n- [ ] Book room');
+  await waitFor(() => expect(saved[0].todo?.items).toHaveLength(2), { timeout: 3000 });
+  expect(saved[0].todo!.items.map((task) => [task.title, task.today])).toEqual([
+    ['Call Sam', localDay()],
+    ['Book room', localDay()],
+  ]);
+  expect(saved[0].notes).toMatch(/^Hello\n\n- \[ \] task:/);
+});
+
+test('one switch turns the to-do list into a plain list, which later tasks follow', async () => {
+  const saved = storeNotes([
+    { ...note, notes: '- [ ] task:a', todo: { items: [{ id: 'a', title: 'Milk', today: localDay(), todayOrder: 1 }] } },
+  ]);
+  renderNotes();
+  await openPlan();
+  await changeView('Markdown');
+  fireEvent.click(screen.getByRole('button', { name: 'Note options' }));
+  const toggle = await screen.findByRole('switch', { name: 'Show tasks in Today' });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(saved[0].todo!.items).toEqual([{ id: 'a', title: 'Milk' }]));
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  await writeSource('- [ ] Milk\n- [ ] Eggs');
+  await waitFor(() => expect(saved[0].todo!.items).toHaveLength(2), { timeout: 3000 });
+  expect(saved[0].todo!.items[1]).toEqual({ id: expect.any(String), title: 'Eggs' });
+});
+
+test('a task completed elsewhere while the note is edited stays completed', async () => {
+  const saved = storeNotes([
+    { ...note, notes: '- [ ] task:a', todo: { items: [{ id: 'a', title: 'Milk' }] } },
+  ]);
+  renderNotes();
+  await openPlan();
+  await changeView('Markdown');
+  saved[0] = { ...saved[0], todo: { items: [{ id: 'a', title: 'Milk', completedAt: '2026-12-16T09:00:00.000Z' }] } };
+  await writeSource('Shopping\n\n- [ ] Milk');
+  await waitFor(() => expect(saved[0].notes).toContain('Shopping'), { timeout: 3000 });
+  expect(saved[0].todo!.items[0]).toMatchObject({ id: 'a', completedAt: '2026-12-16T09:00:00.000Z' });
 });
 
 test('Today retains access to the notes sidebar and opens saved notes', async () => {
@@ -740,13 +799,15 @@ test('normal Notes opening defaults to Today and restores the last viewed note',
   localStorage.removeItem('kudiumbrowser-notes-last-view:all');
 });
 
-test('offers separate one-click note and to-do creation controls',async()=>{
+test('has one New note action, with checklists inside every note', async () => {
   render(<Theme><ActualNotesPage /></Theme>);
-  expect(screen.getByRole('button',{name:'New note'})).toBeInTheDocument();
-  const todo=screen.getByRole('button',{name:'New to-do'});
+  expect(screen.queryByRole('button', { name: 'New to-do' })).not.toBeInTheDocument();
   jest.mocked(browser.nativeMenu).mockClear();
-  fireEvent.click(todo);
-  await screen.findByRole('textbox',{name:'New task'});
+  fireEvent.click(screen.getByRole('button', { name: 'New note' }));
+  expect(await screen.findByRole('textbox', { name: 'Note title' })).toHaveFocus();
+  const body = await screen.findByRole('textbox', { name: 'Note content' });
+  fireEvent.click(screen.getByRole('button', { name: 'Checklist' }));
+  await waitFor(() => expect(body.querySelector('li[data-checked]')).not.toBeNull());
   expect(browser.nativeMenu).not.toHaveBeenCalled();
 });
 
@@ -805,7 +866,10 @@ test('footer creation requests use the existing editor, save the current draft a
       />
     </Theme>,
   );
-  await screen.findByRole('textbox', { name: 'New task' });
+  // New To-do opens a note that already starts with a checkbox.
+  await waitFor(() =>
+    expect(document.querySelector('.notes-rich-editor li[data-checked]')).not.toBeNull(),
+  );
   expect(request).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'save',

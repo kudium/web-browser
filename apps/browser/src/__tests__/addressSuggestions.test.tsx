@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { AddressBar } from '../components/UI/AddressBar';
@@ -20,7 +21,7 @@ it('keeps the domain prominent, renders page context and preserves native editin
 });
 import { browser } from '../browser/client';
 
-jest.mock('../browser/client', () => ({browser:{history:jest.fn(),onHistory:jest.fn(()=>()=>{}),preferences:jest.fn(()=>Promise.resolve({searchEngines:[]}))}}));
+jest.mock('../browser/client', () => ({browser:{searchSuggestions:jest.fn(()=>Promise.resolve([])),history:jest.fn(),onHistory:jest.fn(()=>()=>{}),preferences:jest.fn(()=>Promise.resolve({searchEngines:[]}))}}));
 Object.assign(global,{ResizeObserver:jest.fn(()=>({observe:jest.fn(),unobserve:jest.fn(),disconnect:jest.fn()}))});
 const props={placement:'header' as const,inputProps:{onChange:jest.fn()},onSubmit:jest.fn(),onCopy:jest.fn(),onSiteSettings:jest.fn(),toolsDisabled:false,expanded:false,onToggleExtensions:jest.fn(),extensions:null,tools:null};
 const record={id:'history',profile:'public',url:'https://example.com/visited',title:'Example visited',visitedAt:Date.now()};
@@ -95,4 +96,46 @@ it('keeps one navigation action above a matching open domain without automatical
   fireEvent.click(await screen.findByRole('option',{name:/Search for “example productivity”/}));
   expect(navigate).toHaveBeenLastCalledWith('example productivity');
   expect(select).not.toHaveBeenCalled();
+});
+
+const Field=({navigate,privateMode=false}:{navigate:(value:string)=>void;privateMode?:boolean})=>{const [value,setValue]=useState('');return <Theme><AddressBar {...props} inputProps={{value,onChange:event=>setValue(event.target.value)}} onEditValue={setValue} onSuggestionNavigate={navigate} privateMode={privateMode}/></Theme>;};
+const typeText=(input:HTMLElement,value:string,inputType='insertText')=>{const event=new InputEvent('input',{bubbles:true,inputType});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);(input as HTMLInputElement).setSelectionRange(value.length,value.length);fireEvent(input,event);};
+it('completes a known address inline, opens it with Enter and still offers the search',async()=>{
+  (browser.history as jest.Mock).mockResolvedValue([1,2].map(id=>({...record,id:`g${id}`,url:'https://github.com/kudium',title:'Kudium',visitedAt:Date.now()-id})));
+  const navigate=jest.fn();render(<Field navigate={navigate}/>);
+  const input=screen.getByRole('combobox') as HTMLInputElement;input.focus();
+  typeText(input,'gith');
+  await waitFor(()=>expect(input.value).toBe('github.com'));
+  expect([input.selectionStart,input.selectionEnd]).toEqual([4,10]);
+  const options=screen.getAllByRole('option');
+  expect(options[0]).toHaveTextContent('Visit github.com');expect(options[1]).toHaveTextContent('Search for “gith”');
+  fireEvent.keyDown(input,{key:'ArrowDown'});expect(input.value).toBe('gith');
+  fireEvent.keyDown(input,{key:'ArrowUp'});expect(input.value).toBe('github.com');
+  typeText(input,'gith','deleteContentBackward');
+  expect(input.value).toBe('gith');
+  expect(screen.getAllByRole('option')[0]).toHaveTextContent('Search for “gith”');
+  typeText(input,'githu');fireEvent.keyDown(input,{key:'Enter'});
+  expect(navigate).toHaveBeenCalledWith('https://github.com/');
+});
+it('adds search-engine suggestions without moving the chosen row, and none in private windows',async()=>{
+  (browser.history as jest.Mock).mockResolvedValue([{...record,title:'Weather diary'}]);
+  let finish=(_items:string[])=>{};
+  (browser.searchSuggestions as jest.Mock).mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  const navigate=jest.fn();const view=render(<Field navigate={navigate}/>);
+  const input=screen.getByRole('combobox');input.focus();typeText(input,'weather');
+  await screen.findByRole('option',{name:/Weather diary/});
+  await waitFor(()=>expect(browser.searchSuggestions).toHaveBeenCalledWith('weather',undefined));
+  fireEvent.keyDown(input,{key:'ArrowUp'});
+  expect(screen.getByRole('option',{name:/Weather diary/})).toHaveAttribute('aria-selected','true');
+  finish(['weather london','example.com']);
+  const suggestion=await screen.findByRole('option',{name:'weather london'});
+  expect(screen.getByRole('option',{name:/Weather diary/})).toHaveAttribute('aria-selected','true');
+  expect(suggestion.querySelector('b')).toHaveTextContent('london');
+  fireEvent.click(screen.getByRole('option',{name:'example.com'}));
+  expect(navigate).toHaveBeenCalledWith('https://duckduckgo.com/?q=example.com');
+  view.unmount();(browser.searchSuggestions as jest.Mock).mockClear();
+  render(<Field navigate={navigate} privateMode/>);
+  const hidden=screen.getByRole('combobox');hidden.focus();typeText(hidden,'weather');
+  await new Promise(resolve=>setTimeout(resolve,160));
+  expect(browser.searchSuggestions).not.toHaveBeenCalled();
 });

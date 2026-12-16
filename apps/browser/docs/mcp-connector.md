@@ -56,7 +56,8 @@ No new default opt-in is granted, including for a newly created todo inbox.
 - `list_notes({groupId?, tabId?, offset?, limit?})` discovers ordinary AI-enabled
   notes and todo-list references, using metadata without loading note bodies.
 - `list_todos({groupId?, tabId?, today?, offset?, limit?})` reads AI-enabled user
-  tasks. `today:true` selects incomplete tasks assigned to today's local date;
+  tasks. `today:true` selects incomplete tasks for today, including unfinished
+  earlier ones;
   `today:false` selects incomplete unscheduled tasks; omit it for all tasks in
   scope, including completed tasks. Each entry includes `taskId`, `recordId`,
   title, completion/Today fields and bounded Markdown/details. Follow `nextOffset`
@@ -65,8 +66,11 @@ No new default opt-in is granted, including for a newly created todo inbox.
 - `search_personal_data({query, groupId?, tabId?})` can match note titles and todo
   titles. Note matches remain metadata-only; read their content when needed.
 - `read_personal_data({recordId, groupId?, tabId?, offset?})` returns a bounded
-  passage. Todo lists include checklist text, details, completion and Today dates
-  rather than their otherwise-empty Markdown note body.
+  passage of the note as its writer sees it: Markdown with every checkbox, its
+  text and completion in place. Use `list_todos` for task IDs and dates.
+- `create_todo({title, date?, today?, todoDetails?, destination?})` adds one task.
+  Each task has at most one day: today by default, `date:"YYYY-MM-DD"` for another,
+  or `today:false` for none. There are no separate reminders or times.
 
 `groupId` is the opaque ID from `list_groups`, not a session name or storage key.
 It must already be inside the controller's allowed scope. A `tabId` selects group
@@ -172,6 +176,23 @@ does not select MCP scope, grant access, unlock a group or start an AI action.
 Moved, archived and out-of-scope targets are rejected; private tabs are excluded.
 Internal AI prompts recognize the same links. A human opening a link navigates
 to the existing tab through the normal group-unlock flow.
+
+### Working in the background
+
+AI work never moves the user off their tab or takes the keyboard. `new_tab` and
+`create_group` open behind the current tab; `select_tab` loads a sleeping tab
+without showing it and returns `{awake:true, focused}`. Hidden tabs have a real
+size, so reading, clicking, typing and screenshots work normally. Pass `show:true`
+only when the user asked to see the tab. `hand_off` and approvals still come
+forward because they need the user. A ready file preview is offered with a toast.
+Regression: `node .erb/scripts/run-browser-ui-smoke.cjs --ai-background-only`.
+
+**Copy for AI** tab links also carry an encoded `fallback` HTTP(S) page URL.
+If that tab has closed and its original group is still accessible,
+`resolve_reference` returns `unavailable:true` and `recovery` with `new_tab`
+arguments. Use those arguments to recover in that group when needed for the
+user's task. Resolution itself does not create a tab, and normal action review
+still applies. Never pass the closed tab ID or open the fallback in another group.
 
 Websites can link directly to the custom URI, or use the explicit launch page
 `https://browser.kudium.com/open?link=<URL-encoded Kudium URI>`. The latter offers

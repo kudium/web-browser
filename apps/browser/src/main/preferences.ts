@@ -17,7 +17,6 @@ import {
 import fs from 'fs';
 import path from 'path';
 import { validActivitySound } from '../browser/activitySound';
-import { validateReminderSchedule } from '../browser/reminders';
 import { validateLinkRoutingRules } from '../browser/linkRouting';
 import { browserProtection } from './browserProtection';
 import { version as projectVersion } from '../../package.json';
@@ -126,14 +125,16 @@ export function validatePreferences(
       validated.usageDiagnosticsConsentVersion=value;
       return;
     }
+    if (key === 'favoritesLayoutVersion' && value === 1) {
+      validated.favoritesLayoutVersion = value;
+      return;
+    }
     if (key === 'linkRoutingRules') {
       validated.linkRoutingRules = validateLinkRoutingRules(value);
       return;
     }
-    if (key === 'todoReminders') {
-      validated.todoReminders = validateReminderSchedule(value);
-      return;
-    }
+    // Retired: older profiles and synced Macs may still carry it.
+    if (key === 'todoReminders') return;
     if ((key === 'activityNotifications' || key === 'activityToasts') && typeof value === 'boolean') {
       validated[key] = value;
       return;
@@ -270,7 +271,11 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
   let favoritesLayoutConfigured = false;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    favoritesLayoutConfigured = saved.favoritesLayout === 'icons' || saved.favoritesLayout === 'list';
+    favoritesLayoutConfigured = ['auto', 'icons'].includes(saved.favoritesLayout) || saved.favoritesLayout === 'list';
+    // Every save used to store the Icons default. Automatic looks the same in a
+    // narrow sidebar; choosing Icons from now on is kept.
+    if (saved.favoritesLayout === 'icons' && saved.favoritesLayoutVersion !== 1)
+      saved.favoritesLayout = 'auto';
     // Retire the old automatic chime. Users can opt into system sounds again.
     if (saved.activitySoundName === 'chime') {
       saved.activitySoundName = 'system';

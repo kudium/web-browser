@@ -47,7 +47,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
     else originals.set(expected, view.webContents.id);
   };
   const group = (space, number) => `document.querySelector('.sidebar-apps button.sidebar-app[aria-label="${space} group ${number}"]')`;
-  const tab = id => `document.querySelector('[data-tab-motion="horizontal-main-${id}"] .horizontal-tab-select')`;
+  const tab = id => `document.querySelector('[data-tab-motion="horizontal-${id}"] .horizontal-tab-select')`;
   try {
     // Warm each group and remember its second tab through actual UI actions.
     for (const space of ['default', 'work']) {

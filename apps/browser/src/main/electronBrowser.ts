@@ -23,6 +23,8 @@ import { createSidebarMediaSession } from './sidebarMediaSession';
 import { extractWebsitePrimaryColor } from '../utils/websiteTheme';
 import { createWebsitePrimaryColorCache } from '../utils/websitePrimaryColorCache';
 import { captureTabShortcuts } from './tabShortcutCapture';
+import { aiActingOn } from './aiDialogs';
+import { registerTabNavigationKeys } from './tabNavigationKeys';
 import { hookActionMenu } from './hookActions';
 /* Native menus and commands deliberately resolve their current host window. */
 /* eslint no-shadow: ["error", {"allow": ["window"]}] */
@@ -40,6 +42,7 @@ import {
   Menu,
   nativeTheme,
   WebContentsView,
+  webContents,
   RestoreOptions,
 } from 'electron';
 import {
@@ -49,8 +52,9 @@ import {
 import { effectiveHookConfig, enableGlobalHookForRun } from './globalHooks';
 import { registerHookMarketplace, openHookInstallLink } from './hookMarketplace';
 import { registerTabReferences, openTabReference } from './tabReferences';
-import { tabDeepLink } from '../browser/tabReferences';
+import { tabAIReference } from '../browser/tabReferences';
 import { aiGroupId } from '../browser/aiGroups';
+import { PANEL_RADIUS } from '../browser/panelFrame';
 import { projectFileNavigation } from './projectFileNavigation';
 import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
 import { suspendSidebarPanels, refreshSidebarPanelVisibility, setSidebarPanelSession, sidebarPanelHostFor } from './sidebarPanels';
@@ -232,6 +236,9 @@ export function registerElectronBrowser(
   const aiNewTabs = new AINewTabs();
   const approvedAIClose = new WeakSet<WebContents>();
   const tabWaiters = new Map<string, (tab: WebContents) => void>();
+  // Tabs AI opened or woke behind the page the user is on.
+  const backgroundTabs = new Set<string>();
+  let pageArea: Electron.Rectangle | undefined;
   const views = new Map<string, WebContentsView>();
   const fullscreen = new WebsiteFullscreen((owner, active, contents) => {
     refreshSidebarPanelVisibility(owner);
@@ -280,7 +287,7 @@ export function registerElectronBrowser(
       createView:()=>view, manage:()=>showPageDevToolsMenu(contents,owner)});
     host.activate(id,true);
     return ()=>host.remove(id);
-  }, (view, owner) => { observeSidebarHoverEdge(view, owner, host => windows ? windows.isSidebarHidden(host) : sidebarHidden && !suspended); });
+  }, (view, owner) => { registerTabNavigationKeys(view.webContents, owner); observeSidebarHoverEdge(view, owner, host => windows ? windows.isSidebarHidden(host) : sidebarHidden && !suspended); });
   window.once('closed', () => pageDevTools.dispose());
   const savedDeveloperErrors = new Map<
     string,
@@ -841,6 +848,7 @@ export function registerElectronBrowser(
         !visible.has(item.id) &&
         layout.focusedId !== item.id &&
         !tabWaiters.has(item.id) &&
+        !backgroundTabs.has(item.id) &&
         !websiteTabs.has(item.id)
       )
         return;
@@ -865,16 +873,25 @@ export function registerElectronBrowser(
               nodeIntegration: false,
               webSecurity: true,
               defaultFontSize: getBrowserPreferences().defaultFontSize,
+              // Loading a hidden page must not take the keyboard; see below.
+              focusOnNavigation: false,
               autoplayPolicy: contentPreferences(
                 getBrowserPreferences().advanced,
                 item.url
               ).autoplayPolicy,
             },
           });
-        // Keep renderer viewport, split panes and captures at the same radius.
-        view.setBorderRadius(12);
+        // Page frames and captures in the renderer use the same shared radius.
+        view.setBorderRadius(PANEL_RADIUS);
         views.set(item.id, view);
+        if (!visible.has(item.id)) {
+          // Lay out a hidden page at its real size, so it reads and clicks normally.
+          const content = window.getContentBounds();
+          view.setBounds(pageArea || { x: 0, y: 0, width: content.width, height: content.height });
+        }
         if (!adopted) window.contentView.addChildView(view);
+        backgroundTabs.delete(item.id);
+        if (!visible.has(item.id)) view.setVisible(false);
         const browserView = view;
         const contents = view.webContents;
         fullscreen.observe(view, () => hostFor(item.id));
@@ -1134,10 +1151,14 @@ export function registerElectronBrowser(
               if (removals.blocks(item))
                 throw new Error('This group is being removed.');
               const id = randomUUID();
+              // A page the user is not on, or a click made by AI, never moves them.
+              const background = disposition === 'background-tab' || focusedId !== item.id || aiActingOn(contents);
+              const keyboardOwner = background ? webContents.getFocusedWebContents?.() : undefined;
               const child = new WebContentsView({
                 ...options,
                 webPreferences: {
                   ...options.webPreferences,
+                  focusOnNavigation: false,
                   session: contents.session,
                   sandbox: true,
                   contextIsolation: true,
@@ -1154,6 +1175,14 @@ export function registerElectronBrowser(
                 if (pending) pending.favicons = urls;
               };
               const childContents = child.webContents;
+              if (keyboardOwner) {
+                // Chromium focuses a window.open page itself, even while it is hidden.
+                const giveBack = () => {
+                  if (!visible.has(id) && !keyboardOwner.isDestroyed()) keyboardOwner.focus();
+                };
+                childContents.on('focus', giveBack);
+                setTimeout(() => { if (!childContents.isDestroyed()) childContents.removeListener('focus', giveBack); }, 10000).unref?.();
+              }
               enablePagePinchZoom(childContents);
               if (!privateMode) trackTabIdle(childContents, id);
               if (!privateMode)
@@ -1233,7 +1262,7 @@ export function registerElectronBrowser(
               childContents.once('destroyed', onDestroyed);
               window.webContents.send('browser-tab-request', {
                 action: 'create',
-                background: disposition === 'background-tab',
+                background,
                 app: {
                   ...newPageTab(configurations.get(item.id) || item, url, id),
                   icon: cachedIconFor(item, url, contents),
@@ -1371,7 +1400,7 @@ export function registerElectronBrowser(
               if (!current || revision !== contextMenuRevision || isGroupLocked(current) ||
                 !visible.has(item.id) || suspended || contents.isDestroyed() ||
                 contents.getURL() !== menuURL || hostFor(item.id) !== window) return;
-              clipboard.writeText(tabDeepLink(current));
+              clipboard.writeText(tabAIReference({ ...current, url: menuURL }));
               void showCopyForAIToast(window).catch(() => {});
             } : undefined, passwordGenerationAvailable: () => {
               const current = configurations.get(item.id);
@@ -1474,9 +1503,12 @@ export function registerElectronBrowser(
             publish(item.id, browserView);
           }
         });
-        contents.on('did-start-navigation', (_, url, inPlace, mainFrame) => {
+        contents.on('did-start-navigation', ({ initiator }, url, inPlace, mainFrame) => {
           if (mainFrame && !inPlace) {
             invalidateThumbnail(item.id);
+            // The page the user opened takes the keyboard; hidden and AI loads never do.
+            if (!initiator && url !== 'about:blank' && focusedId === item.id && visible.has(item.id) &&
+                !suspended && hostFor(item.id).isFocused() && !aiActingOn(contents)) contents.focus();
             themeRevision += 1;
             themeTarget = url;
             mediaSession.reset();
@@ -1623,6 +1655,8 @@ export function registerElectronBrowser(
           });
       } else if (
         previous?.url !== item.url &&
+        // Saved addresses trail the live page. A late "blank" must not unload it.
+        item.url !== 'about:blank' &&
         view.webContents.getURL() !== item.url
       ) {
         view.webContents.loadURL(item.url).catch(() => {});
@@ -1673,6 +1707,7 @@ export function registerElectronBrowser(
           width: Math.max(0, Math.round(slot.width)),
           height: Math.max(0, Math.round(slot.height)),
         }, !suspended && !failures.has(item.id) && loaded.has(item.id));
+        if (layout.focusedId === item.id && bounds.width > 1 && bounds.height > 1) pageArea = bounds;
         const previousBounds = view.getBounds();
         if (bounds.x !== previousBounds.x || bounds.y !== previousBounds.y ||
           bounds.width !== previousBounds.width || bounds.height !== previousBounds.height)
@@ -2802,18 +2837,39 @@ export function registerElectronBrowser(
         const owner = changes[0] ? hostFor(changes[0].id) : window;
         return updateGroupTabs(owner, changes);
       },
-      createTab: (item, signal) =>
+      createTab: (item, signal, show) =>
         aiNewTabs.request(item.id, signal, () => {
           if (removals.blocks(item))
             throw new Error('This group is being removed.');
+          if (!show) backgroundTabs.add(item.id);
           (focusedId ? hostFor(focusedId) : window).webContents.send(
             'browser-tab-request',
             {
               action: 'create',
+              background: !show,
               app: item,
             }
           );
-        }),
+        }).finally(() => backgroundTabs.delete(item.id)),
+      wakeTab: (id) => {
+        const item = configurations.get(id);
+        if (!item || isGroupLocked(item) || removals.blocks(item) || views.has(id)) return;
+        backgroundTabs.add(id);
+        hostFor(id).webContents.send('browser-tab-request', { action: 'wake', id });
+      },
+      offerTab: (id, title, message) => {
+        const owner = hostFor(id);
+        const item = configurations.get(id);
+        if (owner.isDestroyed() || !item || isGroupLocked(item) || focusedId === id) return;
+        void showAppToast(owner, {
+          id: `ai-tab-${id}`, title, message, type: 'info',
+          action: { label: 'Show tab', run: () => {
+            const current = configurations.get(id);
+            if (!owner.isDestroyed() && current && !isGroupLocked(current))
+              owner.webContents.send('browser-tab-request', { action: 'select', id });
+          } },
+        }).catch(() => {});
+      },
       prepareClose: (contents) => {
         const sourceURL = contents.getURL();
         let used = false;

@@ -1,5 +1,5 @@
 import { addTodo } from './todos';
-import { localDay } from '../browser/todos';
+import { isTodoDate, localDay } from '../browser/todos';
 
 export function validateAITodo(input: Record<string, unknown>) {
   if (
@@ -15,6 +15,10 @@ export function validateAITodo(input: Record<string, unknown>) {
     throw new Error('Task details must be Markdown up to 30,000 characters.');
   if (input.today !== undefined && typeof input.today !== 'boolean')
     throw new Error('today must be boolean.');
+  if (input.date !== undefined && !isTodoDate(input.date))
+    throw new Error('date must be a calendar day such as 2026-12-31.');
+  if (input.date !== undefined && input.today !== undefined)
+    throw new Error('Provide date or today, not both.');
   if (
     input.destination !== undefined &&
     !['group', 'browser'].includes(input.destination as string)
@@ -23,7 +27,10 @@ export function validateAITodo(input: Record<string, unknown>) {
   return {
     title: input.title.trim(),
     details: input.todoDetails as string | undefined,
-    today: input.today !== false,
+    /** Every task is for today unless another day, or none, was asked for. */
+    date:
+      (input.date as string | undefined) ??
+      (input.today === false ? undefined : localDay()),
     destination: input.destination === 'browser' ? 'browser' : 'group',
   };
 }
@@ -37,7 +44,7 @@ export function createAITodo(
   const scope = todo.destination === 'browser' ? undefined : currentScope;
   const result = addTodo(
     todo.title,
-    todo.today,
+    todo.date || false,
     scope,
     undefined,
     undefined,
@@ -49,6 +56,7 @@ export function createAITodo(
   return {
     ...result,
     created: true,
-    today: todo.today ? localDay() : undefined,
+    // The stored field: the task's one day, as list_todos returns it.
+    today: todo.date,
   };
 }

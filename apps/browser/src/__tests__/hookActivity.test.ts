@@ -12,6 +12,7 @@ import { saveNoteWithActivity } from '../main/noteActivity';
 import { getGroupLocks } from '../main/groupLocks';
 import { onSiteSettingsChanged } from '../main/siteSettings';
 
+jest.mock('../main/tabNavigationKeys', () => ({ registerTabNavigationKeys: jest.fn() }));
 jest.mock('../main/hookPanels', () => ({
   showHookPanel: jest.fn(),
   closeHookPanel: jest.fn(),

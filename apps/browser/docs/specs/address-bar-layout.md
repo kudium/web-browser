@@ -1,6 +1,8 @@
 # Address bar and extensions
 
-Implemented 2026-11-05.
+Implemented 2026-11-05. Since 2026-12-16 the default position is **Page header**,
+described in [panel-frames.md](panel-frames.md); this file covers the Sidebar and
+Above tabs positions.
 
 Appearance preferences include **Address bar position** (Sidebar / Header above
 tabs) and **Expand address bar extensions**. Both persist and update open browser

@@ -8,8 +8,8 @@ module.exports = async ({main,evaluate,url,out,create,getMenu}) => {
     console.error('Blank fixture state',await evaluate(main,`({apps:localStorage.getItem('user_apps'),selected:document.getElementById('page-tab-blank-start')?.getAttribute('aria-selected'),text:document.body.innerText.slice(-400)})`));
     throw new Error('Blank start page timed out: '+expression);
   };
-  const welcome = `!!document.querySelector('#browser-content > .browser-start-page, #browser-content > .browser-onboarding')`;
-  const signature = () => evaluate(main,`(()=>{const page=document.querySelector('#browser-content > .browser-start-page, #browser-content > .browser-onboarding'),logo=page.querySelector('img'),s=getComputedStyle(page);return {className:page.className,text:page.innerText,headings:[...page.querySelectorAll('h1,h2')].map(h=>h.textContent),font:s.fontFamily,logo:logo?{width:logo.getBoundingClientRect().width,height:logo.getBoundingClientRect().height}:null}})()`);
+  const welcome = `!!document.querySelector('#browser-content .page-panel-content > .browser-start-page, #browser-content .page-panel-content > .browser-onboarding')`;
+  const signature = () => evaluate(main,`(()=>{const page=document.querySelector('#browser-content .page-panel-content > .browser-start-page, #browser-content .page-panel-content > .browser-onboarding'),logo=page.querySelector('img'),s=getComputedStyle(page);return {className:page.className,text:page.innerText,headings:[...page.querySelectorAll('h1,h2')].map(h=>h.textContent),font:s.fontFamily,logo:logo?{width:logo.getBoundingClientRect().width,height:logo.getBoundingClientRect().height}:null}})()`);
   await until(welcome);
   const firstLaunch = await signature();
   const tabs=[{id:'blank-start',name:'New tab',url:'about:blank',icon:'',sessionId:'start-fixture',sessionName:'Fixture',spaceId:'default'}];

@@ -6,6 +6,40 @@ export function websiteThemeStyle(color?: string): CSSProperties | undefined {
   return { '--website-color': color } as CSSProperties;
 }
 
+const channels = (hex: string) =>
+  [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16));
+const luminance = (rgb: number[]) => {
+  const [r, g, b] = rgb.map((value) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (first: number[], second: number[]) => {
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+};
+
+/**
+ * Surface and text for a page header painted in the website's color. Secondary
+ * text is softened only while it keeps a 4.5:1 contrast ratio.
+ */
+export function websiteHeaderStyle(color?: string): CSSProperties | undefined {
+  if (!websiteThemeStyle(color)) return undefined;
+  const surface = channels(color!);
+  const ink = contrast(surface, [255, 255, 255]) >= 4.5 ||
+    contrast(surface, [255, 255, 255]) > contrast(surface, [0, 0, 0])
+    ? [255, 255, 255]
+    : [0, 0, 0];
+  const soft = ink.map((value, index) => Math.round(value * 0.74 + surface[index] * 0.26));
+  const rgb = (value: number[]) => `rgb(${value.join(', ')})`;
+  return {
+    '--panel-surface': color,
+    '--panel-ink': rgb(ink),
+    '--panel-muted': rgb(contrast(surface, soft) >= 4.5 ? soft : ink),
+  } as CSSProperties;
+}
+
 /**
  * Extract a website's primary color from the current document: matching
  * theme-color metadata first, then a visible header band. Returns normalized

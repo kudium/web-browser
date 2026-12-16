@@ -1,7 +1,9 @@
 import type { IApp } from '../types';
 import { isLocalFileURL, localPathURL } from './localFileURL';
 import { parseTabReference } from '../browser/tabReferences';
+import { isNavigationAddress } from './addressDetection';
 import { createSearchMatcher } from './spaceGroupSearch';
+export { isNavigationAddress };
 /** Shared local tab matching for address entry and command navigation. */
 export function matchNavigationTabs(apps: IApp[], query: string, limit = 6): IApp[] {
   if (limit <= 0) return [];
@@ -13,9 +15,6 @@ export function matchNavigationTabs(apps: IApp[], query: string, limit = 6): IAp
     if (results.length === limit) break;
   }
   return results;
-}
-export function isNavigationAddress(query: string) {
-  return /^(https?:\/\/|localhost[:/]|[\w-]+\.[\w.-]+)/i.test(query.trim());
 }
 export function navigationSuggestionTitle(query: string) {
   const reference = parseTabReference(query.trim());

@@ -8,13 +8,58 @@ const key = 'kudium-sidebar-page-widths';
 const bounded = (width: number) =>
   Math.round(Math.max(240, Math.min(1200, width)));
 
-/** Preserve the preference while fitting a right column to its visible area. */
-export const fittedSidebarPageWidth = (
-  page: SidebarPage,
+export const PANEL_GAP = 8;
+
+/**
+ * Fit side-docked columns into their area without changing the preferences.
+ * They shrink together above the 240px minimum; only a window too small for
+ * every minimum is left to scroll.
+ */
+export function fittedSidebarPageWidths(
+  pages: readonly SidebarPage[],
   widths: SidebarPageWidths,
   defaultWidth: number,
   available: number,
-) => Math.min(widths[page] ?? defaultWidth, Math.max(240, available));
+): SidebarPageWidths {
+  const wanted = pages.map((page) => bounded(widths[page] ?? defaultWidth));
+  const room = Math.max(
+    pages.length * 240,
+    Math.floor(available) - (pages.length - 1) * PANEL_GAP,
+  );
+  const total = wanted.reduce((sum, width) => sum + width, 0);
+  if (available > 0 && total > room) {
+    const factor = (room - pages.length * 240) / (total - pages.length * 240);
+    wanted.forEach((width, index) => {
+      wanted[index] = Math.floor(240 + (width - 240) * factor);
+    });
+    wanted[0] += room - wanted.reduce((sum, width) => sum + width, 0);
+  }
+  return Object.fromEntries(pages.map((page, index) => [page, wanted[index]]));
+}
+
+export const sidebarAreaWidth = (
+  pages: readonly SidebarPage[],
+  widths: SidebarPageWidths,
+) =>
+  pages.reduce((sum, page) => sum + (widths[page] ?? 240), 0) +
+  Math.max(0, pages.length - 1) * PANEL_GAP;
+
+/** Move `change` pixels through the pages, nearest first, within their limits. */
+export function resizedSidebarPageWidths(
+  nearest: readonly SidebarPage[],
+  widths: SidebarPageWidths,
+  change: number,
+): SidebarPageWidths {
+  let left = Math.round(change);
+  return Object.fromEntries(
+    nearest.map((page) => {
+      const width = widths[page] ?? 240;
+      const next = bounded(width + left);
+      left -= next - width;
+      return [page, next];
+    }),
+  );
+}
 
 /** Bottom docking fills its row; the final page absorbs the remaining width. */
 export function bottomSidebarPageWidths(

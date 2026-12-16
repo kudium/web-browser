@@ -9,7 +9,7 @@ import { normalizeFocusColor } from '../../utils/focusColor';
 import { resolveAddress } from '../../utils/navigation';
 const hostedStartPage = 'https://browser.kudium.com/new-tab';
 const defaultStartPage = process.env.NODE_ENV === 'development' && ['http:', 'https:'].includes(window.location.protocol)
-  ? new URL('/kudium-new-tab?v=7', window.location.origin).href : hostedStartPage;
+  ? new URL('/kudium-new-tab?v=8', window.location.origin).href : hostedStartPage;
 const startPageOrigin = new URL(defaultStartPage).origin;
 const BrowserOnboarding = lazy(() =>
   import('./BrowserOnboarding').then((module) => ({
@@ -17,65 +17,14 @@ const BrowserOnboarding = lazy(() =>
   })),
 );
 
-function WelcomeShortcuts({
-  floating = false,
-  compact = false,
-  onTour,
-}: {
-  floating?: boolean;
-  compact?: boolean;
-  onTour: () => void;
-}) {
-  return (
-    <nav
-      className={`browser-welcome-shortcuts${floating ? ' browser-start-actions' : ''}${compact ? ' browser-start-actions-compact' : ''}`}
-      aria-label="Browser shortcuts"
-    >
-      {!compact && (
-        <button type="button" onClick={onTour}>
-          Take a tour
-        </button>
-      )}
-      {(
-        [
-          {
-            label: 'Change start page',
-            name: 'Change start page',
-            section: 'appearance',
-          },
-          {
-            label: 'Global hooks',
-            name: 'Manage global hooks',
-            section: 'hooks',
-          },
-          { label: 'Import', name: 'Import browsing data', section: 'import' },
-        ] as const
-      )
-        .filter((item) => !compact || item.section === 'appearance')
-        .map((item) => (
-          <button
-            key={item.section}
-            type="button"
-            aria-label={item.name}
-            title={item.name}
-            onClick={() => {
-              void browser
-                .preferences('open', { section: item.section })
-                .catch(() => {});
-            }}
-          >
-            {item.label}
-          </button>
-        ))}
-    </nav>
-  );
-}
+const openStartPagePreferences = () => {
+  void browser.preferences('open', { section: 'appearance' }).catch(() => {});
+};
 
 export function BrowserWelcome({
   privateMode = false,
   preview = false,
   passive = false,
-  onShowTour,
   onAction,
   onNavigate,
   groupSites,
@@ -89,7 +38,6 @@ export function BrowserWelcome({
   groupSites?: Pick<IApp, 'id' | 'url' | 'name' | 'icon'>[];
   onSelectSite?: (id: string) => void;
   accentColor?: string;
-  onShowTour?: () => void;
   onAction?: (action: OnboardingAction) => Promise<void> | void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -115,7 +63,7 @@ export function BrowserWelcome({
   }), [groupSites]);
   const sendSites = useCallback(() => {
     if (privateMode || frame.current?.src !== defaultStartPage) return;
-    frame.current.contentWindow?.postMessage({ type: 'kudium-new-tab-appearance', accent: spaceAccent ?? null }, startPageOrigin);
+    frame.current.contentWindow?.postMessage({ type: 'kudium-new-tab-appearance', accent: spaceAccent ?? null, preferences: !preview }, startPageOrigin);
     if (preview) return;
     frame.current.contentWindow?.postMessage({ type: 'kudium-new-tab-sites', sites: sites ?? null }, startPageOrigin);
   }, [sites, spaceAccent, preview, privateMode]);
@@ -131,6 +79,7 @@ export function BrowserWelcome({
         return;
       const data = event.data;
       if (data?.type === 'kudium-new-tab-ready') { sendSites(); return; }
+      if (data?.type === 'kudium-new-tab-preferences') { openStartPagePreferences(); return; }
       if (data?.type === 'kudium-new-tab-select') {
         if (typeof data.id === 'string' && sites?.some(site => site.id === data.id)) onSelectSite?.(data.id);
         return;
@@ -160,7 +109,6 @@ export function BrowserWelcome({
   const [startPageURL, setStartPageURL] = useState('');
   const [ready, setReady] = useState(false);
   const [completed, setCompleted] = useState(false);
-  const [replay, setReplay] = useState(false);
   useEffect(() => {
     if (privateMode) {
       setReady(true);
@@ -198,7 +146,6 @@ export function BrowserWelcome({
     if (!completed)
       await browser.preferences('update', { setupCompleted: true });
     setCompleted(true);
-    setReplay(false);
   }
   if (!ready) return null;
   if (privateMode)
@@ -214,7 +161,7 @@ export function BrowserWelcome({
         </div>
       </section>
     );
-  if ((!completed && !passive) || replay)
+  if (!completed && !passive)
     return (
       <Suspense
         fallback={
@@ -242,6 +189,11 @@ export function BrowserWelcome({
         <div className="browser-start-blank">
           <img src={kudiumLogo} alt="Kudium" />
           <p>Open a tab or enter an address to start browsing.</p>
+          {!preview && completed && (
+            <button type="button" onClick={openStartPagePreferences}>
+              Change start page
+            </button>
+          )}
         </div>
       ) : (
         <iframe
@@ -256,13 +208,6 @@ export function BrowserWelcome({
           }
           sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
-        />
-      )}
-      {!preview && completed && (
-        <WelcomeShortcuts
-          floating
-          compact={startPage === 'kudium' || customURL === hostedStartPage}
-          onTour={onShowTour || (() => setReplay(true))}
         />
       )}
     </section>

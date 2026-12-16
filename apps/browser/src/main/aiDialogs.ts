@@ -53,6 +53,23 @@ const deferred = () => {
 };
 
 /** A bounded action lease can remain alive while its website dialog is pending. */
+const acting = new WeakMap<WebContents, { count: number; until: number }>();
+function beginActing(contents: WebContents) {
+  const state = acting.get(contents) || { count: 0, until: 0 };
+  acting.set(contents, state);
+  state.count += 1;
+  return () => {
+    state.count -= 1;
+    // A click can open its tab just after the action reports back.
+    state.until = Date.now() + 1500;
+  };
+}
+/** Whether AI, rather than the user, is operating this page right now. */
+export function aiActingOn(contents: WebContents) {
+  const state = acting.get(contents);
+  return !!state && (state.count > 0 || Date.now() < state.until);
+}
+
 export class AIDialogs {
   private owners = new Map<WebContents, Owner>();
 
@@ -94,6 +111,8 @@ export class AIDialogs {
     const first = deferred();
     const completed = deferred();
     completed.promise.catch(() => {});
+    const acted = beginActing(contents);
+    void completed.promise.then(acted, acted);
     options.onCompletion?.(completed.promise);
     const controller = new AbortController();
     const actionTimeout = options.actionTimeoutMs ?? 15000;

@@ -7,11 +7,12 @@ import {
   useAssistantPanelDocument,
   useAssistantPanelVisible,
 } from './AssistantPanelContext';
-import type { TodoData, TodoEntry } from '../../browser/todos';
-import { localDay, orderedToday } from '../../browser/todos';
+import type { TodoEntry } from '../../browser/todos';
+import { isForToday, localDay, orderedToday } from '../../browser/todos';
 import { useTodoEntries } from './useTodoEntries';
-import { TodoDatePicker } from './TodoDatePicker';
+import { TodoDatePicker, taskDateLabel } from './TodoDatePicker';
 import { EmptyState } from './EmptyState';
+import { openTodoNote } from './noteNavigation';
 
 function TaskDetails({text}:{text:string}) {
   const html=useMemo(()=>renderAIMessage(text),[text]);
@@ -30,7 +31,7 @@ type Change =
 type Position = { beforeTaskId?: string; todayOrder?: number; date?: string };
 const taskKey = (task: TodoEntry) => `${task.noteId}:${task.id}`;
 
-/* Today and note lists share the same editor, rows and interaction model. */
+/* Today gathers dated tasks from every note; each note edits its own text. */
 function TaskChecklist({
   tasks,
   busy,
@@ -87,6 +88,8 @@ function TaskChecklist({
   const ordered = [...activeTasks, ...futureTasks, ...completedTasks];
   const renderTask = (task: TodoEntry) => {
           const key = taskKey(task);
+          const fromNote = !!task.noteTitle && task.noteTitle !== 'Tasks';
+          const otherDay = !task.completedAt && !!task.today && task.today !== day;
           return (
             <div
               className="todo-row"
@@ -144,7 +147,10 @@ function TaskChecklist({
                 plain={!task.markdown && !/https?:\/\/|\*\*|_[^_]+_|`/.test(task.title)}
                 disabled={busy} onSave={(title, markdown) => onChange(task, 'rename', title, markdown)} />
               {task.details && <TaskDetails text={task.details} />}
-              {todayView && task.today && task.today !== day && !task.completedAt && <small className="todo-scheduled-date">{task.today < day ? 'Overdue · ' : ''}{new Date(`${task.today}T12:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}</small>}
+              {todayView && (fromNote || otherDay) && <div className="todo-meta">
+                {fromNote && <button type="button" className="todo-source" title="Open note" aria-label={`Open ${task.noteTitle}`} onClick={() => openTodoNote(task.noteId, task.id)}>{task.noteTitle}</button>}
+                {otherDay && <small className="todo-scheduled-date">{taskDateLabel(task.today)}</small>}
+              </div>}
               </div>
               <div className="todo-row-actions">
                 {!task.completedAt && (
@@ -246,7 +252,7 @@ function TaskChecklist({
           )}
         </form>
       )}
-      {!tasks.length && <EmptyState title="No tasks" description={null} />}
+      {!tasks.length && <EmptyState title={todayView ? 'Nothing for today' : 'No tasks'} description={null} />}
       <div className="todo-items">
         {activeTasks.map(renderTask)}
       </div>
@@ -302,18 +308,12 @@ function movePosition(
 function TaskEditor({
   tasks,
   scope,
-  noteId,
-  onChanged,
-  initialNote,
   todayView,
   error,
   focusTask,
 }: {
   tasks: TodoEntry[];
   scope?: string;
-  noteId?: string;
-  onChanged?: () => Promise<void>;
-  initialNote?: import('../../browser/passwordManager').VaultItem;
   todayView?: boolean;
   error?: string;
   focusTask?: string;
@@ -325,7 +325,6 @@ function TaskEditor({
     setBusy(true);
     try {
       await work();
-      await onChanged?.();
       setFailure('');
       return true;
     } catch (err) {
@@ -357,7 +356,7 @@ function TaskEditor({
   const today = todayView
     ? orderedToday(
         tasks
-          .filter((task) => !!task.today && (!task.completedAt || task.today >= localDay()))
+          .filter((task) => !!task.today && (task.today > localDay() || isForToday(task)))
           .map((task, index) => ({
             ...task,
             todayOrder: task.todayOrder ?? index * 1024,
@@ -371,7 +370,7 @@ function TaskEditor({
         busy={busy}
         todayView={todayView}
         focusTask={focusTask}
-        focusKey={noteId || `today:${scope || 'browser'}`}
+        focusKey={`today:${scope || 'browser'}`}
         onChange={(task,action,title,markdown)=>change(task,action,title,undefined,markdown)}
         onDeleteCompleted={tasks => run(async()=>{
           if(!await browser.confirm({message:`Delete ${tasks.length} completed tasks?`,detail:'Only completed tasks shown in this list will be removed. This cannot be undone.',confirm:'Delete all'}))return;
@@ -392,8 +391,6 @@ function TaskEditor({
           run(() =>
             window.electron.passwordManager({
               action: 'todoAdd',
-              initialNote,
-              id: noteId,
               title,
               today: todayView,
               scope,
@@ -406,38 +403,6 @@ function TaskEditor({
   );
 }
 
-export function TodoList({
-  noteId,
-  data,
-  scope,
-  onChanged,
-  initialNote,
-  focusTask,
-}: {
-  noteId: string;
-  data: TodoData;
-  scope?: string;
-  onChanged: () => Promise<void>;
-  initialNote?: import('../../browser/passwordManager').VaultItem;
-  focusTask?: string;
-}) {
-  const tasks = data.items.map((task) => ({
-    ...task,
-    noteId,
-    noteTitle: '',
-    scope,
-  }));
-  return (
-    <TaskEditor
-      tasks={tasks}
-      noteId={noteId}
-      scope={scope}
-      onChanged={onChanged}
-      initialNote={initialNote}
-      focusTask={focusTask}
-    />
-  );
-}
 export function TodayTodos({ scope, all }: { scope?: string; all: boolean }) {
   const { entries, error } = useTodoEntries(scope, all);
   return <TaskEditor tasks={entries} scope={scope} todayView error={error} />;

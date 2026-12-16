@@ -41,3 +41,14 @@ it('uses paths and stable numbers for duplicates, preserves custom names and omi
   expect(labels.get('d')).toBe('My home');
   expect(Array.from(labels.values()).join(' ')).not.toContain('secret');
 });
+
+it('names empty pages New tab without numbering or exposing about:blank', () => {
+  const tabs = [
+    { id: 'a', title: 'about:blank', url: 'about:blank' },
+    { id: 'b', title: '', url: 'about:blank' },
+    { id: 'c', title: 'Popup report', url: 'about:blank' },
+    { id: 'd', title: 'about:blank', url: 'about:blank', customName: 'Scratch' },
+  ];
+  expect([...smartTabLabels(tabs).values()]).toEqual(['New tab', 'New tab', 'Popup report', 'Scratch']);
+  expect(smartTabLabels(tabs, false).get('a')).toBe('New tab');
+});

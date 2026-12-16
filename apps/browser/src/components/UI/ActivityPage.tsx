@@ -1,6 +1,4 @@
 import { openActivityDestination } from '../../browser/activity';
-import { defaultTodoReminders, type ReminderSchedule } from '../../browser/reminders';
-import { TodoReminderSettings } from './TodoReminderSettings';
 import { useAssistantPanelVisible } from './AssistantPanelContext';
 import { Popover, Select, Switch, Text } from '@radix-ui/themes';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -85,7 +83,6 @@ export function ActivityPage({
   const [notifications, setNotifications] = useState(false);
   const toastsId = useId();
   const [toasts, setToasts] = useState(false);
-  const [reminders, setReminders] = useState<ReminderSchedule>(defaultTodoReminders);
   const [sound, setSound] = useState(false);
   const [soundReady, setSoundReady] = useState(false);
   const [savingSound, setSavingSound] = useState(false);
@@ -99,7 +96,6 @@ export function ActivityPage({
           setSoundName(preferences.activitySoundName || 'system');
           setNotifications(preferences.activityNotifications);
           setToasts(preferences.activityToasts === true);
-          setReminders(preferences.todoReminders || defaultTodoReminders);
           setSoundReady(true);
         }
       } catch {
@@ -107,12 +103,8 @@ export function ActivityPage({
       }
     };
     load();
-    const stop = window.electron.browser?.onPreferences?.(preferences => {
-      if (!disposed) setReminders(preferences.todoReminders || defaultTodoReminders);
-    });
     return () => {
       disposed = true;
-      stop?.();
     };
   }, []);
   const [disabledTriggers, setDisabledTriggers] = useState<string[]>([]);
@@ -350,15 +342,6 @@ export function ActivityPage({
                 />
               </div>
             </div>
-            <TodoReminderSettings value={reminders} disabled={!soundReady || savingSound} onChange={async value => {
-              setSavingSound(true);
-              try {
-                const preferences = await browser.preferences('update', {todoReminders: value});
-                setReminders(preferences.todoReminders || defaultTodoReminders);
-                setError('');
-              } catch { setError('Reminder settings could not be saved.'); }
-              finally { setSavingSound(false); }
-            }} />
           </Popover.Content>
         </Popover.Root>
       </AssistantPageHeader>

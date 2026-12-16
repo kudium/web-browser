@@ -34,6 +34,8 @@ export interface BrowserTabRequest {
   action:
     | 'create'
     | 'select'
+    /** Load a sleeping tab without showing it. */
+    | 'wake'
     | 'select-group'
     | 'close'
     | 'remove'
@@ -267,6 +269,8 @@ export interface BrowserClient {
   shortcutHints?(hints: import('./nativeUi').NativeShortcutHint[]): Promise<boolean>;
   nativeMenu(items: NativeMenuItem[]): Promise<string | null>;
   copyForAI(reference: string): Promise<void>;
+  /** Announce an automatic Favorites layout change, with Undo. */
+  favoritesLayoutSwitched(shown: 'icons' | 'list'): Promise<void>;
   confirm(prompt: NativePrompt): Promise<boolean>;
   showEmojiPicker(): Promise<void>;
   chooseSpaceIcon(): Promise<string | null>;
@@ -275,6 +279,7 @@ export interface BrowserClient {
   onTabRequest(callback: (request: BrowserTabRequest) => void): () => void;
   history(action: HistoryAction, id?: string): Promise<HistoryRecord[]>;
   onHistory(callback: (records: HistoryRecord[]) => void): () => void;
+  searchSuggestions(query: string, engineId?: string): Promise<string[]>;
   downloads(action: DownloadAction, id?: string): Promise<DownloadRecord[]>;
   downloadThumbnail(id: string): Promise<string | null>;
   downloadRecovery(): Promise<DownloadRecoveryInfo>;

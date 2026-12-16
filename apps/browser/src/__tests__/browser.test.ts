@@ -145,6 +145,7 @@ jest.mock('electron', () => {
         loadURL: jest.fn().mockResolvedValue(undefined),
       })
     ),
+    webContents: { getFocusedWebContents: jest.fn(() => null) },
     WebContentsView: jest.fn().mockImplementation((options) => ({
       options,
       setBorderRadius: jest.fn(),
@@ -153,6 +154,7 @@ jest.mock('electron', () => {
       setBounds: jest.fn(function (this: { bounds?: object }, value: object) { this.bounds = value; }),
       getBounds: function (this: { bounds?: object }) { return this.bounds || { x: 0, y: 0, width: 0, height: 0 }; },
       webContents: Object.assign(new Emitter(), {
+        focus: jest.fn(),
         isDestroyed: () => false,
         isDevToolsOpened: () => false,
         mainFrame: { executeJavaScript: jest.fn().mockResolvedValue(undefined) },
@@ -226,6 +228,7 @@ test('tab session transfer resolves profiles from trusted workspace tabs and cre
     isVisible: () => true,
     isMinimized: () => false,
     isDestroyed: () => destroyed, webContents: contents,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
     contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
   });
   const profile = jest.spyOn(tabSessionTransfer, 'sessionForTabProfile').mockImplementation(partition => ({partition} as any));
@@ -280,7 +283,8 @@ it.each([false, true])(
         setIgnoreMenuShortcuts: jest.fn(),
         mainFrame: {},
       }),
-      contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+      getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+    contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
     });
     let ready!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -323,6 +327,7 @@ it('restores lazily, isolates groups, retains visited hidden views and closes re
       setIgnoreMenuShortcuts: jest.fn(),
       mainFrame: {},
     }),
+    getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
     contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
   });
   const clock = jest.spyOn(Date, 'now').mockReturnValue(0);
@@ -879,7 +884,8 @@ it.each(['same', 'cancel', 'closed', 'moved', 'frame', 'moved-during-clear'])(
         setIgnoreMenuShortcuts: jest.fn(),
         mainFrame: {},
       }),
-      contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+      getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+    contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
     });
     const timer = jest
       .spyOn(global, 'setInterval')
@@ -984,7 +990,8 @@ it.each(['navigation', 'removal', 'window', 'empty-list'])(
         setIgnoreMenuShortcuts: jest.fn(),
         mainFrame: {},
       }),
-      contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+      getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+    contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
     });
     const timer = jest
       .spyOn(global, 'setInterval')
@@ -1081,6 +1088,7 @@ it('cleans up after the native host and tab views have been destroyed', async ()
     isMinimized: () => false,
     isDestroyed: () => destroyed,
     webContents: contents,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
     contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
   });
   const timer = jest.spyOn(global, 'setInterval').mockReturnValue({ unref: jest.fn() } as any);
@@ -1103,6 +1111,42 @@ it('cleans up after the native host and tab views have been destroyed', async ()
     expect(ipcMain.listenerCount('browser-sync')).toBe(0);
     expect(contents.listenerCount('did-start-loading')).toBe(0);
   } finally {
+    timer.mockRestore();
+  }
+});
+
+test('only the page the user is on takes the keyboard, and a late blank address never reloads it', async () => {
+  const contents = Object.assign(new EventEmitter(), {
+    send: jest.fn(), isFocused: jest.fn(() => false), isDestroyed: () => false, focus: jest.fn(), setIgnoreMenuShortcuts: jest.fn(), mainFrame: {},
+  });
+  const window = Object.assign(new EventEmitter(), {
+    isFocused: () => true, isVisible: () => true, isMinimized: () => false, isDestroyed: () => false, webContents: contents,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+    contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+  });
+  const timer = jest.spyOn(global, 'setInterval').mockReturnValue({ unref: jest.fn() } as any);
+  const dispose = registerBrowser(window as any);
+  const item = (id: string, url = 'https://example.com') => ({ id, name: id, icon: '', url, sessionId: 'focus-fixture' });
+  const sync = async (apps: unknown[], shown: string) => {
+    ipcMain.emit('browser-sync', { sender: contents, senderFrame: contents.mainFrame }, {
+      apps, visible: [{ id: shown, x: 0, y: 0, width: 600, height: 400 }], focusedId: shown,
+    });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    return (WebContentsView as unknown as jest.Mock).mock.results.at(-1)!.value;
+  };
+  try {
+    const first = await sync([item('first')], 'first');
+    const second = await sync([item('first'), item('second')], 'second');
+    expect(first.options.webPreferences.focusOnNavigation).toBe(false);
+    [first, second].forEach((view) => { view.webContents.focus.mockClear(); view.webContents.loadURL.mockClear(); });
+    first.webContents.emit('did-start-navigation', {}, 'https://example.com/hidden', false, true);
+    expect(first.webContents.focus).not.toHaveBeenCalled();
+    second.webContents.emit('did-start-navigation', {}, 'https://example.com/shown', false, true);
+    expect(second.webContents.focus).toHaveBeenCalledTimes(1);
+    await sync([item('first', 'about:blank'), item('second')], 'second');
+    expect(first.webContents.loadURL).not.toHaveBeenCalled();
+  } finally {
+    dispose();
     timer.mockRestore();
   }
 });

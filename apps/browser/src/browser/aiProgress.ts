@@ -21,7 +21,7 @@ const progress: Record<string, string> = {
   navigate: 'Opening the page…',
   create_group: 'Creating a tab group…',
   new_tab: 'Opening a tab…',
-  select_tab: 'Switching tabs…',
+  select_tab: 'Waking a tab…',
   click: 'Selecting a page control…',
   type: 'Entering text…',
   select_options: 'Choosing an option…',

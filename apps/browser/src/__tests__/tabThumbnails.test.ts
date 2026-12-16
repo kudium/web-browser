@@ -42,7 +42,7 @@ test('keeps one native capture in flight and rejects results after its budget', 
   const cache=new TabThumbnailCache(jest.fn(),{now:()=>now});
   cache.setEnabled(true);cache.request(first);cache.request(second);await flush();
   expect(first.capture).toHaveBeenCalledTimes(1);expect(second.capture).not.toHaveBeenCalled();
-  now=300;resolve(image);await flush();
+  now=1600;resolve(image);await flush();
   expect(cache.cached('a')).toBeUndefined();expect(second.capture).toHaveBeenCalledTimes(1);
   expect(cache.cached('b')?.image).toBe(image);
 });

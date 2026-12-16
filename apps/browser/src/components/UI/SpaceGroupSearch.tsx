@@ -17,7 +17,6 @@ export function SpaceGroupSearch({
   name,
   value,
   onChange,
-  scopeLabel,
   focusRequest = 0,
   groups = emptyTabs,
   tabs = emptyTabs,
@@ -28,7 +27,6 @@ export function SpaceGroupSearch({
   onFocus,
 }: {
   name: string;
-  scopeLabel?: string;
   focusRequest?: number;
   value: string | null;
   onChange: (value: string | null) => void;
@@ -41,11 +39,13 @@ export function SpaceGroupSearch({
   onFocus?: () => void;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
-  // The whole heading is the field surface, including its trailing menu.
+  // Suggestions span the row: the whole sidebar width beside the window buttons.
   const popupAnchor = useRef({
     getBoundingClientRect: () =>
       (
-        anchor.current?.closest('.space-heading') || anchor.current
+        anchor.current?.closest('.space-title-slot')?.parentElement ||
+        anchor.current?.closest('.space-heading') ||
+        anchor.current
       )?.getBoundingClientRect() || new DOMRect(),
     get contextElement() {
       return anchor.current || undefined;
@@ -119,6 +119,15 @@ export function SpaceGroupSearch({
   );
   const popupOpen = searching && enabled && suggestionsOpen;
   useEffect(() => {
+    const host = input.current?.ownerDocument.defaultView;
+    const dismiss = () => {
+      setSuggestionsOpen(false);
+      cancelPendingFocus.current();
+    };
+    host?.addEventListener('blur', dismiss);
+    return () => host?.removeEventListener('blur', dismiss);
+  }, [searching]);
+  useEffect(() => {
     onSuggestionsOpenChange?.(popupOpen);
     return () => onSuggestionsOpenChange?.(false);
   }, [popupOpen, onSuggestionsOpenChange]);
@@ -184,24 +193,21 @@ export function SpaceGroupSearch({
       <button
         ref={title}
         type="button"
-        className="space-title-search space-search-trigger"
+        className="chrome-icon-button space-search-trigger"
         aria-label={`Search ${name}`}
         aria-keyshortcuts={shortcut?.aria}
         data-shortcut-action="space-search"
-        title={`Search tabs and groups in ${name}${shortcut ? ` (${shortcut.label})` : ''}`}
+        title={`Filter groups in ${name}${shortcut ? ` (${shortcut.label})` : ''}`}
         onClick={() => onChange('')}
       >
-        <span className="space-search-icon" aria-hidden="true">
-          <Search size={16} />
-        </span>
-        <span className="space-title-name">
-          {scopeLabel ? `Focus · ${scopeLabel}` : `Search ${name}`}
-        </span>
+        <Search size={16} aria-hidden="true" />
         <ShortcutHint action="space-search" />
       </button>
     );
   return (
-    <Popover.Root open={popupOpen} onOpenChange={setSuggestionsOpen}>
+    <Popover.Root open={popupOpen} onOpenChange={(open) => {
+      if (!open) setSuggestionsOpen(false);
+    }}>
       <Popover.Anchor virtualRef={popupAnchor} />
       <div
         ref={anchor}
@@ -234,6 +240,9 @@ export function SpaceGroupSearch({
           ref={input}
           type="search"
           aria-label={`Search ${name}`}
+          aria-description={selectedGroup
+            ? 'Search tabs in this group. Arrow Down opens suggestions.'
+            : 'Filter group and collection names. Arrow Down opens tab and group suggestions.'}
           aria-keyshortcuts={shortcut?.aria}
           role={enabled ? 'combobox' : undefined}
           aria-autocomplete={enabled ? 'list' : undefined}
@@ -244,16 +253,15 @@ export function SpaceGroupSearch({
               ? `${suggestionsId}-${activeIndex}`
               : undefined
           }
-          placeholder={selectedGroup ? 'Search tabs…' : `Search ${name}`}
+          placeholder={selectedGroup ? 'Search tabs…' : 'Filter groups…'}
+          title="Filter groups. Press Arrow Down for tab and group suggestions."
           value={value}
           onChange={(event) => {
             onChange(event.target.value);
             setHighlighted(0);
-            setSuggestionsOpen(true);
           }}
           onFocus={() => {
             onFocus?.();
-            if (enabled) setSuggestionsOpen(true);
           }}
           onBlur={() => {
             if (
@@ -263,11 +271,10 @@ export function SpaceGroupSearch({
               return;
             setSuggestionsOpen(false);
             cancelPendingFocus.current();
-            if (!value && !groupId) onChange(null);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === 'Tab' && !event.shiftKey && !groupId) {
+            if (event.key === 'Tab' && !event.shiftKey && !groupId && popupOpen) {
               const group =
                 suggestions[activeIndex]?.group || suggestedGroups[0];
               if (group) {
@@ -345,6 +352,11 @@ export function SpaceGroupSearch({
         collisionPadding={4}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setSuggestionsOpen(false);
+        }}
         onInteractOutside={(event) => {
           if (anchor.current?.contains(event.target as Node))
             event.preventDefault();

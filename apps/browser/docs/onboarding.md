@@ -28,8 +28,21 @@ one promise; a failed save keeps the tour open for retry. Normal restarts do not
 reopen a completed tour. Private windows do not automatically show it or write
 its completion marker.
 
-**Browser options → Take a tour** and the start page's **Take a tour** shortcut
-replay it. Replay does not reset preferences, change the selected start page or
+## Guided highlights
+
+**Browser options → Take a tour** starts short highlights on the real controls:
+the space menu, search, tab groups, the address bar, panels and more. The steps
+live in `browser/featureTour.ts` and `components/UI/FeatureTour.tsx`, using the
+MIT-licensed `driver.js`, loaded on demand. Steps whose control is not on screen
+are skipped, shortcuts are the user's saved ones, and a step never changes
+anything. Escape or any browser shortcut ends it. The last step's **All features**
+opens the card guide above, whose final page has **Show me around** to start the
+highlights. They are never shown automatically.
+
+The card guide can be replayed from there. The start page has no floating
+shortcuts: nothing covers a website, the blank page has one **Change start page**
+button in its layout, and the Kudium page's Customize panel ends with **More in
+Preferences…**, shown only when the browser says it can open them. Replay does not reset preferences, change the selected start page or
 write an already-completed marker. The start-page preference preview remains a
 preview of the selected website/blank page. `BrowserWelcome` can also render the
 tour standalone; inside `Main` it is passive so two tours never appear together.

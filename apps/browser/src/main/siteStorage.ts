@@ -260,6 +260,7 @@ async function withStorageProbe<T>(
       contextIsolation: true,
       nodeIntegration: false,
       javascript: false,
+      focusOnNavigation: false,
     },
   });
   const contents = probe.webContents,

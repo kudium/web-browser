@@ -10,6 +10,7 @@ type AIPagePreferences = {
   showStats: boolean;
   noteFontSize: number;
   noteWrap: boolean;
+  noteHideCompleted: boolean;
   noteOrder: string[];
   notePins: string[];
   todayPinned: boolean;

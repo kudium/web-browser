@@ -1408,3 +1408,40 @@ it('preserves the local commit when stopped during a pre-push hook', async () =>
   fs.rmSync(path.join(root,'.git/hooks/pre-push'));
   expect((await projectGit(root,{action:'push',version:(await state()).version})).pushed).toBe(true);
 },10000);
+it('accepts staging and committing from the streamed review whatever depth the repositories sit at', async () => {
+  // By name `deep/…` comes before `z`; by depth it comes after.
+  for (const folder of ['', 'z', 'deep/er/repository']) {
+    const cwd = path.join(root, folder);
+    fs.mkdirSync(cwd, { recursive: true });
+    const local = (...args: string[]) =>
+      execFileSync('git', args, { cwd, stdio: 'ignore' });
+    if (folder) local('init', '-b', 'main');
+    local('config', 'user.name', 'Fixture');
+    local('config', 'user.email', 'fixture@example.invalid');
+    fs.writeFileSync(path.join(cwd, 'file.txt'), 'base');
+    local('add', 'file.txt');
+    local('commit', '-m', 'base');
+    fs.writeFileSync(path.join(cwd, 'file.txt'), 'edited');
+  }
+  const reviewed = await projectGit(root, { action: 'status' }, () => {}, undefined, () => {});
+  expect(reviewed.state!.repositories!.map((item) => item.path)).toEqual([
+    '',
+    'z',
+    'deep/er/repository',
+  ]);
+  const staged = await projectGit(root, {
+    action: 'stage',
+    paths: ['deep/er/repository/file.txt'],
+    version: reviewed.state!.version,
+  });
+  expect(staged.state!.staged.map((file) => file.path)).toEqual([
+    'deep/er/repository/file.txt',
+  ]);
+  const again = await projectGit(root, { action: 'status' }, () => {}, undefined, () => {});
+  const committed = await projectGit(root, {
+    action: 'commit',
+    message: 'deep',
+    version: again.state!.indexVersion!,
+  });
+  expect(committed.commit).toHaveLength(40);
+});

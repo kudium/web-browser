@@ -30,10 +30,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu, runtimeDir }) =>
     const geometry=await run(`(()=>{const a=document.querySelector('.favorites-column').getBoundingClientRect(),b=document.querySelector('.current-space-column').getBoundingClientRect();return {ax:a.x,bx:b.x,ay:a.y,by:b.y,aw:a.width,bw:b.width};})()`);
     if(width===1160){assert(geometry.bx>geometry.ax+140&&geometry.bw>=200,'Two readable columns');}
     else assert(geometry.by>geometry.ay&&geometry.ax===geometry.bx,'Narrow mode stacks navigation');
-    const headers=await run(`(()=>{const a=document.querySelector('.favorites-list-heading'),b=document.querySelector('.space-heading'),at=a.querySelector('span'),bt=b.querySelector('.space-title-name'),ar=a.getBoundingClientRect(),br=b.getBoundingClientRect(),atr=at.getBoundingClientRect(),btr=bt.getBoundingClientRect();return {topA:ar.top,topB:br.top,heightA:ar.height,heightB:br.height,textCenterA:(atr.top+atr.bottom)/2,textCenterB:(btr.top+btr.bottom)/2,fontA:getComputedStyle(at).fontSize,fontB:getComputedStyle(bt).fontSize};})()`);
-    assert.equal(headers.heightA,headers.heightB,'Headers share the same row height');
-    assert.equal(headers.fontA,headers.fontB,'Header labels share typography');
-    if(width===1160){assert.equal(headers.topA,headers.topB,'Header top edges align');assert(Math.abs(headers.textCenterA-headers.textCenterB)<1,'Header label baselines align');}
+    assert(await run("document.querySelector('.space-title-slot .space-heading').getBoundingClientRect().bottom<=document.querySelector('.favorites-list-heading').getBoundingClientRect().top"),'One space row sits above both columns');
     assert.equal(await run("getComputedStyle(document.querySelector('[data-favorite-tab-id=two] .favorite-tab-title')).display"),'block');
     assert.equal(await run("document.querySelectorAll('.favorites-grid [data-sidebar-group-id]').length"),1);
     await shot(`favorites-list-${width}-${appearance}-normal`);
@@ -107,12 +104,10 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu, runtimeDir }) =>
     // Changing layout retains the actual search input and draft.
     await wait(250);require('electron').app.focus({steal:true});main.focus();main.webContents.focus();await wait(100);
     assert.equal(await run("getComputedStyle(document.querySelector('.space-search-trigger')).webkitAppRegion"),'no-drag','Nested search button remains clickable');
-    assert.equal(await run("getComputedStyle(document.querySelector('.space-title-search')).webkitAppRegion"),'no-drag','Entire labeled search area remains clickable');
-    await run("document.querySelector('.space-title-name').click();undefined");
+    await run("document.querySelector('.space-search-trigger').click();undefined");
     await until("!!document.querySelector('.space-group-search input')");
     assert(await run("[...document.querySelectorAll('.space-group-search input,.space-group-search button')].every(e=>getComputedStyle(e).webkitAppRegion==='no-drag')"),'Nested search editor controls remain interactive');
     await run("window.favoriteSearchInput=document.querySelector('.space-group-search input');const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(window.favoriteSearchInput,'design');window.favoriteSearchInput.dispatchEvent(new Event('input',{bubbles:true}));undefined");
-    if(width===1160)assert(await run("document.querySelector('.space-heading').getBoundingClientRect().top===document.querySelector('.favorites-list-heading').getBoundingClientRect().top"),'Search editing retains aligned headers');
     await shot(`favorites-list-${width}-${appearance}-search`);
     await choose('Icons');
     assert(await run("window.favoriteSearchInput===document.querySelector('.space-group-search input')&&window.favoriteSearchInput.value==='design'"),'Search input and draft retained');

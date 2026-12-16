@@ -133,7 +133,7 @@ function Fixture() {
 
 test('the labeled search area opens a focused input; clear keeps it open and Escape restores button focus', async () => {
   render(<Fixture />);
-  fireEvent.click(screen.getByText('Search Personal'));
+  fireEvent.click(screen.getByRole('button', { name: 'Search Personal' }));
   const input = screen.getByRole('searchbox', {
     name: 'Search Personal',
   });
@@ -152,7 +152,7 @@ test('the labeled search area opens a focused input; clear keeps it open and Esc
   );
 });
 
-test('a nonempty filter stays active on blur, while an unused search closes', () => {
+test('the search field and filter stay mounted on blur until explicitly closed', () => {
   render(<Fixture />);
   fireEvent.click(screen.getByRole('button'));
   fireEvent.change(screen.getByRole('searchbox'), {
@@ -162,7 +162,22 @@ test('a nonempty filter stays active on blur, while an unused search closes', ()
   expect(screen.getByRole('searchbox')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Clear group search' }));
   fireEvent.blur(screen.getByRole('searchbox'));
+  expect(screen.getByRole('searchbox')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Close group search' }));
   expect(screen.queryByRole('searchbox')).toBeNull();
+});
+
+test('keyboard focus can reach the close control without unmounting the empty field', async () => {
+  render(<Fixture />);
+  fireEvent.click(screen.getByRole('button', { name: 'Search Personal' }));
+  const input = screen.getByRole('searchbox');
+  const close = screen.getByRole('button', { name: 'Close group search' });
+  close.focus();
+  expect(screen.getByRole('searchbox')).toBe(input);
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: 'Enter' });
+  fireEvent.click(close);
+  await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull());
 });
 
 test('a shortcut request refocuses and selects the existing query without clearing it', () => {
@@ -203,17 +218,17 @@ test('a native-page focus transition keeps empty search available and finishes t
   fireEvent.focus(window);
   expect(document.activeElement).toBe(field);
   fireEvent.blur(field);
-  expect(change).toHaveBeenCalledWith(null);
+  expect(change).not.toHaveBeenCalled();
   unmount();focused.mockRestore();
 });
 
-test('an unused search still closes when the user leaves chrome after focus is established', () => {
+test('an empty search remains mounted when the user leaves chrome after focus is established', () => {
   const focused = jest.spyOn(document,'hasFocus').mockReturnValue(true);
   const change = jest.fn();
   const {unmount} = render(<SpaceGroupSearch name="Work" value="" onChange={change} focusRequest={1}/>);
   focused.mockReturnValue(false);
   fireEvent.blur(screen.getByRole('searchbox'));
-  expect(change).toHaveBeenCalledWith(null);
+  expect(change).not.toHaveBeenCalled();
   unmount();focused.mockRestore();
 });
 
@@ -235,6 +250,8 @@ test('Tab completes a group and searches only its tabs; Enter selects the match'
   const select=jest.fn();render(<SuggestionsFixture select={select}/>);
   const input=screen.getByRole('combobox',{name:'Search Personal'});
   fireEvent.change(input,{target:{value:'cafe'}});
+  expect(screen.queryByRole('listbox')).toBeNull();
+  fireEvent.keyDown(input,{key:'ArrowDown'});
   expect(screen.getByRole('option',{name:/^Café Research Group/})).toBeTruthy();
   fireEvent.keyDown(input,{key:'Tab'});
   expect((input as HTMLInputElement).value).toBe('');
@@ -247,7 +264,7 @@ test('Tab completes a group and searches only its tabs; Enter selects the match'
 test('arrow keys select tabs and Backspace leaves an empty group filter',()=>{
   const select=jest.fn();render(<SuggestionsFixture select={select}/>);
   const input=screen.getByRole('combobox');
-  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'Tab'});
+  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'ArrowDown'});fireEvent.keyDown(input,{key:'Tab'});
   fireEvent.keyDown(input,{key:'ArrowDown'});fireEvent.keyDown(input,{key:'Enter'});
   expect(select).toHaveBeenCalledWith(docs);
   fireEvent.keyDown(input,{key:'Backspace'});
@@ -257,7 +274,7 @@ test('arrow keys select tabs and Backspace leaves an empty group filter',()=>{
 test('dismissing suggestions retains the query and group, with one trailing clear control',()=>{
   render(<SuggestionsFixture select={jest.fn()}/>);
   const input=screen.getByRole('combobox');
-  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'Tab'});
+  fireEvent.change(input,{target:{value:'cafe'}});fireEvent.keyDown(input,{key:'ArrowDown'});fireEvent.keyDown(input,{key:'Tab'});
   fireEvent.change(input,{target:{value:'Release'}});
   expect(screen.getByRole('option',{name:'Release notes'})).toBeTruthy();
   fireEvent.keyDown(input,{key:'Escape'});
@@ -266,5 +283,56 @@ test('dismissing suggestions retains the query and group, with one trailing clea
   expect(screen.getByRole('button',{name:'Clear group search'})).toBeTruthy();
   expect(input.getAttribute('aria-expanded')).toBe('false');
   fireEvent.focus(input);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  fireEvent.keyDown(input,{key:'ArrowDown'});
   expect(screen.getByRole('option',{name:'Release notes'})).toBeTruthy();
+});
+
+test('typing, focus changes and window reactivation do not reopen suggestions', () => {
+  render(<SuggestionsFixture select={jest.fn()}/>);
+  const input = screen.getByRole('combobox');
+  fireEvent.change(input, { target: { value: 'cafe' } });
+  expect(input.getAttribute('aria-expanded')).toBe('false');
+  const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  input.dispatchEvent(tab);
+  expect(tab.defaultPrevented).toBe(false);
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(screen.getByRole('listbox')).toBeTruthy();
+  fireEvent.blur(input);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: 'planning' } });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  fireEvent.blur(window);
+  fireEvent.focus(window);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect((input as HTMLInputElement).value).toBe('planning');
+});
+
+test('IME composition does not select a group, open suggestions or dismiss a query', () => {
+  const select = jest.fn();
+  render(<SuggestionsFixture select={select} />);
+  const input = screen.getByRole('combobox');
+  fireEvent.change(input, { target: { value: 'cafe' } });
+  for (const key of ['ArrowDown', 'Enter', 'Tab', 'Escape'])
+    fireEvent.keyDown(input, { key, isComposing: true });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect((input as HTMLInputElement).value).toBe('cafe');
+  expect(select).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Clear group filter' })).toBeNull();
+});
+
+test('a removed selected group clears its scope without selecting a stale tab', () => {
+  const change = jest.fn();
+  const select = jest.fn();
+  const props = { name: 'Personal', value: 'faq', onChange: jest.fn(), groupId: 'research', onGroupChange: change, onSelectTab: select };
+  const view = render(<Theme><SpaceGroupSearch {...props} groups={[research]} tabs={[faq]} /></Theme>);
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+  expect(screen.getByRole('option', { name: 'Trading FAQ' })).toBeTruthy();
+  view.rerender(<Theme><SpaceGroupSearch {...props} groups={[]} tabs={[]} /></Theme>);
+  expect(change).toHaveBeenCalledWith(undefined);
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+  expect(select).not.toHaveBeenCalled();
+  expect(screen.queryByRole('option')).toBeNull();
 });

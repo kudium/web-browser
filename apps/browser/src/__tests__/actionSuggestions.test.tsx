@@ -1,7 +1,13 @@
 import '@testing-library/jest-dom';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ActionSuggestions } from '../components/UI/ActionSuggestions';
-import type { TodoEntry } from '../browser/todos';
+import { SuggestionsWidget } from '../components/UI/SuggestionsWidget';
+import { browser } from '../browser/client';
+import type { NativeMenuItem } from '../browser/nativeUi';
+import { localDay, type TodoEntry } from '../browser/todos';
+jest.mock('../browser/client', () => ({
+  browser: { nativeMenu: jest.fn(), confirm: jest.fn() },
+}));
 let entries: TodoEntry[] = [];
 jest.mock('../components/UI/useTodoEntries', () => ({
   useTodoEntries: () => ({ entries, day: '2026-11-26', error: '' }),
@@ -10,25 +16,10 @@ jest.mock('../components/UI/BrowserRecommendations', () => ({
   BrowserRecommendations: () => <div>Discover fallback</div>,
 }));
 const request = jest.fn();
-test('reports the selected task and synchronizes an incoming reminder without remounting', async () => {
-  let incoming: (task:{noteId:string;taskId:string}) => void = () => {};
-  const report = jest.fn(async()=>{});
-  Object.assign(window.electron,{setReminderTask:report,onTodoReminder:(callback:typeof incoming)=>{incoming=callback;return ()=>{};}});
-  const view = render(<ActionSuggestions onMarketplace={()=>true} />);
-  const attention = jest.fn();
-  view.container.addEventListener('kudiumbrowser-suggestion-attention', attention);
-  await waitFor(()=>expect(report).toHaveBeenCalledWith({noteId:'list',taskId:'a'}));
-  fireEvent.click(screen.getByRole('button',{name:'Next'}));
-  await waitFor(()=>expect(report).toHaveBeenCalledWith({noteId:'list',taskId:'b'}));
-  act(()=>incoming({noteId:'list',taskId:'a'}));
-  expect(attention).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button',{name:'First'})).toBeInTheDocument();
-  act(()=>incoming({noteId:'other-group',taskId:'missing'}));
-  expect(attention).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button',{name:'First'})).toBeInTheDocument();
-  view.unmount(); expect(report).toHaveBeenLastCalledWith(undefined);
-});
 beforeEach(() => {
+  localStorage.clear();
+  jest.mocked(browser.nativeMenu).mockReset().mockResolvedValue(null);
+  jest.mocked(browser.confirm).mockReset();
   entries = [
     {
       id: 'a',
@@ -133,4 +124,88 @@ test('Next hides when only one task remains and returns when another arrives', (
   entries = [...entries,{...entries[0],id:'new',title:'New task'}];
   view.rerender(<ActionSuggestions onMarketplace={() => true} />);
   expect(screen.getByRole('button',{name:'Next'})).toBeInTheDocument();
+});
+
+const flat = (items: NativeMenuItem[]): NativeMenuItem[] =>
+  items.flatMap((item) => [item, ...flat((item as { submenu?: NativeMenuItem[] }).submenu || [])]);
+const labels = (items: NativeMenuItem[]) =>
+  flat(items).map((item) => ('label' in item ? item.label : undefined)).filter(Boolean);
+/** Opens the real menu from the card and picks one entry by its words. */
+const choose = async (target: string, label?: string) => {
+  let shown: NativeMenuItem[] = [];
+  jest.mocked(browser.nativeMenu).mockImplementationOnce(async (items) => {
+    shown = items;
+    const item = flat(items).find((entry) => 'label' in entry && entry.label === label);
+    return (item as { id?: string } | undefined)?.id ?? null;
+  });
+  await act(async () => { fireEvent.contextMenu(screen.getByText(target)); });
+  return shown;
+};
+const show = (hide = jest.fn()) =>
+  render(<SuggestionsWidget expanded onHide={hide}><ActionSuggestions onMarketplace={() => true} /></SuggestionsWidget>);
+
+test('a task suggestion has a menu about that task, built only when opened', async () => {
+  entries[0] = { ...entries[0], title: 'Email: ada@example.com' };
+  const hide = jest.fn();
+  show(hide);
+  expect(browser.nativeMenu).not.toHaveBeenCalled();
+  const items = await choose('Email: ada@example.com', 'Hide Suggestions');
+  expect(labels(items)).toEqual([
+    'Complete', 'Open Note', 'Show Next',
+    'Snooze', 'For 1 Hour', 'Until Tomorrow', 'Until Next Week', 'Remove From Today',
+    'Copy Task', 'Copy Email Address', 'Delete Task…', 'Hide Suggestions',
+  ]);
+  expect(hide).toHaveBeenCalledTimes(1);
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange' }));
+});
+
+test('snoozing for an hour hides only the suggestion and returns it later', async () => {
+  jest.useFakeTimers();
+  const view = show();
+  try {
+    await choose('First', 'For 1 Hour');
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange' }));
+    expect(localStorage.getItem('kudium-suggestion-snoozes-v1')).not.toContain('First');
+    view.unmount();
+    show();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+    await act(async () => { jest.advanceTimersByTime(3600002); });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('First')).toBeInTheDocument();
+  } finally { jest.useRealTimers(); }
+});
+
+test('snoozing to a day moves the task, and Remove From Today clears its day', async () => {
+  show();
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  await choose('First', 'Until Tomorrow');
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange', taskId: 'a', change: 'schedule', date: localDay(tomorrow) }));
+  await choose('Second', 'Remove From Today');
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange', taskId: 'b', change: 'schedule', date: '' }));
+  expect(screen.getByText('Discover fallback')).toBeInTheDocument();
+});
+
+test('deleting asks first', async () => {
+  jest.mocked(browser.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  show();
+  await choose('First', 'Delete Task…');
+  expect(browser.confirm).toHaveBeenCalledWith(expect.objectContaining({ detail: 'First' }));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ change: 'delete' }));
+  await choose('First', 'Delete Task…');
+  await waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'a', change: 'delete' })));
+});
+
+test('a hook suggestion has its own menu and can be dismissed', async () => {
+  entries = [];
+  const hook = { id: 'h', key: 'k', title: 'Review this page', actionId: 'review', hookName: 'Reviewer', groupId: 'g', expiresAt: Date.now() + 7200000 };
+  request.mockImplementation(async (input) => (input.action === 'hookSuggestions' ? [hook] : {}));
+  show();
+  await screen.findByText('Review this page');
+  const items = await choose('Review this page', 'Dismiss');
+  expect(labels(items)).toEqual(['Run', 'Snooze for 1 Hour', 'Dismiss', 'Show Details', 'Hide Suggestions']);
+  expect(screen.getByText('Discover fallback')).toBeInTheDocument();
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'hookSuggestionRun' }));
 });

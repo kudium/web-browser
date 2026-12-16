@@ -29,7 +29,11 @@ import {
   isGroupHomeTab,
   loginProfileKey,
 } from '../../utils/groups';
-import { resolveAddress, cachedSearchEngines } from '../../utils/navigation';
+import { resolveAddress, cachedSearchEngines, defaultSearchEngine } from '../../utils/navigation';
+import { completionSuffix, siteSuggestions } from '../../utils/siteSuggestions';
+import { useSearchSuggestions } from '../../utils/hooks/useSearchSuggestions';
+import { useInlineCompletion } from '../../utils/hooks/useInlineCompletion';
+import { SuggestedSearch } from './SuggestedSearch';
 import { commandDestination } from '../../utils/commandNavigation';
 import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { IApp } from '../../types';
@@ -54,6 +58,7 @@ interface CommandResult {
   run: () => void;
   engine?: SearchEngine;
   group?: IApp;
+  suggestion?: boolean;
 }
 export function CommandPalette({
   open,
@@ -86,7 +91,8 @@ export function CommandPalette({
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(false);
   const openInNewGroup = !groupScope && (fresh || !groupSource);
-  const [activeResult, setActiveResult] = useState(0);
+  // A result keeps its highlight when later suggestions arrive around it.
+  const [activeResult, setActiveResult] = useState<string | 0>(0);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const access = useGroupAccess();
   const { spaces, active } = useSpaces();
@@ -233,6 +239,22 @@ export function CommandPalette({
     const scopedApps = groupScope ? groupTabs(apps, groupScope) : apps;
     return matchNavigationTabs(scopedApps.filter(app => (!tagScope || app.tags?.includes(tagScope)) && !lockedGroup(app, access)), term);
   }, [apps, groupScope, tagScope, term, access]);
+  const plainText = !tagScope && !/^[@#]/.test(term);
+  const known = useMemo(() => {
+    if (!open || searchScope || !plainText) return { sites: [] };
+    const hiddenProfiles = new Set(
+      AppManager.getAll().filter((item) => lockedGroup(item, access)).map(loginProfileKey)
+    );
+    return siteSuggestions(history, query, {
+      hiddenProfiles,
+      profile: groupScope ? loginProfileKey(groupScope) : undefined,
+    });
+  }, [open, history, query, access, groupScope, searchScope, plainText]);
+  const matchingGroups = useMemo(
+    () => open ? suggestSearchGroups(apps.filter(item=>!lockedGroup(item,access)),query) : [],
+    [open,apps,query,access],
+  );
+  const searches = useSearchSuggestions(query, open && plainText, searchScope?.id);
   const commands: CommandResult[] = [
     {
       id: 'task-manager', title: 'Task Manager', detail: 'Tab CPU, memory and resource usage',
@@ -282,6 +304,21 @@ export function CommandPalette({
   const commandMatches = commands.filter((item) =>
     `${item.title} ${item.detail}`.toLowerCase().includes(term)
   );
+  // Names inside the workspace come before websites that merely start alike.
+  const workspaceName =
+    !isNavigationAddress(query) &&
+    [
+      ...matchingGroups.map((item) => item.sessionName || item.name),
+      ...commands.map((item) => item.title),
+      ...spaces.flatMap((space) => [space.name, ...space.folders.map((folder) => folder.name)]),
+    ].some((name) => name.toLowerCase().startsWith(term));
+  const inline = useInlineCompletion(
+    searchInput,
+    query,
+    workspaceName ? '' : completionSuffix(query, known.completion)
+  );
+  const completion = inline.suffix ? known.completion : undefined;
+  const destination = completion?.url ?? query;
   const destinationSource = sourceGroup;
   const shared = Boolean(resolved && !openInNewGroup && destinationSource);
   const isAddress =
@@ -293,6 +330,7 @@ export function CommandPalette({
   let navigationTitle = `Search for “${query.trim()}”`;
   if (searchScope)
     navigationTitle = `Search ${searchScope.name} for “${query.trim()}”`;
+  else if (completion) navigationTitle = `Visit ${completion.host}`;
   else if (isAddress) navigationTitle = `Visit ${query.trim()}`;
   const currentChoice: CommandResult = {
     id: 'navigate-current',
@@ -305,14 +343,14 @@ export function CommandPalette({
     ) : (
       <Globe2 size={18} />
     ),
-    run: () => navigate(query, false, true),
+    run: () => navigate(destination, false, true),
   };
   const newChoice: CommandResult = {
     id: 'navigate-new',
     title: navigationTitle,
     detail: 'New group · Separate cookies and login',
     icon: <Layers size={18} />,
-    run: () => navigate(query, true),
+    run: () => navigate(destination, true),
   };
   let primary: CommandResult[] = [];
   const reference = parseTabReference(query.trim());
@@ -383,17 +421,52 @@ export function CommandPalette({
         .map(loginProfileKey)
     );
     return historySuggestions(history, query, {
-      excludedURLs: matching.map((item) => item.url),
+      excludedURLs: [...matching.map((item) => item.url), ...(completion ? [completion.url] : [])],
       hiddenProfiles,
       profile: groupScope ? loginProfileKey(groupScope) : undefined,
     });
-  }, [history, query, matching, access, groupScope, searchScope, tagScope]);
+  }, [history, query, matching, completion, access, groupScope, searchScope, tagScope]);
   const historyResults: CommandResult[] = historyMatches.map((record) => ({
     id: `history-${record.id}`,
     title: record.title || new URL(record.url).hostname,
     detail: `History · ${record.url}`,
     icon: <History size={18} />,
     run: () => navigate(record.url),
+  }));
+  const openHosts = new Set(
+    matching.map((item) => {
+      try { return new URL(item.url).host.replace(/^www\./, ''); } catch { return ''; }
+    })
+  );
+  const siteResults: CommandResult[] = known.sites
+    .filter((site) => site.host !== completion?.host && !openHosts.has(site.host) && !historyMatches.some((record) => record.url === site.url))
+    .slice(0, isAddress || completion ? 2 : 1)
+    .map((site) => ({
+      id: `site-${site.host}`,
+      title: site.host,
+      detail: `${site.visited ? 'Visited site' : 'Website'}${site.name ? ` · ${site.name}` : ''}`,
+      icon: <AppIcon icon={sourceGroup ? cachedWebsiteIcon(apps, site.url, loginProfileKey(sourceGroup)) : ''} title={site.name || site.host} url={site.url} />,
+      run: () => navigate(site.url),
+    }));
+  // An engine scope builds its own address from the text.
+  const runSearch = (text: string) =>
+    navigate(searchScope ? text : searchUrl(defaultSearchEngine(engines), text));
+  const typedSearch: CommandResult[] = completion && !isAddress
+    ? [{
+        id: 'search-typed',
+        title: `Search for “${query.trim()}”`,
+        detail: defaultSearchEngine(engines).name,
+        icon: <Search size={18} />,
+        run: () => runSearch(query),
+      }]
+    : [];
+  const searchResults: CommandResult[] = searches.slice(0, 4).map((text) => ({
+    id: `search-${text}`,
+    title: text,
+    detail: '',
+    suggestion: true,
+    icon: <Search size={18} />,
+    run: () => runSearch(text),
   }));
   const spaceResults: CommandResult[] = spaces
     .filter((space) => space.name.toLowerCase().includes(term))
@@ -415,10 +488,6 @@ export function CommandPalette({
     setActiveResult(0);
     searchInput.current?.focus();
   };
-  const matchingGroups = useMemo(
-    () => open ? suggestSearchGroups(apps.filter(item=>!lockedGroup(item,access)),query) : [],
-    [open,apps,query,access],
-  );
   const groupResults: CommandResult[] = matchingGroups
     .map((item) => ({
       id: `group-${item.id}`,
@@ -486,16 +555,19 @@ export function CommandPalette({
     ...engineResults,
     ...primary,
     ...tabResults,
+    ...siteResults,
+    ...searchResults,
     ...historyResults,
     ...spaceResults,
     ...commandMatches,
   ];
   if (tagScope) results = tabResults;
   else if (term.startsWith('#')) results = tagResults;
-  else if (groupScope) results = isAddress ? [...primary, ...tabResults, ...historyResults] : [...tabResults, ...historyResults, ...primary];
+  else if (groupScope) results = isAddress || completion ? [...primary, ...typedSearch, ...tabResults, ...siteResults, ...searchResults, ...historyResults] : [...tabResults, ...historyResults, ...primary, ...siteResults, ...searchResults];
   else if (term.startsWith('@')) results = groupResults;
-  else if (searchScope) results = primary;
-  else if (isAddress) results = [...primary, ...tabResults, ...historyResults, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...spaceResults, ...commandMatches];
+  else if (searchScope) results = [...primary, ...searchResults];
+  else if (completion) results = [...primary, ...typedSearch, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...tabResults, ...siteResults, ...searchResults, ...historyResults, ...spaceResults, ...commandMatches];
+  else if (isAddress) results = [...primary, ...tabResults, ...siteResults, ...historyResults, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...spaceResults, ...commandMatches];
   else if (!isAddress && term && commandMatches.length)
     results = [
       ...commandMatches,
@@ -505,10 +577,12 @@ export function CommandPalette({
       ...engineResults,
       ...primary,
       ...tabResults,
+      ...siteResults,
+      ...searchResults,
       ...historyResults,
       ...spaceResults,
     ];
-  const selectedIndex = Math.min(activeResult, Math.max(0, results.length - 1));
+  const selectedIndex = Math.max(0, results.findIndex((item) => item.id === activeResult));
   useEffect(() => {
     document
       .getElementById(`command-result-${selectedIndex}`)
@@ -573,15 +647,16 @@ export function CommandPalette({
             size="3"
             aria-label="Search tabs or enter a website"
             role="combobox"
-            aria-autocomplete="list"
+            aria-autocomplete="both"
             aria-expanded={open}
             aria-controls="command-results"
             aria-activedescendant={
               results.length ? `command-result-${selectedIndex}` : undefined
             }
             placeholder={placeholder}
-            value={query}
+            value={selectedIndex === 0 ? query + inline.suffix : query}
             onChange={(event) => {
+              inline.track(event);
               setQuery(event.target.value);
               setActiveResult(0);
               setError('');
@@ -605,7 +680,19 @@ export function CommandPalette({
                 if (engine) {
                   event.preventDefault();
                   chooseEngine(engine);
+                  return;
                 }
+              }
+              if (
+                completion &&
+                selectedIndex === 0 &&
+                !event.shiftKey &&
+                ['Tab', 'ArrowRight', 'End'].includes(event.key)
+              ) {
+                if (event.key === 'Tab') event.preventDefault();
+                inline.dismiss();
+                setQuery(query + inline.suffix);
+                return;
               }
               if (event.key === 'Backspace' && tagScope && !query) {
                 event.preventDefault();
@@ -623,12 +710,12 @@ export function CommandPalette({
               }
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
-                setActiveResult(
+                const next =
                   (selectedIndex +
                     (event.key === 'ArrowDown' ? 1 : -1) +
                     results.length) %
-                    Math.max(1, results.length)
-                );
+                  Math.max(1, results.length);
+                setActiveResult(next ? results[next].id : 0);
               }
             }}
           >
@@ -693,18 +780,25 @@ export function CommandPalette({
               aria-selected={index === selectedIndex}
               id={`command-result-${index}`}
               className="command-result"
+              data-suggestion={item.suggestion || undefined}
               key={item.id}
-              onMouseMove={() => setActiveResult(index)}
+              onMouseMove={() => setActiveResult(index ? item.id : 0)}
               onClick={item.run}
             >
               <span className="command-result-icon" aria-hidden="true">
                 {item.icon}
               </span>
               <span className="command-result-copy">
-                <strong title={item.title}>{item.title}</strong>
-                <Text size="1" color="gray" title={item.detail}>
-                  {item.detail}
-                </Text>
+                {item.suggestion ? (
+                  <SuggestedSearch text={item.title} typed={query} />
+                ) : (
+                  <>
+                    <strong title={item.title}>{item.title}</strong>
+                    <Text size="1" color="gray" title={item.detail}>
+                      {item.detail}
+                    </Text>
+                  </>
+                )}
               </span>
               <span className="command-result-key" aria-hidden="true">
                 {(item.engine || item.group) && index === selectedIndex ? (

@@ -1,3 +1,4 @@
+import { expandNote } from '../../browser/noteDocument';
 import { recordSource, isProtectedField } from '../../browser/passwordManager';
 import type {
   VaultItem,
@@ -105,20 +106,12 @@ export function difference(
       .map((field) => field.name),
   };
 }
-/** Text shared by bounded AI reads; todos live in todo.items, not the note body. */
+/** Text shared by bounded AI reads: the same document people see in Notes. */
 export function noteContent(item: VaultItem) {
-  const parts = [item.notes || ''];
-  let length = parts[0].length;
-  for (const task of item.todo?.items || []) {
-    const text = `\n- [${task.completedAt ? 'x' : ' '}] ${task.title}${task.today ? ` (Today: ${task.today})` : ''}\n${task.markdown || ''}\n${task.details || ''}`;
-    if (length + text.length > 2000000) {
-      parts.push('\n[Remaining tasks omitted; use list_todos to paginate.]');
-      break;
-    }
-    parts.push(text);
-    length += text.length;
-  }
-  return parts.join('');
+  const text = expandNote(item.notes || '', item.todo?.items);
+  return text.length > 2000000
+    ? `${text.slice(0, 2000000)}\n[Remaining tasks omitted; use list_todos to paginate.]`
+    : text;
 }
 export function safeRecord(item: VaultItem) {
   return {

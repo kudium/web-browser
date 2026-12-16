@@ -27,7 +27,7 @@ module.exports = async ({ main, evaluate, url, nativeMenu, runtimeDir }) => {
     !item.isDestroyed() && item.getURL() === url + '/space-unload-' + id);
   const choose = async id => {
     main.webContents.send('browser-tab-request', {action:'select',id});
-    await until(`!!document.querySelector('[data-tab-motion="horizontal-main-${id}"].active')`);
+    await until(`!!document.querySelector('[data-tab-motion="horizontal-${id}"].active')`);
     for (let attempt=0; attempt<100; attempt++) {
       const page = contents(id);
       if (page && !page.isLoadingMainFrame()) return page;
@@ -60,9 +60,9 @@ module.exports = async ({ main, evaluate, url, nativeMenu, runtimeDir }) => {
   await assertResting();
   assert(!foreign.isDestroyed(), 'Other-space favorites remain resident without being selected');
   await evaluate(main, `document.querySelector('[aria-label="Switch to Other"]').click();undefined`);
-  await until(`!!document.querySelector('.space-title-search[aria-label="Search Other"]')`);
+  await until(`!!document.querySelector('.space-search-trigger[aria-label="Search Other"]')`);
   await evaluate(main, `document.querySelector('[aria-label="Switch to Personal"]').click();undefined`);
-  await until(`!!document.querySelector('.space-title-search[aria-label="Search Personal"]')`);
+  await until(`!!document.querySelector('.space-search-trigger[aria-label="Search Personal"]')`);
   await assertResting();
   await choose('local-b');
   assert(!contents('local-a')&&!contents('local-favorite'), 'Explicit reopening loads only the selected tab');
@@ -75,11 +75,11 @@ module.exports = async ({ main, evaluate, url, nativeMenu, runtimeDir }) => {
   await unload();
   await wait(500);
   assert(!guarded.isDestroyed(), 'Cancelling an unsaved-page unload preserves the page');
-  assert(await evaluate(main, `!!document.querySelector('[data-tab-motion="horizontal-main-local-b"].active')`), 'Cancellation restores the protected tab');
+  assert(await evaluate(main, `!!document.querySelector('[data-tab-motion="horizontal-local-b"].active')`), 'Cancellation restores the protected tab');
   await guarded.executeJavaScript(`window.removeEventListener('beforeunload',window.spaceUnloadGuard);undefined`);
   await unload();
   await assertResting();
   await evaluate(main, `document.querySelector('.favorites-grid [data-sidebar-group-id="foreign-favorite"]').click();undefined`);
-  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-foreign-favorite"].active')`);
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-foreign-favorite"].active')`);
   console.log('PASS: space-wide unload stays on the default page, unloads local groups and favorites, preserves other spaces, supports explicit reopening, and honors cancelled unsaved changes.');
 };

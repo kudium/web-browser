@@ -25,9 +25,11 @@ export function SidebarResizeHandle({
   liveResize,
   onLiveChange,
   step = 10,
+  left,
 }: {
   width: number;
   step?: number;
+  left?: string;
   liveResize?: { target: RefObject<HTMLElement | null>; property: string };
   axis?: 'horizontal' | 'vertical';
   label?: string;
@@ -44,6 +46,7 @@ export function SidebarResizeHandle({
     { pointer: number; x: number; width: number } | undefined
   >(undefined);
   const frame = useRef(0);
+  const handle = useRef<HTMLDivElement | null>(null);
   const liveWidth = useRef<number | undefined>(undefined);
   const pendingWidth = useRef<number | undefined>(undefined);
   const removeDragListeners = useRef<() => void | undefined>(undefined);
@@ -81,6 +84,7 @@ export function SidebarResizeHandle({
       if (liveWidth.current !== undefined) onChange(liveWidth.current);
       liveWidth.current = undefined;
       drag.current = undefined;
+      if (handle.current) delete handle.current.dataset.dragging;
       onResizingChange(false);
     }
   };
@@ -101,6 +105,7 @@ export function SidebarResizeHandle({
       className={`sidebar-resize-handle ${
         (side === 'right' ? 'ai-resize-handle' : '') + ' ' + className
       }`}
+      style={left === undefined ? undefined : { left }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -143,8 +148,12 @@ export function SidebarResizeHandle({
           window.removeEventListener('pointercancel', cancel);
           window.removeEventListener('blur', cancel);
         };
+        event.currentTarget.dataset.dragging = 'true';
+        handle.current = event.currentTarget;
         onResizingChange(true);
       }}
+      // A drag needs no keyboard focus; Tab still reaches the handle.
+      onMouseDown={(event) => event.preventDefault()}
       onPointerCancel={finish}
       onDoubleClick={() => change(resetWidth)}
       onKeyDown={(event) => {

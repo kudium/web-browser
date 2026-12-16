@@ -18,7 +18,7 @@ import {createRoot} from 'react-dom/client';
 import {Theme} from '@radix-ui/themes';
 import {AISidebar} from './src/components/UI/AISidebar';
 import {useSidebarPages} from './src/utils/hooks/useSidebarPages';
-import {fittedSidebarPageWidth} from './src/utils/hooks/useSidebarPageWidths';
+import {fittedSidebarPageWidths,sidebarAreaWidth} from './src/utils/hooks/useSidebarPageWidths';
 import {SidebarPageAreaResizeHandle} from './src/components/UI/SidebarPageAreaResizeHandle';
 import {panelDockMaxWidth,panelDockMaxHeight} from './src/utils/panelDock';
 import {useSidebarLayout} from './src/utils/hooks/useSidebarLayout';
@@ -44,14 +44,14 @@ function App(){
  const maxArea=panelDockMaxWidth(size-16,Number(!!right.length)+Number(!!left.length));
  const rowLimit=panelDockMaxHeight(height-60,Number(!!top.length)+Number(!!bottom.length));
  const bottomHeight=Math.min(docks.bottomHeight,rowLimit),topHeight=Math.min(docks.topHeight,rowLimit);
- const leftWidth=Math.min(maxArea,left.reduce((sum,page)=>sum+fittedSidebarPageWidth(page,widths.widths,368,maxArea),0)+Math.max(0,left.length-1)*8);
- const total=right.reduce((sum,page)=>sum+fittedSidebarPageWidth(page,widths.widths,368,maxArea),0)+Math.max(0,right.length-1)*8;
- const width=Math.min(maxArea,total),first=right[0]||'assistant',firstWidth=fittedSidebarPageWidth(first,widths.widths,368,maxArea);
+ const leftWidth=Math.min(maxArea,sidebarAreaWidth(left,fittedSidebarPageWidths(left,widths.widths,368,maxArea)));
+ const rightWidths=fittedSidebarPageWidths(right,widths.widths,368,maxArea);
+ const width=Math.min(maxArea,sidebarAreaWidth(right,rightWidths));
  window.openPage=page=>{setSelected(page);sidebar.openPage(page)};
  window.setPageWidths=widths.changeWidths;
  window.dockBottom=()=>sidebar.pages.forEach(page=>docks.changeDock(page,'bottom'));
- window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,mode:sidebar.layoutMode,scroll:document.querySelector('.ai-sidebar').scrollLeft,viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
- return <Theme appearance="dark"><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle page={first} width={firstWidth} totalWidth={total} maxAreaWidth={maxArea} target={workspaceTarget} onChange={next=>widths.changeWidths({[first]:next})} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
+ window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,mode:sidebar.layoutMode,scroll:document.querySelector('.ai-sidebar').scrollLeft,overflow:(()=>{const s=document.querySelector('.ai-sidebar');return s.scrollWidth-s.clientWidth})(),viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
+ return <Theme appearance="dark"><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle pages={right} widths={rightWidths} maxAreaWidth={maxArea} target={workspaceTarget} onChange={widths.changeWidths} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} maxPageAreaWidth={maxArea} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
 };createRoot(document.getElementById('root')).render(<App/>);
 `,
   },
@@ -271,9 +271,19 @@ app
         assert(!page.getVisible(), 'The drop overlay temporarily hides the native page without destroying it: '+JSON.stringify({changes:dragChanges,overlay:await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`)}));
         return data;
       };
+      const output = process.env.KUDIUMBROWSER_SMOKE_OUTPUT;
+      const capture = async (name) => {
+        if (!output) return;
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(
+          `${output}/${name}.png`,
+          (await win.webContents.capturePage()).toPNG(),
+        );
+      };
       const dropDock = async (id, dock) => {
         const data = await beginHeaderDrag(id);
-        const target = await js(`(()=>{const r=document.querySelector('[data-panel-dock-target="${dock}"]').getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+        // The website's nearest edge chooses the side; there are no fixed boxes to find.
+        const target = await js(`(()=>{const r=document.querySelector('.browser-viewport').getBoundingClientRect(),d='${dock}';return{x:Math.round(d==='left'?r.left+12:d==='right'?r.right-12:r.left+r.width/2),y:Math.round(d==='top'?r.top+12:d==='bottom'?r.bottom-12:r.top+r.height/2)}})()`);
         for (const type of ['dragEnter','dragOver','drop']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
         win.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
         await wait(180);
@@ -302,6 +312,48 @@ app
       await dropDock('developer','right');
       await dropDock('email','right');
       await dropDock('assistant','right');
+      // Any panel can land on either side of any other, on any side of the website.
+      const dropBeside = async (id, beside, after, shot) => {
+        const data = await beginHeaderDrag(id);
+        const target = await js(`(()=>{const r=document.querySelector('[data-sidebar-page="${beside}"]').getBoundingClientRect();return{x:Math.round(r.left+r.width*${after ? 0.8 : 0.2}),y:Math.round(r.top+r.height/2)}})()`);
+        for (const type of ['dragEnter','dragOver']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
+        await wait(220);
+        const preview = await js(`(()=>{const e=document.querySelector('.panel-drop-preview');return e&&{dock:e.dataset.dock,between:e.hasAttribute('data-between'),width:e.offsetWidth}})()`);
+        assert(preview?.between && preview.width === 4, `A bar marks the place beside ${beside}: ${JSON.stringify(preview)}`);
+        if (shot) await capture(shot);
+        await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type: 'drop', ...target, data });
+        win.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
+        await wait(180);
+        const { columns } = await js('metrics()');
+        const x = (page) => columns.find((column) => column.id === page).x;
+        assert(after ? x(id) > x(beside) : x(id) < x(beside), `${id} lands ${after ? 'after' : 'before'} ${beside}`);
+        return columns.map((column) => column.id);
+      };
+      await dropBeside('developer', 'email', false, 'drop-between');
+      await dropBeside('developer', 'assistant', false);
+      await dropDock('email', 'left');
+      await dropBeside('assistant', 'email', false, 'drop-left-bar');
+      assert.equal((await js('metrics()')).docks.assistant, 'left', 'Dropping beside a panel joins its side');
+      await dropBeside('email', 'developer', true);
+      await dropBeside('assistant', 'email', true);
+      assert.deepEqual((await js('metrics()')).columns.map((column) => column.id), ['developer', 'email', 'assistant'], 'Panels keep the dropped order');
+      assert.equal(await js(`document.querySelector('[aria-label="Task for AI"]')===layoutDraft && layoutDraft.value==='Keep this draft through panel layout changes'`), true, 'Reordering keeps the same live draft');
+      // An empty side shows the panel-sized landing area.
+      const areaData = await beginHeaderDrag('assistant');
+      for (const [side, x, y] of [['left', 0.05, 0.5], ['bottom', 0.5, 0.95]]) {
+        const target = await js(`(()=>{const r=document.querySelector('.browser-viewport').getBoundingClientRect();return{x:Math.round(r.left+r.width*${x}),y:Math.round(r.top+r.height*${y})}})()`);
+        for (const type of ['dragEnter', 'dragOver']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data: areaData });
+        await wait(220);
+        assert.equal(await js(`document.querySelector('.panel-drop-preview')?.dataset.dock`), side);
+        await capture(`drop-${side}-area`);
+      }
+      await js(`document.querySelector('.radix-themes').classList.replace('dark','light')`);
+      await wait(300);
+      await capture('drop-area-light');
+      await js(`document.querySelector('.radix-themes').classList.replace('light','dark')`);
+      await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type: 'dragCancel', x: 20, y: 20, data: areaData });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 });
+      await wait(150);
       const cancelData = await beginHeaderDrag('assistant');
       await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type:'dragCancel', x:20, y:20, data:cancelData });
       win.webContents.sendInputEvent({ type:'mouseUp', x:20, y:20, button:'left', clickCount:1 });
@@ -350,12 +402,12 @@ app
         'Other page width remains unchanged',
       );
       assert(page.getVisible(), 'Divider drag keeps the native website live');
-      await resizePair('Resize panel', -120);
+      await resizePair('Resize panel', -100);
       await resizePair('Resize Developer and Email', 20);
       metrics = await js('metrics()');
       assert.equal(
         metrics.columns.find((c) => c.id === 'developer').width,
-        568,
+        548,
         'Divider commit replaces the previous outer-edge width',
       );
       assert.equal(
@@ -371,8 +423,44 @@ app
         'Native page stays outside panel content',
       );
       await resizePair('Resize Developer and Email', -20);
-      await resizePair('Resize panel', 120);
+      await resizePair('Resize panel', 100);
       assert.equal((await js('metrics()')).widths.developer, 428);
+      // Dragging far past the website minimum stops; the panels never scroll.
+      await resizePair('Resize panel', -700);
+      metrics = await js('metrics()');
+      assert(metrics.overflow <= 0 && metrics.scroll === 0, 'Panels stay inside their area: ' + JSON.stringify(metrics));
+      assert(metrics.viewport.width >= 240, 'The website keeps its minimum');
+      await capture('resize-max');
+      // Pushing the other way shrinks the nearest panel, then its neighbours.
+      await resizePair('Resize panel', 900);
+      metrics = await js('metrics()');
+      assert.deepEqual(metrics.columns.map((c) => c.width), [240, 240, 240]);
+      assert(metrics.overflow <= 0, 'Shrunk panels fill their area');
+      assert.equal(await js("document.activeElement?.getAttribute('role')==='separator'"), false, 'Dragging does not focus the divider');
+      await js('setPageWidths({developer:428,email:308,assistant:368});undefined');
+      await wait(100);
+      // Focus styles need a focused page even when this window is in the background.
+      win.webContents.debugger.attach();
+      await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+      for (const appearance of ['dark', 'light']) {
+        await js(`(()=>{const t=document.querySelector('.radix-themes');t.classList.remove('dark','light');t.classList.add('${appearance}')})()`);
+        for (const [state, label] of [
+          ['hover', 'Resize panel'],
+          ['focus', 'Resize Developer and Email'],
+        ]) {
+          const point = await js(`(()=>{const r=document.querySelector('[aria-label="${label}"]').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+          win.webContents.sendInputEvent({ type: 'mouseMove', ...(state === 'hover' ? point : { x: 60, y: 20 }) });
+          await js(state === 'focus' ? `document.querySelector('[aria-label="${label}"]').focus({focusVisible:true});undefined` : 'document.activeElement.blur();undefined');
+          await wait(250);
+          const look = await js(`(()=>{const h=document.querySelector('[aria-label="${label}"]');return{strip:getComputedStyle(h).backgroundColor,grip:getComputedStyle(h,'::after').backgroundColor}})()`);
+          assert.equal(look.strip, 'rgba(0, 0, 0, 0)', `${state} paints no strip behind the grip`);
+          assert.notEqual(look.grip, 'rgba(0, 0, 0, 0)', `${state} shows the grip`);
+          await capture(`resize-${state}-${appearance}`);
+        }
+      }
+      await js("(()=>{document.activeElement.blur();const t=document.querySelector('.radix-themes');t.classList.remove('light');t.classList.add('dark')})()");
+      win.webContents.debugger.detach();
+      await wait(100);
       await js(
         `window.chatInput=document.querySelector('[aria-label="Task for AI"]');chatInput.value='Keep my chat draft';chatInput.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[aria-label="Close Email"]').click()`,
       );
@@ -400,7 +488,7 @@ app
         'Newly opened page stays reachable in a narrow window',
       );
       assert(
-        metrics.columns.every((c) => c.width === (metrics.widths[c.id] ?? 368)),
+        metrics.columns.every((c) => c.width === 240),
         'Narrow windows retain usable column widths',
       );
       assert(

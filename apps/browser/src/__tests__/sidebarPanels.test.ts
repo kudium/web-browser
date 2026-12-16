@@ -9,6 +9,7 @@ import type { BrowserWindow, WebContentsView } from 'electron';
 
 const mockHandle = jest.fn();
 const mockCaptureFallback = jest.fn().mockResolvedValue('fallback');
+jest.mock('../main/tabNavigationKeys', () => ({ registerTabNavigationKeys: jest.fn() }));
 jest.mock('../main/aiScreenshot', () => ({ capturePagePNG: (...args: unknown[]) => mockCaptureFallback(...args) }));
 jest.mock('electron', () => ({
   ipcMain: { handle: (...args: unknown[]) => mockHandle(...args) },
@@ -128,7 +129,7 @@ test('reselecting a panel immediately reuses its last viewport without losing na
   host.layout('extension', null);
   host.activate('extension');
   expect(createView).toHaveBeenCalledTimes(1);
-  expect(views[0].setBorderRadius).toHaveBeenLastCalledWith(8);
+  expect(views[0].setBorderRadius).toHaveBeenLastCalledWith(11);
   expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
   expect(host.state().openRequest).toBe(2);
 });

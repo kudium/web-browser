@@ -12,11 +12,25 @@ import {
 } from 'lucide-react';
 import { todoLinks } from '../../browser/todoLinks';
 import type { HookSuggestion } from '../../browser/hookSuggestions';
-import { orderedToday, type TodoEntry } from '../../browser/todos';
+import {
+  isForToday,
+  localDay,
+  orderedToday,
+  type TodoEntry,
+} from '../../browser/todos';
+import { browser } from '../../browser/client';
+import { useSuggestionSnoozes } from '../../utils/suggestionSnoozes';
+import { SuggestionMenu, type SuggestionActions } from './SuggestionMenu';
 import { PanelPopoverContent } from './PanelDialog';
 import { BrowserRecommendations } from './BrowserRecommendations';
 import { useTodoEntries } from './useTodoEntries';
 import { openTodoNote } from './noteNavigation';
+const HOUR = 3600000;
+const copyLabels = {
+  web: 'Copy Link',
+  email: 'Copy Email Address',
+  phone: 'Copy Phone Number',
+} as const;
 const taskKey = (task: TodoEntry) => `${task.noteId}:${task.id}`;
 function reconcile(order: string[], ids: string[]) {
   return [
@@ -41,10 +55,10 @@ export function ActionSuggestions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [completed, setCompleted] = useState<TodoEntry[]>([]);
+  const { snoozed, snooze } = useSuggestionSnoozes();
   const [details, setDetails] = useState(false);
   const [picker, setPicker] = useState(false);
   const identity = useRef('');
-  const surface = useRef<HTMLElement>(null);
   identity.current = JSON.stringify([scope, groupId]);
   useEffect(() => {
     let alive = true;
@@ -99,7 +113,9 @@ export function ActionSuggestions({
   const today = orderedToday(
     entries.filter(
       (task) =>
-        !completed.includes(task) && !task.completedAt && task.today === day,
+        !completed.includes(task) &&
+        !snoozed(taskKey(task)) &&
+        !task.completedAt && isForToday(task, day),
     ),
   );
   const ranks = useRef(new Map<string, number | undefined>());
@@ -108,7 +124,7 @@ export function ActionSuggestions({
   );
   const suggestions = reconcile(
     hookOrder,
-    hooks.map((item) => item.id),
+    hooks.filter((item) => !snoozed(item.id)).map((item) => item.id),
   ).map((id) => hooks.find((item) => item.id === id)!);
   useEffect(() => {
     const moved = today.some(
@@ -142,20 +158,6 @@ export function ActionSuggestions({
   const task = activeQueue === 'today' ? todos[0] : undefined;
   const hook = activeQueue === 'hooks' ? suggestions[0] : undefined;
   const count = task ? todos.length : suggestions.length;
-  const reminderNoteId = task?.noteId;
-  const reminderTaskId = task?.id;
-  useEffect(() => {
-    void window.electron.setReminderTask?.(reminderNoteId && reminderTaskId ? {noteId: reminderNoteId, taskId: reminderTaskId} : undefined)?.catch(() => {});
-    return () => { void window.electron.setReminderTask?.(undefined)?.catch(() => {}); };
-  }, [reminderNoteId, reminderTaskId]);
-  useEffect(() => window.electron.onTodoReminder?.(reminder => {
-    const selected = entries.find(item => item.noteId === reminder.noteId && item.id === reminder.taskId && !item.completedAt && item.today === day);
-    if (!selected) return;
-    setQueue('today');
-    setTodayOrder(order => [taskKey(selected), ...order.filter(id => id !== taskKey(selected))]);
-    setDetails(false);
-    surface.current?.dispatchEvent(new Event('kudiumbrowser-suggestion-attention', {bubbles:true}));
-  }), [entries, day]);
   const links = useMemo(() => todoLinks(task?.details || task?.markdown || task?.title || ''), [task?.title, task?.markdown, task?.details]);
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
     if (busy) return;
@@ -172,6 +174,146 @@ export function ActionSuggestions({
       if (key === identity.current) setBusy(false);
     }
   };
+  const changeTask = (
+    item: TodoEntry,
+    change: 'complete' | 'schedule' | 'delete',
+    date?: string,
+  ) =>
+    run(
+      () =>
+        window.electron.passwordManager({
+          action: 'todoChange',
+          id: item.noteId,
+          taskId: item.id,
+          change,
+          scope: item.scope,
+          ...(date === undefined ? {} : { date }),
+        }),
+      // The card moves on at once; the list refresh confirms it.
+      () =>
+        setCompleted((previous) => [
+          ...previous.filter((entry) => entries.includes(entry)),
+          item,
+        ]),
+    );
+  const runHook = (item: HookSuggestion) =>
+    run(() =>
+      window.electron.passwordManager({
+        action: 'hookSuggestionRun',
+        id: item.id,
+        groupId,
+      }),
+    );
+  const act = () => {
+    if (task) changeTask(task, 'complete');
+    else if (hook) runHook(hook);
+  };
+  const next = () => {
+    if (task)
+      setTodayOrder((order) => [
+        ...reconcile(order, todos.map(taskKey)).filter(
+          (id) => id !== taskKey(task),
+        ),
+        taskKey(task),
+      ]);
+    else if (hook)
+      setHookOrder((order) => [
+        ...reconcile(
+          order,
+          suggestions.map((item) => item.id),
+        ).filter((id) => id !== hook.id),
+        hook.id,
+      ]);
+    setDetails(false);
+    setError('');
+  };
+  const skip = count > 1 ? [{ label: 'Show Next', run: next }] : [];
+  const taskActions = (item: TodoEntry): SuggestionActions => {
+    const inDays = (days: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + days);
+      return {
+        sublabel: date.toLocaleDateString(undefined, {
+          weekday: 'long',
+          month: 'short',
+          day: 'numeric',
+        }),
+        disabled: busy,
+        run: () => changeTask(item, 'schedule', localDay(date)),
+      };
+    };
+    const copy = (text: string) => () =>
+      run(() => navigator.clipboard.writeText(text));
+    return [
+      [
+        { label: 'Complete', disabled: busy, run: act },
+        { label: 'Open Note', run: () => openTodoNote(item.noteId, item.id) },
+        ...skip,
+      ],
+      [
+        {
+          label: 'Snooze',
+          actions: [
+            {
+              label: 'For 1 Hour',
+              sublabel: 'Stays in Today',
+              run: () => snooze(taskKey(item), Date.now() + HOUR),
+            },
+            { label: 'Until Tomorrow', ...inDays(1) },
+            { label: 'Until Next Week', ...inDays(7) },
+          ],
+        },
+        {
+          label: 'Remove From Today',
+          sublabel: 'Stays in its note',
+          disabled: busy,
+          run: () => changeTask(item, 'schedule', ''),
+        },
+      ],
+      [
+        { label: 'Copy Task', run: copy(item.title) },
+        ...links.slice(0, 5).map((link) => ({
+          label: copyLabels[link.kind],
+          sublabel: link.href.replace(/^(mailto:|tel:)/, ''),
+          run: copy(link.href.replace(/^(mailto:|tel:)/, '')),
+        })),
+      ],
+      [
+        {
+          label: 'Delete Task…',
+          disabled: busy,
+          run: async () => {
+            const key = identity.current;
+            const confirmed = await browser.confirm({
+              message: 'Delete this task?',
+              detail: item.title.slice(0, 200),
+              confirm: 'Delete',
+            });
+            if (confirmed && key === identity.current)
+              changeTask(item, 'delete');
+          },
+        },
+      ],
+    ];
+  };
+  const hookActions = (item: HookSuggestion): SuggestionActions => [
+    [{ label: 'Run', disabled: busy, run: () => runHook(item) }, ...skip],
+    [
+      {
+        label: 'Snooze for 1 Hour',
+        disabled: item.expiresAt <= Date.now() + HOUR,
+        run: () => snooze(item.id, Date.now() + HOUR),
+      },
+      { label: 'Dismiss', run: () => snooze(item.id, item.expiresAt) },
+    ],
+    [
+      {
+        label: details ? 'Hide Details' : 'Show Details',
+        sublabel: item.hookName,
+        run: () => setDetails(!details),
+      },
+    ],
+  ];
   if (!task && !hook) {
     if (error)
       return (
@@ -198,8 +340,10 @@ export function ActionSuggestions({
     return <BrowserRecommendations onMarketplace={onMarketplace} />;
   }
   return (
+    <SuggestionMenu
+      actions={() => (task ? taskActions(task) : hookActions(hook!))}
+    >
     <section
-      ref={surface}
       className="browser-recommendations action-suggestions"
       aria-label="Suggested actions"
     >
@@ -228,33 +372,7 @@ export function ActionSuggestions({
                   aria-label={task ? 'Complete' : 'Run'}
                   title={task ? 'Complete task' : 'Run action'}
                   disabled={busy}
-                  onClick={() =>
-                    task
-                      ? run(
-                          () =>
-                            window.electron.passwordManager({
-                              action: 'todoChange',
-                              id: task.noteId,
-                              taskId: task.id,
-                              change: 'complete',
-                              scope: task.scope,
-                            }),
-                          () =>
-                            setCompleted((previous) => [
-                              ...previous.filter((item) =>
-                                entries.includes(item),
-                              ),
-                              task,
-                            ]),
-                        )
-                      : run(() =>
-                          window.electron.passwordManager({
-                            action: 'hookSuggestionRun',
-                            id: hook!.id,
-                            groupId,
-                          }),
-                        )
-                  }
+                  onClick={act}
                 >
                   {busy ? (
                     <LoaderCircle
@@ -319,25 +437,7 @@ export function ActionSuggestions({
                   title="Next suggestion"
                   className="recommendation-later"
                   disabled={busy}
-                  onClick={() => {
-                    if (task)
-                      setTodayOrder((order) => [
-                        ...reconcile(order, todos.map(taskKey)).filter(
-                          (id) => id !== taskKey(task),
-                        ),
-                        taskKey(task),
-                      ]);
-                    else
-                      setHookOrder((order) => [
-                        ...reconcile(
-                          order,
-                          suggestions.map((item) => item.id),
-                        ).filter((id) => id !== hook!.id),
-                        hook!.id,
-                      ]);
-                    setDetails(false);
-                    setError('');
-                  }}
+                  onClick={next}
                 >
                   <ChevronRight size={16} />
                 </button>}
@@ -429,5 +529,6 @@ export function ActionSuggestions({
         </article>
       </div>
     </section>
+    </SuggestionMenu>
   );
 }

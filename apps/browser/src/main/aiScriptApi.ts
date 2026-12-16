@@ -419,13 +419,14 @@ export class AIScriptAPI {
           url: string(args.url, 'url'),
           ...(args.tabId !== undefined ? { tabId: string(args.tabId, 'tabId', 300) } : {}),
           ...(args.disposable === true ? { disposable: true } : {}),
+          ...(args.show === true ? { show: true } : {}),
         })) as { tabId?: unknown };
         if (typeof output?.tabId !== 'string')
           throw new Error('The new tab did not report its ID.');
         return output;
       }
       case 'selectTab':
-        return call('select_tab', { tabId: this.tab(args) });
+        return call('select_tab', { tabId: this.tab(args), ...(args.show === true ? { show: true } : {}) });
       case 'closeTab':
         return call('close_tab', { tabId: this.tab(args) });
       case 'dialog':

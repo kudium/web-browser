@@ -1,7 +1,6 @@
 import type { AutofillPopupPlacement } from './autofillPopupPlacement';
 import { emptyWorkspaceAppearance, type WorkspaceAppearance } from './workspaceAppearance';
 import type { ActivitySoundName } from './activitySound';
-import { defaultTodoReminders, type ReminderSchedule } from './reminders';
 import type { LinkRoutingRule } from './linkRouting';
 import { AdvancedPreferences, defaultAdvanced } from './advancedPreferences';
 import { defaultSyncSettings, SyncSettings } from './cloudSync';
@@ -17,7 +16,9 @@ export interface BrowserPreferences {
   startPageURL: string;
   spaceFontSize: number;
   spaceBackground: boolean;
-  favoritesLayout: 'icons' | 'list';
+  favoritesLayout: 'auto' | 'icons' | 'list';
+  /** 1 once Automatic exists, so a saved Icons is a choice rather than the old default. */
+  favoritesLayoutVersion: number;
   showSpaceSuggestions: boolean;
   linkRoutingRules: LinkRoutingRule[];
   systemSpaceRetentionDays: number;
@@ -39,7 +40,7 @@ export interface BrowserPreferences {
   showUnpinnedGroups: boolean;
   autoCollapseGroups: 'after-inactivity' | 'end-of-day' | 'never';
   autoCollapseGroupsAfterMinutes: number;
-  addressBarPlacement: 'sidebar' | 'header';
+  addressBarPlacement: 'page' | 'sidebar' | 'header';
   personalDataAutofill: boolean;
   personalDataAutofillOnFocus: boolean;
   personalDataAutofillExcludedSites: string[];
@@ -62,6 +63,7 @@ export interface BrowserPreferences {
   discardAfterMinutes: number;
   searchEngine: string;
   searchEngines: SearchEngine[];
+  searchSuggestions: boolean;
   zoom: number;
   spellcheck: boolean;
   spellcheckLanguage: string;
@@ -70,7 +72,6 @@ export interface BrowserPreferences {
   allowPopups: boolean;
   activityNotifications: boolean;
   activityToasts: boolean;
-  todoReminders: ReminderSchedule;
   lowBatteryAlerts: boolean;
   activitySoundName: ActivitySoundName;
   activitySound: boolean;
@@ -86,7 +87,8 @@ export const defaultPreferences: BrowserPreferences = {
   spaceFontSize:14,
   showSpaceSuggestions: true,
   spaceBackground:true,
-  favoritesLayout: 'icons',
+  favoritesLayout: 'auto',
+  favoritesLayoutVersion: 1,
   linkRoutingRules: [],
   systemSpaceRetentionDays: 14,
   advanced: defaultAdvanced,
@@ -106,7 +108,7 @@ export const defaultPreferences: BrowserPreferences = {
   showUnpinnedGroups: false,
   autoCollapseGroups: 'after-inactivity',
   autoCollapseGroupsAfterMinutes: 60,
-  addressBarPlacement: 'sidebar',
+  addressBarPlacement: 'page',
   personalDataAutofill: true,
   personalDataAutofillOnFocus: true,
   personalDataAutofillExcludedSites: [],
@@ -129,6 +131,7 @@ export const defaultPreferences: BrowserPreferences = {
   discardAfterMinutes: 60,
   searchEngine: 'duckduckgo',
   searchEngines: defaultSearchEngines,
+  searchSuggestions: true,
   zoom: 1,
   spellcheck: true,
   spellcheckLanguage: '',
@@ -137,7 +140,6 @@ export const defaultPreferences: BrowserPreferences = {
   allowPopups: true,
   activityNotifications: false,
   activityToasts: false,
-  todoReminders: defaultTodoReminders,
   lowBatteryAlerts: true,
   activitySoundName: 'system',
   activitySound: false,
@@ -160,7 +162,7 @@ export const preferenceControls: PreferenceControl[] = [
   {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of collection names, group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
   {key:'showSpaceSuggestions',section:'appearance',title:'Space suggestions',description:'Show Today tasks and discovery suggestions above the space footer.',kind:'toggle'},
   {key:'spaceBackground',section:'appearance',title:'Space container background',description:'Show the background behind space content. Turn off for a lighter sidebar.',kind:'toggle'},
-  {key:'favoritesLayout',section:'appearance',title:'Favorites layout',description:'Show Favorites as icons or a vertical list beside the current space.',kind:'select',options:[{label:'Icons',value:'icons'},{label:'List',value:'list'}]},
+  {key:'favoritesLayout',section:'appearance',title:'Favorites layout',description:'Show Favorites as icons or a vertical list beside the current space. Automatic uses the list when the sidebar is wide enough for both.',kind:'select',options:[{label:'Automatic',value:'auto'},{label:'Icons',value:'icons'},{label:'List',value:'list'}]},
   {
     key: 'automaticPictureInPicture', section: 'websites',
     title: 'Automatic picture in picture',
@@ -304,9 +306,10 @@ export const preferenceControls: PreferenceControl[] = [
     section: 'appearance',
     title: 'Address bar position',
     description:
-      'Show the address bar in the sidebar or above the tabs.',
+      'Show the address bar on each page, in the sidebar or above the tabs.',
     kind: 'select',
     options: [
+      { label: 'Page header', value: 'page' },
       { label: 'Sidebar', value: 'sidebar' },
       { label: 'Header above tabs', value: 'header' },
     ],
@@ -418,6 +421,14 @@ export const preferenceControls: PreferenceControl[] = [
       { label: 'Google', value: 'google' },
       { label: 'Bing', value: 'bing' },
     ],
+  },
+  {
+    key: 'searchSuggestions',
+    section: 'search',
+    title: 'Search suggestions',
+    description:
+      'Suggest searches as you type. Your text is sent to the search engine you are using, without cookies. Website addresses, emails, long numbers and private windows are never sent. Works with DuckDuckGo, Google, Bing, Brave, Ecosia, YouTube and Wikipedia.',
+    kind: 'toggle',
   },
   {
     key: 'zoom',

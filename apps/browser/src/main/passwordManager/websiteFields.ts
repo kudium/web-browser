@@ -43,7 +43,7 @@ export function saveWebsiteFields(vault: PasswordVault, expected: string, scope:
   const identities = (id: string) => {
     const record = vault.forFill(id, expected, false, scope);
     return Array.from(new Set([...(record.kind === 'login' ? [record.username] : []),
-      ...record.fields.filter(accountField).map(field => field.value)].filter(Boolean)));
+      ...record.fields.filter(field => accountField(field) && !isProtectedField(field)).map(field => field.value)].filter(Boolean)));
   };
   const candidates = account
     ? websiteRecords.filter(record => identities(record.id).includes(account))
@@ -55,8 +55,13 @@ export function saveWebsiteFields(vault: PasswordVault, expected: string, scope:
   });
   const existing = exact[0] || (candidates.length === 1 ? candidates[0] :
     websiteRecords.find(record => !identities(record.id).length));
-  if (candidates.length > 1 && !exact.length && !existing)
+  if (candidates.length > 1 && !exact.length && !existing) {
+    if (!account && incoming.length === 1 && fieldType(incoming[0]) === 'current-password' && isProtectedField(incoming[0])) {
+      const accounts = Array.from(new Set(candidates.flatMap(record => identities(record.id))));
+      if (accounts.length) return { saved: false, needsAccount: true, accounts };
+    }
     throw new Error('Choose an account before saving website data.');
+  }
   const title = existing?.title && !existing.title.endsWith(' · Saved inputs') ? existing.title :
     account && websiteRecords.some(record => identities(record.id).length && !identities(record.id).includes(account))
       ? `${url.hostname} · ${account}` : url.hostname;

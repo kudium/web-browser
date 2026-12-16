@@ -18,7 +18,7 @@ test('horizontal cards and recent tabs share one subscription, updates and evict
     const thumbnails=useTabThumbnails();
     return <Theme>
       {horizontal && <TabThumbnail tab={tab} url={tab.url} thumbnail={thumbnails[tab.id]} />}
-      <TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={thumbnails} states={{}} onSelect={()=>{}} onCancel={()=>{}} />
+      <TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={thumbnails} states={{}} onSelect={()=>{}} onHighlight={jest.fn()} onCancel={()=>{}} />
     </Theme>;
   }
   const view=render(<Consumers horizontal />);
@@ -41,8 +41,8 @@ test('horizontal cards and recent tabs share one subscription, updates and evict
 });
 
 test('recent-tab cards reject a cached image after the live URL changes origin', () => {
-  const view=render(<Theme><TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={{[tab.id]:frame}} states={{}} onSelect={()=>{}} onCancel={()=>{}} /></Theme>);
+  const view=render(<Theme><TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={{[tab.id]:frame}} states={{}} onSelect={()=>{}} onHighlight={jest.fn()} onCancel={()=>{}} /></Theme>);
   expect(document.querySelector('[data-captured="true"]')).not.toBeNull();
-  view.rerender(<Theme><TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={{[tab.id]:frame}} states={{[tab.id]:{url:'https://other.test'} as any}} onSelect={()=>{}} onCancel={()=>{}} /></Theme>);
+  view.rerender(<Theme><TabSwitcher tabs={[tab]} selectedId={tab.id} thumbnails={{[tab.id]:frame}} states={{[tab.id]:{url:'https://other.test'} as any}} onSelect={()=>{}} onHighlight={jest.fn()} onCancel={()=>{}} /></Theme>);
   expect(document.querySelector('[data-captured="true"]')).toBeNull();
 });

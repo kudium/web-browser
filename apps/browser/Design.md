@@ -30,12 +30,33 @@ including keyboard focus, copy errors and disabled empty collections, with
 MCP transport and built-in chat with `collection-ai-scope-smoke.cjs`; its native
 review responses and AI provider are simulated with disposable data.
 
+## Panel frames and notices
+
+Pages, splits, sidebar panels, notices and Find are equal panels on one canvas:
+`--panel-radius`, `--panel-gap`, `--panel-header-height` and `--panel-edge`.
+Separate them with the gap, not lines. Put messages above a page in
+`BrowserNotice`: one short sentence and at most one action besides dismiss.
+Read [docs/specs/panel-frames.md](docs/specs/panel-frames.md) before changing them.
+
 ## List rows and hover actions
 
-Space headers and unused window chrome are native drag surfaces. The whole labeled
-search area is one accessible button, including its icon and text. Keep the blank
-header area draggable. Inputs and action buttons remain interactive. In narrow sidebars, keep
-secondary creation actions in the space menu so the title and search input remain
+Space search filters group names, aliases and collection names inline by default.
+Keep the existing group rows and collection hierarchy, retain the field and query after blur,
+and never reopen a suggestions popup on focus, typing or window activation.
+Arrow Down explicitly opens tab and group navigation suggestions; Tab completes
+a group only while those suggestions are open. Escape dismisses suggestions first.
+Use one quiet heading surface and a transparent input with a short Filter groups
+placeholder. Preserve header geometry, keyboard focus and the native drag handle.
+
+The space name, its menu and search share one row (`SpaceHeading`). It sits beside the
+window buttons, portalled into `.space-title-slot`, with the sidebar button at its
+right edge. When the address bar is in the sidebar its buttons use that row, so the
+heading stays above the groups. When the sidebar is hidden its button returns to the
+tab row. The name opens one lazy native menu: other spaces first, then space actions,
+including New Tab and Create Group. Search opens in place and its suggestions span the
+sidebar. Space headers and unused window chrome are native drag surfaces: keep at least
+16px of empty row draggable. In narrow sidebars hide Focus, then the name's chevron, so
+the name stays
 readable. Exclude each sidebar content viewport once and clear descendant region
 metadata: Electron does not
 clip scrolled descendant exclusions, which can otherwise block an unrelated
@@ -50,12 +71,17 @@ Favorites list, open beside the row toward the current-space column, using share
 popup collision handling and falling back below when there is insufficient room.
 Regular sidebar previews retain side placement.
 
+Icon tiles share the column width, so their edges line up with the groups. A favorite
+group draws up to four page icons in a two-by-two grid. Tiles that draw the same icon
+get a small initial, or a number when initials match (`favoriteMarkers`); locked
+favorites never do. List names start on one edge whatever icon the row draws.
+
 Single-tab favorites are shortcuts to the existing tab, independent of group
 favorites. Reuse the favorite tile, tab icon, native tab menu and saved workspace
 model. Preserve tab identity, login session and collection/group membership.
-Favorites offers Layout → Icons / List in its lazy native area context menu.
+Favorites offers Layout → Automatic / Icons / List in its lazy native area context menu.
 Appearance preferences exposes the same Favorites layout selector. Both write
-`favoritesLayout` (`icons` or `list`) through the shared browser preferences and
+`favoritesLayout` (`auto`, `icons` or `list`) through the shared browser preferences and
 update every browser window. The browser-preferences.json file and the reviewed
 AI get_preferences/set_preferences tools use that same field. Import the legacy
 renderer layout only when no file preference exists; retain search and tab identity.
@@ -63,7 +89,13 @@ Run `.erb/scripts/favorites-preferences-smoke.cjs` with Electron for the product
 Appearance selector, shared config, live menu changes and pending/error recovery
 at 1000px and 480px in light/dark. The native Favorites checks also exercise saved
 layout, keyboard resizing, search retention and column/stacked layouts.
-Icons remains the default. List reuses those same items with single-line titles,
+Automatic is the default: icons until both columns fit (400px available), then the
+list, returning to icons below 380px so dragging the edge never flickers. A saved
+`icons` from before Automatic existed was only the old default, so it becomes
+`auto` once (`favoritesLayoutVersion`). When Automatic settles on
+another layout for 600ms, the native toast says so with Undo, which saves the previous
+layout as the fixed choice. Stay quiet for restarts, menu choices, hidden or compact
+sidebars, drags that return, and an empty Favorites. Automatic never resizes the sidebar; choosing List explicitly still widens it. List reuses those same items with single-line titles,
 placing Favorites beside the current space above a 400px available sidebar width
 and stacking it above the current space at narrower widths. Keep a quiet resizable
 divider, independent scroll areas, a fixed Favorites heading and saved layout/width.
@@ -180,6 +212,16 @@ preferences. Observe only the selected row and list, coalesce scroll/resize/expa
 updates to animation frames, and disconnect on selection/list changes. Hide it
 for visible tabs, compact mode and inaccessible or other-space tabs.
 
+## Space header and Favorites
+
+- Opening space search uses the full header width and hides the other header
+  controls. On Mac the drag strip is dropped while it is open.
+- Favorites stacked above tab groups as a list end with one `--gray-a4` hairline
+  with 8px on each side. Icons need no divider.
+- Ctrl+Tab cards have no badges or borders: preview, page name, then group in
+  `--gray-11`. One highlight marks the choice, for keyboard and pointer alike.
+- A toast that reports an automatic layout change offers **Undo**.
+
 ## Sidebar folder hierarchy
 
 Expanded sidebar lists use a 6px outer inset and 4px row inset. Reuse
@@ -225,6 +267,13 @@ Verify nested collections, groups and tabs with
 `env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/sidebar-nested-design-smoke.cjs`.
 The production fixture checks both widths and themes, parent controls, child
 isolation, collapse, scroll-edge pointer movement and retained parent metadata.
+
+Open containers use one soft fill so the selected tab is the strongest row. Every page on
+screen is marked with `data-shown`; the focused page keeps the stronger fill. Folder
+groups show their chevron on hover or focus, because the folder icon already shows open
+or closed; collections and groups with custom icons keep it. Sidebar rows and the tab
+strip use the same short names, with the full title in the tooltip. Keep Add tab at the
+end of each open group. Check with `run-browser-ui-smoke.cjs --space-sidebar-only`.
 
 ## Native group destination menus
 
@@ -617,6 +666,15 @@ Reviewed production components in disposable Electron fixtures at 800 × 500 and
 
 Address-bar suggestions use the same domain detection and action labels. The single primary action navigates the current tab for a URL, or searches using the configured default engine for other text. Existing tabs remain separate Switch to tab results. Neither match suppresses direct navigation or web search.
 
+### Known websites and live searches
+Both fields complete a website inline (`gith` → `github.com`, the added part selected) when it has been visited more than once, or when a typed dot shows an address is intended. The first row then says Visit, and Search for “…” follows it. Deleting, pasting, composing or leaving the first row declines the completion; Right Arrow or End keeps it. A finished address is never extended. In the command bar, a group, collection, space or command whose name starts with the text wins over a website. Common sites from `popularSites.ts` appear as rows only.
+
+The address list is at most 640px wide. In a wide bar it starts under the typed text; narrow bars use their full width. Only its rows scroll, so New group and More actions stay visible. Unnamed blank tabs are not suggested.
+
+Search suggestions are one-line rows below open tabs and websites and above history, with the added words emphasized. They come from the engine in use, through the main process, without cookies. `suggestableQuery` keeps addresses, emails, long numbers, paths and key-like text on the device; private windows and the Search suggestions setting send nothing. A highlighted row keeps its highlight by id when later rows arrive, and only real pointer movement changes it. Failed or slow replies (1.5 s) show nothing.
+
+`addressDetection.ts` is the single rule for address versus search. Spaces before the first slash, version numbers and file names such as `node.js` are searches. Local servers open over HTTP. Review: `.erb/scripts/search-suggestions-review.cjs`.
+
 ## Address-bar site settings dialog
 Lead with the website hostname and a quiet Site settings subtitle. Place connection status first, revealing its explanation and origin on demand inside an explicitly spaced disclosure wrapper. Keep Capture and Save PDF together as neutral secondary actions. Group permissions in one rounded surface with subtle row dividers, aligned icons/labels, and shared select controls. Place Reset permissions beside the section heading. Give Sound its own group, and retain Reload in a fixed footer above the window edge. Preserve generous clearance around the blocked-permissions notice and allow long hostnames to wrap.
 
@@ -986,6 +1044,19 @@ Validation: the production-component Electron fixture captures all seven librari
 
 
 ## Personal notes
+### One note, with tasks (current, 2026-12-16)
+This replaces the older to-do, view-switch and formatting-popover rules below. A note
+is a sheet: slim header, large title, dot-grid paper and no field boxes, also in the
+Markdown view. Checkboxes are open circles in the text. A date follows its task in
+small gray type; only days other than today get a tint, because most tasks are for
+today. Hover or focus reveals the date control on undated tasks. Today uses the same
+sheet, and puts a task's note and day on one small line. There is one New note action,
+and checklist and table are buttons in every note. The group filter belongs to the
+list, so it is hidden while a note is open. Style note controls from
+`.notes-rich-editor` or `.notes-page`: `.ai-sidebar button` resets type and color.
+Review with `.erb/scripts/notes-document-review.cjs`, which uses the real page with
+in-memory notes at 300, 420 and 760px in both appearances.
+
 Use the existing Assistant tool tabs and the shared chat-history sidebar frame. Keep history collapsible and pinnable. History always remains a left sidebar: beside the editor at wide widths and overlaying it at narrow widths. Never stack history above the editor. Start unpinned, close unpinned history on note selection or outside click, and show an explicit selected state only when the user pins it. Align history with the assistant panel’s left edge, without an extra outer gutter. Use the attached group’s name in note rows instead of “Group note”. The note title and body use system typography without bordered field boxes. Show formatting on selection or through Aa, and place group assignment, AI access, Lock note and deletion under the compact options disclosure. Reuse GroupPicker and the panel popover/dialog wrappers. Save quietly after typing pauses, keep errors readable, and preserve drafts across tool switches.
 
 When Notes has no selected note, show the existing note list with search and creation controls. Reuse NotesHistoryList with the same subtle card styling for the landing page and sidebar. Hide the editor’s history toolbar when there is no selected note; put New note beside the landing heading. Use HistorySearchInput for both Notes lists and Assistant chat history; show the introductory empty state only when there are no notes.

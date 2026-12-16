@@ -118,13 +118,13 @@ async function session() {
     tabs: current.tabs,
     page: (id) => __page(id || current.tabId),
     newPage: async (url, options = {}) => {
-      const opened = await __call('newPage', { url, tabId: current.tabId, disposable: options.disposable === true });
+      const opened = await __call('newPage', { url, tabId: current.tabId, disposable: options.disposable === true, show: options.show === true });
       return __page(opened.tabId);
     },
     useGroup: (groupId) => __call('useGroup', { groupId }),
     clipboard: { read: () => __call('clipboardRead', {}), write: (text) => __call('clipboardWrite', {text}) },
     activity: (options = {}) => __call('activity', options),
-    selectTab: (id) => __call('selectTab', { tabId: id }),
+    selectTab: (id, options = {}) => __call('selectTab', { tabId: id, show: options.show === true }),
     handOff: (reason) => __call('handOff', { reason }),
     finish: (options = {}) => __call('finish', options),
   };

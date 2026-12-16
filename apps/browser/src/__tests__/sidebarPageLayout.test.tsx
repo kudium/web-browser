@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom';
 import {
   act,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -31,6 +32,55 @@ beforeEach(() => {
     },
   });
 });
+/** Lay the docks out around a website and drop at a point, as a pointer would. */
+function dropAt(
+  element: Element,
+  point: { clientX: number; clientY: number },
+  dataTransfer: object,
+) {
+  const box = (left: number, top: number, right: number, bottom: number) =>
+    ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    }) as DOMRect;
+  jest
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function measure(this: HTMLElement) {
+      const dock = this.closest<HTMLElement>('[data-testid$="-dock"]')?.dataset
+        .testid;
+      if (!this.matches('.sidebar-page-column')) return box(400, 300, 800, 700);
+      const row = this.closest(
+        '[data-testid$="-dock"], .sidebar-page-columns',
+      )!;
+      const peers = [
+        ...row.querySelectorAll('.sidebar-page-column:not([hidden])'),
+      ];
+      const start = peers.indexOf(this) * 200;
+      if (dock === 'left-dock') return box(start, 0, start + 192, 1000);
+      if (dock === 'top-dock') return box(400 + start, 0, 592 + start, 292);
+      if (dock === 'bottom-dock')
+        return box(400 + start, 708, 592 + start, 1000);
+      return box(808 + start, 0, 1000 + start, 1000);
+    });
+  const event = createEvent.drop(element, { dataTransfer });
+  Object.defineProperties(event, {
+    clientX: { value: point.clientX },
+    clientY: { value: point.clientY },
+  });
+  fireEvent(element, event);
+  jest.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+}
+const edge = {
+  left: { clientX: 410, clientY: 500 },
+  right: { clientX: 790, clientY: 500 },
+  top: { clientX: 600, clientY: 310 },
+  bottom: { clientX: 600, clientY: 690 },
+};
+
 it('reorders from the header by keyboard or drag without losing drafts and builds layout menus only on click', async () => {
   const balance = jest.fn(),
     reset = jest.fn();
@@ -94,11 +144,13 @@ it('reorders from the header by keyboard or drag without losing drafts and build
       dataTransfer: { setData: jest.fn() },
     },
   );
-  fireEvent.drop(target, {
-    dataTransfer: {
+  dropAt(
+    target,
+    { clientX: 820, clientY: 500 },
+    {
       getData: (mime: string) => (mime === PANEL_DRAG_MIME ? 'developer' : ''),
     },
-  });
+  );
   expect(order()).toEqual(['developer', 'email']);
   expect(screen.getByLabelText('developer')).toBe(draft);
   expect(draft).toHaveValue('Keep this');
@@ -239,11 +291,12 @@ it('drags the header between docks without remounting, protects controls and can
     setData: jest.fn(),
     getData: () => 'developer',
   };
+  const body = () => view.container.querySelector('.browser-body')!;
   expect(header()).toHaveAttribute('draggable', 'true');
   fireEvent.dragStart(header(), { dataTransfer: transfer });
   expect(
-    view.container.querySelectorAll('[data-panel-dock-target]'),
-  ).toHaveLength(4);
+    view.container.querySelector('.sidebar-panel-drop-overlay'),
+  ).toBeInTheDocument();
   fireEvent.dragEnd(header());
   dragging.mockClear();
   const picker = screen.getByText('Choose developer group');
@@ -254,10 +307,7 @@ it('drags the header between docks without remounting, protects controls and can
   fireEvent.dragStart(header(), { dataTransfer: transfer });
   expect(transfer.setData).toHaveBeenCalledWith(PANEL_DRAG_MIME, 'developer');
   expect(dragging).toHaveBeenLastCalledWith(true);
-  fireEvent.drop(
-    view.container.querySelector('[data-panel-dock-target="bottom"]')!,
-    { dataTransfer: transfer },
-  );
+  dropAt(body(), edge.bottom, transfer);
   expect(screen.getByTestId('bottom-dock')).toContainElement(draft);
   expect(screen.getByTestId('right-dock')).toContainElement(
     screen.getByLabelText('email content'),
@@ -269,22 +319,13 @@ it('drags the header between docks without remounting, protects controls and can
     view.container.querySelector('.sidebar-panel-drop-overlay'),
   ).toBeNull();
   fireEvent.dragStart(header(), { dataTransfer: transfer });
-  fireEvent.drop(
-    view.container.querySelector('[data-panel-dock-target="right"]')!,
-    { dataTransfer: transfer },
-  );
+  dropAt(body(), edge.right, transfer);
   expect(screen.getByTestId('right-dock')).toContainElement(draft);
   fireEvent.dragStart(header(), { dataTransfer: transfer });
-  fireEvent.drop(
-    view.container.querySelector('[data-panel-dock-target="bottom"]')!,
-    { dataTransfer: transfer },
-  );
-  for (const dock of ['left', 'top', 'bottom']) {
+  dropAt(body(), edge.bottom, transfer);
+  for (const dock of ['left', 'top', 'bottom'] as const) {
     fireEvent.dragStart(header(), { dataTransfer: transfer });
-    fireEvent.drop(
-      view.container.querySelector(`[data-panel-dock-target="${dock}"]`)!,
-      { dataTransfer: transfer },
-    );
+    dropAt(body(), edge[dock], transfer);
     expect(screen.getByTestId(`${dock}-dock`)).toContainElement(draft);
     expect(screen.getByLabelText('developer content')).toBe(draft);
     expect(draft).toHaveValue('Keep work');
@@ -297,9 +338,7 @@ it('drags the header between docks without remounting, protects controls and can
       .querySelector('.assistant-page-header')!,
     { dataTransfer: emailTransfer },
   );
-  fireEvent.drop(draft.closest('.sidebar-page-retained-content')!, {
-    dataTransfer: emailTransfer,
-  });
+  dropAt(draft, { clientX: 420, clientY: 900 }, emailTransfer);
   expect(screen.getByTestId('bottom-dock')).toContainElement(emailDraft);
   expect(
     [
@@ -309,6 +348,34 @@ it('drags the header between docks without remounting, protects controls and can
     ].map((column) => column.dataset.sidebarPage),
   ).toEqual(['email', 'developer']);
   expect(screen.getByLabelText('email content')).toBe(emailDraft);
+  // The far half of a panel places the dragged one after it.
+  fireEvent.dragStart(
+    emailDraft
+      .closest('[data-sidebar-page]')!
+      .querySelector('.assistant-page-header')!,
+    { dataTransfer: emailTransfer },
+  );
+  dropAt(draft, { clientX: 780, clientY: 900 }, emailTransfer);
+  expect(
+    [
+      ...screen
+        .getByTestId('bottom-dock')
+        .querySelectorAll<HTMLElement>('[data-sidebar-page]'),
+    ].map((column) => column.dataset.sidebarPage),
+  ).toEqual(['developer', 'email']);
+  // Changing side keeps the dropped order even when the saved order is unchanged.
+  fireEvent.dragStart(header(), { dataTransfer: transfer });
+  dropAt(body(), edge.right, transfer);
+  fireEvent.dragStart(header(), { dataTransfer: transfer });
+  dropAt(emailDraft, { clientX: 420, clientY: 900 }, transfer);
+  expect(
+    [
+      ...screen
+        .getByTestId('bottom-dock')
+        .querySelectorAll<HTMLElement>('[data-sidebar-page]'),
+    ].map((column) => column.dataset.sidebarPage),
+  ).toEqual(['developer', 'email']);
+  expect(screen.getByLabelText('developer content')).toBe(draft);
   fireEvent.dragStart(header(), { dataTransfer: transfer });
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(

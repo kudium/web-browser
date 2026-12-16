@@ -66,8 +66,8 @@ export function SiteSettingsDialog({
   state: BrowserState | undefined;
   command: (request: BrowserCommand) => void;
   onCapture?: (mode: PageCaptureMode) => void;
-  addressBarPlacement?: 'sidebar' | 'header';
-  onAddressBarPlacementChange?: (placement: 'sidebar' | 'header') => void;
+  addressBarPlacement?: 'page' | 'sidebar' | 'header';
+  onAddressBarPlacementChange?: (placement: 'page' | 'sidebar' | 'header') => void;
   fullUrl?: boolean;
   showLinkPreview?: boolean;
   onLinkPreviewChange?: (enabled: boolean) => void;
@@ -264,7 +264,7 @@ export function SiteSettingsDialog({
                           setting={key}
                           value={
                             key === 'addressBarPlacement'
-                              ? addressBarPlacement || 'sidebar'
+                              ? addressBarPlacement || 'page'
                               : !!fullUrl
                           }
                           onChange={(patch) => {

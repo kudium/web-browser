@@ -33,7 +33,6 @@ function Fixture({
       />
       <SpaceGroupSearch
         name="Personal"
-        scopeLabel={scope.groupIds.length ? 'Research' : undefined}
         value={query}
         onChange={setQuery}
       />

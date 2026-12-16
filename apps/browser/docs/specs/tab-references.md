@@ -4,8 +4,11 @@ Canonical tab URI: `kudium://tab/<tabId>?group=<groupKey>&space=<spaceId>`.
 Canonical group URI: `kudium://group/<groupKey>?space=<spaceId>`.
 Identifiers are percent-encoded opaque values; the group key is the saved
 session/group ID, not the editable display name, AI alias or shared cookie
-profile. `space` defaults to `default` if omitted. Links contain no credentials,
-page URLs, prompts or executable actions.
+profile. `space` defaults to `default` if omitted. Ordinary identity links contain
+no page URLs. Explicit **Copy for AI** tab links append `fallback=<encoded URL>`
+with the current HTTP(S) page URL, including its path, query and fragment. URLs
+with embedded credentials, executable schemes or oversized links omit fallback
+data. Group and collection links remain identity-only.
 
 `packages/browser-reference/index.ts` owns strict URI parsing. The browser's
 `tabReferences` adapter creates and resolves links against the existing tab
@@ -13,7 +16,14 @@ model. Unknown/duplicate parameters, credentials, ports, fragments, malformed
 escapes and control characters are rejected. Matching requires the tab ID,
 group and space together. Renaming a tab/group preserves a link; moving a tab
 to another group invalidates it. Archived, missing and profile-mismatched tabs
-are unavailable. There is no automatic URL fallback or recreation of a session.
+are unavailable. Resolving a link never opens a page or recreates a session.
+When a copied tab is unavailable, `resolve_reference` can return `unavailable:true`,
+`fallbackURL` and `recovery:{tool:"new_tab",arguments:{tabId,url}}`. The source tab
+must remain accessible in the original group and space. AI may use those arguments
+when recovery is needed for the user's task, through normal `new_tab` permission,
+scope and lock checks. A live tab always wins over fallback data; do not substitute
+another same-URL tab or recover in another group. If the original group is gone,
+locked or outside scope, resolution still fails. Older identity links remain valid.
 
 The installed `kudium` protocol accepts startup, second-instance and macOS
 `open-url` delivery. Startup requests wait until the workspace is ready.

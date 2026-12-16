@@ -87,11 +87,12 @@ export class TabThumbnailCache {
     const started = this.options.now?.() ?? Date.now();
     this.attempted.set(next.id, started);
     // A slow native capture stays the sole in-flight operation. Its result is
-    // ignored after the budget; tab switching never awaits this promise.
+    // ignored after the budget. The budget allows for a cold first frame: a missed
+    // one leaves a blank card until the next visit. Tab switching never awaits this promise.
     Promise.resolve().then(next.capture).then(image => {
       const elapsed = (this.options.now?.() ?? Date.now()) - started;
       if (!image || !image.startsWith('data:image/jpeg;base64,') || image.length > 65536 ||
-          elapsed > (this.options.captureBudget ?? 250) || !this.enabled || this.disposed ||
+          elapsed > (this.options.captureBudget ?? 1500) || !this.enabled || this.disposed ||
           this.tokens.get(next.id) !== next.token || !next.isCurrent()) return;
       const old = this.frames.get(next.id);
       this.bytes -= (old?.image?.length || 0) * 2;

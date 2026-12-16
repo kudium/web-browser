@@ -4,6 +4,21 @@ import { IApp } from '../../types';
 import { groupTabs } from '../../utils/groups';
 import { AppIcon } from './AppIcon/AppIcon';
 
+/** The distinct page icons a group is drawn with. */
+export function groupIconTabs(item: IApp, tabs: IApp[], limit: number) {
+  const seen = new Set<string>();
+  return groupTabs(tabs, item)
+    .filter((tab) => {
+      const key = tabIconKey(tab);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, limit);
+}
+export const tabIconKey = (tab: IApp) =>
+  tab.customIconEmoji || tab.customIconImage || tab.icon || tab.url;
+
 /** Shared identity for sidebar groups, pickers and group settings. */
 export function GroupIcon({
   item,
@@ -32,16 +47,8 @@ export function GroupIcon({
       </span>
     );
   }
-  const seen = new Set<string>();
-  const icons = groupTabs(tabs, item)
-    .filter((tab) => {
-      const key =
-        tab.customIconEmoji || tab.customIconImage || tab.icon || tab.url;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 3);
+  // Favorites tiles draw a two-by-two grid; other stacks show three.
+  const icons = groupIconTabs(item, tabs, item.favorite ? 4 : 3);
   const mixed =
     (!compact || item.favorite || compactFolder) &&
     !item.sessionIconEmoji &&

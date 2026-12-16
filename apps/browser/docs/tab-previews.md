@@ -45,6 +45,12 @@ subscription and `TabThumbnail` renderer. The horizontal preference changes only
 the tab-strip presentation; it does not disable the cache used by Ctrl+Tab. Opening
 the switcher reads existing frames and never requests screenshots of hidden tabs.
 
+The switcher shows up to ten recent tabs in one row, or two even rows above five,
+with the page name and group below each preview. Recent order is shared by all
+spaces and kept between restarts (`kudiumbrowser-recent-tabs`; private windows
+keep nothing). `main/tabNavigationKeys.ts` gives side panels and the inspector the
+same Ctrl+Tab behavior as webpages and the window.
+
 Only existing, loaded website views are eligible. The feature never opens,
 reloads or restores a sleeping tab to obtain an image. Sleeping tabs retain their
 last cached preview; unvisited tabs show a favicon placeholder. Popups and
@@ -54,7 +60,7 @@ The cache permits one native capture in flight, with at most 48 queued IDs and
 48 cached images. Captures use a bounded viewport region of at most 2048 × 1152,
 are resized to at most 320 pixels wide, and encoded as JPEG at quality 65. Each
 encoded image is capped at 64 KiB and the cache accounts for at most 4 MiB of
-JavaScript string storage. Native capture results taking longer than 250 ms are
+JavaScript string storage. Native capture results taking longer than 1.5 s are
 ignored. Electron does not expose cancellation for this call, so a slow capture
 remains the sole in-flight operation until it settles; it cannot stall tab UI.
 

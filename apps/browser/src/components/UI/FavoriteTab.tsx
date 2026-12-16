@@ -7,9 +7,13 @@ import { FavoriteRemoveButton } from './FavoriteRemoveButton';
 import { ShowTabInGroupButton } from './ShowTabInGroupButton';
 
 /** A shortcut to an existing tab, using the shared favorite tile appearance. */
-export function FavoriteTab({ tab, selected, locked, hoverPreview, style, onSelect, onContextMenu, onDragStart, onDragEnd, placement, dragging, isDragging, onRemove, onReveal }: {
+export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview, style, onSelect, onContextMenu, onDragStart, onDragEnd, placement, dragging, isDragging, onRemove, onReveal }: {
   tab: IApp;
   selected: boolean;
+  /** On screen beside the focused page. */
+  shown?: boolean;
+  /** Tells apart favorites that share an icon. */
+  marker?: string;
   locked: boolean;
   hoverPreview: boolean;
   style?: CSSProperties;
@@ -39,6 +43,7 @@ export function FavoriteTab({ tab, selected, locked, hoverPreview, style, onSele
         onDragEnd={onDragEnd}
         data-tab-hover-id={hoverPreview && !locked ? tab.id : undefined}
         aria-label={title}
+        data-shown={shown || undefined}
         aria-current={selected ? 'page' : undefined}
         style={style}
         onClick={onSelect}
@@ -50,6 +55,7 @@ export function FavoriteTab({ tab, selected, locked, hoverPreview, style, onSele
         }}
       >
         {locked ? <LockKeyhole size={18} aria-hidden="true" /> : <TabIcon tab={tab} />}
+        {!locked && marker && <span className="favorite-marker" aria-hidden="true">{marker}</span>}
         <span className="favorite-tab-title">{title}</span>
       </button>
     </Tooltip>

@@ -19,9 +19,9 @@ const query = new URLSearchParams(location.search);
 const status = <PageStatus state={{error:'ERR_CONNECTION_REFUSED',errorCode:-102,canGoBack:true} as any} url="http://127.0.0.1:61131" retry={()=>{window.retries=(window.retries||0)+1}} back={()=>{}}/>;
 window.retries=0;
 createRoot(document.getElementById('root')).render(<Theme appearance={query.get('theme') as any}>
-<div className="browser-viewport" data-split-dragging={query.has('drag') || undefined} style={{position:'absolute',inset:0}}>
-{query.has('split') ? <>{(['left','right'] as const).map((side)=><div key={side} className="split-pane-frame" style={{left:side==='left'?0:'50%',width:'50%'}}>{status}</div>)}</> : status}
-{query.has('drag') && <div className="split-drop-targets">{['left','right'].map(side=><div key={side} className="split-drop-target"><span>Open on {side}</span></div>)}</div>}
+<div className="browser-viewport" style={{position:'absolute',inset:0}}>
+{query.has('split') ? <>{(['left','right'] as const).map((side)=><div key={side} className="page-panel" style={{left:side==='left'?0:'50%',width:'50%'}}>{status}</div>)}</> : status}
+{query.has('drag') && <div className="split-drop-targets"><div className="panel-drop-preview" style={{left:'50%',top:0,width:'50%',height:'100%'}}/></div>}
 </div></Theme>);
 `
 );
@@ -56,34 +56,22 @@ app.whenReady().then(async () => {
           await new Promise((resolve) => setTimeout(resolve, 180));
           const run = (code) => win.webContents.executeJavaScript(code);
           if (mode === 'drag') {
-            assert(
-              await run(
-                `Array.from(document.querySelectorAll('.terminal-status-error')).every(e=>getComputedStyle(e).visibility==='hidden')`
-              ),
-              'Error obscures split targets'
-            );
-            assert(
-              await run(
-                `document.querySelectorAll('.split-drop-target').length===2`
-              ),
-              'Missing split targets'
-            );
-            await run(
-              `window.targetsHTML=document.querySelector('.split-drop-targets').outerHTML;document.querySelector('.browser-viewport').removeAttribute('data-split-dragging');document.querySelector('.split-drop-targets').remove()`
-            );
+            // The error stays readable while a landing area is drawn above it.
             assert(
               await run(
                 `getComputedStyle(document.querySelector('.terminal-status-error')).visibility==='visible'`
               ),
-              'Error did not return after drag'
+              'Error disappears during a drag'
             );
-            // Capture the drag state, after also checking restoration.
-            await run(
-              `document.querySelector('.browser-viewport').setAttribute('data-split-dragging','true');document.querySelector('.browser-viewport').insertAdjacentHTML('beforeend',window.targetsHTML)`
+            assert(
+              await run(
+                `(()=>{const p=document.querySelector('.panel-drop-preview'),r=p.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(p).pointerEvents==='none'})()`
+              ),
+              'Landing area is missing or takes the pointer'
             );
           } else {
             assert(
-              await run(`Array.from(document.querySelectorAll('.split-pane-frame')).every(p=>{
+              await run(`Array.from(document.querySelectorAll('.page-panel')).every(p=>{
           const r=p.getBoundingClientRect();return Array.from(p.querySelectorAll('h1,button,summary')).every(e=>{const b=e.getBoundingClientRect();return b.left>=r.left&&b.right<=r.right});
         })`),
               'Error content escapes its split pane'

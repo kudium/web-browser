@@ -2,7 +2,6 @@ import { EventEmitter } from 'events';
 import fs from 'fs';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import { defaultPreferences, preferenceControls } from '../browser/preferences';
-import { defaultTodoReminders } from '../browser/reminders';
 import { showBrowserDialog } from '../main/dialogs';
 import { getExtensionProfile, getExtensionProfiles } from '../main/extensions';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
@@ -25,7 +24,8 @@ jest.mock('../main/extensions', () => ({
 }));
 
 test('Favorites layout is a validated Appearance setting persisted in the config file', () => {
-  expect(defaultPreferences.favoritesLayout).toBe('icons');
+  expect(defaultPreferences.favoritesLayout).toBe('auto');
+  expect(validatePreferences({ favoritesLayout: 'auto' })).toEqual({ favoritesLayout: 'auto' });
   expect(preferenceControls.find(control => control.key === 'favoritesLayout')).toMatchObject({ section: 'appearance', kind: 'select' });
   expect(() => validatePreferences({ favoritesLayout: 'grid' } as any)).toThrow('Invalid preference');
   const location = jest.spyOn(app, 'getPath').mockReturnValue('/favorites-layout-preferences');
@@ -42,9 +42,25 @@ test('Favorites layout is a validated Appearance setting persisted in the config
 
 test('legacy Favorites layout never overrides an existing file preference', () => {
   const location = jest.spyOn(app, 'getPath').mockReturnValue('/favorites-layout-configured');
-  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('{"favoritesLayout":"icons"}');
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('{"favoritesLayout":"icons","favoritesLayoutVersion":1}');
   try { expect(migrateFavoritesLayout('list').favoritesLayout).toBe('icons'); }
   finally { location.mockRestore(); read.mockRestore(); }
+});
+
+test('the old saved Icons default becomes Automatic once, then Icons is kept as a choice', () => {
+  const location = jest.spyOn(app, 'getPath').mockReturnValue('/favorites-layout-old-default');
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('{"favoritesLayout":"icons"}');
+  const write = jest.spyOn(fs, 'writeFileSync');
+  try {
+    expect(getBrowserPreferences().favoritesLayout).toBe('auto');
+    updateBrowserPreferences({ favoritesLayout: 'icons' });
+    const saved = String(write.mock.calls.at(-1)![1]);
+    expect(JSON.parse(saved)).toMatchObject({ favoritesLayout: 'icons', favoritesLayoutVersion: 1 });
+    location.mockReturnValue('/favorites-layout-after-restart'); read.mockReturnValue(saved);
+    expect(getBrowserPreferences().favoritesLayout).toBe('icons');
+    location.mockReturnValue('/favorites-layout-old-list'); read.mockReturnValue('{"favoritesLayout":"list"}');
+    expect(getBrowserPreferences().favoritesLayout).toBe('list');
+  } finally { location.mockRestore(); read.mockRestore(); write.mockRestore(); }
 });
 
 test('Activity sounds default off and retire existing chime preferences', () => {
@@ -64,13 +80,8 @@ test('Activity sounds default off and retire existing chime preferences', () => 
 });
 
 
-test('Today reminders are opt-in with validated persisted local schedule', () => {
-  expect(defaultPreferences.todoReminders).toEqual(defaultTodoReminders);
-  expect(()=>validatePreferences({todoReminders:{...defaultTodoReminders,intervalMinutes:1}})).toThrow('Invalid reminder');
-  const schedule={...defaultTodoReminders,enabled:true,intervalMinutes:30,days:[1,3,5]};
-  updateBrowserPreferences({todoReminders:schedule});
-  expect(getBrowserPreferences().todoReminders).toEqual(schedule);
-  updateBrowserPreferences({todoReminders:defaultTodoReminders});
+test('a retired reminder schedule from an older profile is ignored', () => {
+  expect(validatePreferences({ todoReminders: { enabled: true } } as any)).toEqual({});
 });
 
 test('Preview tabs is an opt-in Appearance setting with persisted boolean validation', () => {
@@ -147,6 +158,9 @@ it('validates and persists address bar placement and extension visibility', () =
     addressBarPlacement: 'sidebar',
     addressBarExtensionsExpanded: true,
   });
+  updateBrowserPreferences({ addressBarPlacement: 'page' });
+  expect(getBrowserPreferences().addressBarPlacement).toBe('page');
+  updateBrowserPreferences({ addressBarPlacement: 'sidebar' });
 });
 
 it('validates and persists explicit extension pin order, including hide-all and reset', () => {

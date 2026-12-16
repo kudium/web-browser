@@ -28,6 +28,21 @@ export function isTodoDate(value: unknown): value is string {
     localDay(new Date(`${value}T12:00:00`)) === value
   );
 }
+/**
+ * A task is for its day. If it is not done by then it stays with the person
+ * until it is done, moved or undated; nothing is dropped at midnight.
+ */
+export function isForToday(
+  task: Pick<TodoItem, 'today' | 'completedAt'>,
+  day = localDay(),
+): boolean {
+  if (!task.today || task.today > day) return false;
+  return (
+    task.today === day ||
+    !task.completedAt ||
+    localDay(new Date(task.completedAt)) === day
+  );
+}
 export function validateTodo(value: unknown): TodoData {
   const data = value as TodoData;
   if (

@@ -19,6 +19,7 @@ export const browser: BrowserClient = {
   capture: (request) => window.electron.browser.capture(request),
   history: (action, id) => window.electron.browser.history(action, id),
   onHistory: (callback) => window.electron.browser.onHistory(callback),
+  searchSuggestions: (query, engineId) => window.electron?.browser?.searchSuggestions?.(query, engineId) ?? Promise.resolve([]),
   downloads: (action, id) => window.electron.browser.downloads(action, id),
   downloadRecovery: () => window.electron.browser.downloadRecovery(),
   downloadThumbnail: (id) => window.electron.browser.downloadThumbnail(id),
@@ -26,6 +27,7 @@ export const browser: BrowserClient = {
   tooltip: (request) => window.electron.browser.tooltip(request),
   shortcutHints: (hints) => window.electron?.browser?.shortcutHints?.(hints) ?? Promise.resolve(false),
   nativeMenu: (items) => window.electron.browser.nativeMenu(items),
+  favoritesLayoutSwitched: shown => window.electron?.browser?.favoritesLayoutSwitched?.(shown) ?? Promise.resolve(),
   copyForAI: async reference => {
     await navigator.clipboard.writeText(reference);
     // Copy remains successful if its optional feedback cannot be displayed.

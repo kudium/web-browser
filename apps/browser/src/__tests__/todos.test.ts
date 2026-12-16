@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { localDay, validateTodo, orderedToday } from '../browser/todos';
+import { isForToday, localDay, validateTodo, orderedToday } from '../browser/todos';
 import { normalizeNote, validateSyncedNotes } from '../browser/notes';
 import { summaryOf } from '../main/passwordManager/records';
 import { savePageSelection } from '../main/pageSelection';
@@ -226,4 +226,22 @@ test('invalid AI todo inputs fail before storage changes', () => {
   expect(records.size).toBe(0);
   createAITodo({ title: 'a'.repeat(500) }, 'group:a');
   expect(listTodos('group:a')[0].title).toHaveLength(500);
+});
+
+test('a task stays for today until done, and one finished today remains visible', () => {
+  const day = '2026-12-16';
+  const at = (date: string) => new Date(`${date}T12:00:00`).toISOString();
+  expect(isForToday({ today: day }, day)).toBe(true);
+  expect(isForToday({ today: '2026-12-10' }, day)).toBe(true);
+  expect(isForToday({ today: '2026-12-10', completedAt: at('2026-12-11') }, day)).toBe(false);
+  expect(isForToday({ today: '2026-12-10', completedAt: at(day) }, day)).toBe(true);
+  expect(isForToday({ today: '2026-12-17' }, day)).toBe(false);
+  expect(isForToday({}, day)).toBe(false);
+});
+
+test('AI gives a todo one day: today, another day, or none', () => {
+  expect(createAITodo({ title: 'Renew insurance', date: '2027-01-04' }).today).toBe('2027-01-04');
+  expect(listTodos().find((task) => task.title === 'Renew insurance')?.today).toBe('2027-01-04');
+  expect(() => createAITodo({ title: 'Task', date: '2026-02-30' })).toThrow('calendar day');
+  expect(() => createAITodo({ title: 'Task', date: '2027-01-04', today: false })).toThrow('not both');
 });

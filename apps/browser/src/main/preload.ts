@@ -671,16 +671,6 @@ const electronHandler = {
     ipcRenderer.on('todos-changed', listener);
     return () => ipcRenderer.removeListener('todos-changed', listener);
   },
-  setReminderTask(task?: import('../browser/reminders').TodoReminderSignal): Promise<void> {
-    return ipcRenderer.invoke('browser-todo-reminder', task);
-  },
-  onTodoReminder(callback: (task: import('../browser/reminders').TodoReminderSignal) => void) {
-    const listener = (_event: IpcRendererEvent, task: import('../browser/reminders').TodoReminderSignal) => {
-      if (task && [task.noteId, task.taskId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id))) callback(task);
-    };
-    ipcRenderer.on('todo-reminder', listener);
-    return () => { ipcRenderer.removeListener('todo-reminder', listener); };
-  },
   siteDeveloper: {
     onSuggestionsChanged(callback: () => void) {
       const listener = () => callback();
@@ -955,6 +945,9 @@ const electronHandler = {
       return () =>
         ipcRenderer.removeListener('browser-history-changed', listener);
     },
+    searchSuggestions(query: string, engineId?: string): Promise<string[]> {
+      return ipcRenderer.invoke('browser-search-suggestions', query, engineId);
+    },
     downloads(action: DownloadAction, id?: string): Promise<DownloadRecord[]> {
       return ipcRenderer.invoke('browser-downloads', action, id);
     },
@@ -979,6 +972,9 @@ const electronHandler = {
     },
     nativeMenu(items: NativeMenuItem[]): Promise<string | null> {
       return ipcRenderer.invoke('browser-native-menu', items);
+    },
+    favoritesLayoutSwitched(shown: 'icons' | 'list'): Promise<void> {
+      return ipcRenderer.invoke('browser-favorites-layout-switched', shown);
     },
     copyForAIFeedback(): Promise<void> {
       return ipcRenderer.invoke('browser-copy-for-ai-feedback');

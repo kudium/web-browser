@@ -6,6 +6,7 @@ import {
   extensionDocumentId,
   assertExtensionDocument,
 } from '../main/extensionDocuments';
+jest.mock('../main/tabNavigationKeys', () => ({ registerTabNavigationKeys: jest.fn() }));
 jest.mock('electron', () => ({}));
 jest.mock('../main/shellContextMenu', () => ({
   attachPanelContextMenu: jest.fn(),

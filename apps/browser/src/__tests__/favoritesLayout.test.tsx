@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FavoritesLayout } from '../components/UI/FavoritesLayout';
 import { browser } from '../browser/client';
 
@@ -10,9 +10,9 @@ const dropHandlers = { onDragOver: jest.fn(), onDrop: jest.fn() };
 beforeEach(() => { localStorage.clear(); menu.mockReset(); });
 function fixture(initial: 'icons' | 'list' = 'icons') {
   const list = jest.fn();
-  const change = jest.fn(async (_layout: 'icons' | 'list') => {});
+  const change = jest.fn(async (_layout: 'auto' | 'icons' | 'list') => {});
   function Fixture({ enabled = true }: { enabled?: boolean }) {
-    const [layout, setLayout] = useState(initial);
+    const [layout, setLayout] = useState<'auto' | 'icons' | 'list'>(initial);
     return <FavoritesLayout enabled={enabled} layout={layout} onChange={async next => { await change(next); setLayout(next); }} dropHandlers={dropHandlers} onListMode={list} favorites={<nav><button type="button">Favorite tab</button></nav>}>
       <input aria-label="Search space" />
     </FavoritesLayout>;
@@ -92,4 +92,69 @@ test('external preference changes preserve search and ignore an outdated open me
   choose('icons');
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(change).not.toHaveBeenCalled();
+});
+
+test('automatic follows the available width without flicker or resizing the sidebar', () => {
+  let resize = () => {}, available = 300;
+  const disconnect = jest.fn(), original = global.ResizeObserver;
+  global.ResizeObserver = jest.fn((callback: () => void) => { resize = callback; return { observe: jest.fn(), unobserve: jest.fn(), disconnect }; }) as any;
+  const size = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => available);
+  const list = jest.fn(), change = jest.fn(async () => {});
+  const tree = (layout: 'auto' | 'icons') => <FavoritesLayout enabled layout={layout} onChange={change} dropHandlers={dropHandlers} onListMode={list} favorites={<nav/>}><input aria-label="Search space" /></FavoritesLayout>;
+  try {
+    const view = render(tree('auto'));
+    const input = screen.getByRole('textbox');
+    const shown = () => view.container.querySelector('.favorites-space-layout')!.getAttribute('data-layout');
+    expect(shown()).toBe('icons');
+    for (const [width, expected] of [[399, 'icons'], [400, 'list'], [385, 'list'], [0, 'list'], [379, 'icons'], [390, 'icons']] as const) {
+      available = width; act(() => resize());
+      expect([width, shown()]).toEqual([width, expected]);
+    }
+    expect(screen.getByRole('textbox')).toBe(input);
+    expect(list).not.toHaveBeenCalled(); expect(change).not.toHaveBeenCalled();
+    available = 500; act(() => resize());
+    view.rerender(tree('icons'));
+    expect(shown()).toBe('icons'); expect(disconnect).toHaveBeenCalled();
+  } finally { size.mockRestore(); global.ResizeObserver = original; }
+});
+
+describe('automatic switch notice', () => {
+  const original = global.ResizeObserver;
+  let resize = () => {}, available = 300, size: jest.SpyInstance;
+  const notice = jest.fn();
+  const tree = (layout: 'auto' | 'icons' | 'list', enabled = true) => <FavoritesLayout enabled={enabled} layout={layout} onChange={async () => {}} dropHandlers={dropHandlers} onListMode={() => {}} onAutoSwitch={notice} favorites={<nav/>}><input /></FavoritesLayout>;
+  const to = (width: number, wait = 600) => { available = width; act(() => resize()); act(() => { jest.advanceTimersByTime(wait); }); };
+  beforeEach(() => {
+    jest.useFakeTimers(); notice.mockReset(); available = 300;
+    global.ResizeObserver = jest.fn((callback: () => void) => { resize = callback; return { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() }; }) as any;
+    size = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => available);
+  });
+  afterEach(() => { size.mockRestore(); global.ResizeObserver = original; jest.useRealTimers(); });
+
+  test('announces each settled switch once and ignores a drag that returns', () => {
+    render(tree('auto')); to(300);
+    to(450, 300); to(300);
+    expect(notice).not.toHaveBeenCalled();
+    to(450); to(470);
+    expect(notice.mock.calls).toEqual([['list']]);
+    to(300);
+    expect(notice.mock.calls).toEqual([['list'], ['icons']]);
+  });
+  test('announces a first wide start once, then stays quiet after restarts', () => {
+    available = 480;
+    const first = render(tree('auto')); to(480);
+    expect(notice.mock.calls).toEqual([['list']]);
+    first.unmount(); render(tree('auto')); to(480);
+    expect(notice).toHaveBeenCalledTimes(1);
+  });
+  test('stays quiet for explicit choices and a compact sidebar', () => {
+    available = 480;
+    const view = render(tree('icons')); to(480);
+    view.rerender(tree('auto')); to(480);
+    view.rerender(tree('auto', false)); to(480);
+    view.rerender(tree('auto')); to(480);
+    expect(notice).not.toHaveBeenCalled();
+    to(300);
+    expect(notice.mock.calls).toEqual([['icons']]);
+  });
 });

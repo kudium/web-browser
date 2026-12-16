@@ -387,6 +387,10 @@ offscreen or invalid slots. The registry regression preserves the reported
 
 ## Reuse rules
 
+Sidebar panels share the page frame and 36px header in
+[panel-frames.md](specs/panel-frames.md). Native panel views use
+`PANEL_INNER_RADIUS` so they sit inside the panel's hairline.
+
 Use `GroupPicker` for tab-group selection and other searchable header choices;
 the panel and tab-group pickers belong in the same `AssistantPageHeader` row.
 Use `EmptyState` for sidebar placeholders, with feature-owned text, icon and an
@@ -599,6 +603,8 @@ menu. Closing the inspected tab removes its provider.
 Manual resizing keeps native webpages live. `SidebarResizeHandle` updates the
 workspace CSS dimension once per animation frame through `liveResize` and commits
 the saved width on release or cancellation. Keyboard sizing still commits directly.
+Handles show one short grip: quiet on hover, firmer while dragging and accent-coloured
+for keyboard focus. Never fill the handle's strip, and a mouse drag takes no focus.
 The viewport observer sends `geometryOnly` layouts with no app metadata; the main
 process accepts bounds only for the owning window's existing visible tabs and checks
 current group access. It updates native bounds without reconfiguring tabs or
@@ -719,16 +725,27 @@ leave room for the website. Fit each displayed column to its available area with
 overwriting the saved preference. Column hosts own committed widths; do not spread
 page width variables onto the workspace, where they override fitted sizes. The
 shared outer area handle clears its temporary page width after committing, including
-zero-distance and cancelled drags. Additional columns scroll horizontally. Bottom
+zero-distance and cancelled drags. Side columns always fit their area:
+`fittedSidebarPageWidths` shrinks them together, without changing saved widths,
+and only a window too small for every 240px minimum scrolls. Use the same function
+for the area and its columns, and pass the area's maximum rather than its live
+measured width. Bottom
 and top columns fill the center area’s full width, with the last column absorbing
 remaining space. Left and right areas span the workspace body’s height. Opposite
 side docks share the available width budget; opposite row docks share the height
 budget so the webpage retains usable space. Top and bottom heights save
 independently, preserving the existing bottom-height preference. They fit smaller rows down to the shared 240px minimum before scrolling.
 Dividers redistribute the two neighboring widths, with animation-frame live CSS
-updates and preference commits only on release. The outer right handle resizes
-the first right page. The left edge handle controls the first left page, and
-top/bottom edge handles control their own row height.
+updates and preference commits only on release. An outer side handle sizes the
+whole dock: the panel nearest the website moves first, then pushes its neighbours
+(`resizedSidebarPageWidths`). It stops where the website reaches its minimum.
+Top/bottom edge handles control their own row height.
+Dragging a panel header has no fixed targets. `panelDropSlot` turns the pointer into
+a side and an order: over a panel, the nearer half places it before or after; over the
+website, the nearest edge chooses the side. `PanelDropLayer` listens on the whole body
+and shows a bar between panels or a frame on an empty side, and nothing where the panel
+would stay put. Columns then follow the saved order within each side, moving only the
+ones out of place so scrolling is kept.
 `useSidebarPageDocks` stores each page’s placement independently. Each shared
 Panel options menu uses its column’s context, leaving other pages in place. All four
 areas maintain opening order and their existing content identities. The selected column remains
@@ -1093,3 +1110,14 @@ restoring Recent tabs after Autofill in normal/narrow light/dark layouts.
 Run `.erb/scripts/pinned-panel-tabs-smoke.cjs` with Electron for production-style
 light/dark and narrow-layout review, setting `KUDIUM_PANEL_PINS_EVIDENCE` to retain
 screenshots. Full extension startup and live providers require separate testing.
+
+## Popups inside a panel
+
+Use `PanelPopoverContent` and its siblings: they portal into the panel's
+`.ai-overlay-layer`, which covers the whole panel including its side padding, and
+keep 12px from its edges. Panels are transformed, so `position: fixed` with
+window coordinates lands in the wrong place. To open a popup beside something
+React does not render, such as a control inside the note editor, pass
+`Popover.Anchor` a `virtualRef` that measures the live element. Review popups in
+the real panel markup with the panel starting mid-window
+(`.erb/scripts/notes-document-review.cjs`).

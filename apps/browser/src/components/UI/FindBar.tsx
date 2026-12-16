@@ -58,10 +58,12 @@ export function FindBar({
         size="1"
         variant="soft"
         type="button"
+        aria-label="Search with AI"
+        title="Search with AI"
         disabled={!query}
         onClick={() => onSearchAI(query)}
       >
-        <Sparkles size={14} /> Search with AI
+        <Sparkles size={14} aria-hidden="true" /> <span>Search with AI</span>
       </Button>
       <IconButton
         size="1"

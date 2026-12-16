@@ -8,10 +8,14 @@ export const isPanelRow = (position: PanelDockPosition) =>
   position === 'top' || position === 'bottom';
 
 /** Leave a usable webpage between occupied docks whenever the window can fit their minimums. */
-export const panelDockMaxWidth = (bodyWidth: number, sideDocks: number) =>
+export const panelDockMaxWidth = (
+  bodyWidth: number,
+  sideDocks: number,
+  pages = 1,
+) =>
   Math.max(
     240,
-    Math.min(1200, Math.floor((bodyWidth - 248) / Math.max(1, sideDocks))),
+    Math.floor((bodyWidth - 248 * pages) / Math.max(1, sideDocks)),
   );
 export const panelDockMaxHeight = (bodyHeight: number, rowDocks: number) =>
   Math.max(180, Math.floor((bodyHeight * 0.65) / Math.max(1, rowDocks)));

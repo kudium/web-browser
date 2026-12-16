@@ -317,6 +317,8 @@ export function installPersonalDataAutofill(
       const spinner = document.createElement('div'); spinner.className = 'spinner'; spinner.setAttribute('aria-hidden', 'true');
       const loadingLabel = document.createElement('span'); loadingLabel.textContent = 'Loading Personal Data…';
       loading.append(spinner, loadingLabel); content.append(loading);
+      let savingView = false;
+      let selectedAccount: string | undefined;
       const header = document.createElement('div'); header.className = 'header'; makePanelDraggable(panel, header, input);
       const title = document.createElement('span'); title.textContent = 'Personal Data';
       const dismiss = button('Close', () => { paused = true; close(); });
@@ -329,8 +331,15 @@ export function installPersonalDataAutofill(
         const aliases = Array.from(new Set([info.name, info.id, info.label].filter(Boolean))).map((alias) => alias.slice(0, 120));
         save.disabled = true;
         save.setAttribute('aria-busy', 'true');
+        savingView = true;
         try {
-          const users = input.type === 'password' && input.form ? Array.from(input.form.querySelectorAll<HTMLInputElement>('input')).filter((field) => usable(field) && field.type !== 'password' && (field.type === 'email' || match('username', [], descriptor(field)) > 0 || field.autocomplete === 'email') && field.value) : [];
+          // Password-only steps often retain the username in a hidden or readonly
+          // control. Read explicit account fields within the same form only.
+          const users = input.type === 'password' ? Array.from((input.form || document).querySelectorAll<HTMLInputElement>('input')).filter((field) =>
+            field.form === input.form && !field.disabled && field.type !== 'password' && field.value &&
+            (field.type === 'email' || ['username', 'email'].includes(field.autocomplete) ||
+              (usable(field) && match('username', [], descriptor(field)) > 0))) : [];
+          const usernames = Array.from(new Set(users.map(field => field.value)));
           const fieldNames = new Map<string, number>();
           const fields = (manual === 'save-form' || manual === 'save-page') ? Array.from(manual === 'save-form' && input.form ? input.form.elements : document.querySelectorAll('input,textarea')).filter(usable).filter(control => !!control.value).map(control => {
             const info = descriptor(control);
@@ -338,9 +347,24 @@ export function installPersonalDataAutofill(
             const count = (fieldNames.get(base.toLowerCase()) || 0) + 1; fieldNames.set(base.toLowerCase(), count);
             return { name: count === 1 ? base : `${base} (${count})`, value: control.value, secret: control.type === 'password', aliases: Array.from(new Set([info.name, info.id, info.label].filter(Boolean))).map(alias => alias.slice(0, 120)) };
           }) : undefined;
-          const payload = fields ? { fields } : { name, aliases, value: input.value, secret: input.type === 'password', ...(users.length === 1 ? { username: users[0].value } : {}) };
+          const username = selectedAccount || (usernames.length === 1 ? usernames[0] : undefined);
+          const payload = fields ? { fields } : { name, aliases, value: input.value, secret: input.type === 'password', ...(username ? { username } : {}) };
           let result = await bridge.invoke('personal-data-autofill-save-field', payload);
           if (generation !== current) return;
+          if (result?.needsAccount && Array.isArray(result.accounts)) {
+            content.replaceChildren(notice('Save password for which account?'));
+            for (const account of result.accounts) {
+              if (typeof account !== 'string' || !account) continue;
+              const choose = button(account, () => {
+                selectedAccount = account;
+                void actions.get(save)?.();
+              });
+              content.append(choose);
+            }
+            content.append(button('Cancel', () => finishInput(input)));
+            content.querySelector<HTMLButtonElement>('button')?.focus();
+            return;
+          }
           if (result?.needsUpdate) {
             content.hidden = true;
             const confirmed = await confirmUpdate(panel, result);
@@ -351,7 +375,7 @@ export function installPersonalDataAutofill(
           }
           if (generation !== current) return;
           if (result?.saved) finishInput(input);
-        } catch (error) { if (generation === current) { content.hidden = false; content.querySelector('.message-error')?.remove(); content.append(notice(saveError(error), 'error')); } }
+        } catch (error) { if (generation === current) { content.hidden = false; loading.remove(); content.querySelector('.message-error')?.remove(); content.append(notice(saveError(error), 'error')); } }
         finally { save.disabled = (manual === 'save-form' || manual === 'save-page') ? !Array.from(manual === 'save-form' && input.form ? input.form.elements : document.querySelectorAll('input,textarea')).filter(usable).some(control => !!control.value) : !input.value; save.removeAttribute('aria-busy'); }
       });
       save.className = 'close'; save.setAttribute('aria-label', 'Save input for this website'); save.title = 'Save input for this website'; save.disabled = (manual === 'save-form' || manual === 'save-page') ? !Array.from(manual === 'save-form' && input.form ? input.form.elements : document.querySelectorAll('input,textarea')).filter(usable).some(control => !!control.value) : !input.value;
@@ -429,6 +453,7 @@ export function installPersonalDataAutofill(
               const payload = { password, username: users.length === 1 ? users[0].value : '' };
               let result = await bridge.invoke('personal-data-autofill-save-password', payload);
               if (generation !== current) return;
+              if (result?.needsAccount) { await actions.get(save)?.(); return; }
               if (result?.needsUpdate) {
                 if (!await confirmUpdate(panel, result) || generation !== current) return;
                 result = await bridge.invoke('personal-data-autofill-save-password', { ...payload, confirmUpdate: true });
@@ -582,7 +607,7 @@ export function installPersonalDataAutofill(
         // Website data always outranks a previously selected browser-wide profile.
         const records: FillRecord[] = (await Promise.race([bridge.invoke('personal-data-autofill-records'), timeout]) as FillRecord[])
           .slice().sort(comparePriority);
-        if (!enabled || generation !== current) return;
+        if (!enabled || generation !== current || savingView) return;
         if (!input.isConnected) { close(); return; }
         content.textContent = '';
         const browse = async () => {
@@ -820,7 +845,7 @@ export function installPersonalDataAutofill(
         addBrowse();
         if (!preserveFocus && !content.hidden) (content.querySelector('button') || dismiss).focus();
       } catch (error) {
-        if (generation !== current) return;
+        if (generation !== current || savingView) return;
         const retry = button('Retry', () => {
           panel.remove(); generation++; void openPicker(quick);
         });

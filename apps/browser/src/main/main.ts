@@ -67,16 +67,17 @@ import { registerPrivateBrowserWindow } from './browserWindows';
 import { isSiteDeveloperEditor } from './siteDeveloperWindow';
 import { registerHookLanguage } from './hookLanguage';
 import { registerActivity } from './activity';
-import { registerTodoReminders } from './todoReminders';
 import { registerEmail } from './email';
 import { registerBrowserMigration } from './browserMigration';
 import { registerAppUpdates, startAppUpdates } from './appUpdates';
 import { registerSidebarPanelWindow } from './sidebarPanels';
 import { registerSystemSpaceRetention } from './systemSpaceRetention';
 import { registerHistory } from './history';
+import { registerSearchSuggestions } from './searchSuggestions';
 import MenuBuilder from './menu';
 import { consolidateExtensionWarnings } from './extensionWarnings';
 import { registerNativeUi } from './nativeUi';
+import { registerFavoritesLayoutToast } from './favoritesLayoutToast';
 import { registerDownloadLibrary, registerDownloadTracking } from './downloads';
 import { registerBrowser } from './browser';
 import { registerBrowserWindows } from './browserWindows';
@@ -304,7 +305,8 @@ export const createNewWindow = async ({
     backgroundColor: '#00000000',
     ...(process.platform === 'darwin' && {
       titleBarStyle: 'hiddenInset' as const,
-      ...(view === 'main' && { trafficLightPosition: { x: 12, y: 13 } }),
+      // Centres the window buttons on the 36px top line (.sidebar-navigation, .browser-chrome).
+      ...(view === 'main' && { trafficLightPosition: { x: 12, y: 11 } }),
       vibrancy: nativeTheme.prefersReducedTransparency
         ? undefined
         : ('sidebar' as const),
@@ -569,6 +571,11 @@ registerHistory((contents) =>
     (window) => windowOwnsContents(window, contents)
   )
 );
+registerSearchSuggestions((contents) =>
+  Object.values(activeWindows).some(
+    (window) => windowOwnsContents(window, contents)
+  )
+);
 registerDownloadTracking();
 registerDownloadLibrary(
   () => {
@@ -619,7 +626,6 @@ registerBrowserMigration(
     isBrowserChrome(contents)
 );
 registerActivity((contents) => isBrowserChrome(contents));
-registerTodoReminders((contents) => isBrowserChrome(contents));
 registerEmail((contents) => isBrowserChrome(contents));
 registerHookLanguage(
   (contents) => isBrowserChrome(contents) || isSiteDeveloperEditor(contents)
@@ -634,6 +640,9 @@ registerNativeUi((contents) =>
   Object.values(activeWindows).some(
     (window) => windowOwnsContents(window, contents)
   )
+);
+registerFavoritesLayoutToast((contents) =>
+  Object.values(activeWindows).some((window) => windowOwnsContents(window, contents))
 );
 
 /** Window to Window communication */

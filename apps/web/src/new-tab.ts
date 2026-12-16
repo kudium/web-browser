@@ -5,7 +5,7 @@ export function newTabPage() {
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark"><title>New tab · Kudium</title>
-  <link rel="stylesheet" href="/assets/new-tab.css?v=7"><script src="/assets/new-tab.js?v=7" defer></script>
+  <link rel="stylesheet" href="/assets/new-tab.css?v=8"><script src="/assets/new-tab.js?v=8" defer></script>
 </head>
 <body>
   <svg class="landscape" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
@@ -46,6 +46,7 @@ export function newTabPage() {
       </div>
       <label><span>Clock</span><input type="checkbox" id="show-clock"></label>
       <label><span>Shortcuts</span><input type="checkbox" id="show-shortcuts"></label>
+      <button id="preferences" type="button" hidden>More in Preferences…</button>
     </section>
   </footer>
 </body></html>`;

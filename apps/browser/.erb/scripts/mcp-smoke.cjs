@@ -103,7 +103,7 @@ const views = new Map();
     fs.writeFileSync(path.join(root,'developer-projects.json'),JSON.stringify({'["mcp-test","default"]':fileProject}));
   }
   const releaseDeveloper=require(path.join(root,'ai.cjs')).registerSiteDeveloperLibrary(host,()=>tabs,id=>views.get(id)?.webContents);
-  const releaseAI=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload,...(fileProject?{createTab:async(item,signal)=>{signal.throwIfAborted();tabs.push(item);focused=item.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(item.id,view);host.contentView.removeChildView(first);host.contentView.addChildView(view);view.setBounds({x:0,y:0,width:600,height:400});await view.webContents.loadURL(item.url);signal.throwIfAborted();}}:{})});
+  const releaseAI=require(path.join(root,'ai.cjs')).registerAI(host,{tabs:()=>tabs,focused:()=>focused,contents:id=>views.get(id)?.webContents,downloads:downloadManager.getDownloadsForContents,downloadAction:downloadManager.controlTabDownload,...((fileProject||process.argv.includes('--tab-references-only'))?{createTab:async(item,signal)=>{signal.throwIfAborted();tabs.push(item);focused=item.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(item.id,view);host.contentView.removeChildView(first);host.contentView.addChildView(view);view.setBounds({x:0,y:0,width:600,height:400});if(!process.argv.includes('--tab-references-only'))await view.webContents.loadURL(item.url);signal.throwIfAborted();return view.webContents;}}:{})});
   dispose=()=>{releaseAI();releaseDeveloper();};
   ipcMain.on('test-tab',async(_,request)=>{
     if(request.action==='create') { tabs.push(request.app);focused=request.app.id;const view=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set(focused,view);await view.webContents.loadURL(request.app.url); }
@@ -158,11 +158,25 @@ const views = new Map();
     tabs.push({id:'foreign',name:'Foreign',url,icon:'',sessionId:'foreign'});
     assert((await client.callTool({name:'resolve_reference',arguments:{reference:'kudium://tab/foreign?group=foreign&space=default'}})).isError);
     assert((await client.callTool({name:'resolve_reference',arguments:{reference:link+'&run=delete'}})).isError);
+    const recoveryLink=new URL('kudium://tab/closed?group=mcp-test&space=default');
+    const fallback=url+'restored?source=copy&value=two#section';recoveryLink.searchParams.set('fallback',fallback);
+    const count=tabs.length;
+    const recover=content(await client.callTool({name:'resolve_reference',arguments:{reference:recoveryLink.href}}));
+    assert.equal(recover.unavailable,true);assert.equal(recover.tabId,undefined);assert.equal(recover.fallbackURL,fallback);
+    assert.deepEqual(recover.recovery,{tool:'new_tab',arguments:{tabId:'first',url:fallback}});
+    assert.equal(tabs.length,count,'Resolving a missing tab never creates one');
+    await ipcMain._invokeHandlers.get('ai-permissions')({sender:host.webContents,senderFrame:host.webContents.mainFrame},'full');
+    const restoredResult=await client.callTool({name:'new_tab',arguments:recover.recovery.arguments});assert(!restoredResult.isError,JSON.stringify(restoredResult));
+    const restored=content(restoredResult);assert.equal(restored.loaded,true);
+    assert.equal(tabs.find(tab=>tab.id===restored.tabId).sessionId,'mcp-test');assert.notEqual(restored.tabId,'closed');
+    assert.equal(views.get(restored.tabId).webContents.getURL(),fallback);
+    const foreignLink=new URL(recoveryLink);foreignLink.searchParams.set('group','foreign');
+    assert((await client.callTool({name:'resolve_reference',arguments:{reference:foreignLink.href}})).isError);
     tabs[0].sessionId='moved';
     assert((await client.callTool({name:'resolve_reference',arguments:{reference:link}})).isError);
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
-    console.log('PASS: real MCP tab/group links, scoped resolution, moved-tab and executable-field rejection, guide discovery; no model calls.');app.exit(0);return;
+    console.log('PASS: real MCP tab/group links, closed-tab fallback resolution without creation, explicit recovery in the original group, scoped/moved/executable rejection and guide discovery; no model calls.');app.exit(0);return;
   }
 
   if(process.argv.includes('--internal-chats-only')) {

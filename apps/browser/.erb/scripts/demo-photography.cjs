@@ -326,7 +326,7 @@ app
       useContentSize: true,
       show: true,
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 12, y: 13 },
+      trafficLightPosition: { x: 12, y: 11 },
       webPreferences: {
         preload: path.join(runtimeDir, 'preload.js'),
         contextIsolation: true,
@@ -814,7 +814,7 @@ app
       prefs.updateBrowserPreferences({horizontalTabPreviews:true,tabDisplayMode:'horizontal-only',addressBarPlacement:'header',writeBrowserInstructions:false});
       await evaluate(main,`localStorage.setItem('user_last_app_id','demo-0');localStorage.setItem('kudiumbrowser-appearance','dark');localStorage.setItem('kudiumbrowser-sidebar-width','240');localStorage.setItem('kudium-browser-recommendations-v1',JSON.stringify({started:Date.now()-4*86400000,hiddenUntil:Date.now()+86400000,done:[]}));const spaces=JSON.parse(localStorage.getItem('kudiumbrowser-spaces'));spaces[0].selectedAppId='demo-0';spaces[0].name='Atlas Studio';spaces[0].folders=[];localStorage.setItem('kudiumbrowser-spaces',JSON.stringify(spaces));undefined`);
       await reloadMain();
-      await until(`!!document.querySelector('[data-tab-motion="horizontal-main-demo-0"]')`);
+      await until(`!!document.querySelector('[data-tab-motion="horizontal-demo-0"]')`);
       const appearance = (colors,panel) => ({version:1,appearances:[{target:'frame',background:{gradient:{angle:135,colors}}},...(panel?[{target:'panels',background:{color:panel}}]:[])],hooks:[],allowPageOverrides:false});
       prefs.updateBrowserPreferences({workspaceAppearance:appearance(['#254b48','#314965','#57445b'],'#1e3431')});
       await evaluate(main,"window.electron.siteDeveloper.project('demo-0','link')");

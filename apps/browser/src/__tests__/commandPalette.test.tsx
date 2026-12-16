@@ -20,6 +20,7 @@ jest.mock('../browser/client', () => ({
     onShortcut: jest.fn(() => () => {}),
     preferences: jest.fn(() => Promise.resolve()),
     preferenceAction: jest.fn(() => Promise.resolve()),
+    searchSuggestions: jest.fn(() => Promise.resolve([])),
     history: jest.fn(() => Promise.resolve([])),
     onHistory: jest.fn(() => () => {}),
     command: jest.fn(),
@@ -537,4 +538,41 @@ it('uses the configured default search engine for the single text action', () =>
     url: 'https://www.google.com/search?q=productivity%20browser',
     sessionId: source.sessionId,
   }));
+});
+
+describe('known websites and live searches', () => {
+  const visits = (url: string) => [1, 2].map((id) => ({ id: `${url}${id}`, url, title: 'Page', profile: 'other', visitedAt: Date.now() - id }));
+  const typeText = (input: HTMLElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    (input as HTMLInputElement).setSelectionRange(value.length, value.length);
+    fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  };
+  it('finishes a visited address, keeps the search second and opens the site', async () => {
+    (browser.history as jest.Mock).mockResolvedValue(visits('https://github.com/kudium'));
+    const { input, select } = mount();
+    await act(async () => {});
+    typeText(input, 'gith');
+    expect(input).toHaveValue('github.com');
+    const titles = screen.getAllByRole('option').map((item) => item.querySelector('strong')?.textContent);
+    expect(titles.slice(0, 3)).toEqual(['Visit github.com', 'Visit github.com', 'Search for “gith”']);
+    fireEvent.submit(input.closest('form')!);
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://github.com/', sessionId: 'work' }));
+  });
+  it('lets a group name win over a similar website', async () => {
+    (browser.history as jest.Mock).mockResolvedValue(visits('https://workday.com/'));
+    const { input } = mount();
+    await act(async () => {});
+    typeText(input, 'work');
+    expect(input).toHaveValue('work');
+    const rows = screen.getAllByRole('option').map((item) => item.textContent || '');
+    const site = rows.findIndex((text) => text.includes('workday.com'));
+    expect(rows.findIndex((text) => text.startsWith('Work account'))).toBeLessThan(site);
+  });
+  it('opens a search-engine suggestion in the current group', async () => {
+    (browser.searchSuggestions as jest.Mock).mockResolvedValue(['weather london']);
+    const { input, select } = mount();
+    typeText(input, 'weather');
+    fireEvent.click(await screen.findByRole('option', { name: 'weather london' }));
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://duckduckgo.com/?q=weather%20london', sessionId: 'work' }));
+  });
 });

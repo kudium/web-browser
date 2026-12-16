@@ -14,25 +14,28 @@ const fixtureBundle = require('esbuild').buildSync({
     import React, {useState, useEffect} from 'react';
     import {createRoot} from 'react-dom/client';
     import {SpaceHeading} from './src/components/UI/SpaceHeading';
+    import {SpaceTitleButton} from './src/components/UI/SpaceTitleButton';
     import {SpaceGroupSearch} from './src/components/UI/SpaceGroupSearch';
     function Fixture() {
       const config=window.fixtureConfig;
       const [value,setValue]=useState(config.searching ? 'work' : null);
       const [drop,setDrop]=useState(false);
       useEffect(()=>{window.fixtureSetGroupDrop=setDrop;window.fixtureReady=true;},[]);
+      const heading=<SpaceHeading groupDropActive={drop} search={<SpaceGroupSearch name={config.name} value={value}
+        onChange={next=>{window.searched=true;setValue(next);}} />}>
+        <SpaceTitleButton name={config.name} focusLabel={config.focus ? config.name : undefined} onOpen={()=>{window.options=true;}} />
+        <button className="space-scope-trigger chrome-icon-button" onClick={()=>{window.options=true;}}>F</button>
+      </SpaceHeading>;
+      const title=config.layout==='title';
       return <aside className="workspace-sidebar" style={{width:config.width,height:700}}>
-        <div className="sidebar-navigation" />
-        <div className="favorites-layout-container"><div className="favorites-space-layout" data-layout={config.layout}>
+        <div className="sidebar-navigation" style={title ? {paddingLeft:82} : undefined}>
+          {title && <div className="space-title-slot">{heading}</div>}
+          {title && <div className="sidebar-title-toggle"><button className="chrome-icon-button">S</button></div>}
+        </div>
+        <div className="favorites-layout-container"><div className="favorites-space-layout" data-layout={title ? 'icons' : config.layout}>
           <div className="favorites-column"><div className="favorites-list-heading">Favorites</div></div>
           <div className="current-space-column">
-        <SpaceHeading groupDropActive={drop} search={<SpaceGroupSearch name={config.name}
-          scopeLabel={config.focus ? config.name : undefined} value={value}
-          onChange={next=>{window.searched=true;setValue(next);}} />}>
-          <button className="space-scope-trigger chrome-icon-button" onClick={()=>{window.options=true;}}>F</button>
-          <button className="space-title-action rt-IconButton">+</button>
-          <button className="space-title-action rt-IconButton">G</button>
-          <button className="space-title-menu rt-IconButton" onClick={()=>{window.options=true;}}>…</button>
-        </SpaceHeading>
+        {!title && heading}
         <div className="sidebar-apps">{Array.from({length:60},(_,i)=><div key={i} style={{height:34,flexShrink:0,display:'flex',justifyContent:'space-between'}}><span>Group {i}</span><button className="chrome-icon-button" onClick={()=>{window.rowClicked=true;}}>…</button></div>)}</div>
           </div></div></div>
       </aside>;
@@ -44,7 +47,7 @@ const fixtureBundle = require('esbuild').buildSync({
 fs.writeFileSync(path.join(temporary,'fixture.js'), fixtureBundle);
 fs.writeFileSync(path.join(temporary,'fixture.css'), css);
 async function checkSpaceHeaders(window, mouse) {
-  for (const layout of ['icons', 'list']) for (const width of [240, 440]) for (const name of ['Personal', 'A very long collection and group name']) for (const searching of [false, true]) {
+  for (const layout of ['title', 'icons', 'list']) for (const width of [240, 440]) for (const name of ['Personal', 'A very long collection and group name']) for (const searching of [false, true]) {
     window.setContentSize(700, 700);
     fs.writeFileSync(path.join(temporary,'fixture.html'), `<link rel="stylesheet" href="fixture.css"><div id="root"></div><script>window.fixtureConfig=${JSON.stringify({width,name,searching,layout,focus:name!=='Personal'})}</script><script src="fixture.js"></script>`);
     await window.loadFile(path.join(temporary,'fixture.html'));
@@ -59,7 +62,7 @@ async function checkSpaceHeaders(window, mouse) {
     assert.equal(result.header, 'drag');
     assert.equal(result.region, 'drag');
     assert(result.controls.every(value=>value==='no-drag'), 'Search and header actions must remain interactive');
-    if (!searching) assert.equal(await evaluate("getComputedStyle(document.querySelector('.space-title-search')).webkitAppRegion"), 'no-drag', 'Entire labeled search area is clickable');
+    if (!searching) assert.equal(await evaluate("getComputedStyle(document.querySelector('.space-title-menu')).webkitAppRegion"), 'no-drag', 'The whole space name is clickable');
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-apps .chrome-icon-button')).webkitAppRegion"), 'none', 'Scrolled row controls export no separate native exclusion');
     if (mouse) {
       for (const scroll of [0, 136, 680, 0]) {
@@ -75,16 +78,21 @@ async function checkSpaceHeaders(window, mouse) {
       await mouse(result.x,result.y,'drag');
       const position=window.getPosition();
       assert(position[0]>=195&&position[1]>=175, `Space header must move native window: ${position}`);
-      const target=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(searching ? '.space-group-search input' : '.space-title-name')}),r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      const target=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(searching ? '.space-group-search input' : '.space-search-trigger')}),r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       await mouse(target.x,target.y,'click');
       assert(await evaluate(searching ? `document.activeElement===document.querySelector('.space-group-search input')` : 'window.searched===true'), 'Search receives real mouse clicks');
       assert(await evaluate('document.activeElement===document.querySelector(".space-group-search input")'), 'Clicking search text focuses its input');
       await window.webContents.insertText('test');
       assert(await evaluate('document.querySelector(".space-group-search input").value.includes("test")'), 'Search accepts typed text after a native click');
       await new Promise(resolve=>setTimeout(resolve,150));
+      if (!searching) {
+      await evaluate(`document.querySelector('.space-group-search button:last-child').click();undefined`);
+      await evaluate(`document.querySelector('.space-group-search button:last-child')?.click();undefined`);
+      await new Promise(resolve=>setTimeout(resolve,80));
       const menu=await evaluate(`(()=>{const r=document.querySelector('.space-title-menu').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       await mouse(menu.x,menu.y,'click');
       assert(await evaluate('window.options===true'),'Options receives real mouse clicks: '+JSON.stringify({width,name,searching,menu,position}));
+      }
       assert.deepEqual(window.getPosition(),position,'Clicking controls must not move the window');
       const row=await evaluate("(()=>{const r=document.querySelector('.sidebar-apps .chrome-icon-button').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()");
       await mouse(row.x,row.y,'click');
@@ -94,11 +102,11 @@ async function checkSpaceHeaders(window, mouse) {
     await new Promise(resolve=>setTimeout(resolve,40));
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('.space-heading-drag-handle')).webkitAppRegion`),'no-drag','Group drag/drop keeps its DOM event target');
   }
-  console.log('PASS sixteen nested Favorites space-header layouts: reserved drag area, short/long names, active search, clickable controls and group drop targets.');
+  console.log('PASS twenty-four nested Favorites space-header layouts: reserved drag area, short/long names, active search, clickable controls and group drop targets.');
 }
 app.whenReady().then(async () => {
   const nativeMouse = process.argv.includes('--os-mouse');
-  const window = new BrowserWindow({ show: nativeMouse, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 13 }, vibrancy: 'sidebar' });
+  const window = new BrowserWindow({ show: nativeMouse, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 11 }, vibrancy: 'sidebar' });
   try {
     for (const width of [520, 1160]) {
       window.setContentSize(width, 700);

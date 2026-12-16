@@ -63,6 +63,7 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     searchingGroups: false,
     collapsedSpaces: [],
     filteringGroups: false,
+    groupSearchGroupId: undefined,
     spaceSearchSuggestionsOpen: false,
     compact: false,
     scopedGroups: items,
@@ -131,6 +132,10 @@ test('focus reveals included unpinned groups once and keeps all three bottom con
   expect(openGroupTab).toHaveBeenCalledWith(items[1]);
   context.filteringGroups = true;
   context.searchResults = [{ id: 'result', name: 'Matching tab' }];
+  view.rerender(<Component />);
+  expect(screen.queryByText('Matching tab')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Unpinned' })).toBeInTheDocument();
+  context.groupSearchGroupId = 'two';
   view.rerender(<Component />);
   expect(screen.getByText('Matching tab')).toBeInTheDocument();
   expect(

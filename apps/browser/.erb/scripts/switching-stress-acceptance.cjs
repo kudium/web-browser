@@ -46,7 +46,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
   const samples = [];
   const select = async (expression, id, kind, deadline = 10000) => {
     const start = performance.now();
-    const chromeMs = await evaluate(main, `new Promise((resolve,reject)=>{const start=performance.now();const button=${expression};if(!button){reject(new Error('Missing switch target'));return;}button.click();function ready(){if(document.querySelector('[data-tab-motion="horizontal-main-${id}"]')?.classList.contains('active'))resolve(performance.now()-start);else if(performance.now()-start>10000)reject(new Error('Chrome selection deadline'));else requestAnimationFrame(ready);}requestAnimationFrame(ready);})`);
+    const chromeMs = await evaluate(main, `new Promise((resolve,reject)=>{const start=performance.now();const button=${expression};if(!button){reject(new Error('Missing switch target'));return;}button.click();function ready(){if(document.querySelector('[data-tab-motion="horizontal-${id}"]')?.classList.contains('active'))resolve(performance.now()-start);else if(performance.now()-start>10000)reject(new Error('Chrome selection deadline'));else requestAnimationFrame(ready);}requestAnimationFrame(ready);})`);
     const chromeRoundTripMs = performance.now() - start;
     let nativeMs, error;
     try { await until(() => viewFor(id)?.getVisible(), deadline); nativeMs = performance.now() - start; }

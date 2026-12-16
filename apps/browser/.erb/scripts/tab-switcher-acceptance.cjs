@@ -1,4 +1,4 @@
-const { WebContentsView, webContents, ipcMain } = require('electron');
+const { WebContentsView, webContents, ipcMain, nativeTheme } = require('electron');
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -39,10 +39,10 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   for (const id of ['two', 'three', 'one']) {
     await evaluate(
       main,
-      `document.querySelector('[data-tab-motion="horizontal-main-${id}"] .horizontal-tab-select').click();undefined`,
+      `document.querySelector('[data-tab-motion="horizontal-${id}"] .horizontal-tab-select').click();undefined`,
     );
     await until(
-      `document.querySelector('[data-tab-motion="horizontal-main-${id}"]').classList.contains('active')`,
+      `document.querySelector('[data-tab-motion="horizontal-${id}"]').classList.contains('active')`,
     );
     let contents;
     for (let index=0;index<100;index++) {
@@ -103,7 +103,7 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
     const expected = index % 2 === 0 ? 'three' : 'one';
     try {
       await until(
-        `document.querySelector('[data-tab-motion="horizontal-main-${expected}"]').classList.contains('active')`,
+        `document.querySelector('[data-tab-motion="horizontal-${expected}"]').classList.contains('active')`,
       );
     } catch (error) {
       console.error('Native inputs:', inputs, 'Active:', await active());
@@ -134,10 +134,10 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
     assert(Date.now() - started < 700, 'Held chooser appears promptly from ' + origin);
     assert.equal(await active(), 'one', 'Holding does not commit from ' + origin);
     end(main.webContents);
-    await until(`!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-main-three"]').classList.contains('active')`);
+    await until(`!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-three"]').classList.contains('active')`);
     begin(main.webContents);
     end(main.webContents);
-    await until(`document.querySelector('[data-tab-motion="horizontal-main-one"]').classList.contains('active')`);
+    await until(`document.querySelector('[data-tab-motion="horizontal-one"]').classList.contains('active')`);
     samples.push({origin, held:true, elapsedMs:Date.now()-started});
   }
   main.webContents.focus();
@@ -162,7 +162,7 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
       main,
       `document.querySelector('.tab-switcher-card[aria-current=true]').getAttribute('aria-label')`,
     ),
-    'Home',
+    'Home, Switch fixture',
   );
   key(main.webContents, 'keyDown', 'Tab', ['control']);
   key(main.webContents, 'keyUp', 'Tab', ['control']);
@@ -175,7 +175,7 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   );
   end(main.webContents);
   await until(
-    `!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-main-two"]').classList.contains('active')`,
+    `!document.querySelector('.tab-switcher-dialog') && document.querySelector('[data-tab-motion="horizontal-two"]').classList.contains('active')`,
   );
   const beforeOpen=captures.length;
   begin(main.webContents, true);
@@ -223,20 +223,20 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   };
   const choose=async id=>{
     main.webContents.send('browser-tab-request',{action:'select',id});
-    await until(`!!document.querySelector('[data-tab-motion="horizontal-main-${id}"].active')`);
+    await until(`!!document.querySelector('[data-tab-motion="horizontal-${id}"].active')`);
   };
-  const dismiss=async id=>evaluate(main,`document.querySelector('[data-tab-motion="horizontal-main-${id}"] .horizontal-tab-close').click();undefined`);
+  const dismiss=async id=>evaluate(main,`document.querySelector('[data-tab-motion="horizontal-${id}"] .horizontal-tab-close').click();undefined`);
   const unload=async id=>evaluate(main,`window.electron.browser.command({id:${JSON.stringify(id)},action:'unload-tab'});undefined`);
   await resetCloseTabs();
   for(const id of ['two','other','one']) await choose(id);
   await dismiss('one');
-  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-other"].active')`);
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-other"].active')`);
   assert.equal(await active(),'other','Dismissal returns to recent work in another group before the next same-group tab');
   await choose('two');
   await dismiss('three');
   assert.equal(await active(),'two','Dismissing a background tab preserves selection');
   await unload('two');
-  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-other"].active')`);
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-other"].active')`);
   assert.equal(await active(),'other','Native unload returns to recent work, skipping archived tabs');
   await unload('other');
   await until(`!document.querySelector('.horizontal-tab.active')`);
@@ -245,9 +245,9 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   const freshTabs=tabs.map(tab=>({...tab,id:'fresh-'+tab.id,url:url+'/fresh-'+tab.id,sessionId:'fresh-fixture',sessionName:'Fresh fixture',parentTabId:tab.id==='one'?undefined:'fresh-one'}));
   await evaluate(main,`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(freshTabs))});localStorage.setItem('user_last_app_id','fresh-one');undefined`);
   await main.reload();
-  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-fresh-one"].active')`);
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-fresh-one"].active')`);
   await unload('fresh-one');
-  await until(`!!document.querySelector('[data-tab-motion="horizontal-main-fresh-two"].active')`);
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-fresh-two"].active')`);
   assert.equal(await active(),'two','Empty recent history falls back to the next tab in the same group');
   for(const placement of ['sidebar','header']) {
     await evaluate(main,`window.electron.browser.preferences('update',{addressBarPlacement:${JSON.stringify(placement)}});undefined`);
@@ -267,6 +267,39 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
     key(main.webContents,'keyDown','Escape');
     key(main.webContents,'keyUp','Escape');
   }
+  // History survives a reload, and stays readable from one tab up to ten.
+  const size = main.getContentSize();
+  for (const count of [1, 2, 7, 10]) {
+    const many = Array.from({ length: count }, (_, index) => ({ ...tabs[0], id: 'many-' + count + '-' + index,
+      name: index === 1 ? 'A much longer page title that has to be shortened' : 'Page ' + (index + 1),
+      url: url + '/many-' + index, sessionId: 'many-' + (index % 2), sessionName: index % 2 ? 'Research' : 'Client work' }));
+    await evaluate(main, `localStorage.setItem('kudiumbrowser-recent-tabs',${JSON.stringify(JSON.stringify(many.map(tab => tab.id)))});localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(many))});localStorage.setItem('user_last_app_id',${JSON.stringify(many[0].id)});undefined`);
+    await main.reload();
+    await until(`!!document.querySelector('[data-tab-motion="horizontal-${many[0].id}"].active')`);
+    await wait(700);
+    if (count === 1) {
+      main.webContents.focus(); begin(main.webContents); await wait(500);
+      assert.equal(await evaluate(main, `document.querySelectorAll('.tab-switcher-card').length`), 0, 'One tab has nothing to switch to');
+      end(main.webContents);
+      continue;
+    }
+    for (const [width, theme] of [[size[0], 'light'], [size[0], 'dark'], [760, 'light']]) {
+      main.setContentSize(width, size[1]);
+      nativeTheme.themeSource = theme;
+      await wait(400);
+      main.webContents.focus();
+      begin(main.webContents);
+      await until(`document.querySelectorAll('.tab-switcher-card').length===${count}`);
+      await wait(350);
+      assert(await evaluate(main, `(()=>{const d=document.querySelector('.tab-switcher-dialog'),b=d.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&d.scrollWidth<=d.clientWidth+1})()`), 'The switcher fits with ' + count + ' tabs at ' + width);
+      fs.writeFileSync(path.join(out, `tab-switcher-${count}-${width}-${theme}.png`), (await main.capturePage()).toPNG());
+      key(main.webContents, 'keyDown', 'Escape', ['control']);
+      end(main.webContents);
+      await until(`!document.querySelector('.tab-switcher-dialog')`);
+    }
+  }
+  main.setContentSize(...size);
+  nativeTheme.themeSource = 'light';
   fs.writeFileSync(
     path.join(out, 'tab-switcher-results.json'),
     JSON.stringify(
@@ -287,6 +320,7 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
           'Control release commits highlighted tab',
           'Reverse navigation and Escape cancellation',
           'Dismiss and native unload prefer recent work, preserve background selection and use same-group fallback',
+          'History survives reload; one, two, seven and ten tabs fit wide and narrow windows in light and dark',
           'Nested-tab plus focuses an empty address editor and accepts typing in sidebar and header placements',
         ],
         samples,

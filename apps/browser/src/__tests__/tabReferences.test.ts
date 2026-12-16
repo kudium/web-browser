@@ -1,4 +1,4 @@
-import { parseTabReference, parseCollectionReference, collectionDeepLink, resolveTabReference, tabDeepLink } from '../browser/tabReferences';
+import { parseTabReference, parseCollectionReference, collectionDeepLink, resolveTabReference, tabDeepLink, tabAIReference } from '../browser/tabReferences';
 import { aiGroupId, promptAIReferences, resolveAIReference } from '../browser/aiGroups';
 import { resolveAddress } from '../utils/navigation';
 import type { IApp } from '../types';
@@ -44,4 +44,50 @@ it('resolves links for AI only within scope and recognizes prompt links outside 
 it('rejects malformed query escapes and raw whitespace rather than normalizing them', () => {
   for (const link of ['kudium://tab/one?group=%ZZ', 'kudium://tab/one?group=%FF', 'kudium://tab/one?group=wo\nrk'])
     expect(parseTabReference(link)).toBeUndefined();
+});
+
+it('copies a full encoded fallback URL without changing ordinary identity links', () => {
+  const current = { ...tab, url: 'https://example.org/a?one=1&two=é#section' };
+  const link = tabAIReference(current);
+  expect(parseTabReference(link)).toEqual({ tab: tab.id, group: 'work', space: 'personal', fallbackURL: new URL(current.url).href });
+  expect(promptAIReferences(`Review [page](${link}).`)).toEqual([link]);
+  expect(tabDeepLink(current)).not.toContain('fallback');
+  expect(tabDeepLink(current, true)).not.toContain('fallback');
+});
+
+it.each(['javascript:alert(1)', 'data:text/html,hello', 'file:///private/file', 'kudium://group/work', 'https://user:password@example.org', 'https://example.org/' + 'x'.repeat(5000)])('omits unsafe or oversized recovery data: %s', url => {
+  expect(tabAIReference({ ...tab, url })).toBe(tabDeepLink(tab));
+});
+
+it.each(['javascript:alert(1)', 'file:///private/file', 'https://user:password@example.org', '', 'https://example.org/\n'])('rejects unsafe fallback parameters: %s', fallback => {
+  const reference = new URL(tabDeepLink(tab));
+  reference.searchParams.set('fallback', fallback);
+  expect(parseTabReference(reference.href)).toBeUndefined();
+});
+
+it('rejects duplicate fallback parameters and fallback URLs on group links', () => {
+  const reference = new URL(tabAIReference(tab));
+  reference.searchParams.append('fallback', 'https://other.example');
+  expect(parseTabReference(reference.href)).toBeUndefined();
+  const group = new URL(tabDeepLink(tab, true));
+  group.searchParams.set('fallback', tab.url);
+  expect(parseTabReference(group.href)).toBeUndefined();
+});
+
+it('returns a new-tab recovery action only for the original accessible group', () => {
+  const source = { ...tab, id: 'remaining', url: 'https://example.org/other' };
+  const link = tabAIReference(tab);
+  const result = resolveAIReference([source], link, aiGroupId(source));
+  expect(result).toMatchObject({ unavailable: true, tabId: undefined, groupId: aiGroupId(source), fallbackURL: tab.url,
+    recovery: { tool: 'new_tab', arguments: { tabId: source.id, url: tab.url } } });
+  expect(resolveTabReference(link, [source])).toBeUndefined();
+  for (const moved of [{ ...source, sessionId: 'other' }, { ...source, spaceId: 'other' }, { ...source, archived: true }])
+    expect(() => resolveAIReference([moved], link, null)).toThrow('unavailable');
+  expect(() => resolveAIReference([source, { ...source, id: 'foreign', sessionId: 'other' }], link, JSON.stringify(['other', 'personal']))).toThrow('outside AI scope');
+});
+
+it('uses a live tab without navigating to or substituting its fallback', () => {
+  const link = tabAIReference({ ...tab, url: 'https://old.example.org/' });
+  expect(resolveAIReference([tab], link, null)).toMatchObject({ tabId: tab.id, url: tab.url });
+  expect(resolveAIReference([tab], link, null)).not.toHaveProperty('recovery');
 });

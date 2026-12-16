@@ -222,7 +222,7 @@ export async function copyTabSiteSession(source: Session, destination: Session, 
     };
     const probe = async (target: Session) => {
       check();
-      const view = new WebContentsView({ webPreferences: { session: target, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      const view = new WebContentsView({ webPreferences: { session: target, sandbox: true, contextIsolation: true, nodeIntegration: false, focusOnNavigation: false } });
       probes.push(view);
       const contents = view.webContents;
       await contents.loadURL('data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">', { baseURLForDataURL: `${page.origin}/` });

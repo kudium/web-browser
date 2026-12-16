@@ -220,15 +220,20 @@ it('updates a custom password alias rather than adding a second password field',
   expect(vault.forFill(record.id, url).fields[0].value).toBe('replacement');
 });
 
-it('rejects ambiguous password-only saves without changing either account', () => {
+it('offers account choices for ambiguous password-only saves without changing either account', () => {
   const url = 'https://fixture.example';
   for (const username of ['first', 'second']) saveWebsiteFields(vault, url, undefined, [
     { name: 'Username', value: username, secret: false },
     { name: 'Password', value: `${username}-secret`, secret: true },
   ]);
-  expect(() => saveWebsiteFields(vault, url, undefined, [{ name: 'Password', value: 'replacement', secret: true }], true)).toThrow('Choose an account');
+  expect(saveWebsiteFields(vault, url, undefined, [{ name: 'Password', value: 'replacement', secret: true }], true)).toEqual({ saved: false, needsAccount: true, accounts: ['first', 'second'] });
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'first', 'first-secret')).toBe(true);
   expect(hasSavedWebsiteLogin(vault, url, undefined, 'second', 'second-secret')).toBe(true);
+  const selected = [{ name: 'Password', value: 'replacement', secret: true }, { name: 'Username', value: 'second', secret: false }];
+  expect(saveWebsiteFields(vault, url, undefined, selected)).toMatchObject({ needsUpdate: true, saved: false });
+  saveWebsiteFields(vault, url, undefined, selected, true);
+  expect(hasSavedWebsiteLogin(vault, url, undefined, 'second', 'replacement')).toBe(true);
+  expect(hasSavedWebsiteLogin(vault, url, undefined, 'first', 'first-secret')).toBe(true);
 });
 
 it('bounds website labels and account titles without truncating saved values', () => {
