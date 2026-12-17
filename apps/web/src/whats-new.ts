@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.59', date: '2026-12-17', title: 'Use passkeys from your phone',
+    highlights: [
+      ['Your phone’s passkeys, on your Mac', 'When a website asks for a passkey, choose Use your phone and scan the code with an iPhone or Android phone. Keep Bluetooth on for both. macOS asks for Bluetooth access the first time.'],
+      ['No more endless redirects', 'Websites such as Google wait for your choice when no passkey is found, instead of reloading over and over.'],
+      ['Steadier with Bitwarden', 'Its passkey suggestions stay available while you sign in. If it is turned off for a website, Kudium tells you where to look.'],
+      ['Snooze a to-do', 'Point to a to-do suggestion in the sidebar and use the clock to hide it for an hour, until tomorrow or until next week.'],
+    ],
+  },
+  {
     version: '1.0.58', date: '2026-12-17', title: 'AI apps reach the right tab group',
     highlights: [
       ['Paste a link and go', 'Give an AI app a Kudium group or tab link and it goes straight there. If group changes need your approval, Kudium asks you.'],

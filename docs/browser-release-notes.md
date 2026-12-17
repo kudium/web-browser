@@ -1,11 +1,10 @@
-AI apps reach the right tab group.
+Use passkeys from your phone.
 
-- Paste a Kudium group or tab link into an AI app and it goes straight to that group. If group changes need your approval, Kudium asks you. If you turned them off, they stay off.
-- AI apps keep their group when they reconnect, for up to 30 minutes between uses.
-- New AI connections start in the group saved in Chat, or All groups, instead of one left over from an unfinished task.
-- When group changes are always allowed, AI apps can see the names of your other groups and the collections they belong to. Locked groups stay protected.
-- Messages about unavailable groups now tell the AI what to do next.
+- On a Mac, choose Use your phone when a website asks for a passkey, then scan the code with an iPhone or Android phone. Keep Bluetooth on for both. macOS asks for Bluetooth access the first time.
+- Websites such as Google no longer redirect without end when no passkey is found. Kudium waits for your choice instead.
+- Bitwarden's passkey suggestions stay available while you sign in. If Bitwarden is turned off for a website, Kudium tells you where to look.
+- Snooze a to-do suggestion from its card in the sidebar: for an hour, until tomorrow or until next week.
 
-After updating, reconnect Kudium Browser in your AI app.
+Passkeys in iCloud Keychain on this Mac still need Apple's approval. You can use the same passkeys from your iPhone.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.
