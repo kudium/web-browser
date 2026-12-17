@@ -1,5 +1,13 @@
 export const whatsNew = [
   {
+    version: '1.0.57', date: '2026-12-16', title: 'Search every tab in a space',
+    highlights: [
+      ['Groups or Tabs', 'Open the space search and choose what to look through. Tabs lists every open tab in the space, including those inside closed groups. Your choice is remembered.'],
+      ['Made for the keyboard', 'Press Enter to open the first match, or use the arrow keys to move through the list.'],
+      ['Quick with hundreds of tabs', 'Results update as you type, even in very full spaces.'],
+    ],
+  },
+  {
     version: '1.0.56', date: '2026-12-16', title: 'A calmer, more solid browser',
     highlights: [
       ['Pages as clean panels', 'Keep up to six websites side by side. Drag them to any side, resize them, or shrink one to a small preview.'],
