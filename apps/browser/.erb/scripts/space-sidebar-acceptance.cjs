@@ -55,6 +55,18 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     const span = await run(`(()=>{const f=document.querySelector('.space-group-search').getBoundingClientRect(),r=document.querySelector('.sidebar-navigation').getBoundingClientRect();return {left:f.left-r.left,right:r.right-f.right}})()`);
     if (process.platform === 'darwin') assert(span.left <= 84 && span.right <= 3, `Search fills the line: ${JSON.stringify(span)}`);
     await shot(`search-${theme}`);
+    assert.equal(await run(`document.querySelector('.space-search-mode-switch [aria-pressed=true]').textContent`), 'Groups');
+    await click('.space-search-mode-switch button:last-child');
+    await until(`!!document.querySelector('.space-search-result')`, 'tab results'); await wait(250);
+    await shot(`search-tabs-${theme}`);
+    main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' }); await wait(250);
+    assert(await run(`document.activeElement?.matches('.space-search-result')`), 'Arrow Down enters the tab list');
+    await shot(`search-tabs-focus-${theme}`);
+    await hover('.space-search-mode-switch button:first-child'); await shot(`search-modes-hover-${theme}`);
+    await click('.space-search-mode-switch button:first-child');
+    await run(`document.querySelector('.space-group-search input').select();document.querySelector('.space-group-search input').focus();undefined`);
+    main.webContents.insertText('disposable'); await until(`document.querySelector('.sidebar-apps .new-tab-button')?.textContent==='Search tabs instead'`, 'tab offer'); await wait(250);
+    await shot(`search-no-groups-${theme}`);
     main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); await wait(200);
     if (await run(`!!document.querySelector('.space-group-search')`)) main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     await until(`!!document.querySelector('.space-search-trigger')`, 'search closed');

@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Theme } from '@radix-ui/themes';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SpaceGroupSearch } from '../components/UI/SpaceGroupSearch';
 import { SpaceHeading } from '../components/UI/SpaceHeading';
+import { SpaceSearchModes, savedSpaceSearchMode, saveSpaceSearchMode } from '../components/UI/SpaceSearchModes';
 import { SpaceSearchResults } from '../components/UI/SpaceSearchResults';
 import {
   filterSpaceGroups,
   searchSpaceGroupTabs,
+  searchSpaceTabs,
   suggestSearchGroups,
 } from '../utils/spaceGroupSearch';
 import type { IApp } from '../types';
@@ -335,4 +337,90 @@ test('a removed selected group clears its scope without selecting a stale tab', 
   fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
   expect(select).not.toHaveBeenCalled();
   expect(screen.queryByRole('option')).toBeNull();
+});
+
+test('Tabs searches every tab of the space and puts page-name matches first', () => {
+  const tabs = [
+    { ...faq, id: 'by-group', name: 'Pricing', folderId: 'work' },
+    { ...planning, id: 'by-name', name: 'Café menu' },
+    { ...planning, id: 'gone', name: 'Café archive', archived: true },
+  ] as IApp[];
+  expect(searchSpaceTabs(tabs, folders, 'cafe').map((t) => t.id)).toEqual(['by-name', 'by-group']);
+  expect(searchSpaceTabs(tabs, folders, 'atlas').map((t) => t.id)).toEqual(['by-group']);
+  expect(searchSpaceTabs(tabs, folders, 'planning.test').map((t) => t.id)).toEqual(['by-name']);
+  expect(searchSpaceTabs(tabs, folders, ' ').map((t) => t.id)).toEqual(['by-group', 'by-name']);
+});
+
+test('the Groups and Tabs switch reports its choice and result count, and is remembered', () => {
+  const change = jest.fn();
+  const view = render(<SpaceSearchModes mode="groups" onChange={change} count={1} filtering />);
+  expect(screen.getByRole('status').textContent).toBe('1 group');
+  expect(screen.getByRole('button', { name: 'Groups' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Tabs' }));
+  expect(change).toHaveBeenCalledWith('tabs');
+  view.rerender(<SpaceSearchModes mode="tabs" onChange={change} count={0} filtering />);
+  expect(screen.getByRole('status').textContent).toBe('No matches');
+  expect(savedSpaceSearchMode()).toBe('groups');
+  saveSpaceSearchMode('tabs');
+  expect(savedSpaceSearchMode()).toBe('tabs');
+  localStorage.clear();
+});
+
+test('in Tabs, Arrow Down enters the list and Enter opens the first match without a popup', () => {
+  const enter = jest.fn();
+  const open = jest.fn();
+  const props = { name: 'Personal', onChange: jest.fn(), groups: [research], tabs: [faq], onSelectTab: jest.fn(), listing: true, onEnterList: enter, onOpenFirst: open };
+  const view = render(<Theme><SpaceGroupSearch {...props} value="" /></Theme>);
+  const input = screen.getByRole('searchbox');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(enter).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('listbox')).toBeNull();
+  view.rerender(<Theme><SpaceGroupSearch {...props} value="faq" /></Theme>);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+test('arrow keys move through listed tabs and return to the field from the top', () => {
+  const leave = jest.fn();
+  render(<SpaceSearchResults tabs={[faq, docs]} summary={false} onSelect={jest.fn()} onContextMenu={jest.fn()} onLeave={leave} />);
+  const [first, second] = screen.getAllByRole('button');
+  first.focus();
+  fireEvent.keyDown(first, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(second);
+  fireEvent.keyDown(second, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(second);
+  fireEvent.keyDown(second, { key: 'ArrowUp' });
+  fireEvent.keyDown(first, { key: 'ArrowUp' });
+  expect(leave).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(first, { key: 'Escape' });
+  expect(leave).toHaveBeenCalledTimes(2);
+});
+
+test('long tab lists draw in steps, keep unchanged rows and restart for a new query', () => {
+  let reach = () => {};
+  Object.assign(global, { IntersectionObserver: class {
+    constructor(seen: (entries: { isIntersecting: boolean }[]) => void) { reach = () => seen([{ isIntersecting: true }]); }
+    observe() {}
+    disconnect() {}
+  } });
+  const many = Array.from({ length: 130 }, (_, i) => ({ ...faq, id: `t${i}`, name: `Page ${i}` })) as IApp[];
+  const props = { onSelect: jest.fn(), onContextMenu: jest.fn() };
+  const view = render(<SpaceSearchResults {...props} tabs={many} query="" />);
+  expect(screen.getByRole('status').textContent).toBe('130 matching tabs');
+  expect(screen.getAllByRole('button')).toHaveLength(60);
+  act(() => reach());
+  expect(screen.getAllByRole('button')).toHaveLength(120);
+  act(() => reach());
+  expect(screen.getAllByRole('button')).toHaveLength(130);
+  view.rerender(<SpaceSearchResults {...props} tabs={many} query="page" />);
+  expect(screen.getAllByRole('button')).toHaveLength(60);
+});
+
+test('a renamed collection is not matched from prepared text', () => {
+  const tab = { ...faq, folderId: 'work' } as IApp;
+  expect(searchSpaceTabs([tab], folders, 'atlas')).toEqual([tab]);
+  expect(searchSpaceTabs([tab], [{ id: 'work', name: 'Client work' }], 'atlas')).toEqual([]);
+  expect(searchSpaceTabs([tab], [{ id: 'work', name: 'Client work' }], 'client')).toEqual([tab]);
 });

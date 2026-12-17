@@ -25,6 +25,9 @@ export function SpaceGroupSearch({
   onSelectTab,
   onSuggestionsOpenChange,
   onFocus,
+  listing = false,
+  onEnterList,
+  onOpenFirst,
 }: {
   name: string;
   focusRequest?: number;
@@ -37,6 +40,10 @@ export function SpaceGroupSearch({
   onSelectTab?: (tab: IApp) => void;
   onSuggestionsOpenChange?: (open: boolean) => void;
   onFocus?: () => void;
+  /** Tabs are listed below the field, so they need no suggestions popup. */
+  listing?: boolean;
+  onEnterList?: () => void;
+  onOpenFirst?: () => void;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   // Suggestions span the row: the whole sidebar width beside the window buttons.
@@ -65,7 +72,7 @@ export function SpaceGroupSearch({
       groupId ? groups.find((group) => groupKey(group) === groupId) : undefined,
     [groups, groupId],
   );
-  const enabled = !!onSelectTab || groups.length > 0;
+  const enabled = !listing && (!!onSelectTab || groups.length > 0);
   const suggestedGroups = useMemo(
     () =>
       !searching || !suggestionsOpen || groupId
@@ -197,7 +204,7 @@ export function SpaceGroupSearch({
         aria-label={`Search ${name}`}
         aria-keyshortcuts={shortcut?.aria}
         data-shortcut-action="space-search"
-        title={`Filter groups in ${name}${shortcut ? ` (${shortcut.label})` : ''}`}
+        title={`Search groups and tabs in ${name}${shortcut ? ` (${shortcut.label})` : ''}`}
         onClick={() => onChange('')}
       >
         <Search size={16} aria-hidden="true" />
@@ -240,7 +247,9 @@ export function SpaceGroupSearch({
           ref={input}
           type="search"
           aria-label={`Search ${name}`}
-          aria-description={selectedGroup
+          aria-description={listing
+            ? 'Search every tab in this space. Arrow Down moves into the list.'
+            : selectedGroup
             ? 'Search tabs in this group. Arrow Down opens suggestions.'
             : 'Filter group and collection names. Arrow Down opens tab and group suggestions.'}
           aria-keyshortcuts={shortcut?.aria}
@@ -253,8 +262,8 @@ export function SpaceGroupSearch({
               ? `${suggestionsId}-${activeIndex}`
               : undefined
           }
-          placeholder={selectedGroup ? 'Search tabs…' : 'Filter groups…'}
-          title="Filter groups. Press Arrow Down for tab and group suggestions."
+          placeholder={listing || selectedGroup ? 'Search tabs…' : 'Filter groups…'}
+          title={listing ? 'Search tabs. Press Enter to open the first match.' : 'Filter groups. Press Arrow Down for tab and group suggestions.'}
           value={value}
           onChange={(event) => {
             onChange(event.target.value);
@@ -288,6 +297,12 @@ export function SpaceGroupSearch({
               onGroupChange?.(undefined);
               setHighlighted(0);
               setSuggestionsOpen(true);
+              return;
+            }
+            if (listing && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+              event.preventDefault();
+              if (event.key === 'ArrowDown') onEnterList?.();
+              else if (value?.trim()) onOpenFirst?.();
               return;
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -328,7 +343,7 @@ export function SpaceGroupSearch({
         />
         <button
           type="button"
-          aria-label={value ? 'Clear group search' : 'Close group search'}
+          aria-label={`${value ? 'Clear' : 'Close'} ${listing ? 'tab' : 'group'} search`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             if (value) {

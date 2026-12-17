@@ -90,7 +90,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     await until(`document.querySelector('.folder-heading').getAttribute('aria-expanded')==='false'`);
     await click('.space-search-trigger');
     main.webContents.insertText('atlas');
-    await until(`document.querySelector('.space-search-status')?.textContent==='2 matching groups'`);
+    await until(`document.querySelector('.space-search-status')?.textContent==='2 groups'`);
     await collapse();
     assert(await evaluate(main, `document.querySelector('.space-group-search input').value==='atlas'&&document.querySelectorAll('#space-group-list .sidebar-app').length===2`), 'Collapse keeps search text and results');
     await click('.space-group-search input');main.webContents.sendInputEvent({type:'keyDown',keyCode:'Down'});main.webContents.sendInputEvent({type:'keyUp',keyCode:'Down'});await until(`!!document.querySelector('.space-search-suggestions [role=option]')`);main.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});main.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await until(`!!document.querySelector('[aria-label="Clear group filter"]')`);main.webContents.insertText('availability');await evaluate(main,`document.activeElement.blur();undefined`);await until(`!!document.querySelector('[aria-label="Reveal Trading availability FAQ in group"]')`);await click('[aria-label="Reveal Trading availability FAQ in group"]');
@@ -100,7 +100,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(await evaluate(main, `document.activeElement?.getAttribute('data-sidebar-tab-id')==='faq'&&document.querySelector('.sidebar-app[aria-label="Café Research"]').getAttribute('aria-expanded')==='true'`), 'Pending bulk collapse cannot override a later reveal');
     await click('.space-search-trigger');
     main.webContents.insertText('reference');
-    await until(`document.querySelector('.space-search-status')?.textContent==='1 matching group'`);
+    await until(`document.querySelector('.space-search-status')?.textContent==='1 group'`);
     await click('.space-group-search input');main.webContents.sendInputEvent({type:'keyDown',keyCode:'Down'});main.webContents.sendInputEvent({type:'keyUp',keyCode:'Down'});await until(`!!document.querySelector('.space-search-suggestions [role=option]')`);main.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});main.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await until(`!!document.querySelector('[aria-label="Clear group filter"]')`);await evaluate(main,`document.activeElement.blur();undefined`);await until(`!!document.querySelector('[aria-label="Reveal Pinned reference in group"]')`);await click('[aria-label="Reveal Pinned reference in group"]');
     await until(`!document.querySelector('.space-group-search')&&document.activeElement?.getAttribute('data-sidebar-group-id')==='favorite-group'`);
     console.log('PASS: Collapse Groups folds every group, preserves visible headers, tabs, collections and search, stays collapsed on repeat, and persists across reload.');
@@ -205,7 +205,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   await until(`document.activeElement?.matches('.space-group-search input')`);
   assert(await evaluate(main, `!document.querySelector('.space-search-suggestions')`), 'Focusing does not open suggestions');
   main.webContents.insertText('cafe');
-  await until(`document.querySelector('.space-search-status')?.textContent==='1 matching group'`);
+  await until(`document.querySelector('.space-search-status')?.textContent==='1 group'`);
   assert.deepEqual(await groupNames(), ['Café Research']);
   assert(await evaluate(main, `!document.querySelector('.space-search-suggestions')&&!document.querySelector('.space-search-result')`), 'Typing filters existing groups without a popup or flat tab list');
   assertStable(await headerLayout(), initialLayout, 'Filtering preserves header geometry');
@@ -239,19 +239,70 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     fs.writeFileSync(path.join(out, `space-inline-${theme}-${width}-hover.png`),(await main.capturePage(crop)).toPNG());
   }
   await click('[aria-label="Clear group search"]');main.webContents.insertText('missing');
-  await until(`document.querySelector('.space-search-status')?.textContent==='No matching groups'`);
+  await until(`document.querySelector('.space-search-status')?.textContent==='No matches'`);
   assert.deepEqual(await groupNames(),[]);
   await click('[aria-label="Clear group search"]');main.webContents.insertText('availability');
-  await until(`document.querySelector('.space-search-status')?.textContent==='No matching groups'`);
+  await until(`document.querySelector('.space-search-status')?.textContent==='No matches'`);
   assert.deepEqual(await groupNames(),[],'Default filter searches group metadata rather than tab titles');
   await click('[aria-label="Clear group search"]');main.webContents.insertText('atlas');
-  await until(`document.querySelector('.space-search-status')?.textContent==='2 matching groups'`);
+  await until(`document.querySelector('.space-search-status')?.textContent==='2 groups'`);
   assert.deepEqual((await groupNames()).sort(),['Café Research','Planning']);
   await click('[aria-label="Clear group search"]');main.webContents.insertText('shopping');
-  await until(`document.querySelector('.space-search-status')?.textContent==='1 matching group'`);
+  await until(`document.querySelector('.space-search-status')?.textContent==='1 group'`);
   assert.deepEqual(await groupNames(),['Shopping']);
   await key('Escape');await until(`!!document.querySelector('.space-search-trigger')`);
   assert(await evaluate(main, `!document.querySelector('.space-search-status')`),'Closing clears only the filter');
+
+  // Groups | Tabs: the switch sits under the field and Tabs lists every open tab of the space.
+  const modeSpace = `(()=>{const q=s=>document.querySelector(s).getBoundingClientRect(),f=q('.space-group-search'),m=q('.space-search-modes'),s=q('.space-search-mode-switch'),c=q('.space-search-modes .space-search-status'),g=q('.favorites-grid');return {gap:m.top-f.bottom,before:g.top-m.top,clear:c.left-s.right,fits:m.right<=q('.workspace-sidebar').right}})()`;
+  const tabNames = () => names();
+  await click('.space-search-trigger');await until(`document.activeElement?.matches('.space-group-search input')`);
+  assert.equal(await evaluate(main,`document.querySelector('.space-search-mode-switch [aria-pressed=true]').textContent`),'Groups','Groups stays the default');
+  await click('.space-search-mode-switch button:last-child');
+  await until(`document.querySelectorAll('#space-group-list .space-search-result').length===10`);
+  assert(await evaluate(main,`document.activeElement.matches('.space-group-search input')&&document.activeElement.placeholder==='Search tabs…'`),'Switching keeps the field focused');
+  assert.equal(await evaluate(main,`document.querySelector('.space-search-status').textContent`),'10 tabs');
+  for (const theme of ['light','dark']) for (const width of [240,320]) {
+    await evaluate(main,`document.querySelector('.workspace-sidebar').style.width='${width}px';document.querySelector('.radix-themes').classList.remove('light','dark');document.querySelector('.radix-themes').classList.add('${theme}');undefined`);await wait(400);
+    const space=await evaluate(main,modeSpace);
+    assert(space.gap>=0&&space.gap<16&&space.before>20&&space.clear>=4&&space.fits,JSON.stringify({theme,width,space}));
+    fs.writeFileSync(path.join(out,`space-tabs-${theme}-${width}.png`),(await main.capturePage()).toPNG());
+  }
+  main.webContents.insertText('availability');
+  await until(`document.querySelector('.space-search-status')?.textContent==='1 tab'`);
+  assert.deepEqual(await tabNames(),['Trading availability FAQ'],'Tabs finds a page inside a collapsed group');
+  assert(!(await evaluate(main,`!!document.querySelector('.space-search-suggestions')`)),'Tabs needs no popup');
+  await wait(350);
+  fs.writeFileSync(path.join(out,'space-tabs-match.png'),(await main.capturePage()).toPNG());
+  await key('Enter');await until(`localStorage.getItem('user_last_app_id')==='faq'`);
+  await click('[aria-label="Clear tab search"]');main.webContents.insertText('research');
+  await until(`document.querySelector('.space-search-status')?.textContent==='2 tabs'`);
+  await key('Down');
+  const listKey = async keyCode => { main.webContents.sendInputEvent({type:'keyDown',keyCode});main.webContents.sendInputEvent({type:'keyUp',keyCode});await wait(80); };
+  await until(`document.activeElement===document.querySelectorAll('.space-search-result')[0]`);
+  await listKey('Down');await until(`document.activeElement===document.querySelectorAll('.space-search-result')[1]`);
+  await wait(350);
+  fs.writeFileSync(path.join(out,'space-tabs-keyboard.png'),(await main.capturePage()).toPNG());
+  await listKey('Up');await listKey('Up');await until(`document.activeElement.matches('.space-group-search input')`);
+  await click('[aria-label="Clear tab search"]');main.webContents.insertText('zzz');
+  await until(`document.querySelector('.space-search-status')?.textContent==='No matches'`);
+  await wait(350);
+  fs.writeFileSync(path.join(out,'space-tabs-none.png'),(await main.capturePage()).toPNG());
+  await key('Escape');await until(`!!document.querySelector('.space-search-trigger')`);
+  assert(await evaluate(main,`!document.querySelector('.space-search-modes')&&!document.querySelector('.space-search-result')`),'Closing restores the group list');
+  await main.reload();await until(`!!document.querySelector('.space-search-trigger')`);await wait(400);
+  await click('.space-search-trigger');
+  await until(`document.querySelector('.space-search-mode-switch [aria-pressed=true]')?.textContent==='Tabs'`);
+  await click('.space-search-mode-switch button:first-child');
+  main.webContents.insertText('availability');
+  await until(`document.querySelector('#space-group-list .new-tab-button')?.textContent==='Search tabs instead'`);
+  await wait(350);
+  fs.writeFileSync(path.join(out,'space-groups-none.png'),(await main.capturePage()).toPNG());
+  await click('#space-group-list .new-tab-button');
+  await until(`document.querySelector('.space-search-result')?.getAttribute('aria-label')==='Trading availability FAQ'`);
+  assert.equal(await evaluate(main,`document.querySelector('.space-group-search input').value`),'availability','The query carries over');
+  await click('.space-search-mode-switch button:first-child');await key('Escape');await until(`!!document.querySelector('.space-search-trigger')`);
+  console.log('PASS: Groups | Tabs switches what space search looks through, lists every open tab, works by keyboard and is remembered.');
   for(const theme of ['dark','light'])for(const width of [240,420]){
     await evaluate(main,`document.querySelector('.workspace-sidebar').style.width='${width}px';document.querySelector('.radix-themes').classList.remove('light','dark');document.querySelector('.radix-themes').classList.add('${theme}');undefined`);await wait(150);
     const point=await evaluate(main,`(()=>{const r=document.querySelector('.space-search-trigger').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);main.webContents.sendInputEvent({type:'mouseMove',...point});await wait(100);

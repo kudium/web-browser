@@ -31,7 +31,7 @@ export const featureTourSteps: FeatureTourStep[] = [
   {
     id: 'search', targets: ['.space-search-trigger'], side: 'bottom', align: 'start',
     title: 'Find any open tab',
-    description: 'Type a few letters to filter the tabs and groups in this space.',
+    description: 'Type a few letters, then switch between Groups and Tabs to choose what you search.',
     shortcut: 'space-search',
   },
   {

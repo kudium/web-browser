@@ -61,6 +61,10 @@ are separate measurements, not an app-wide performance guarantee. Full installed
 profiles, physical keyboard layouts, live providers, and Windows/Linux visual
 behavior need separate checks.
 
+Space search has a Groups | Tabs switch. In Tabs, every open tab of the space is
+listed below the field: Arrow Down and Arrow Up move through it, Enter opens the
+first match, and Escape returns to the field. The rest of this section describes Groups.
+
 Space search offers local groups and tabs from the current space and saved focus
 scope, excluding archived and locked tabs. Type a group name or @alias and press
 Tab to search within it. Arrow keys select a suggestion and Enter opens it.

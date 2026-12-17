@@ -45,6 +45,12 @@ Keep the existing group rows and collection hierarchy, retain the field and quer
 and never reopen a suggestions popup on focus, typing or window activation.
 Arrow Down explicitly opens tab and group navigation suggestions; Tab completes
 a group only while those suggestions are open. Escape dismisses suggestions first.
+A Groups | Tabs switch with a result count sits directly below the open field, above
+Favorites. Tabs lists every open tab of the space inline, page-name matches first,
+without a popup: Arrow Down enters the list, Enter opens the marked first match.
+The choice is remembered. Draw 60 rows at a time and keep unchanged rows memoized.
+Hide the switch while one group is selected. With no
+matching groups, offer **Search tabs instead**.
 Use one quiet heading surface and a transparent input with a short Filter groups
 placeholder. Preserve header geometry, keyboard focus and the native drag handle.
 

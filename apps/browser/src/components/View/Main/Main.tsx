@@ -97,6 +97,7 @@ import {
   Terminal,
   X,
   GripVertical,
+  Search,
 } from 'lucide-react';
 import { HorizontalTabList } from '../../UI/HorizontalTabList';
 import { FindBar } from '../../UI/FindBar';
@@ -217,8 +218,10 @@ import { favoriteMarkers } from '../../../utils/favoriteMarkers';
 import { SpaceHeading } from '../../UI/SpaceHeading';
 import { FavoritesLayout } from '../../UI/FavoritesLayout';
 import { SpaceSearchResults } from '../../UI/SpaceSearchResults';
+import { SpaceSearchModes, savedSpaceSearchMode, saveSpaceSearchMode } from '../../UI/SpaceSearchModes';
 import {
   filterSpaceGroups,
+  searchSpaceTabs,
   searchSpaceGroupTabs,
 } from '../../../utils/spaceGroupSearch';
 import type { SpaceIconName, Collection } from '../../../utils/SpaceManager';
@@ -574,6 +577,9 @@ export function Main() {
   const groupSearchGroupId = groupSearch.spaceId === active.id ? groupSearch.groupId : undefined;
   const filteringGroups = !!groupSearchValue?.trim() || !!groupSearchGroupId;
   const [spaceSearchSuggestionsOpen,setSpaceSearchSuggestionsOpen] = useState(false);
+  const [spaceSearchMode, setSpaceSearchMode] = useState(savedSpaceSearchMode);
+  // A chosen group already narrows the search to its own tabs.
+  const listingSpaceTabs = searchingGroups && !groupSearchGroupId && spaceSearchMode === 'tabs';
   useEffect(() => {
     setGroupSearch({ spaceId: active.id, value: null });
     setScopePickerOpen(false);
@@ -1273,6 +1279,10 @@ export function Main() {
     }
     return index;
   }, [filteredGroups]);
+  const spaceTabResults = useMemo(
+    () => listingSpaceTabs ? searchSpaceTabs(scopedSearchTabs, active.folders, groupSearchValue || '') : [],
+    [listingSpaceTabs, scopedSearchTabs, active.folders, groupSearchValue],
+  );
   const searchResults = useMemo(() => {
     if (!filteringGroups || !groupSearchGroupId) return [];
     const byGroup = new Map(
@@ -5136,6 +5146,23 @@ export function Main() {
   };
   // The window-button row is free unless the address bar keeps its buttons there.
   const titleLine = addressBarPlacement !== 'sidebar' && !compact;
+  // Stable handlers keep unchanged result rows from rendering on every keystroke.
+  const tabResultActions = useRef({ reveal: revealSearchTab, open: select, menu: showTabContextMenu });
+  tabResultActions.current = { reveal: revealSearchTab, open: tab => { closePreview(); select(tab); }, menu: showTabContextMenu };
+  const tabResultHandlers = useMemo(() => ({
+    onReveal: (tab: IApp) => tabResultActions.current.reveal(tab),
+    onSelect: (tab: IApp) => tabResultActions.current.open(tab),
+    onContextMenu: (tab: IApp) => { tabResultActions.current.menu(tab.id, false, 'folder'); },
+  }), []);
+  const spaceSearchModes = searchingGroups && !groupSearchGroupId && !compact && (
+    <SpaceSearchModes
+      mode={spaceSearchMode}
+      onChange={mode => { setSpaceSearchMode(mode); saveSpaceSearchMode(mode); }}
+      count={listingSpaceTabs ? spaceTabResults.length : filteredGroups.length}
+      filtering={filteringGroups}
+      covered={spaceSearchSuggestionsOpen}
+    />
+  );
   const spaceHeading = (
     <SpaceHeading
       groupDropActive={!!dragged}
@@ -5152,6 +5179,9 @@ export function Main() {
           onGroupChange={groupId=>setGroupSearch(previous=>({...previous,spaceId:active.id,groupId}))}
           onSuggestionsOpenChange={setSpaceSearchSuggestionsOpen}
           onFocus={()=>setScopePickerOpen(false)}
+          listing={listingSpaceTabs}
+          onEnterList={()=>scopeList.current?.querySelector<HTMLElement>('.space-search-result')?.focus()}
+          onOpenFirst={()=>{if(spaceTabResults[0]){closePreview();select(spaceTabResults[0]);}}}
           onSelectTab={tab=>{
             const current=AppManager.getBy('id',tab.id);
             if(!current || current.archived || (current.spaceId || 'default')!==active.id || lockedGroup(current) || (scopeActive && !resolvedScope.included.has(groupKey(current)))) return;
@@ -5509,6 +5539,7 @@ export function Main() {
           ) : (
             <>
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
+              {titleLine && spaceSearchModes}
               <FavoritesLayout enabled={!scopeActive && !compact} layout={favoritesLayout}
                 onChange={async layout => { await browser.preferences('update', { favoritesLayout: layout }); }}
                 onAutoSwitch={shown => {
@@ -5561,7 +5592,7 @@ export function Main() {
                     onContextMenu={() => showTabContextMenu(tab.id, false)} />
                 ))}
               </nav>}>
-              {titleLine ? titleSlot && createPortal(spaceHeading, titleSlot) : spaceHeading}
+              {titleLine ? titleSlot && createPortal(spaceHeading, titleSlot) : <>{spaceHeading}{spaceSearchModes}</>}
               <div className="sidebar-tab-list-region" data-search-suggestions-open={spaceSearchSuggestionsOpen || undefined}>
               <nav
                 id="space-group-list"
@@ -5570,7 +5601,17 @@ export function Main() {
                 aria-label={`Groups in ${active.name}`}
                 className="sidebar-apps"
               >
-                {filteringGroups && groupSearchGroupId ? (
+                {listingSpaceTabs ? (
+                  <SpaceSearchResults
+                    tabs={spaceTabResults}
+                    selectedId={selected?.id}
+                    summary={false}
+                    enterOpensFirst={filteringGroups}
+                    onLeave={() => setSpaceSearchFocusRequest(previous => previous + 1)}
+                    query={groupSearchValue || ''}
+                    {...tabResultHandlers}
+                  />
+                ) : filteringGroups && groupSearchGroupId ? (
                   spaceSearchSuggestionsOpen ? null :
                   <SpaceSearchResults
                     tabs={searchResults}
@@ -5586,9 +5627,15 @@ export function Main() {
                   />
                 ) : (
                   <>
-                    {filteringGroups && <div className="space-search-status" role="status">
-                      {filteredGroups.length ? `${filteredGroups.length} matching group${filteredGroups.length === 1 ? '' : 's'}` : 'No matching groups'}
-                    </div>}
+                    {filteringGroups && !filteredGroups.length && (
+                      <button type="button" className="new-tab-button space-search-tabs-offer" onClick={() => {
+                        setSpaceSearchMode('tabs'); saveSpaceSearchMode('tabs');
+                        setSpaceSearchFocusRequest(previous => previous + 1);
+                      }}>
+                        <Search size={14} />
+                        <span>Search tabs instead</span>
+                      </button>
+                    )}
                     {scopeActive && !scopedGroups.length && !compact && <EmptyState title="No groups in this focus" description="Create a group or add existing groups below." className="space-focus-empty" />}
                     {!scopeActive && tabGroups.length === 0 && !compact && (
                       <EmptySpaceWelcome

@@ -614,6 +614,10 @@ app
       await require('./ai-background-acceptance.cjs')({ main, evaluate, out });
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
+    if (process.argv.includes('--space-search-performance-only')) {
+      await require('./space-search-performance.cjs')({ main, evaluate, url });
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
     if (process.argv.includes('--space-search-only')) {
       await require('./space-search-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;

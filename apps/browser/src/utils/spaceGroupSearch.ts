@@ -66,6 +66,43 @@ export function searchSpaceGroupTabs(
   );
 }
 
+// Normalizing is the slow part, so each tab's text is prepared once and reused per keystroke.
+const tabText = new WeakMap<IApp, { folder: string; title: string; all: string }>();
+function searchableTab(tab: IApp, folder: string) {
+  const saved = tabText.get(tab);
+  if (saved?.folder === folder) return saved;
+  const title = normalize(tab.customName || tab.name);
+  const text = {
+    folder,
+    title,
+    all: `${title} ${normalize(
+      `${tab.url} ${tab.sessionName || ''} ${tab.sessionSlug || ''} ${folder}`,
+    )}`,
+  };
+  tabText.set(tab, text);
+  return text;
+}
+
+/** Every tab of a space by page, address, group or collection; page names first. */
+export function searchSpaceTabs(
+  tabs: IApp[],
+  folders: { id: string; name: string }[],
+  query: string,
+): IApp[] {
+  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return tabs.filter((tab) => !tab.archived);
+  const names = new Map(folders.map((folder) => [folder.id, folder.name]));
+  const titled: IApp[] = [];
+  const others: IApp[] = [];
+  for (const tab of tabs) {
+    if (tab.archived) continue;
+    const text = searchableTab(tab, names.get(tab.folderId || '') || '');
+    if (terms.every((term) => text.title.includes(term))) titled.push(tab);
+    else if (terms.every((term) => text.all.includes(term))) others.push(tab);
+  }
+  return [...titled, ...others];
+}
+
 /** Match sidebar metadata only; callers exclude locked tab details. */
 export function filterSpaceGroups(
   groups: IApp[],
