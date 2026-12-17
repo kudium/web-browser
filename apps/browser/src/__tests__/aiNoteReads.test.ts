@@ -178,6 +178,7 @@ it('routes MCP saved-data reads by group metadata without waking or selecting a 
   const context = vm.createContext({
     tabs,
     groupId: null,
+    AI_SCOPE_HINT: '',
     workingTabId: undefined,
     executionState: () => ({ groupId: null, workingTabId: undefined }),
     controllers: { claim: jest.fn() },

@@ -2,6 +2,10 @@ import { IApp } from '../types';
 import { groupKey } from '../utils/groups';
 import { parseTabReference, parseCollectionReference, collectionDeepLink, resolveTabReference, tabDeepLink } from './tabReferences';
 
+/** States the next step without confirming whether the target exists. */
+export const AI_SCOPE_HINT =
+  'If the user named this group or tab, call set_scope with its kudium://group link or ID, then retry. Otherwise ask the user.';
+
 export interface AIGroup {
   id: string;
   name: string;
@@ -148,7 +152,7 @@ export function resolveAIReference(
     const tab = resolveTabReference(reference, allowedTabs);
     if (!tab) {
       const source = deep.tab && deep.fallbackURL && allowedTabs.find(item => groupKey(item) === deep.group && (item.spaceId || 'default') === deep.space);
-      if (!source) throw new Error('Reference is unavailable or outside AI scope.');
+      if (!source) throw new Error(`Reference is unavailable or outside AI scope. ${AI_SCOPE_HINT}`);
       const group = aiGroups(allowedTabs).find(entry => entry.id === aiGroupId(source))!;
       return { groupId: group.id, groupName: group.name, tabCount: group.tabs.length,
         reference: `@${group.slug}`, deepLink: reference, tabId: undefined, unavailable: true,

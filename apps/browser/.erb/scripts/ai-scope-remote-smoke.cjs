@@ -32,6 +32,24 @@ fs.writeFileSync(
   `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{permissions:m=>ipcRenderer.invoke('ai-permissions',m),groups:g=>ipcRenderer.invoke('ai-groups',g),mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),settings:p=>ipcRenderer.invoke('ai-settings',p),run:p=>ipcRenderer.invoke('ai-run',p),status:()=>ipcRenderer.invoke('ai-task-status'),resume:()=>ipcRenderer.invoke('ai-resume'),tasks:()=>ipcRenderer.invoke('ai-tasks','list'),activityLog:()=>ipcRenderer.invoke('ai-activity-log'),clearActivityLog:()=>ipcRenderer.invoke('ai-activity-log','clear'),chats:p=>ipcRenderer.invoke('ai-conversations',p),externalSessions:p=>ipcRenderer.invoke('ai-external-sessions',p)});`,
 );
 let host, dispose, client, server;
+// A reviewed action answers with a pending receipt; poll it like a real client.
+const settle = async (owner, request) => {
+  let result = await owner.callTool(request);
+  for (let i = 0; i < 200 && !result.isError; i++) {
+    const text = result.content.find((item) => item.type === 'text')?.text;
+    let value;
+    try { value = JSON.parse(text); } catch { return result; }
+    if (!value?.operationId || value.tool !== request.name) return result;
+    if (!value.pending) {
+      return value.error
+        ? { isError: true, content: [{ type: 'text', text: JSON.stringify(value.error) }] }
+        : { content: [{ type: 'text', text: JSON.stringify(value.result) }] };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    result = await owner.callTool({ name: 'get_operation', arguments: { operationId: value.operationId } });
+  }
+  return result;
+};
 const views = new Map();
 let approval = 0,
   approved = false,
@@ -157,7 +175,7 @@ let approval = 0,
       requestInit: { headers: connection.headers },
     }),
   );
-  const call = (name, args = {}) => client.callTool({ name, arguments: args });
+  const call = (name, args = {}) => settle(client, { name, arguments: args });
   const data = (result) =>
     JSON.parse(result.content.find((c) => c.type === 'text').text);
   const tools = (await client.listTools()).tools.map((t) => t.name);
@@ -236,6 +254,73 @@ let approval = 0,
     beforeFull,
     'Full scope changes must not open native approval',
   );
+  // Some apps open a new session for every request. Each one must stay in the
+  // group the app chose, find the others, and follow a link the user pasted.
+  {
+    const request = async (appName, name, args = {}) => {
+      const app = new Client({ name: appName, version: '1' });
+      await app.connect(
+        new StreamableHTTPClientTransport(new URL(connection.url), {
+          requestInit: { headers: connection.headers },
+        }),
+      );
+      const result = await settle(app, { name, arguments: args });
+      await app.transport.terminateSession();
+      await app.close();
+      return result;
+    };
+    const before = approval;
+    const listed = data(await request('per-request-app', 'list_groups'));
+    assert.equal(listed.groupId, work, 'Starts in the saved Chat group');
+    assert.deepEqual(
+      listed.otherGroups.map((group) => [group.id, group.deepLink]),
+      [[home, homeLink]],
+      'Other groups stay discoverable',
+    );
+    assert.match(
+      (await request('per-request-app', 'list_tabs', { groupId: home }))
+        .content[0].text,
+      /outside AI scope.*set_scope/,
+      'The error names the next step',
+    );
+    await request('per-request-app', 'set_scope', { groupId: homeLink });
+    const kept = data(await request('per-request-app', 'list_tabs', { groupId: home }));
+    assert.deepEqual(kept.map((tab) => tab.id), ['home-tab'], 'The switch survives reconnecting');
+    assert.equal(
+      data(await request('another-app', 'list_groups')).groupId,
+      work,
+      'Another app keeps its own group',
+    );
+    const pasted = data(
+      await request('link-app', 'resolve_reference', {
+        reference: 'kudium://tab/home-tab?group=home&space=default',
+      }),
+    );
+    assert.equal(pasted.tabId, 'home-tab', 'A pasted tab link just works');
+    assert.equal(data(await request('link-app', 'list_tabs')).length, 1);
+    assert(
+      (await request('link-app', 'resolve_reference', { reference: 'kudium://group/missing?space=default' })).isError,
+    );
+    assert.equal(approval, before);
+    // With reviews on, the same link asks the user instead of failing.
+    await savePolicy('ask-every-time');
+    approved = false;
+    assert((await call('resolve_reference', { reference: homeLink })).isError);
+    assert.equal(approval, before + 1, 'A link requests permission');
+    approved = true;
+    assert.equal(
+      data(await call('resolve_reference', { reference: homeLink })).groupId,
+      home,
+    );
+    assert(!(await call('set_scope', { groupId: work })).isError);
+    await savePolicy('disallow');
+    const blocked = approval;
+    assert((await call('resolve_reference', { reference: homeLink })).isError);
+    assert.equal(approval, blocked, 'A disabled setting never prompts');
+    assert(!('otherGroups' in data(await call('list_groups'))));
+    await savePolicy('always-allow');
+    approved = false;
+  }
   // The group policy applies independently of Full website access.
   approved = true;
   await savePolicy('ask-per-session');
@@ -275,7 +360,7 @@ let approval = 0,
     }),
   );
   try {
-    const result = await other.callTool({
+    const result = await settle(other, {
       name: 'set_scope',
       arguments: { groupId: home },
     });
@@ -302,7 +387,7 @@ let approval = 0,
   try {
     assert(
       !(
-        await reconnected.callTool({
+        await settle(reconnected, {
           name: 'set_scope',
           arguments: { groupId: home },
         })

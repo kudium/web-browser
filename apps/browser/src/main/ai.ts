@@ -75,6 +75,7 @@ import { parseAISuggestions } from '../browser/aiSuggestions';
 import { aiRichInstructions } from '../browser/aiRichCatalog';
 import { repairAIRichResponse } from './aiRichRepair';
 import { AIGroupContextPermission } from './aiGroupContextPermission';
+import { AIExternalScopeMemory, aiLinkedGroupOutsideScope, aiOtherGroups } from './aiExternalScope';
 import { aiGroupContextPolicy, validAIGroupContextPolicy, type AIGroupContextPolicy } from '../browser/aiGroupContextPolicy';
 import { getBrowserWindows } from './browserWindows';
 import {
@@ -184,6 +185,7 @@ import {
   resolveAIScope,
   resolveAIReference,
   promptAIReferences,
+  AI_SCOPE_HINT,
 } from '../browser/aiGroups';
 import { formatAIObservation } from '../browser/aiObservationFormat';
 import { aiDrawingPath, interpolateAIPath } from '../browser/aiDrawing';
@@ -1744,6 +1746,8 @@ return function registerScopedAI(
     if (!available.some((tab) => tab.id === executionState().workingTabId))
       executionState().workingTabId = undefined;
     scopeChanged();
+    const externalApp = executionState().externalSessionInfo?.app;
+    if (externalApp) externalScopes.remember(externalApp, next);
     if (!executionState().conversationId && executionState().agentId) notifyExternalSessions(true);
   };
   const scopeTab = () => {
@@ -2248,6 +2252,7 @@ return function registerScopedAI(
   const inputAttention = new AIInputAttention(browserActivity);
   const activityLog = new AIActivityLogStore();
   const externalOperations = new AIExternalOperations();
+  const externalScopes = new AIExternalScopeMemory();
   const reviewWith = async <O extends {message?: string}, R>(
     perform: (owner: BrowserWindow, options: O) => Promise<R>,
     owner: BrowserWindow,
@@ -2536,7 +2541,7 @@ return function registerScopedAI(
     set workspaceApproval(value: typeof workspaceApproval) { workspaceApproval = value; },
     externalScopePending: undefined as { groupId: string | null } | undefined,
     externalScopeError: undefined as string | undefined,
-    externalSessionInfo: undefined as { clientId: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
+    externalSessionInfo: undefined as { clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
     agentId: undefined as string | undefined,
     agentName: undefined as string | undefined,
   };
@@ -2693,6 +2698,7 @@ return function registerScopedAI(
       const state = controllers.state(request.id);
       if (!state || state.conversationId || state.agentId !== request.id) throw new Error('This external AI session has ended.');
       if (request.action === 'disconnect') {
+        if (state.externalSessionInfo) externalScopes.forget(state.externalSessionInfo.app);
         if (!mcp.closeSession(request.id)) controllers.remove(request.id);
         notifyExternalSessions();
         return externalSessionsSnapshot(true);
@@ -3008,7 +3014,10 @@ return function registerScopedAI(
     inheritedConfiguration = sharedConfiguration;
     const configured = structuredClone(sharedConfiguration);
     if (aiGroupContextPolicy(settings.groupContextPolicy) !== aiGroupContextPolicy(configured.settings.groupContextPolicy))
-      [primaryExecutionState, ...controllers.values()].forEach(state => state.groupContextPermission.reset());
+      {
+        externalScopes.clear();
+        [primaryExecutionState, ...controllers.values()].forEach(state => state.groupContextPermission.reset());
+      }
     settings = configured.settings;
     key = configured.key;
     remembered = configured.remembered;
@@ -3389,8 +3398,13 @@ return function registerScopedAI(
         )
       );
       signal.throwIfAborted();
+      // Free switching already allows All groups, so this reveals nothing new.
+      const otherGroups = aiGroupContextPolicy(settings.groupContextPolicy) === 'always-allow'
+        ? aiOtherGroups(tabs.filter(item => !isGroupLocked(item)), executionState().groupId)
+        : [];
       return {
         groupId: executionState().groupId,
+        ...(otherGroups.length ? { otherGroups } : {}),
         groups: groups.map((group, index) => ({
           ...group,
           trusted: tabs.some(
@@ -3458,6 +3472,14 @@ return function registerScopedAI(
         if (executionState().activeRun && executionState().groupId !== next)
           throw new Error('Resolve the collection before starting act or run_script.');
         await changeAIToolScope(next, signal);
+      }
+      // A group or tab link works like a collection link: the Group context
+      // setting decides whether to switch, ask the user or refuse.
+      const linked = aiLinkedGroupOutsideScope(access.tabs().filter(item => !isGroupLocked(item)), args.reference, executionState().groupId);
+      if (linked) {
+        if (executionState().activeRun)
+          throw new Error('This link is in another group. Resolve it before starting act or run_script.');
+        await changeAIToolScope(linked, signal);
       }
       return aiProjectReference(access.tabs(), args.reference, executionState().groupId);
     }
@@ -3702,7 +3724,7 @@ return function registerScopedAI(
         (typeof requestedGroup !== 'string' ||
           !(collection ? requestedTabs.length : aiGroups(tabs).some((group) => group.id === requestedGroup)))
       )
-        throw new Error('Group is unavailable or outside AI scope.');
+        throw new Error(`Group is unavailable or outside AI scope. ${AI_SCOPE_HINT}`);
       return requestedTabs
         .filter(
           (entry) =>
@@ -3735,7 +3757,7 @@ return function registerScopedAI(
       ? tabs.find(item => aiGroupId(item) === args.groupId)
       : undefined;
     if (isNoteRead && typeof args.groupId === 'string' && !requestedDataGroup)
-      throw new Error('Group is unavailable or outside AI scope.');
+      throw new Error(`Group is unavailable or outside AI scope. ${AI_SCOPE_HINT}`);
     if (requestedDataGroup && typeof args.tabId === 'string' &&
         !tabs.some(item => item.id === args.tabId && aiGroupId(item) === args.groupId))
       throw new Error('tabId does not belong to the requested group.');
@@ -3750,7 +3772,7 @@ return function registerScopedAI(
       typeof args.tabId === 'string' &&
       !tabs.some((entry) => entry.id === args.tabId)
     )
-      throw new Error('Tab is unavailable or outside AI scope.');
+      throw new Error(`Tab is unavailable or outside AI scope. ${AI_SCOPE_HINT}`);
     const tab = tabs.find((item) => item.id === id);
     const navigationDestination = async (value: unknown) => {
       if (typeof value !== 'string' || !isLocalFileURL(value)) return aiURL(value);
@@ -6931,7 +6953,7 @@ return function registerScopedAI(
         sourceSha256:createHash('sha256').update(typeof args.source === 'string' ? args.source : '').digest('hex'),
         ok:result.ok, ...(result.error ? {error:result.error} : {}), durationMs:result.durationMs, steps:[], approvals:[]});
     };
-    const kind = name === 'set_scope' || name === 'switch_group' || (name === 'resolve_reference' && typeof args.reference === 'string' && !!parseCollectionReference(args.reference)) ? 'scope' as const : 'tool' as const;
+    const kind = name === 'set_scope' || name === 'switch_group' || (name === 'resolve_reference' && typeof args.reference === 'string' && args.reference.startsWith('kudium://')) ? 'scope' as const : 'tool' as const;
     const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
     try {
       const result = await executeTool(...parameters);
@@ -8042,7 +8064,10 @@ return function registerScopedAI(
         { mode: 0o600 }
       );
       if (aiGroupContextPolicy(settings.groupContextPolicy) !== nextConfiguration.groupContextPolicy)
+        {
+        externalScopes.clear();
         [primaryExecutionState, ...controllers.values()].forEach(state => state.groupContextPermission.reset());
+      }
       settings = nextConfiguration;
       key = nextKey;
       remembered = nextRemembered;
@@ -8908,7 +8933,12 @@ return function registerScopedAI(
   mcp = createMCPController({
     filename: path.join(dataRoot, 'mcp-settings.json'),
     defaultEnabled: !privateMode,
-    sessionClosed: id => { controllers.remove(id); notifyExternalSessions(); },
+    sessionClosed: id => {
+      // Where a review is required, a closed connection keeps nothing it was allowed.
+      const app = controllers.state(id)?.externalSessionInfo?.app;
+      if (app && aiGroupContextPolicy(settings.groupContextPolicy) !== 'always-allow') externalScopes.forget(app);
+      controllers.remove(id); notifyExternalSessions();
+    },
     beforeStart: externalShutdown,
     approveConnector: async (clientName) => {
       if (host.isDestroyed()) return false;
@@ -8978,7 +9008,16 @@ return function registerScopedAI(
       state.agentId = identity;
       state.agentName = context?.client?.name || context?.connector?.name || context?.sessionName || 'External AI';
       const now = Date.now();
-      state.externalSessionInfo = { clientId: context?.clientIdentity || identity,
+      // Apps sharing one local credential still differ by their reported name.
+      const app = JSON.stringify([context?.clientIdentity || identity, context?.sessionName || '']);
+      if (!state.externalSessionInfo)
+        state.groupId = externalScopes.initial(app, {
+          policy: aiGroupContextPolicy(settings.groupContextPolicy),
+          tabs: access.tabs().filter(item => !isGroupLocked(item)),
+          inherited: state.groupId,
+          preferred: composerPreferences.value.groupId,
+        });
+      state.externalSessionInfo = { clientId: context?.clientIdentity || identity, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
       const target = typeof args.tabId === 'string' ? args.tabId : undefined;
       const tab = target ? scopedAITabs(access.tabs(), state.groupId).find(item => item.id === target) : undefined;
@@ -9007,6 +9046,7 @@ return function registerScopedAI(
         return output;
       } finally {
         releaseAIDownloads(identity);
+        externalScopes.touch(app, state.groupId);
         if (executionState().externalRun === controller) executionState().externalRun = undefined;
         executionState().relayConnector = undefined;
         executionState().externalClient = undefined;

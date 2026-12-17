@@ -21,8 +21,8 @@ working across one update.
 ```text
 list_groups                     → groups, @slugs, linked project folder, trusted flag
 list_tabs {encoding:"lines"}    → compact tab list (id, title, url, group)
-resolve_reference {"reference":"@delight/web"}
-set_scope {"groupId":...}       → changes AI scope (always reviewed by the human)
+resolve_reference {"reference":"@delight/web"}   // a kudium:// link to another group switches to it
+set_scope {"groupId":...}       → changes AI scope, per the Group context setting (get_access)
 ```
 
 ## Reading and acting (single calls)

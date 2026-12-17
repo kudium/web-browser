@@ -84,6 +84,17 @@ after changing scope. Ask first and Standard still review changes beyond the
 selected group; connector ceilings, locked groups and private-profile isolation
 remain enforced. `request_access` still requires local confirmation to change
 the access mode itself.
+A `kudium://group` or `kudium://tab` link passed to `resolve_reference` follows the
+same Group context setting as `set_scope`: switch, ask the user, or refuse.
+When a group is selected, `list_groups` also returns `otherGroups` (names, IDs and
+links) if switching is always allowed.
+
+Some apps open a new MCP session for each request. Kudium remembers the group per
+credential and app name for 30 minutes of use, in memory only, so those apps keep
+their group. Under the ask and disallow settings an explicitly closed session is
+forgotten. Changing the setting or disconnecting the app also clears it. Without a
+remembered group, always-allow starts from the user's saved Chat group (All groups
+by default), never from an unfinished task's checkpoint.
 Scope normalization uses the existing live workspace metadata, with no network
 or filesystem scan. Ambiguous raw IDs require the group link with its space;
 missing, moved and archived groups never fall back to a different group.

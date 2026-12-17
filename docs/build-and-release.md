@@ -478,3 +478,9 @@ For a slow connection, retained chunk recovery accepts explicit `chunkBytes: 104
 with up to 1024 parts, while existing uploads keep their eight MiB default.
 Use one MiB chunks to stay below proxy request-body timeouts; completion still
 requires the original full installer size and SHA-512.
+
+## Release notes
+
+Rewrite `docs/browser-release-notes.md` and add the version to
+`apps/web/src/whats-new.ts` before every beta or stable release. The notes file is
+copied into the published manifest and GitHub release, which cannot be changed later.

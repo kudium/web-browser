@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.58', date: '2026-12-17', title: 'AI apps reach the right tab group',
+    highlights: [
+      ['Paste a link and go', 'Give an AI app a Kudium group or tab link and it goes straight there. If group changes need your approval, Kudium asks you.'],
+      ['AI keeps its place', 'AI apps return to the group they were using when they reconnect, instead of starting somewhere else.'],
+      ['Easier to find the right group', 'When group changes are always allowed, AI can tell groups with the same name apart by their collection. Locked groups stay protected.'],
+      ['One step after updating', 'Reconnect Kudium Browser in your AI app to use these improvements.'],
+    ],
+  },
+  {
     version: '1.0.57', date: '2026-12-16', title: 'Search every tab in a space',
     highlights: [
       ['Groups or Tabs', 'Open the space search and choose what to look through. Tabs lists every open tab in the space, including those inside closed groups. Your choice is remembered.'],

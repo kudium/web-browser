@@ -27,6 +27,28 @@ try {
 const pending = new Map();
 // Kudium keeps one MCP session per client; the id arrives on initialize and travels on every later request.
 let sessionId;
+let initializeRequest;
+let reopening;
+const send = (body, signal) => fetch(connection.url, {
+  method: 'POST', redirect: 'error', signal,
+  headers: { ...connection.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
+  body: JSON.stringify(body),
+});
+// A restarted browser, or a long idle period, ends the session. Open a new one
+// with the client's own handshake; simultaneous requests share one attempt.
+const reopen = (expired) => {
+  if (sessionId !== expired) return reopening || Promise.resolve();
+  sessionId = undefined;
+  reopening = (async () => {
+    const response = await send({ ...initializeRequest, id: 'kudium-bridge-reconnect' }, AbortSignal.timeout(10000));
+    await response.text();
+    const issued = response.headers.get('mcp-session-id');
+    if (!response.ok || !issued) throw new Error('Kudium Browser did not reopen the connection. Try again.');
+    sessionId = issued;
+    await (await send({ jsonrpc: '2.0', method: 'notifications/initialized' }, AbortSignal.timeout(10000))).text();
+  })().catch((error) => { sessionId = expired; throw error; }).finally(() => { reopening = undefined; });
+  return reopening;
+};
 const output = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on('line', async (line) => {
@@ -39,14 +61,19 @@ input.on('line', async (line) => {
     if (request.method === 'notifications/cancelled') { pending.get(request.params?.requestId)?.abort(); return; }
     controller = new AbortController();
     if (request.id !== undefined) pending.set(request.id, controller);
-    const response = await fetch(connection.url, {
-      method: 'POST', redirect: 'error', signal: controller.signal,
-      headers: { ...connection.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
-      body: JSON.stringify(request),
-    });
+    if (request.method === 'initialize') { initializeRequest = request; sessionId = undefined; }
+    else if (reopening) await reopening;
+    const used = sessionId;
+    let response = await send(request, controller.signal);
+    // 404 means the session was unknown, so the request never ran and is safe to repeat once.
+    if (response.status === 404 && used && initializeRequest) {
+      await response.text();
+      await reopen(used);
+      controller.signal.throwIfAborted();
+      response = await send(request, controller.signal);
+    }
     const issued = response.headers.get('mcp-session-id');
-    if (issued) sessionId = issued;
-    if (response.status === 404 && sessionId) sessionId = undefined;
+    if (issued && request.method === 'initialize') sessionId = issued;
     if (response.status === 202 || request.id === undefined) return;
     if (!response.ok) {
       const error = new Error(`Kudium Browser returned ${response.status}. Enable External control or run npx @kudiumbrowser/mcp setup to reconnect. [Open Kudium Browser](kudium://mcp-approval)`);

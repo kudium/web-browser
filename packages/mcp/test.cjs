@@ -104,3 +104,45 @@ test('stdio authentication failure returns a readable browser action without cre
   fs.rmSync(root,{recursive:true,force:true});
  }
 });
+
+test('stdio bridge keeps its session and reopens it once after the browser restarts', async () => {
+ const http = require('http'); const {spawn} = require('child_process'); const readline = require('readline');
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-mcp-session-'));
+ let live; let opened = 0; let down = false; const seen = [];
+ const server = http.createServer((request,response) => {
+  let raw=''; request.on('data',chunk=>raw+=chunk); request.on('end',()=>{
+   const body=JSON.parse(raw); const session=request.headers['mcp-session-id'];
+   const reply=(status,value,headers={})=>{response.writeHead(status,{'Content-Type':'application/json',...headers});response.end(JSON.stringify(value));};
+   if(body.method==='initialize') { if(down) return reply(503,{}); live=`session-${++opened}`; return reply(200,{jsonrpc:'2.0',id:body.id,result:{}},{'mcp-session-id':live}); }
+   if(session!==live) return reply(404,{error:'Unknown MCP session.'});
+   if(body.id===undefined) return reply(202,{});
+   seen.push([body.id,session]); reply(200,{jsonrpc:'2.0',id:body.id,result:{session}});
+  });
+ });
+ let child;
+ try {
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const file = path.join(root,'connection.json');
+  fs.writeFileSync(file, JSON.stringify({mcpServers:{kudiumbrowser:{url:`http://127.0.0.1:${server.address().port}/mcp`,headers:{Authorization:`Bearer ${'a'.repeat(64)}`}}}}));
+  child = spawn(process.execPath, [path.join(__dirname,'bridge.cjs'),file], {stdio:['pipe','pipe','pipe']});
+  const waiting = new Map(); const stray = [];
+  readline.createInterface({input:child.stdout}).on('line',line=>{const value=JSON.parse(line);const done=waiting.get(value.id);if(done){waiting.delete(value.id);done(value);}else stray.push(value);});
+  const ask=(id,method)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(`No reply to ${id}`)),5000);waiting.set(id,value=>{clearTimeout(timer);resolve(value);});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params:{}})+'\n');});
+  await ask(1,'initialize');
+  assert.equal((await ask(2,'tools/call')).result.session,'session-1');
+  live='restarted';
+  const replies=await Promise.all([ask(3,'tools/call'),ask(4,'tools/call')]);
+  assert.deepEqual(replies.map(reply=>reply.result.session),['session-2','session-2']);
+  assert.equal(opened,2,'Simultaneous requests share one reconnection');
+  assert.deepEqual(seen.map(([id])=>id).sort(),[2,3,4],'Each request runs once');
+  live='restarted again'; down=true;
+  assert.ok((await ask(5,'tools/call')).error);
+  down=false;
+  assert.equal((await ask(6,'tools/call')).result?.session,'session-3','A failed reconnection is tried again');
+  assert.deepEqual(stray,[],'The bridge handshake stays private');
+ } finally {
+  if(child){const closed=new Promise(resolve=>child.once('close',resolve));child.kill();await closed;}
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
