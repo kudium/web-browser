@@ -23,6 +23,15 @@ p { white-space:pre-line; line-height:1.55; margin:0 0 14px; color:light-dark(#6
 .site { padding:10px 12px; margin-bottom:14px; border:1px solid light-dark(#dedee1,#464649); border-radius:8px; background:light-dark(#fff,#303033); font-size:13px; font-weight:500; overflow-wrap:anywhere; }
 .site small { display:block; font-size:11px; color:light-dark(#737377,#adadb2); margin-bottom:4px; }
 .content { min-height:0; overflow:auto; flex:1; padding:3px; margin:0 -3px; }
+.code { position:relative; width:208px; height:208px; margin:4px auto 16px; border-radius:12px; overflow:hidden; background:#fff; border:1px solid light-dark(#dedee1,transparent); }
+.code svg { display:block; width:100%; height:100%; }
+.code + p { text-align:center; }
+.code.working { background:transparent; border-color:transparent; }
+.code.working svg { visibility:hidden; }
+.code-progress { display:none; position:absolute; inset:0; margin:auto; width:28px; height:28px; border-radius:50%; border:2.5px solid light-dark(#00000018,#ffffff22); border-top-color:light-dark(#737377,#b0b0b5); animation:code-progress 1s linear infinite; }
+.code.working .code-progress { display:block; }
+@keyframes code-progress { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .code-progress { animation-duration:4s; } }
 .content > :last-child { margin-bottom:0; }
 label { display:block; font-weight:500; margin:8px 0; }
 select, input, textarea { width:100%; padding:7px 9px; border:1px solid light-dark(#d2d2d6,#55555a); border-radius:6px; background:light-dark(#fff,#3a3a3d); color:inherit; font:inherit; }

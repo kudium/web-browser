@@ -68,6 +68,9 @@ rejection or additional-information decision. This confirms submission status,
 not the internal stage or timing of Apple's review. No new request was sent,
 and no capability or App ID configuration was changed.
 
+Checked again December 17, 2026: `XDL783F4J3` still shows **Submitted**, with no
+approval, rejection or request for information. Nothing was submitted or changed.
+
 ## Support follow-up sent December 13, 2026
 
 Sent a message through the existing Apple Developer Support Entitlements case

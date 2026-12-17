@@ -64,8 +64,8 @@
     "test:kuditrust": "electron .erb/scripts/browser-ui-smoke.cjs --kuditrust-only",
     "lint": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true ts-node .erb/scripts/checks.ts lint",
     "postinstall": "node .erb/scripts/browser-runtime.cjs && node .erb/scripts/patch-native-messaging.cjs && node .erb/scripts/build-hook-three.cjs",
-    "predev": "node .erb/scripts/browser-runtime.cjs && node .erb/scripts/patch-native-messaging.cjs && node .erb/scripts/build-password-auth.cjs && node .erb/scripts/build-apple-ai.cjs && node .erb/scripts/build-space-gestures.cjs && node .erb/scripts/brand-development-app.cjs && node .erb/scripts/build-hook-language.cjs && node .erb/scripts/build-hook-three.cjs",
-    "prebuild": "node .erb/scripts/browser-runtime.cjs && node .erb/scripts/patch-native-messaging.cjs && node .erb/scripts/build-password-auth.cjs && node .erb/scripts/build-apple-ai.cjs && node .erb/scripts/build-space-gestures.cjs && node .erb/scripts/build-hook-language.cjs && node .erb/scripts/build-hook-three.cjs",
+    "predev": "node .erb/scripts/browser-runtime.cjs && node .erb/scripts/patch-native-messaging.cjs && node .erb/scripts/build-password-auth.cjs && node .erb/scripts/build-passkey-nearby.cjs && node .erb/scripts/build-apple-ai.cjs && node .erb/scripts/build-space-gestures.cjs && node .erb/scripts/brand-development-app.cjs && node .erb/scripts/build-hook-language.cjs && node .erb/scripts/build-hook-three.cjs",
+    "prebuild": "node .erb/scripts/browser-runtime.cjs && node .erb/scripts/patch-native-messaging.cjs && node .erb/scripts/build-password-auth.cjs && node .erb/scripts/build-passkey-nearby.cjs && node .erb/scripts/build-apple-ai.cjs && node .erb/scripts/build-space-gestures.cjs && node .erb/scripts/build-hook-language.cjs && node .erb/scripts/build-hook-three.cjs",
     "test:migrations": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true ts-node .erb/scripts/checks.ts storage-migration",
     "test:migrations:native": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true ts-node .erb/scripts/checks.ts storage-migration --native",
     "release:verify-migrations": "cross-env TS_NODE_TRANSPILE_ONLY=true ts-node .erb/scripts/storage-release-gate.ts",
@@ -212,6 +212,7 @@
     "simple-git": "4.1.0",
     "smol-toml": "^1.9.1",
     "tldts": "^7.5.3",
+    "uqr": "0.1.3",
     "yaml": "^2.9.1",
     "zod": "4.3.6"
   },
@@ -324,7 +325,8 @@
       "hardenedRuntime": true,
       "extendInfo": {
         "NSCameraUsageDescription": "Kudium lets websites use your camera only after you allow access.",
-        "NSMicrophoneUsageDescription": "Kudium lets websites use your microphone only after you allow access."
+        "NSMicrophoneUsageDescription": "Kudium lets websites use your microphone only after you allow access.",
+        "NSBluetoothAlwaysUsageDescription": "Kudium uses Bluetooth to check that your phone is nearby when you use its passkey."
       },
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",

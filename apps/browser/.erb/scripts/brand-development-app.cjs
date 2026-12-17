@@ -33,6 +33,7 @@ function prepareDevelopmentApp() {
     ['CFBundleDisplayName', productName],
     ['CFBundleExecutable', executable],
     ['CFBundleIdentifier', 'com.kudium.kudiumbrowser.development'],
+    ['NSBluetoothAlwaysUsageDescription', 'Kudium uses Bluetooth to check that your phone is nearby when you use its passkey.'],
   ]) {
     try {
       execFileSync(buddy, ['-c', `Set :${key} ${value}`, plist]);

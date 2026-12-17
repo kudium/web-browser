@@ -65,50 +65,96 @@ Device-local Touch ID passkeys and roaming authenticator account selection use
 stock Electron. Ordinary USB keys remain available, but Electron still lacks
 security-key PIN entry. PIN-required keys cannot be promised to work.
 
-Phone QR/Bluetooth pairing is also unavailable in the current Electron runtime:
-it does not expose the hybrid discovery, pairing or transport-selection UI.
-Bitwarden uses its own vault and does not grant access to Apple's iCloud
-Keychain. Do not present a working phone or extension passkey option based on
-virtual authenticator tests.
+Electron does not expose Chromium's phone (hybrid) transport. On macOS, Kudium
+implements it separately; see **Phone passkeys** below. Bitwarden uses its own
+vault and does not grant access to Apple's iCloud Keychain.
 
-## Website request feedback
+## Website requests and feedback
 
-Failed explicit, user-initiated WebAuthn requests open the shared browser
-feedback dialog. Sign-in feedback says “No passkey available” with one short
-next step and Done. It offers Open Bitwarden only when the reviewed extension
-is installed and allowed in the current profile. That action opens the existing
-retained vault panel. Failure does not advertise an installation or unavailable
-system providers. Security errors and duplicate registration keep separate,
-plain-language messages.
+Electron has no passkey UI. When Touch ID holds no matching passkey, its native
+call rejects within about 30 ms. Browsers wait for the user instead, and websites
+depend on it: Google's sign-in challenge retries an instant failure by redirecting
+between `challenge/pk` and `challenge/pk/presend` without end.
 
-This feedback observes the result of a native request; it does not search a
-Bitwarden vault or establish that the user's account has no matching passkey.
-Cancellation, provider availability and missing credentials can produce the same
-WebAuthn error. Website error text remains controlled by the website, and the
-original DOMException still reaches its caller.
+`adaptPasskeyRequests` runs in the page world before extension content scripts, so
+a password manager still answers first and falls back to it. It passes successful
+requests through unchanged and corrects these cases:
 
-A session preload observes the native call in the page world before extension
-content scripts. It forwards the original arguments, receiver, successful result
-and error unchanged. Only fixed error names and the operation cross into the
-isolated preload. No challenge, credential ID, username, signature or vendor error
-text is copied. Conditional autofill, non-WebAuthn calls, aborted requests and
-requests without user activation are silent. The isolated listener permits at
-most one report per trusted pointer/keyboard interaction; the main process treats
-all reports as untrusted, validates the focused owning page and origin, coalesces
-outstanding sheets, and cancels stale feedback on navigation or closure.
+- An instant `NotAllowedError` is held until the user answers the feedback sheet,
+  with or without user activation. The website then receives the original error.
+  Rejections after 1.5 seconds follow a native prompt or timeout and pass through.
+- A website that retries by itself after the answer waits quietly until the user
+  clicks or types in the page. It cannot stack sheets or restart a redirect loop.
+- Conditional (autofill) requests stay pending until the website aborts them.
+  Bitwarden races its own answer against the native one, so an instant native
+  rejection disabled its passkey suggestions. Kudium does not offer This Mac
+  passkeys in autofill; the website's passkey button does.
+- Requests that accept only phone passkeys open the sheet at once instead of
+  waiting silently. Requests for a phone or security key accept whichever answers
+  first. Windows keeps its native phone flow.
+- `getClientCapabilities()` claims phone support only where it works, and no
+  immediate or automatic creation support that Electron cannot complete.
 
-The observer covers top-level secure website documents, including private
-sessions and popups. Embedded-frame requests and extensions that entirely replace
-the native credential call retain their own feedback. This feature does not add
-unsupported iCloud, hybrid/phone or PIN entry capabilities, and does not create a
-passkey during a sign-in request.
+Hidden pages and unfocused windows wait before showing a sheet. Page aborts,
+timeouts, navigation and closure dismiss it. A page being replaced is not answered
+until it is gone, so its error handler cannot redirect over the user's navigation.
+Configuration errors such as `SecurityError` still reject at once, and are
+explained only after a user gesture.
+
+The sheet offers Open Bitwarden only when the extension is installed and allowed
+in the current profile. It does not search a vault or establish that no matching
+passkey exists. The report holds the operation, fixed error name, timeout and
+flags. Where a phone can answer, it also holds the request itself (challenge,
+credential IDs and, for creation, the account name), which is used only if the
+user chooses Use your phone. Vendor error text is never copied.
+The bridge functions stay in the adapter's closure; the main process still treats
+every report as untrusted.
+
+Bitwarden detaches from websites in its **Excluded domains** list, which its
+save-login bar's Never button also adds to. Passkeys then bypass the vault on that
+website. The adapter recognizes the detached state and the sheet points there.
+
+The adapter covers top-level secure documents, including private sessions and
+popups. Embedded-frame requests keep Electron's native behavior. This does not add
+iCloud or PIN entry support.
 
 Run `node_modules/.bin/electron .erb/scripts/passkey-feedback-smoke.cjs` with
-`ELECTRON_RUN_AS_NODE` unset. The disposable fixture checks a real native RP
+`ELECTRON_RUN_AS_NODE` unset. It reproduces the redirect loop in a control session,
+then checks that the adapter stops it. The disposable fixture also checks a real native RP
 validation failure through the observer and IPC, then seeded failure states in
 production dialogs at 760px/360px parent widths in light/dark appearance. Provider
 actions use a fixture adapter, so this check does not prove real vault unlock or a
 physical Touch ID ceremony. Set `KUDIUM_PASSKEY_FEEDBACK_EVIDENCE` to retain images.
+
+## Phone passkeys
+
+On macOS, **Use your phone** shows a QR code for passkeys kept on an iPhone or
+Android phone, including Google Password Manager. It needs Bluetooth and internet
+on both devices. It does not need Apple's browser credential approval or a patched
+Electron, so the protected-video runtime is unchanged. Linux has no helper yet.
+
+`src/main/phonePasskeys/` implements the CTAP 2.2 hybrid transport:
+
+- `protocol.ts`: QR contents, encrypted Bluetooth advert and Noise handshake.
+- `nearby.ts` runs `kudiumbrowser-passkey-nearby`, which only listens for adverts.
+  It starts after the user chooses the phone and stops with the request.
+- `connection.ts` meets the phone at the relay named in its advert. The relay,
+  run by Google or Apple, carries only encrypted messages.
+- `webauthn.ts` checks the RP ID against the page's origin, builds the client data
+  in the main process and validates the answer before returning it to the page.
+
+Every use needs a new code; no phone is remembered. Attestation is always `none`.
+The option is absent on pages with certificate errors and when a website asks only
+for this device. Canceling, leaving the page or five minutes ends the request.
+PRF and other extensions are not supported. The relay connection may not follow a
+configured proxy.
+
+macOS asks for Bluetooth permission on first use. Run
+`node_modules/.bin/electron .erb/scripts/phone-passkey-smoke.cjs` with
+`ELECTRON_RUN_AS_NODE` unset to go from a page, through the displayed QR code, to a
+verified signature using a simulated phone. `KUDIUM_PHONE_PASSKEY_RELAY=live` uses
+Google's real relay with random test data. Bluetooth is simulated in both, so
+neither replaces a check with a real iPhone and Android phone in a signed build.
 
 ## Bitwarden extension setup
 

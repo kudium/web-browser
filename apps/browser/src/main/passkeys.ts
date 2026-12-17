@@ -11,11 +11,18 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {
-  observePasskeyFailures,
+  adaptPasskeyRequests,
   passkeyFailureMessage,
 } from '../browser/passkeyFeedback';
 import { showBrowserDialog } from './dialogs';
 import { bitwardenPasskeyAction } from './extensions';
+import {
+  phonePasskeysAvailable,
+  readPhoneRequest,
+  usePhonePasskey,
+  type PhoneResult,
+} from './phonePasskeys';
+import { certificateErrorFor } from './websiteCertificates';
 
 export const LOCAL_PASSKEY_ACCESS_GROUP =
   '79VCL28M9P.com.kudium.kudiumbrowser.webauthn';
@@ -71,11 +78,23 @@ export function configureBrowserPasskeys(): boolean {
 }
 
 const registered = new WeakSet<Session>();
-let systemPasskeys = false;
 let feedbackPreload: string | undefined;
 const feedbackRequests = new WeakMap<Electron.WebContents, number>();
-const feedbackPending = new WeakSet<Electron.WebContents>();
+const feedbackPending = new WeakMap<Electron.WebContents, Promise<unknown>>();
+const PHONE_TIMEOUT = 5 * 60_000;
 const pickerCancelled = new WeakMap<Electron.WebContents, number>();
+const held = new WeakMap<Electron.WebContents, Map<number, AbortController>>();
+const answered = new WeakMap<
+  Electron.WebContents,
+  { origin: string; at: number }
+>();
+const IMMEDIATE_ERRORS = [
+  'NotSupportedError',
+  'OperationError',
+  'UnknownError',
+  'SecurityError',
+  'InvalidStateError',
+];
 
 /** Separate session preload also covers private profiles and site popups. */
 function passkeyFeedbackPreload() {
@@ -85,61 +104,117 @@ function passkeyFeedbackPreload() {
     'passkey-feedback-preload.cjs',
   );
   fs.mkdirSync(path.dirname(feedbackPreload), { recursive: true });
+  // The bridge functions stay in the adapter's closure. Pages never see them.
   fs.writeFileSync(
     feedbackPreload,
     `
 const { contextBridge, ipcRenderer } = require('electron');
 if (window === window.top && globalThis.isSecureContext) {
-  let interaction = 0, reported = 0;
-  const interacted = event => { if (event.isTrusted) interaction++; };
-  window.addEventListener('pointerdown', interacted, true);
-  window.addEventListener('keydown', interacted, true);
-  window.addEventListener('message', event => {
-    if (event.source !== window || event.origin !== location.origin) return;
-    const data = event.data;
-    if (data?.type !== 'kudium-passkey-failure' || interaction === reported) return;
-    reported = interaction;
-    ipcRenderer.send('passkey-failure', { operation: data.operation, error: data.error });
-  });
-  try { contextBridge.executeInMainWorld({ func: ${observePasskeyFailures.toString()} }); } catch {}
+  try {
+    contextBridge.executeInMainWorld({
+      func: ${adaptPasskeyRequests.toString()},
+      args: [
+        report => ipcRenderer.invoke('passkey-failure', report),
+        id => ipcRenderer.send('passkey-release', id),
+        ${JSON.stringify(process.platform === 'win32' ? 'system' : phonePasskeysAvailable() ? 'kudium' : 'none')},
+      ],
+    });
+  } catch {}
 }
 `,
   );
   return feedbackPreload;
 }
 
-/** Reports are untrusted metadata, never authority to install or open a vault. */
-export async function showPasskeyFailure(
-  event: Electron.IpcMainEvent,
-  report: unknown,
+function owningWindow(contents: Electron.WebContents) {
+  return (
+    BrowserWindow.fromWebContents(contents) ||
+    BrowserWindow.getAllWindows().find((window) =>
+      window.contentView.children.some(
+        (view) => 'webContents' in view && view.webContents === contents,
+      ),
+    )
+  );
+}
+
+function aborted(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+}
+
+/**
+ * A website that retries by itself after the user has answered must not stack
+ * sheets. Its next request waits quietly until the user acts on the page.
+ */
+function rememberAnswer(contents: Electron.WebContents, origin: string) {
+  if (contents.isDestroyed()) return;
+  const known = answered.has(contents);
+  answered.set(contents, { origin, at: Date.now() });
+  if (known) return;
+  const clear = () => {
+    answered.delete(contents);
+    contents.removeListener('before-mouse-event', mouse);
+    contents.removeListener('before-input-event', key);
+  };
+  const mouse = (_event: unknown, input: { type: string }) => {
+    if (input.type === 'mouseDown') clear();
+  };
+  const key = (_event: unknown, input: { type: string }) => {
+    if (input.type === 'keyDown') clear();
+  };
+  contents.on('before-mouse-event', mouse);
+  contents.on('before-input-event', key);
+}
+
+/** The website stopped waiting, so its sheet must not outlive the request. */
+export function releasePasskeyFailure(
+  contents: Electron.WebContents,
+  id: unknown,
 ) {
+  if (typeof id === 'number') held.get(contents)?.get(id)?.abort();
+}
+
+/**
+ * Reports are untrusted metadata, never authority to install or open a vault.
+ * For a held request, resolving with nothing lets the website receive its
+ * original error. Only the user's choice on the sheet involves a phone.
+ */
+export async function showPasskeyFailure(
+  event: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
+  report: unknown,
+): Promise<PhoneResult | undefined> {
   const contents = event.sender;
   const frame = event.senderFrame;
   if (
     !report ||
     typeof report !== 'object' ||
     contents.isDestroyed() ||
-    frame !== contents.mainFrame ||
-    !contents.isFocused()
+    !frame ||
+    frame !== contents.mainFrame
   )
-    return;
-  const { operation, error } = report as {
-    operation?: unknown;
-    error?: unknown;
-  };
+    return undefined;
+  const {
+    id,
+    operation,
+    error,
+    hold,
+    remote,
+    detached,
+    timeout,
+    roaming,
+    request,
+  } = report as Record<string, unknown>;
+  const holding = hold === true;
   if (
     (operation !== 'get' && operation !== 'create') ||
     typeof error !== 'string' ||
-    ![
-      'NotAllowedError',
-      'NotSupportedError',
-      'OperationError',
-      'UnknownError',
-      'SecurityError',
-      'InvalidStateError',
-    ].includes(error)
+    (holding
+      ? error !== 'NotAllowedError' || !Number.isSafeInteger(id)
+      : !IMMEDIATE_ERRORS.includes(error))
   )
-    return;
+    return undefined;
   const url = contents.getURL();
   let origin: string;
   try {
@@ -151,88 +226,177 @@ export async function showPasskeyFailure(
         ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
       )
     )
-      return;
+      return undefined;
     origin = parsed.origin;
   } catch {
-    return;
+    return undefined;
   }
   const now = Date.now();
+  // Cancelling our own account or provider picker is already an answer.
+  if (now - (pickerCancelled.get(contents) || 0) < 3000) return undefined;
+  const owner = owningWindow(contents);
+  if (!owner || owner.isDestroyed()) return undefined;
   if (
-    feedbackPending.has(contents) ||
-    now - (feedbackRequests.get(contents) || 0) < 3000 ||
-    now - (pickerCancelled.get(contents) || 0) < 3000
+    !holding &&
+    (feedbackPending.has(contents) ||
+      now - (feedbackRequests.get(contents) || 0) < 3000 ||
+      !contents.isFocused() ||
+      !owner.isFocused())
   )
-    return;
-  const owner =
-    BrowserWindow.fromWebContents(contents) ||
-    BrowserWindow.getAllWindows().find((window) =>
-      window.contentView.children.some(
-        (view) => 'webContents' in view && view.webContents === contents,
-      ),
-    );
-  if (!owner || owner.isDestroyed() || !owner.isFocused()) return;
-  feedbackRequests.set(contents, now);
-  feedbackPending.add(contents);
+    return undefined;
+
   const controller = new AbortController();
+  const { signal } = controller;
   const cancel = () => controller.abort();
+  let leaving = false;
   const navigate = (
-    _event: unknown,
+    details: { isSameDocument?: boolean; isMainFrame?: boolean } | undefined,
     _url: string,
     sameDocument: boolean,
     mainFrame: boolean,
   ) => {
-    if (!sameDocument && mainFrame) cancel();
+    if (
+      !(details?.isSameDocument ?? sameDocument) &&
+      (details?.isMainFrame ?? mainFrame)
+    ) {
+      leaving = true;
+      cancel();
+    }
   };
-  contents.on('did-start-navigation', navigate);
+  contents.on('did-start-navigation', navigate as any);
   contents.once('destroyed', cancel);
   contents.once('render-process-gone', cancel);
   owner.once('closed', cancel);
+  let requests = held.get(contents);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (holding) {
+    if (!requests) held.set(contents, (requests = new Map()));
+    requests.set(id as number, controller);
+    // The same bounds Chromium applies to a website's requested timeout.
+    const limit =
+      typeof timeout === 'number' && Number.isFinite(timeout)
+        ? Math.min(Math.max(timeout, 30_000), 600_000)
+        : 300_000;
+    timer = setTimeout(cancel, limit);
+  }
   try {
-    const explanation = passkeyFailureMessage(error, operation, systemPasskeys);
-    const action = explanation.providerAction
-      ? bitwardenPasskeyAction(owner, contents)
-      : undefined;
-    const result = await showBrowserDialog(owner, {
-      title: 'Passkey',
-      eyebrow: new URL(origin).host,
-      message: explanation.message,
-      detail: explanation.detail,
-      buttons: [
-        'Done',
-        ...(action ? [action.label] : []),
-      ],
-      cancelId: 0,
-      defaultId: 0,
-      signal: controller.signal,
-    });
-    if (
-      !controller.signal.aborted &&
-      !contents.isDestroyed() &&
-      contents.mainFrame === frame &&
-      contents.getURL() === url &&
-      result.response === 1
-    ) {
-      try {
-        await action?.open();
-      } catch {
-        if (!controller.signal.aborted && !contents.isDestroyed() &&
-            contents.mainFrame === frame && contents.getURL() === url) {
-          await showBrowserDialog(owner, {
-            title: 'Passkey', message: 'Bitwarden could not be opened',
-            detail: 'Try the extension button, or review extension access for this group in Settings.',
-            buttons: ['Done'], signal: controller.signal,
-          });
-        }
+    if (holding) {
+      const previous = answered.get(contents);
+      if (previous?.origin === origin && now - previous.at < 60_000) {
+        await aborted(signal);
+        return undefined;
+      }
+      // One sheet per page. An overlapping request shares its answer.
+      const current = feedbackPending.get(contents);
+      if (current) {
+        await Promise.race([current, aborted(signal)]);
+        return undefined;
       }
     }
+    const sheet = (async (): Promise<PhoneResult | undefined> => {
+      if (!owner.isFocused()) {
+        let focused!: () => void;
+        const focus = new Promise<void>((resolve) => {
+          focused = resolve;
+        });
+        owner.once('focus', focused);
+        await Promise.race([focus, aborted(signal)]);
+        owner.removeListener('focus', focused);
+      }
+      if (signal.aborted) return undefined;
+      const action = bitwardenPasskeyAction(owner, contents);
+      // Chromium refuses passkeys on pages with certificate errors. So do we.
+      const phone =
+        holding &&
+        phonePasskeysAvailable() &&
+        !certificateErrorFor(contents.session, origin)
+          ? readPhoneRequest(request, operation, origin)
+          : undefined;
+      const choosing = roaming === true && !!phone;
+      const explanation = passkeyFailureMessage(error, operation, {
+        remote: remote === true,
+        roaming: choosing,
+        phone: !!phone,
+        detached: detached === true && !!action,
+      });
+      const provider = explanation.providerAction ? action : undefined;
+      const buttons = [
+        choosing ? 'Cancel' : 'Done',
+        ...(provider ? [provider.label] : []),
+        ...(phone ? ['Use your phone'] : []),
+      ];
+      const result = await showBrowserDialog(owner, {
+        title: 'Passkey',
+        eyebrow: new URL(origin).host,
+        message: explanation.message,
+        detail: explanation.detail,
+        buttons,
+        ...(provider && phone && { secondary: [1] }),
+        cancelId: 0,
+        defaultId: 0,
+        signal,
+      });
+      const current = () =>
+        !signal.aborted &&
+        !contents.isDestroyed() &&
+        contents.mainFrame === frame &&
+        contents.getURL() === url;
+      if (!current()) return undefined;
+      if (phone && result.response === buttons.length - 1) {
+        // Finding and unlocking a phone takes longer than most page timeouts.
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(cancel, PHONE_TIMEOUT);
+        const answer = await usePhonePasskey(owner, phone, origin, signal);
+        if (signal.aborted || contents.isDestroyed()) return undefined;
+        if (!answer && contents.mainFrame === frame)
+          rememberAnswer(contents, origin);
+        return contents.mainFrame === frame ? answer : undefined;
+      }
+      if (holding) rememberAnswer(contents, origin);
+      if (!provider || result.response !== 1) return undefined;
+      try {
+        await provider.open();
+      } catch {
+        if (current())
+          await showBrowserDialog(owner, {
+            title: 'Passkey',
+            message: 'Bitwarden could not be opened',
+            detail:
+              'Try the extension button, or review extension access for this group in Settings.',
+            buttons: ['Done'],
+            signal,
+          });
+      }
+      return undefined;
+    })();
+    feedbackPending.set(contents, sheet);
+    try {
+      return await sheet;
+    } finally {
+      feedbackPending.delete(contents);
+      feedbackRequests.set(contents, Date.now());
+    }
   } finally {
-    contents.removeListener('did-start-navigation', navigate);
+    if (timer) clearTimeout(timer);
+    if (holding) requests?.delete(id as number);
+    contents.removeListener('did-start-navigation', navigate as any);
     contents.removeListener('destroyed', cancel);
     contents.removeListener('render-process-gone', cancel);
     owner.removeListener('closed', cancel);
-    // Keep one outstanding sheet per page, including long-lived dialogs.
-    feedbackPending.delete(contents);
-    feedbackRequests.set(contents, Date.now());
+    // Answering a document that is being replaced lets its error handler redirect
+    // over the user's navigation. Wait until it is gone, or the load was canceled.
+    if (holding && leaving && !contents.isDestroyed())
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          contents.removeListener('did-stop-loading', done);
+          contents.removeListener('destroyed', done);
+          contents.removeListener('render-process-gone', done);
+          resolve();
+        };
+        contents.once('did-stop-loading', done);
+        contents.once('destroyed', done);
+        contents.once('render-process-gone', done);
+      });
   }
 }
 
@@ -279,14 +443,7 @@ async function selectPasskeyChoice(
 ) {
   const frame = details.frame;
   const contents = frame ? webContents.fromFrame(frame) : undefined;
-  const parent =
-    contents &&
-    (BrowserWindow.fromWebContents(contents) ||
-      BrowserWindow.getAllWindows().find((window) =>
-        window.contentView.children.some(
-          (view) => 'webContents' in view && view.webContents === contents,
-        ),
-      ));
+  const parent = contents && owningWindow(contents);
   if (
     !frame ||
     frame.isDestroyed() ||
@@ -381,12 +538,15 @@ export function registerPasskeySession(target: Session) {
 
 /** Register before creating views so every persistent login profile is covered. */
 export async function registerPasskeys() {
-  ipcMain.on('passkey-failure', (event, report: unknown) => {
-    void showPasskeyFailure(event, report).catch(() => {});
-  });
+  ipcMain.handle('passkey-failure', (event, report: unknown) =>
+    showPasskeyFailure(event, report).catch(() => undefined),
+  );
+  ipcMain.on('passkey-release', (event, id: unknown) =>
+    releasePasskeyFailure(event.sender, id),
+  );
   registerPasskeySession(session.defaultSession);
   app.on('session-created', registerPasskeySession);
   const local = await configureLocalPasskeys();
-  systemPasskeys = configureBrowserPasskeys();
-  return local || systemPasskeys;
+  const system = configureBrowserPasskeys();
+  return local || system;
 }

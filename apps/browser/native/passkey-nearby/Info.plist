@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.kudium.kudiumbrowser.passkey-nearby</string>
+    <key>CFBundleName</key>
+    <string>Kudium Browser</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Kudium uses Bluetooth to check that your phone is nearby when you use its passkey.</string>
+  </dict>
+</plist>

@@ -51,6 +51,18 @@ export interface BrowserDialogOptions extends MessageBoxOptions {
   moreInformation?: string;
   siteOrigin?: string;
   icon?: 'location' | 'shield';
+  /** Buttons shown with less emphasis than the primary action. */
+  secondary?: number[];
+  /** Trusted SVG markup for a code the user scans with another device. */
+  code?: { svg: string; label: string };
+  /** Receives a function that updates the sheet while it stays open. */
+  live?: (update: (state: DialogProgress) => void) => void;
+}
+export interface DialogProgress {
+  message: string;
+  detail: string;
+  /** Replaces the code with a progress indicator once it is no longer needed. */
+  working?: boolean;
 }
 const escapeHtml = (value: string) =>
   value.replace(
@@ -287,6 +299,10 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   }</div><h1>${escapeHtml(
     options.message
   )}</h1></div></header><div class="content">${
+    options.code
+      ? `<div class="code" role="img" aria-label="${escapeHtml(options.code.label)}">${options.code.svg}<span class="code-progress" aria-hidden="true"></span></div>`
+      : ''
+  }${
     options.siteOrigin && !options.moreInformation
       ? `<div class="site"><small>Requesting website</small>${escapeHtml(
           options.siteOrigin
@@ -294,7 +310,7 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
       : ''
   }${permissions}${
     options.detail && !options.moreInformation
-      ? `<p>${escapeHtml(options.detail)}</p>`
+      ? `<p${options.live ? ' id="dialog-detail" role="status"' : ''}>${escapeHtml(options.detail)}</p>`
       : ''
   }${
     options.moreInformation
@@ -353,7 +369,7 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
                 ? 'cancel'
                 : `choice-${index}`;
             return `<button id="${id}" data-response="${index}"${
-              index !== cancel
+              index !== cancel && !options.secondary?.includes(index)
                 ? ` class="primary${destructive ? ' destructive' : ''}"`
                 : ''
             }>${escapeHtml(label)}</button>`;
@@ -582,6 +598,14 @@ export async function showBrowserDialog(
             content.height
         );
         modal.setOpacity(1);
+        options.live?.((state) => {
+          if (finished || modal.isDestroyed()) return;
+          void modal.webContents
+            .executeJavaScript(
+              `(state=>{document.querySelector('h1').textContent=state.message;document.getElementById('dialog-detail').textContent=state.detail;document.querySelector('.code')?.classList.toggle('working',!!state.working)})(${JSON.stringify(state)})`,
+            )
+            .catch(() => {});
+        });
         const result = await modal.webContents.executeJavaScript(
           'window.dialogResult'
         );
