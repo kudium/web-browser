@@ -15,13 +15,14 @@ signed-out public websites, not Atlas Studio. Tutorials still use the Atlas set.
 2. Do not type or switch apps while it runs. The capture window takes keyboard
    focus, so stray typing lands in the picture. Never run it during a release:
    focus-sensitive release tests share the same screen.
-3. Run `python3 apps/browser/demo/prepare-home-images.py` for the 2400px, 1200px
-   and cropped WebP files. The `home-*.png` masters are ignored by Git.
+3. Run `python3 apps/browser/demo/prepare-home-images.py` for the 2400px and
+   1200px WebP files. Always show the whole window: never crop it for phones,
+   which get an enlarge button instead. The `home-*.png` masters are ignored by Git.
 4. Read every image. Check `home-manifest.json` for the pages shown. Never publish
    a login QR code, a signed-in account or an invented AI answer.
-5. Names and sizes are listed in `apps/web/src/demo-images.ts`, which also
+5. Names are listed in `apps/web/src/demo-images.ts`, which also
    supplies the public allowlist and content-hashed URLs. Update it when adding
-   or re-cropping an image; no manual cache version is needed.
+   an image; no manual cache version is needed.
 
 The desktop behind the glass window is a flat tint and the system window buttons
 are drawn at their configured position. Everything else is captured.
