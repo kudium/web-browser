@@ -1,7 +1,7 @@
-const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
-const result = spawnSync(require('electron'), [path.join(__dirname, 'ai-working-tabs-layout-smoke.cjs'), ...process.argv.slice(2)], { env, stdio: 'inherit' });
+const { runElectron } = require('./background-electron.cjs');
+const result = runElectron(
+  'ai-working-tabs-layout-smoke.cjs',
+  process.argv.slice(2),
+);
 if (result.error) throw result.error;
 process.exit(result.status ?? 1);

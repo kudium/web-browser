@@ -259,6 +259,13 @@ Build tool output goes to that log; the terminal displays each release stage.
 Both architectures must pass type checks, tests, signing/notarization checks and
 checksum validation before a tag is pushed or any channel is published.
 
+Window checks run in the background. `apps/browser/.erb/scripts/background-electron.cjs`
+keeps their windows transparent, click-through and inactive, and emulates focus
+one page at a time, so a release never takes the Mac's focus and the real pointer
+cannot change a result. Run any other check the same way with
+`node .erb/scripts/background-electron.cjs <script>` from `apps/browser`. Set
+`KUDIUM_SMOKE_FOREGROUND=1` only to debug with real windows.
+
 Release builds also verify native Chromium window-drag geometry, including space
 headers at narrow and wide widths, long names, open search, interactive controls
 and group drop targets. The fixture renders the production `SpaceHeading` and

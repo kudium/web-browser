@@ -20,6 +20,10 @@ reuse the tab/group/collection controls, overlay actions without reducing text
 width, show them on hover or keyboard focus, and keep one background on the row.
 Verify the rendered hover and focus states with the production stylesheet.
 
+Never show test windows or take focus on the user's Mac. Run Electron checks with
+`node .erb/scripts/background-electron.cjs <script>` from `apps/browser`, and
+launch new `run-*` wrappers through its `runElectron`.
+
 ## Shared browser UI and extension adapters
 
 Read [apps/browser/docs/sidebar-panels.md](apps/browser/docs/sidebar-panels.md)
