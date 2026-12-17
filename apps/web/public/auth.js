@@ -72,7 +72,7 @@ if (signOut) signOut.addEventListener('click', async () => {
   if (signOut.disabled) return;
   signOut.disabled = true;
   try { await authRequest('sign-out', {}); location.assign('/sign-in'); }
-  catch { showMessage('Unable to sign out. Please try again.'); signOut.disabled = false; }
+  catch { showMessage('Unable to sign out. Please try again.', true); signOut.disabled = false; }
 });
 // Preserve a device approval request when moving between sign-in and sign-up.
 const returnTo = new URLSearchParams(location.search).get('next');
@@ -89,6 +89,7 @@ for (const settingsForm of document.querySelectorAll('[data-account-form]')) {
     const status = settingsForm.querySelector('[data-form-message]');
     if (button.disabled) return;
     button.disabled = true;
+    status.dataset.error = 'false';
     status.textContent = 'Saving…';
     const fields = new FormData(settingsForm);
     try {
@@ -119,6 +120,7 @@ for (const settingsForm of document.querySelectorAll('[data-account-form]')) {
         status.textContent = 'Password changed. Your other sessions have been signed out.';
       }
     } catch (error) {
+      status.dataset.error = 'true';
       status.textContent = error instanceof Error ? error.message : 'Unable to save changes. Please try again.';
     } finally { button.disabled = false; }
   });

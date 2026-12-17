@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { authPage, accountPage } from '../src/pages';
+import { authPage, accountPage } from '../src/account-pages';
 import { createAuth } from '../src/auth';
 import { createApp } from '../src/app';
 import type { Database } from '../src/db';

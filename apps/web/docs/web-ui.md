@@ -21,7 +21,7 @@ Rules:
 - **Surfaces:** white pages with gray tiles, or a gray page with white groups.
   No borders around cards, and no card inside a card.
 - **Text:** 12px is the smallest size. Say each thing once.
-- Edit the existing rule in `hooks.css`; do not append a later override.
+- Edit the existing rule in the page's stylesheet; do not append a later override.
 
 Button retains HTML's submit default; set `type="button"` for other actions.
 
@@ -35,9 +35,14 @@ Dynamic comments and reports clone server-rendered control templates so their
 styles match the original page. Keep data attributes on the actual input or
 textarea, not the surrounding visual wrapper.
 
-The kit covers the Hooks marketplace, hook pages, the editor, GitHub publishing,
-comments and moderation. Marketing, docs and account pages keep their own layouts
-and controls in `site.css` and have not moved to the kit yet.
+The kit covers the Hooks pages (`hooks.css`) and the account pages (`account.css`,
+`src/account-pages.tsx`): workspace, settings, sign-in and device approval.
+Marketing and docs pages keep their own layouts and controls in `site.css` and
+have not moved to the kit yet.
+
+The site's CSP blocks inline `style` attributes. Use classes, or SVG attributes
+for values such as the storage bar. Scripts enable buttons through `disabled`;
+`Button` drops Radix's `data-disabled` so an enabled button never looks disabled.
 
 Validation: `bun run check`, `bun test test/hook-ui.test.ts`.
 

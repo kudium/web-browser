@@ -30,7 +30,7 @@
       if (!/^[a-z0-9]{16}$/.test(device.deviceId)) continue;
       const row = node('div', 'account-session', '');
       const info = node('div', 'account-session-info', '');
-      info.append(node('div', 'account-session-title', String(device.name)), node('p', 'account-session-meta', device.online ? 'Connected' : 'Offline'));
+      info.append(node('div', 'account-session-title', String(device.name)), node('p', `account-session-meta${device.online ? ' account-online' : ''}`, device.online ? 'Connected' : 'Offline'));
       const actions = node('div', 'account-session-actions', '');
       const remove = node('button', 'account-button', 'Remove'); remove.type = 'button';
       const cancel = node('button', 'account-button', 'Cancel'); cancel.type = 'button';

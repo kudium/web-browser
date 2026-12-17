@@ -15,7 +15,7 @@ async function decide(action) {
     const response = await fetch(`/api/auth/device/${action}`, {method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({userCode:code})});
     if (!response.ok) throw new Error('Unable to finish. Start a new connection in the app.');
     message.textContent = action === 'approve' ? 'Device approved. Return to Kudium Browser to set up encrypted sync.' : 'Connection cancelled.';
-  } catch(error) {message.textContent = error.message;}
+  } catch(error) {message.dataset.error='true';message.textContent = error.message;}
 }
 approve.addEventListener('click',()=>decide('approve'));deny.addEventListener('click',()=>decide('deny'));
-review().catch(error=>{message.textContent=error.message;});
+review().catch(error=>{message.dataset.error='true';message.textContent=error.message;});

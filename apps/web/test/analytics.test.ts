@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
-import { accountPage } from '../src/pages';
+import { accountPage } from '../src/account-pages';
 import { homepage } from '../src/home';
 import { createApp } from '../src/app';
 import type { Database } from '../src/db';

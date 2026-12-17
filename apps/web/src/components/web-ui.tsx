@@ -2,9 +2,11 @@ import { Button as RadixButton, TextField, TextArea as RadixTextArea } from '@ra
 import type { ComponentProps, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 
 // Native fields preserve the server-rendered forms and existing progressive enhancement.
-/** One primary action per view uses `primary`; everything else stays neutral. */
+/** One primary action per view uses `primary`; everything else stays neutral.
+ * Radix also marks disabled buttons with `data-disabled`, which our scripts would leave behind
+ * when they enable one, so the real `disabled` attribute is the only source of truth. */
 export function Button({ primary = false, type, ...props }: ComponentProps<typeof RadixButton> & { primary?: boolean }) {
-  return <RadixButton type={props.asChild ? undefined : type || 'submit'} size="3" radius="full" variant={primary ? 'solid' : 'soft'} color={primary ? undefined : 'gray'} {...props} />;
+  return <RadixButton type={props.asChild ? undefined : type || 'submit'} size="3" radius="full" variant={primary ? 'solid' : 'soft'} color={primary ? undefined : 'gray'} {...props} {...{ 'data-disabled': undefined }} />;
 }
 export function Input({ type, className, ...props }: Omit<ComponentProps<typeof TextField.Root>, "size" | "type"> & Pick<InputHTMLAttributes<HTMLInputElement>, "accept" | "defaultChecked" | "checked"> & { type?: ComponentProps<typeof TextField.Root>["type"] | "checkbox" | "file" | "radio" }) {
   if (type === 'hidden' || type === 'file' || type === 'radio') return <input type={type} className={className} {...props} />;

@@ -1,7 +1,7 @@
 import { expect, test, mock } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { accountPage } from '../src/pages';
+import { accountPage, devicePage } from '../src/account-pages';
 
 const script = readFileSync(new URL('../public/sessions.js', import.meta.url), 'utf8');
 class Element {
@@ -116,4 +116,15 @@ test('supports retrying a failed device list and renders an empty state', async 
   await sessions.find('account-button')[0].click(); await settle();
   expect(sessions.textContent).toBe('No signed-in devices.');
   expect(count.textContent).toBe('0 sessions');
+});
+test('a button the server renders disabled can be enabled by its script', () => {
+  // Radix's extra data-disabled attribute kept "Approve this device" looking disabled.
+  const markup = devicePage();
+  expect(markup).toMatch(/<button[^>]*disabled=""[^>]*data-device-approve|<button[^>]*data-device-approve[^>]*disabled=""/);
+  expect(markup).not.toContain('data-disabled');
+});
+test('the storage bar shows its level without inline styles, which the site blocks', () => {
+  const markup = accountPage('', '', { usedBytes: 25, recordCount: 1, quotas: { bytes: 100 } });
+  expect(markup).toContain('<rect width="25%"');
+  expect(markup).not.toMatch(/role="meter"[^>]*>\s*<span style=/);
 });

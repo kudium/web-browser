@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { authPage } from '../src/pages';
+import { authPage } from '../src/account-pages';
 
 test('account pages include an accessible, initially hidden confirmation screen', () => {
   for (const mode of ['sign-up', 'sign-in', 'forgot-password', 'reset-password'] as const) {

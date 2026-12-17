@@ -19,7 +19,8 @@ import { authenticateSession, syncAccountId, webSession, type Authenticate, type
 import { envelopeSchema, opaqueId, targetSchema } from './validation';
 import { expectedRevision, syncStore } from './sync';
 import { latestRelease, updateAvailable, updaterManifest, releaseHistory } from './releases';
-import { useCasesPage, downloadPage, documentation, notesAndActivityDocumentation, unavailablePage, authPage, accountPage, accountSettingsPage, tutorialIndex, tutorialPage, devicePage, releaseHistoryPage } from './pages';
+import { useCasesPage, downloadPage, documentation, notesAndActivityDocumentation, unavailablePage, tutorialIndex, tutorialPage, releaseHistoryPage } from './pages';
+import { authPage, accountPage, accountSettingsPage, devicePage } from './account-pages';
 import { tutorials } from './tutorials';
 import { whatsNewPage } from './whats-new-page';
 import { homepage } from './home';
@@ -173,6 +174,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   app.get('/assets/navigation.js', async c => { c.header('Content-Type', 'text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/navigation.js', import.meta.url)).text()); });
   app.get('/assets/radix-themes.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../node_modules/@radix-ui/themes/styles.css', import.meta.url)).text()); });
   app.get('/assets/ui.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../public/ui.css', import.meta.url)).text()); });
+  app.get('/assets/account.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../public/account.css', import.meta.url)).text()); });
   app.get('/assets/site.css', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Content-Type', 'text/css; charset=utf-8'); return c.body(await Bun.file(new URL('../public/site.css', import.meta.url)).text()); });
   app.use('/api/auth/*', bodyLimit({ maxSize: 64 * 1024, onError: c => c.json({ error: 'body_too_large' }, 413) }));
   app.use('/api/auth/*', async (c, next) => {

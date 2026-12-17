@@ -25,7 +25,7 @@
 .radix-themes .rt-Button.rt-r-size-1 { height: 28px; padding: 0 11px; font-size: 12px; }
 .radix-themes .rt-Button.rt-variant-soft[data-accent-color="gray"] { background: #e8e8ed; color: var(--ui-ink); }
 .radix-themes .rt-Button.rt-variant-soft[data-accent-color="gray"]:hover { background: #dedee3; }
-.radix-themes .rt-Button:is(:disabled, [data-disabled]) { opacity: .45; cursor: default; }
+.radix-themes .rt-Button:disabled { opacity: .45; cursor: default; }
 .radix-themes .rt-Button:focus-visible { outline: 2px solid var(--teal-9); outline-offset: 3px; }
 .radix-themes :is(.rt-TextFieldRoot, .rt-TextAreaRoot) { width: 100%; min-width: 0; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--ui-field-line); transition: box-shadow .15s; }
 .radix-themes .rt-TextFieldRoot { height: 44px; }

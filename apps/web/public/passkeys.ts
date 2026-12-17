@@ -55,14 +55,14 @@ async function loadPasskeys() {
     const items = await request('passkey/list-user-passkeys');
     if (!Array.isArray(items)) throw new Error('Unable to load passkeys.');
     list.replaceChildren();
-    if (!items.length) { const empty = document.createElement('p'); empty.className = 'account-caption'; empty.textContent = 'No passkeys yet. Create one for faster sign-in.'; list.append(empty); }
+    if (!items.length) { const empty = document.createElement('p'); empty.className = 'account-session-status'; empty.textContent = 'No passkeys yet. Create one for faster sign-in.'; list.append(empty); }
     for (const item of items) {
       const row = document.createElement('div'); row.className = 'account-session';
       const info = document.createElement('div'); info.className = 'account-session-info';
       const title = document.createElement('strong'); title.textContent = item.name || 'Passkey';
       const meta = document.createElement('p'); meta.className = 'account-session-meta';
       const date = new Date(item.createdAt);
-      meta.textContent = `${item.backedUp ? 'Saved in your passkey provider' : 'Device passkey'}${Number.isFinite(date.getTime()) ? ` · Added ${date.toLocaleDateString()}` : ''}`;
+      meta.textContent = `${item.backedUp ? 'Saved in your passkey provider' : 'Device passkey'}${Number.isFinite(date.getTime()) ? ` · Added ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}`;
       info.append(title, meta);
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'account-button'; remove.dataset.passkeyRemove = ''; remove.textContent = 'Remove'; remove.setAttribute('aria-label', `Remove ${item.name || 'passkey'}`);
       remove.addEventListener('click', () => {
@@ -91,4 +91,4 @@ if (list) {
     }));
   }).catch(() => {});
 }
-if (new URLSearchParams(location.search).get('error') === 'google') say('Google sign-in wasn’t completed. Try again, or sign in with email and connect Google from Devices & sessions.');
+if (new URLSearchParams(location.search).get('error') === 'google') say('Google sign-in wasn’t completed. Try again, or sign in with email and connect Google from Devices & sign-in.');

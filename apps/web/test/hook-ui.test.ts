@@ -57,7 +57,7 @@ test('editor assets bundle locally and inline editor styles use a per-response C
 
 test('only links inside sentences underline on hover', async () => {
   const app = createApp({ db: {} as Database, assetOrigins: [] });
-  for (const path of ['/assets/site.css', '/assets/hooks.css', '/assets/ui.css', '/assets/home.css', '/assets/whats-new.css']) {
+  for (const path of ['/assets/site.css', '/assets/hooks.css', '/assets/account.css', '/assets/ui.css', '/assets/home.css', '/assets/whats-new.css']) {
     const css = await (await app.request(path)).text();
     const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
       .filter(([, selector, body]) => selector.includes(':hover') && /text-decoration:\s*underline/.test(body))

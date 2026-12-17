@@ -6,7 +6,7 @@ import { connect } from '../src/db';
 import { createAuth } from '../src/auth';
 import { createApp } from '../src/app';
 import { authUser } from '../src/schema';
-import { accountSettingsPage } from '../src/pages';
+import { accountSettingsPage } from '../src/account-pages';
 
 test('settings escape profile details and only offer available sign-in options', () => {
   expect(accountSettingsPage('<script>bad</script>', 'a@example.com', true, true)).toContain('&lt;script&gt;bad&lt;/script&gt;');

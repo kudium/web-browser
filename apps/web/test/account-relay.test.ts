@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createApp } from '../src/app';
 import { MemoryRelayStore } from '../src/relay/store';
-import { accountPage } from '../src/pages';
+import { accountPage } from '../src/account-pages';
 
 test('dashboard relay management requires a session, same-origin mutations and device ownership', async () => {
   const base = 'https://browser.kudium.com';
