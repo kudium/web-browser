@@ -152,6 +152,22 @@ body:has(.account, .auth) > header { background: rgb(245 245 247 / 82%); }
 .account-storage-track svg { display: block; fill: var(--teal-9); }
 .account-storage-details { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; font-size: 13px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
 
+/* Clearing cloud data */
+.cloud-clear { padding: 0 12px; }
+.cloud-toolbar > .cloud-clear { margin-left: -6px; }
+.cloud-clear-all { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px 24px; }
+.cloud-clear-all > div { flex: 1 1 280px; }
+.cloud-clear-all > .account-feedback { flex-basis: 100%; margin-top: 0; }
+.cloud-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 28px; border: 0; border-radius: 22px; background: #fff; color: var(--ui-ink); box-shadow: 0 20px 70px rgb(0 0 0 / 22%); overflow-y: auto; }
+.cloud-dialog::backdrop { background: rgb(0 0 0 / 32%); }
+.cloud-dialog h2 { font-size: 20px; line-height: 1.25; font-weight: 600; letter-spacing: -.025em; }
+.cloud-dialog > p { margin-top: 8px; font-size: 14px; line-height: 1.5; }
+.cloud-dialog-notes { display: grid; gap: 14px; margin-top: 18px; padding: 16px 18px; border-radius: 14px; background: var(--ui-fill); }
+.cloud-dialog-notes h3 { font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: -.01em; }
+.cloud-dialog-notes p { margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--ui-muted); }
+.cloud-dialog-notes strong { font-weight: 500; color: var(--ui-ink); }
+.cloud-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+
 /* Device, connection and passkey rows */
 .account-session-list { margin-top: 10px; }
 .account-session { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 13px 0; }
@@ -220,6 +236,10 @@ body:has(.account, .auth) > header { background: rgb(245 245 247 / 82%); }
   .account { padding: 28px 16px 56px; }
   .cloud-toolbar, .cloud-filters { gap: 6px; }
   .cloud-source-filter { flex-basis: 122px; }
+  .cloud-clear { width: 44px; padding: 0; }
+  .cloud-clear > span { display: none; }
+  .cloud-dialog { padding: 22px; }
+  .cloud-dialog-actions > .account-button { flex: 1; }
   .cloud-search > input { padding: 0 8px 0 34px; }
   .account-group { padding: 20px; }
   .account-data-field :is(input, textarea), .cloud-search > input { font-size: 16px; }

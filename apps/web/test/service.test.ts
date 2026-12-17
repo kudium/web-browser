@@ -37,7 +37,7 @@ describe.skipIf(!url)('PostgreSQL API integration (dedicated test database only)
   beforeAll(async () => { await migrate(db, { migrationsFolder: new URL('../drizzle', import.meta.url).pathname }); });
   afterAll(async () => { await db.delete(accounts).where(eq(accounts.id, alice)); await db.delete(accounts).where(eq(accounts.id, bob)); await db.delete(releases).where(eq(releases.id, suffix)); await db.delete(releases).where(eq(releases.id, suffix + '-old')); await client.end(); });
   test('homepage, docs and database readiness serve correctly', async () => {
-    const home = await app.request('/'); expect(home.status).toBe(200); expect(await home.text()).toContain('Space to do more.');
+    const home = await app.request('/'); expect(home.status).toBe(200); expect(await home.text()).toContain('In one window.');
     const docs = await app.request('/docs'); expect(docs.status).toBe(200); expect(await docs.text()).toContain('If-None-Match');
     expect((await app.request('/assets/site.css')).headers.get('Content-Type')).toContain('text/css');
     expect((await app.request('/ready')).status).toBe(200);

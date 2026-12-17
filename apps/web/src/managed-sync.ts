@@ -10,7 +10,8 @@ import { validateSyncedNotes } from "./sync-protocol/notes";
 import { z } from "zod";
 import { opaqueId } from "./validation";
 import { validateSyncCustomizations } from "./sync-protocol/syncCustomizations";
-import type { syncStore } from "./sync";
+import { accountKeyRecords, type syncStore } from "./sync";
+import type { Envelope } from "./validation";
 
 const label = z.string().max(256);
 const webUrl = z
@@ -28,86 +29,89 @@ const webUrl = z
       return false;
     }
   });
-const tabSchema = z
-  .object({
-    id: opaqueId,
-    sessionId: opaqueId,
-    spaceId: opaqueId,
-    folderId: opaqueId.optional(),
-    name: label,
-    sessionName: label.optional(),
-    homeUrl: webUrl,
-    favorite: z.boolean(),
-    pinned: z.boolean(),
-    archived: z.boolean(),
-  })
-  .strict();
-const snapshotSchema = z
-  .object({
-    version: z.literal(1),
-    deviceId: opaqueId,
-    createdAt: z.number().int().nonnegative(),
-    workspace: z
-      .object({
-        spaces: z
-          .array(
-            z
-              .object({
-                id: opaqueId,
-                name: label,
-                color: z.enum(["iris", "blue", "green", "amber", "pink"]),
-                icon: z.string().optional(),
-                iconEmoji: z.string().optional(),
-                customColor: z.string().optional(),
-                folders: z
-                  .array(z.object({ id: opaqueId, name: label }).strict())
-                  .max(500),
-              })
-              .strict(),
-          )
-          .max(200),
-        apps: z.array(tabSchema).max(5000),
-        developer: z.array(z.unknown()).max(1000).optional(),
-      })
-      .strict()
-      .optional(),
-    openTabs: z
-      .array(
-        z
-          .object({
+// Loose objects: browsers gain synced fields before this page knows them. They
+// are kept, not rejected, so a browser update can never hide a whole backup.
+const tabSchema = z.looseObject({
+  id: opaqueId,
+  sessionId: opaqueId,
+  spaceId: opaqueId,
+  folderId: opaqueId.optional(),
+  name: label,
+  sessionName: label.optional(),
+  homeUrl: webUrl,
+});
+const snapshotSchema = z.looseObject({
+  version: z.literal(1),
+  deviceId: opaqueId,
+  createdAt: z.number().int().nonnegative(),
+  workspace: z
+    .looseObject({
+      spaces: z
+        .array(
+          z.looseObject({
             id: opaqueId,
-            sessionId: opaqueId,
-            spaceId: opaqueId,
-            title: label,
-            url: webUrl,
-          })
-          .strict(),
-      )
-      .max(5000)
-      .optional(),
-    preferences: z
-      .object({
-        searchEngine: z.unknown().optional(),
-        searchEngines: z.unknown().optional(),
-        zoom: z.unknown().optional(),
-        spellcheck: z.unknown().optional(),
-        spellcheckLanguage: z.unknown().optional(),
-        defaultFontSize: z.unknown().optional(),
-        shortcuts: z.unknown().optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
+            name: label,
+            folders: z
+              .array(z.looseObject({ id: opaqueId, name: label }))
+              .max(500),
+          }),
+        )
+        .max(200),
+      apps: z.array(tabSchema).max(5000),
+      developer: z.array(z.unknown()).max(1000).optional(),
+    })
+    .optional(),
+  openTabs: z
+    .array(
+      z.looseObject({
+        id: opaqueId,
+        sessionId: opaqueId,
+        spaceId: opaqueId,
+        title: label,
+        url: webUrl,
+      }),
+    )
+    .max(5000)
+    .optional(),
+});
 const validateIncomingSnapshot = (value: unknown) => {
   const snapshot = snapshotSchema.parse(value);
   if (snapshot.workspace?.developer)
-    validateSyncCustomizations(snapshot.workspace.developer, [
-      ...snapshot.workspace.apps.map((app) => ({ ...app, url: app.homeUrl })),
-      ...(snapshot.openTabs || []),
-    ]);
+    validateSyncCustomizations(snapshot.workspace.developer);
   return snapshot;
 };
+
+const vaultCategories = ["personal", "forms", "documents", "passwords"] as const;
+export const clearCategories = [
+  "notes",
+  "workspace",
+  "hooks",
+  ...vaultCategories,
+  "all",
+] as const;
+export type ClearCategory = (typeof clearCategories)[number];
+/** The page a saved item appears on. Keep in step with public/account-data.js. */
+function vaultCategory(item: any): (typeof vaultCategories)[number] {
+  if (item?.kind === "login") return "passwords";
+  if (item?.document) return "documents";
+  return item?.origin && item.fields?.length ? "forms" : "personal";
+}
+const chunkBytes = 4 * 1024 * 1024;
+const chunkPrefix = (deviceId: string) =>
+  `personalblob_${createHash("sha256").update(deviceId).digest("hex").slice(0, 16)}_`;
+/** Why a backup could not be read, without any of its contents. */
+function unreadableReason(error: unknown) {
+  if (error instanceof z.ZodError)
+    return error.issues
+      .slice(0, 3)
+      .map((issue) => `${issue.code} at ${issue.path.join(".")}`)
+      .join(", ");
+  if (error instanceof HTTPException) return `status ${error.status}`;
+  // Built-in errors can quote the value they failed on.
+  return error instanceof Error && error.constructor === Error
+    ? error.message
+    : "malformed";
+}
 
 export const managedKeyRecord = "account_managed_key_v1";
 const proofRecord = "account_key_check_v1";
@@ -127,10 +131,13 @@ export function managedSync(store: Store, masterKey: Buffer) {
   async function key(account: string, migrationKey?: string): Promise<Buffer> {
     const saved = await optionalRecord(store, account, managedKeyRecord);
     if (saved?.envelope) {
-      const payload = decryptSyncRecord(saved.envelope, masterKey) as {
-        account: string;
-        key: string;
-      };
+      let payload: { account: string; key: string };
+      try {
+        payload = decryptSyncRecord(saved.envelope, masterKey) as typeof payload;
+      } catch {
+        console.error("Account sync key could not be unlocked");
+        throw new HTTPException(503, { message: "account_key_unavailable" });
+      }
       if (payload.account !== account) throw new Error("Account key mismatch");
       return decodeKey(payload.key);
     }
@@ -182,118 +189,208 @@ export function managedSync(store: Store, masterKey: Buffer) {
       selected.fill(0);
     }
   }
+  async function readPersonal(
+    value: any,
+    dataKey: Buffer,
+    read: (id: string) => Promise<Envelope>,
+  ): Promise<unknown> {
+    const prefix = chunkPrefix(String(value.deviceId));
+    if (
+      !Array.isArray(value.chunks) ||
+      value.chunks.length > 10 ||
+      !value.chunks.length ||
+      value.chunks.some(
+        (id: unknown) =>
+          typeof id !== "string" ||
+          !id.startsWith(prefix) ||
+          !/^[a-f0-9]{64}$/.test(id.slice(prefix.length)),
+      )
+    )
+      throw new Error("Invalid personal data manifest");
+    const buffers: Buffer[] = [];
+    try {
+      for (const id of value.chunks) {
+        const payload = decryptSyncRecord(await read(id), dataKey) as any;
+        if (
+          typeof payload.data !== "string" ||
+          payload.data.length > 5592408 ||
+          createHash("sha256").update(payload.data).digest("hex") !==
+            id.slice(prefix.length)
+        )
+          throw new Error("Invalid personal data chunk");
+        const bytes = Buffer.from(payload.data, "base64");
+        if (bytes.toString("base64") !== payload.data)
+          throw new Error("Invalid personal data chunk");
+        buffers.push(bytes);
+      }
+      return JSON.parse(Buffer.concat(buffers).toString("utf8"));
+    } finally {
+      buffers.forEach((buffer) => buffer.fill(0));
+    }
+  }
+  function decryptBackup(id: string, envelope: Envelope, dataKey: Buffer) {
+    const value = decryptSyncRecord(envelope, dataKey) as any;
+    if (
+      value?.version !== 1 ||
+      id !== `${id.slice(0, id.indexOf("_"))}_${value.deviceId}`
+    )
+      throw new Error("Backup does not match its device");
+    return value;
+  }
+  /** One backup that cannot be read must not hide the others. */
   async function list(account: string) {
     const dataKey = await key(account);
     try {
-      const latest = new Map<string, any>();
-      let cursor: string | undefined;
-      for (let page = 0; page < 5000; page++) {
-        const result = await store.changes(account, cursor, 20);
-        for (const record of result.changes) {
-          if (!/^(?:device|notes|passwords|personal)_/.test(record.recordId))
-            continue;
-          if (record.deleted) latest.delete(record.recordId);
-          else latest.set(record.recordId, record);
+      const records: {
+        id: string;
+        revision: number;
+        category: string;
+        value: any;
+      }[] = [];
+      let unreadable = 0;
+      for (const { id, revision, envelope } of await store.backups(account)) {
+        const kind = id.slice(0, id.indexOf("_"));
+        try {
+          let value = decryptBackup(id, envelope!, dataKey);
+          if (kind === "personal")
+            value = {
+              version: 1,
+              deviceId: value.deviceId,
+              items: validateSyncedPersonalData(
+                await readPersonal(value, dataKey, async (chunk) => {
+                  const row = await store.get(account, chunk);
+                  if (!row.envelope)
+                    throw new Error("Personal data backup is incomplete");
+                  return row.envelope;
+                }),
+              ),
+            };
+          else if (kind === "passwords")
+            value = {
+              version: 1,
+              deviceId: value.deviceId,
+              items: validateSyncedLogins(value.items).map((item, index) => ({
+                ...item,
+                id: String(index),
+                kind: "login",
+              })),
+            };
+          else if (kind === "notes")
+            value = { ...value, items: validateSyncedNotes(value.items) };
+          else value = validateIncomingSnapshot(value);
+          records.push({
+            id,
+            revision,
+            category: kind === "device" ? "workspace" : kind,
+            value,
+          });
+        } catch (error) {
+          unreadable += 1;
+          console.warn(
+            `Account backup unreadable (${kind}): ${unreadableReason(error)}`,
+          );
         }
-        cursor = result.cursor;
-        if (!result.hasMore) break;
-        if (page === 4999)
-          throw new HTTPException(413, { message: "sync_history_too_large" });
       }
-      return await Promise.all(
-        [...latest.values()].map(async (record) => {
-          const value = decryptSyncRecord(record.envelope, dataKey) as any;
-          if (record.recordId.startsWith("personal_")) {
-            const prefix = `personalblob_${createHash("sha256").update(String(value.deviceId)).digest("hex").slice(0, 16)}_`;
-            if (
-              value.version !== 1 ||
-              record.recordId !== `personal_${value.deviceId}` ||
-              !Array.isArray(value.chunks) ||
-              value.chunks.length > 10 ||
-              !value.chunks.length ||
-              value.chunks.some(
-                (id: unknown) =>
-                  typeof id !== "string" ||
-                  !id.startsWith(prefix) ||
-                  !/^[a-f0-9]{64}$/.test(id.slice(prefix.length)),
-              )
-            )
-              throw new Error("Invalid personal data manifest");
-            const buffers: Buffer[] = [];
-            try {
-              for (const id of value.chunks) {
-                const chunk = await store.get(account, id);
-                if (!chunk.envelope)
-                  throw new Error("Personal data backup is incomplete");
-                const payload = decryptSyncRecord(
-                  chunk.envelope,
-                  dataKey,
-                ) as any;
-                if (
-                  typeof payload.data !== "string" ||
-                  payload.data.length > 5592408 ||
-                  createHash("sha256").update(payload.data).digest("hex") !==
-                    id.slice(prefix.length)
-                )
-                  throw new Error("Invalid personal data chunk");
-                const bytes = Buffer.from(payload.data, "base64");
-                if (bytes.toString("base64") !== payload.data)
-                  throw new Error("Invalid personal data chunk");
-                buffers.push(bytes);
-              }
-              const items = validateSyncedPersonalData(
-                JSON.parse(Buffer.concat(buffers).toString("utf8")),
+      return { records, unreadable };
+    } finally {
+      dataKey.fill(0);
+    }
+  }
+  /**
+   * Permanently removes one kind of data from every cloud backup. Devices keep
+   * their own copy: a removed or emptied record never deletes anything locally.
+   */
+  async function clear(account: string, category: ClearCategory) {
+    if (category === "all") {
+      const all = (id: string) => !accountKeyRecords.includes(id);
+      // Needs no key, so it also works when a backup cannot be read.
+      await store.revise(account, async ({ ids }) => ({
+        changes: new Map(ids.filter(all).map((id) => [id, null])),
+        forget: all,
+      }));
+      return { skipped: 0 };
+    }
+    const vault = (vaultCategories as readonly string[]).includes(category);
+    const family = vault
+      ? category === "passwords"
+        ? /^(?:personal|personalblob|passwords)_/
+        : /^(?:personal|personalblob)_/
+      : { notes: /^notes_/, workspace: /^(?:device|workspace)_/, hooks: /^device_/ }[
+          category as "notes" | "workspace" | "hooks"
+        ];
+    const dataKey = await key(account);
+    let skipped = 0;
+    try {
+      await store.revise(account, async ({ ids, read }) => {
+        const changes = new Map<string, Envelope | null>();
+        const put = (id: string, value: unknown) =>
+          changes.set(id, encryptSyncRecord(value, dataKey, id));
+        for (const id of ids) {
+          if (!family.test(id) || id.startsWith("personalblob_")) continue;
+          if (/^(?:notes|passwords)_/.test(id)) {
+            changes.set(id, null);
+            continue;
+          }
+          try {
+            if (id.startsWith("workspace_")) {
+              const value = decryptSyncRecord(await read(id), dataKey) as any;
+              const entries = value.entries.filter(
+                (entry: any) => entry.kind === "preference",
               );
-              return {
-                id: record.recordId,
-                revision: record.revision,
-                category: "personal",
-                value: { version: 1, deviceId: value.deviceId, items },
-              };
-            } finally {
-              buffers.forEach((buffer) => buffer.fill(0));
+              if (!entries.length) changes.set(id, null);
+              else if (entries.length !== value.entries.length)
+                put(id, { ...value, entries });
+              continue;
             }
-          }
-          if (record.recordId.startsWith("passwords_")) {
-            if (
-              value.version !== 1 ||
-              record.recordId !== `passwords_${value.deviceId}`
-            )
-              throw new Error("Invalid password record");
-            const items = validateSyncedLogins(value.items).map(
-              (item, index) => ({ ...item, id: String(index), kind: "login" }),
+            const value = decryptBackup(id, await read(id), dataKey);
+            if (id.startsWith("device_")) {
+              const { workspace, openTabs, ...rest } = value;
+              const { developer, ...pages } = workspace || {};
+              let next: any;
+              if (category === "hooks") {
+                if (!developer) continue;
+                next = { ...value, workspace: pages };
+              } else {
+                if (!workspace && !openTabs) continue;
+                next = developer?.length
+                  ? { ...rest, workspace: { spaces: [], apps: [], developer } }
+                  : rest;
+              }
+              if (next.workspace || next.openTabs || next.preferences)
+                put(id, next);
+              else changes.set(id, null);
+              continue;
+            }
+            const items = (await readPersonal(value, dataKey, read)) as any[];
+            const kept = items.filter((item) => vaultCategory(item) !== category);
+            if (kept.length === items.length) continue;
+            const prefix = chunkPrefix(value.deviceId);
+            const existing = ids.filter((chunk) => chunk.startsWith(prefix));
+            const chunks: string[] = [];
+            if (kept.length) {
+              const bytes = Buffer.from(JSON.stringify(kept), "utf8");
+              for (let at = 0; at < bytes.length; at += chunkBytes) {
+                const data = bytes.subarray(at, at + chunkBytes).toString("base64");
+                const chunk = prefix + createHash("sha256").update(data).digest("hex");
+                chunks.push(chunk);
+                if (!existing.includes(chunk)) put(chunk, { data });
+              }
+              bytes.fill(0);
+              put(id, { ...value, chunks });
+            } else changes.set(id, null);
+            for (const chunk of existing)
+              if (!chunks.includes(chunk)) changes.set(chunk, null);
+          } catch (error) {
+            // Only "Clear all" can remove a backup whose contents are unknown.
+            skipped += 1;
+            console.warn(
+              `Account backup not cleared (${id.slice(0, id.indexOf("_"))}): ${unreadableReason(error)}`,
             );
-            return {
-              id: record.recordId,
-              revision: record.revision,
-              category: "passwords",
-              value: { version: 1, deviceId: value.deviceId, items },
-            };
           }
-          if (record.recordId.startsWith("notes_")) {
-            if (
-              value.version !== 1 ||
-              record.recordId !== `notes_${value.deviceId}`
-            )
-              throw new Error("Invalid notes record");
-            return {
-              id: record.recordId,
-              revision: record.revision,
-              category: "notes",
-              value: { ...value, items: validateSyncedNotes(value.items) },
-            };
-          }
-          const snapshot = validateIncomingSnapshot(value);
-          if (record.recordId !== `device_${snapshot.deviceId}`)
-            throw new Error("Invalid workspace record");
-          return {
-            id: record.recordId,
-            revision: record.revision,
-            category: "workspace",
-            value: snapshot,
-          };
-        }),
-      );
+        }
+        return { changes, forget: (id) => family.test(id) };
+      });
+      return { skipped };
     } finally {
       dataKey.fill(0);
     }
@@ -386,7 +483,7 @@ export function managedSync(store: Store, masterKey: Buffer) {
       dataKey.fill(0);
     }
   }
-  return { key, list, edit };
+  return { key, list, edit, clear };
 }
 function decodeKey(value: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(value))

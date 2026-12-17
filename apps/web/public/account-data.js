@@ -9,8 +9,21 @@
     notes:'Notes', workspace:'Apps & tabs', hooks:'Page hooks', personal:'Personal details', forms:'Saved forms',
     documents:'Documents', passwords:'Passwords', storage:'Storage', devices:'Devices & sign-in'
   };
+  // What each Clear button removes, and the browser's own names for the sync options that would upload it again.
+  const personalOption = 'Personal details, forms & documents';
+  const clearing = {
+    notes:{what:'your notes',options:['Personal notes']},
+    workspace:{what:'your spaces, apps and tabs',options:['Spaces, folders & favorites','Open tabs']},
+    hooks:{what:'your page hooks',options:['Spaces, folders & favorites']},
+    personal:{what:'your personal details',options:[personalOption]},
+    forms:{what:'your saved forms',options:[personalOption]},
+    documents:{what:'your documents',options:[personalOption]},
+    passwords:{what:'your saved passwords',options:['Saved passwords',personalOption]},
+    all:{what:'everything synced to your account, including passwords and documents',options:['Kudium Browser Account']}
+  };
+  const clearButton = $('[data-data-clear]'), dialog = $('[data-clear-dialog]'), clearConfirm = $('[data-clear-confirm]'), clearCancel = $('[data-clear-cancel]');
   const vaultCategories = ['personal','forms','documents','passwords'];
-  let records = [], entries = [], category = 'notes', selected = null, busy = false, loading = false, dirty = false, pending = null, loadError = null;
+  let records = [], entries = [], unreadable = 0, clearTarget = null, category = 'notes', selected = null, busy = false, loading = false, dirty = false, pending = null, loadError = null;
   const isDataView = () => !['storage','devices'].includes(category);
   const node = (tag, text, className) => { const element=document.createElement(tag); if(text!==undefined)element.textContent=text; if(className)element.className=className; return element; };
   // Loading is announced but not shown: the list and refresh button already show it.
@@ -78,6 +91,8 @@
     list.replaceChildren();
     // With nothing to preview, one message fills the panel instead of two.
     root.classList.toggle('cloud-nothing',!entries.some(entry=>entry.category===category));
+    clearButton.hidden=!entries.some(entry=>entry.category===category);
+    clearButton.title=`Clear all ${categories[category].toLowerCase()}`;clearButton.setAttribute('aria-label',clearButton.title);
     const visible=filtered();
     if(!visible.length){renderEmpty();return;}
     if(visible.length!==entries.filter(entry=>entry.category===category).length)list.append(node('p',`${visible.length} ${visible.length===1?'result':'results'}`,'cloud-list-count'));
@@ -206,7 +221,7 @@
     if(busy||loading)return;
     loading=true;refresh.disabled=true;detail.inert=true;message('Loading your synced data…',true);list.setAttribute('aria-busy','true');
     if(!entries.length)renderList();
-    try{records=(await request('records')).records;loadError=null;}
+    try{({records,unreadable}=await request('records'));loadError=null;}
     catch(error){loadError=error;}
     loading=false;refresh.disabled=false;detail.inert=false;list.setAttribute('aria-busy','false');
     const locked=loadError?.code==='recovery_key_required';
@@ -214,12 +229,45 @@
     rebuildEntries();if(!entries.some(entry=>entry.key===selected))selected=firstKey();if(!selected)root.classList.remove('cloud-detail-open');
     renderList();renderDetail();
     // A failed refresh keeps the loaded data and says so; a failed first load fills the panel.
-    message(loadError?.message || 'Up to date.',!loadError||locked||!entries.length);
+    const missing=!loadError&&unreadable?`${unreadable} cloud ${unreadable===1?'backup':'backups'} can’t be shown here. The data on your devices is safe.`:'';
+    message(loadError?.message || missing || 'Up to date.',missing?false:!loadError||locked||!entries.length);
+  }
+  async function loadStorage() {
+    try{
+      const storage=await request('usage'),meter=$('.account-storage-track');
+      $('[data-storage-used]').textContent=storage.used;$('[data-storage-share]').textContent=storage.share;$('[data-storage-records]').textContent=storage.records;$('[data-clear-all]').disabled=storage.empty;
+      meter.setAttribute('aria-valuenow',storage.percent);meter.setAttribute('aria-valuetext',`${storage.used} of ${storage.capacity} used`);meter.querySelector('rect').setAttribute('width',`${storage.percent}%`);
+    }catch{/* Keep the figures the page was loaded with. */}
+  }
+  function askToClear(target) {
+    if(busy||loading)return;
+    clearTarget=target;const {what,options}=clearing[target],all=target==='all',label=categories[target]?.toLowerCase();
+    $('[data-clear-title]').textContent=all?'Clear all cloud data?':`Clear ${label} from the cloud?`;
+    $('[data-clear-description]').textContent=`This permanently deletes ${what}${all?'':' from the cloud backups of all your devices'}. It can’t be undone.`;
+    $('[data-clear-options]').replaceChildren(...options.flatMap((option,index)=>[...(index?[' and ']:[]),node('strong',option)]));
+    $('[data-clear-feedback]').textContent='';$('[data-clear-all-feedback]').textContent='';
+    clearConfirm.textContent=all?'Clear everything':`Clear ${label}`;dialog.showModal();
+  }
+  async function clearData() {
+    if(busy||loading)return;
+    const target=clearTarget,all=target==='all',label=clearConfirm.textContent;
+    busy=true;clearConfirm.disabled=clearCancel.disabled=true;clearConfirm.textContent='Clearing…';$('[data-clear-feedback]').textContent='';
+    let result;
+    try{result=await request('clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({category:target})});}
+    catch(error){$('[data-clear-feedback]').textContent=error.status===401?error.message:'Your data may not have been cleared. Check your connection and try again.';}
+    busy=false;clearConfirm.disabled=clearCancel.disabled=false;clearConfirm.textContent=label;
+    if(!result){clearConfirm.focus();return;}
+    // Never keep showing data that is gone, even if the reload fails.
+    dialog.close();records=[];entries=[];selected=null;
+    await Promise.all([load(),loadStorage()]);
+    const done=result.skipped?'Some backups could not be read, so they were not cleared. To remove them, use Clear all in Storage.':`${all?'All cloud data':categories[target]} cleared. Your browser data was not changed.`;
+    if(all)$('[data-clear-all-feedback]').textContent=done;else{if(!loadError)message(done);(mobileNavigation.offsetParent?mobileNavigation:root.querySelector(`[data-data-category="${category}"]`)).focus();}
   }
   function switchCategory(next){
     navigate(()=>{
       category=next;window.dispatchEvent(new CustomEvent('kudium-workspace-view',{detail:category}));search.value='';root.classList.remove('cloud-detail-open');
-      root.classList.toggle('cloud-settings-open',!isDataView());refresh.hidden=!isDataView();
+      root.classList.toggle('cloud-settings-open',!isDataView());refresh.hidden=!isDataView();if(!isDataView())clearButton.hidden=true;
+      if(category==='storage'){$('[data-clear-all-feedback]').textContent='';loadStorage();}
       for(const panel of root.querySelectorAll('[data-workspace-panel]'))panel.hidden=panel.dataset.workspacePanel!==category;
       $('[data-data-heading]').textContent=categories[category];
       $('[data-workspace-footnote]').textContent=vaultCategories.includes(category)?'This is a cloud backup. Change saved information in Kudium Browser, then sync again.':'Changes here update a device’s cloud backup. To use them on your desktop, restore it in Preferences → Sync.';
@@ -239,6 +287,10 @@
   // Filtering keeps the current editor and unsaved text intact.
   search.addEventListener('input',renderList);source.addEventListener('change',renderList);
   refresh.addEventListener('click',()=>navigate(load));
+  clearButton.addEventListener('click',()=>navigate(()=>askToClear(category)));
+  $('[data-clear-all]').addEventListener('click',()=>askToClear('all'));
+  clearConfirm.addEventListener('click',clearData);clearCancel.addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   recovery.addEventListener('submit',async event=>{
     event.preventDefault();const input=recovery.querySelector('input'),button=recovery.querySelector('button');button.disabled=true;
     $('[data-recovery-feedback]').textContent='';try{await request('enroll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recoveryKey:input.value.trim()})});input.value='';await load();}catch(error){$('[data-recovery-feedback]').textContent=error.message;input.focus();}finally{button.disabled=false;}

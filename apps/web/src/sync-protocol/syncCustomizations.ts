@@ -6,10 +6,12 @@ export interface SyncedCustomization {
   origin: string;
   config: SiteDeveloperConfig;
 }
-/** Preserve page customization sources, never execution/notification permissions. */
+/**
+ * The website only displays these, so fields from newer browsers are kept and
+ * the page they belong to may already have been removed from the backup.
+ */
 export function validateSyncCustomizations(
-  value: unknown,
-  pages: { spaceId: string; sessionId: string; url: string }[]
+  value: unknown
 ): SyncedCustomization[] {
   if (!Array.isArray(value) || value.length > 1000)
     throw new Error('Invalid synced customizations');
@@ -18,9 +20,6 @@ export function validateSyncCustomizations(
     if (
       !entry ||
       typeof entry !== 'object' ||
-      Object.keys(entry).some(
-        (key) => !['spaceId', 'sessionId', 'origin', 'config'].includes(key)
-      ) ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(entry.spaceId) ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(entry.sessionId) ||
       typeof entry.origin !== 'string' ||
@@ -34,44 +33,14 @@ export function validateSyncCustomizations(
       origin.origin !== entry.origin ||
       origin.username ||
       origin.password ||
-      seen.has(key) ||
-      !pages.some(
-        (page) =>
-          page.spaceId === entry.spaceId &&
-          page.sessionId === entry.sessionId &&
-          new URL(page.url).origin === entry.origin
-      )
+      seen.has(key)
     )
       throw new Error('Invalid customization scope');
     const config = entry.config;
-    if (
-      !validDeveloperConfig(config) ||
-      Object.keys(config).some(
-        (key) => !['enabled', 'before', 'after', 'css', 'hooks'].includes(key)
-      ) ||
-      config.hooks?.some((hook) =>
-        Object.keys(hook).some(
-          (key) =>
-            ![
-              'id',
-              'name',
-              'enabled',
-              'path',
-              'before',
-              'after',
-              'css',
-            ].includes(key)
-        )
-      )
-    )
+    if (!validDeveloperConfig(config))
       throw new Error('Invalid customization source');
     seen.add(key);
-    return {
-      spaceId: entry.spaceId,
-      sessionId: entry.sessionId,
-      origin: entry.origin,
-      config: JSON.parse(JSON.stringify(config)),
-    };
+    return entry as SyncedCustomization;
   });
 }
 export function restoredCustomization(

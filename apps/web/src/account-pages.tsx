@@ -12,6 +12,7 @@ import {
   RotateCw,
   Search,
   TextCursorInput,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -186,19 +187,27 @@ function DeviceGroup({ id, title, description, aside, children, ...props }: { id
   </section>;
 }
 
-export function accountPage(
-  name: string,
-  email: string,
-  usage: { usedBytes: number; recordCount: number; quotas: { bytes: number } }
-) {
-  const displayName = name.trim();
-  const showName = displayName && displayName.toLowerCase() !== email.trim().toLowerCase();
+interface StorageUsage { usedBytes: number; recordCount: number; quotas: { bytes: number } }
+/** Rendered with the page, then refreshed by account-data.js through /api/account-data/usage. */
+export function storageSummary(usage: StorageUsage) {
   const capacity = Math.max(0, usage.quotas.bytes);
   const used = Math.max(0, usage.usedBytes);
   const percent = capacity > 0 ? Math.min(100, (used / capacity) * 100) : 0;
-  const usedLabel = used === 0 ? "0 MB" : used < 1024 * 1024
-    ? `${(used / 1024).toFixed(1)} KB` : `${(used / 1024 / 1024).toFixed(1)} MB`;
-  const capacityLabel = `${(capacity / 1024 / 1024).toLocaleString()} MB`;
+  return {
+    percent,
+    empty: usage.recordCount === 0,
+    used: used === 0 ? "0 MB" : used < 1024 * 1024
+      ? `${(used / 1024).toFixed(1)} KB` : `${(used / 1024 / 1024).toFixed(1)} MB`,
+    capacity: `${(capacity / 1024 / 1024).toLocaleString()} MB`,
+    share: `${percent === 0 ? "0" : percent < 1 ? "<1" : Math.round(percent)}% used`,
+    records: `${usage.recordCount.toLocaleString()} stored ${usage.recordCount === 1 ? "record" : "records"}`,
+  };
+}
+
+export function accountPage(name: string, email: string, usage: StorageUsage) {
+  const displayName = name.trim();
+  const showName = displayName && displayName.toLowerCase() !== email.trim().toLowerCase();
+  const storage = storageSummary(usage);
   return render(
     <Layout privatePage title="Account" stylesheet={stylesheet}>
       <main className="account">
@@ -237,6 +246,7 @@ export function accountPage(
                 <label className="cloud-search"><Search size={16} strokeWidth={1.75} /><input type="search" data-data-search placeholder="Search notes" aria-label="Search notes" maxLength={256} /></label>
               </div>
               <button className="cloud-refresh" type="button" data-data-refresh aria-label="Refresh synced data" title="Refresh"><RotateCw size={17} strokeWidth={1.75} /></button>
+              <button className="account-button cloud-delete cloud-clear" type="button" data-data-clear hidden><Trash2 size={16} strokeWidth={1.75} aria-hidden="true" /><span>Clear</span></button>
             </div>
             <p className="cloud-status sr-only" data-data-status role="status" aria-live="polite">Loading your synced data…</p>
             <form data-data-recovery hidden className="account-group cloud-recovery">
@@ -249,15 +259,22 @@ export function accountPage(
               <div className="cloud-list" data-data-list aria-label="Items" aria-busy="true" />
               <section className="cloud-detail" data-data-detail aria-label="Item preview" tabIndex={-1} />
             </div>
-            <section id="cloud-storage" data-workspace-panel="storage" hidden className="account-group" aria-label="Storage">
-              <div className="account-storage-value"><strong>{usedLabel}</strong><span>of {capacityLabel} used</span></div>
-              {/* The site's CSP blocks inline styles, so the bar is drawn with SVG attributes. */}
-              <div className="account-storage-track" role="meter" aria-label="Sync storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${usedLabel} of ${capacityLabel} used`}>
-                <svg width="100%" height="8" aria-hidden="true"><rect width={`${percent}%`} height="8" rx="4" /></svg>
-              </div>
-              <div className="account-storage-details"><span>{percent === 0 ? "0" : percent < 1 ? "<1" : Math.round(percent)}% used</span><span title="Includes records marked as deleted.">{usage.recordCount.toLocaleString()} stored {usage.recordCount === 1 ? "record" : "records"}</span></div>
-              <p className="account-note">Encrypted in transit and at rest. Reload the page for the latest total.</p>
-            </section>
+            <div id="cloud-storage" data-workspace-panel="storage" hidden className="account-groups">
+              <section className="account-group" aria-label="Storage">
+                <div className="account-storage-value"><strong data-storage-used>{storage.used}</strong><span>of {storage.capacity} used</span></div>
+                {/* The site's CSP blocks inline styles, so the bar is drawn with SVG attributes. */}
+                <div className="account-storage-track" role="meter" aria-label="Sync storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={storage.percent} aria-valuetext={`${storage.used} of ${storage.capacity} used`}>
+                  <svg width="100%" height="8" aria-hidden="true"><rect width={`${storage.percent}%`} height="8" rx="4" /></svg>
+                </div>
+                <div className="account-storage-details"><span data-storage-share>{storage.share}</span><span data-storage-records>{storage.records}</span></div>
+                <p className="account-note">Encrypted in transit and at rest.</p>
+              </section>
+              <section className="account-group cloud-clear-all" aria-labelledby="clear-all-heading">
+                <div><h3 id="clear-all-heading">Clear all cloud data</h3><p className="account-note">Permanently deletes everything synced to your account. Data in your browser is not affected.</p></div>
+                <button type="button" className="account-button cloud-danger" data-clear-all disabled={storage.empty}>Clear all…</button>
+                <p className="account-feedback" data-clear-all-feedback role="status" aria-live="polite" />
+              </section>
+            </div>
             <div id="cloud-devices" data-workspace-panel="devices" hidden className="account-groups">
               <DeviceGroup id="devices-heading" title="Signed-in devices" description="Signing out a device stops future sync. Data already on it stays there." aside={<span className="account-note" data-account-session-count />}>
                 <div className="account-session-list" data-account-sessions aria-busy="true"><p className="account-session-status" role="status">Loading your devices…</p></div>
@@ -281,6 +298,19 @@ export function accountPage(
             </div>
             <p className="cloud-footnote"><span data-workspace-footnote>Changes here update a device’s cloud backup. To use them on your desktop, restore it in Preferences → Sync.</span> <a href="/docs#sync">How sync works</a></p>
           </div>
+          <dialog className="cloud-dialog" data-clear-dialog aria-labelledby="clear-title" aria-describedby="clear-description">
+            <h2 id="clear-title" data-clear-title />
+            <p id="clear-description" data-clear-description />
+            <div className="cloud-dialog-notes">
+              <div><h3>Your browser data is safe</h3><p>Nothing is deleted from Kudium Browser on your devices.</p></div>
+              <div><h3>Turn off sync first</h3><p>On each device, open Preferences → Sync and turn off <span data-clear-options />. Otherwise your browser can upload the data again.</p></div>
+            </div>
+            <p className="account-feedback" data-error="true" data-clear-feedback role="alert" />
+            <div className="cloud-dialog-actions">
+              <button type="button" className="account-button" data-clear-cancel autoFocus>Cancel</button>
+              <button type="button" className="account-button cloud-danger" data-clear-confirm />
+            </div>
+          </dialog>
           <template data-protected-icon><LockKeyhole size={13} strokeWidth={2} /></template>
         </section>
       </main>

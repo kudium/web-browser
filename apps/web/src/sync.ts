@@ -1,9 +1,17 @@
-import { and, eq, gt, asc, sql } from 'drizzle-orm';
+import { and, eq, gt, asc, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { accounts, records, changes } from './schema';
 import type { Database } from './db';
 import type { Envelope } from './validation';
 export const quotas = { bytes: 64 * 1024 * 1024, historyBytes: 256 * 1024 * 1024, records: 10000, changes: 100000 };
+/** Every device needs these to read its backups, so clearing data from the website must keep them. */
+export const accountKeyRecords = ['account_managed_key_v1', 'account_key_check_v1'];
+export interface SyncRevision {
+  /** New envelope for each changed record; null removes it. */
+  changes: Map<string, Envelope | null>;
+  /** Earlier versions of these records are erased, so cleared data does not stay in history. */
+  forget: (id: string) => boolean;
+}
 export function cursorFor(account: string, revision: number) { return Buffer.from(JSON.stringify([account, revision])).toString('base64url'); }
 export function parseCursor(value: string | undefined, account: string): number {
   if (!value) return 0;
@@ -43,6 +51,44 @@ export function syncStore(db: Database) {
       const [row] = await db.select().from(records).where(and(eq(records.accountId, account), eq(records.id, id)));
       if (!row) throw new HTTPException(404, { message: 'record_not_found' });
       return row;
+    },
+    /** Live backups the account page shows. Large personal chunks are read only through their manifest. */
+    async backups(account: string) {
+      return db.select().from(records).where(and(eq(records.accountId, account), isNotNull(records.envelope), sql`${records.id} ~ '^(device|notes|passwords|personal)_'`)).orderBy(asc(records.id));
+    },
+    /** What the person has stored: deleted records and account keys are bookkeeping, not their data. */
+    async usage(account: string) {
+      const [row] = await db.select({ usedBytes: sql<number>`coalesce(sum(${records.bytes}), 0)::int`, recordCount: sql<number>`count(*)::int` }).from(records).where(and(eq(records.accountId, account), isNotNull(records.envelope), notInArray(records.id, accountKeyRecords)));
+      return { ...row, quotas };
+    },
+    /** Apply several removals or rewrites at once. Never blocked by quota: it only frees storage. */
+    async revise(account: string, plan: (live: { ids: string[]; read: (id: string) => Promise<Envelope> }) => Promise<SyncRevision>) {
+      await ensure(account);
+      return db.transaction(async tx => {
+        const [owner] = await tx.select().from(accounts).where(eq(accounts.id, account)).for('update');
+        const rows = await tx.select({ id: records.id, live: sql<boolean>`${records.envelope} is not null` }).from(records).where(eq(records.accountId, account));
+        const read = async (id: string) => {
+          const [row] = await tx.select({ envelope: records.envelope }).from(records).where(and(eq(records.accountId, account), eq(records.id, id)));
+          if (!row?.envelope) throw new Error('Sync record is missing');
+          return row.envelope;
+        };
+        const revision = await plan({ ids: rows.filter(row => row.live).map(row => row.id), read });
+        let next = owner.revision;
+        for (const [id, envelope] of revision.changes) {
+          next += 1;
+          const bytes = envelope ? Buffer.byteLength(JSON.stringify(envelope)) : 0;
+          await tx.insert(records).values({ accountId: account, id, revision: next, envelope, bytes }).onConflictDoUpdate({ target: [records.accountId, records.id], set: { revision: next, envelope, bytes, updatedAt: new Date() } });
+          await tx.insert(changes).values({ accountId: account, revision: next, recordId: id, envelope });
+        }
+        // Offline devices still receive the latest event of every record, which is all they need.
+        const forget = [...new Set([...rows.map(row => row.id), ...revision.changes.keys()])].filter(revision.forget);
+        for (let index = 0; index < forget.length; index += 1000)
+          await tx.delete(changes).where(and(eq(changes.accountId, account), inArray(changes.recordId, forget.slice(index, index + 1000)), sql`${changes.revision} < (select r.revision from sync_records r where r.account_id = ${account} and r.id = ${changes.recordId})`));
+        const [stored] = await tx.select({ usedBytes: sql<number>`coalesce(sum(${records.bytes}), 0)::int`, recordCount: sql<number>`count(*)::int` }).from(records).where(eq(records.accountId, account));
+        const [history] = await tx.select({ historyBytes: sql<number>`coalesce(sum(octet_length(${changes.envelope}::text)), 0)::int`, changeCount: sql<number>`count(*)::int` }).from(changes).where(eq(changes.accountId, account));
+        await tx.update(accounts).set({ revision: next, ...stored, ...history }).where(eq(accounts.id, account));
+        return revision.changes.size;
+      });
     },
     async write(account: string, id: string, expected: number, envelope: Envelope | null) {
       await ensure(account);

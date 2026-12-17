@@ -123,6 +123,21 @@ test('a button the server renders disabled can be enabled by its script', () => 
   expect(markup).toMatch(/<button[^>]*disabled=""[^>]*data-device-approve|<button[^>]*data-device-approve[^>]*disabled=""/);
   expect(markup).not.toContain('data-disabled');
 });
+test('every data page can be cleared and the warning says what to turn off and what is safe', () => {
+  const full = accountPage('', '', { usedBytes: 25, recordCount: 1, quotas: { bytes: 100 } });
+  expect(full).toContain('data-data-clear');
+  expect(full).toMatch(/<button[^>]*data-clear-all[^>]*>Clear all…/);
+  expect(full).toContain('Nothing is deleted from Kudium Browser on your devices.');
+  expect(full).toContain('open Preferences → Sync and turn off');
+  expect(accountPage('', '', { usedBytes: 0, recordCount: 0, quotas: { bytes: 100 } })).toMatch(/<button[^>]*data-clear-all[^>]*disabled=""|<button[^>]*disabled=""[^>]*data-clear-all/);
+  // The warning must name the sync options exactly as the browser does.
+  const settings = readFileSync(new URL('../../browser/src/browser/cloudSync.ts', import.meta.url), 'utf8') + readFileSync(new URL('../../browser/src/components/View/Settings/SyncSettings.tsx', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../public/account-data.js', import.meta.url), 'utf8');
+  for (const option of ['Personal notes', 'Spaces, folders & favorites', 'Open tabs', 'Personal details, forms & documents', 'Saved passwords', 'Kudium Browser Account']) {
+    expect(settings).toContain(option);
+    expect(client).toContain(`'${option}'`);
+  }
+});
 test('the storage bar shows its level without inline styles, which the site blocks', () => {
   const markup = accountPage('', '', { usedBytes: 25, recordCount: 1, quotas: { bytes: 100 } });
   expect(markup).toContain('<rect width="25%"');

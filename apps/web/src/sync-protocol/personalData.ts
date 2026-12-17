@@ -63,23 +63,6 @@ export function validateSyncedPersonalData(
     if (
       !item ||
       typeof item !== "object" ||
-      Object.keys(item).some(
-        (key) =>
-          ![
-            "id",
-            "title",
-            "origin",
-            "kind",
-            "scope",
-            "source",
-            "notes",
-            "document",
-            "username",
-            "password",
-            "fields",
-            "sensitive",
-          ].includes(key),
-      ) ||
       !string(item.id, 100) ||
       !/^[a-zA-Z0-9_-]+$/.test(item.id) ||
       ids.has(item.id) ||
@@ -96,9 +79,6 @@ export function validateSyncedPersonalData(
       item.fields.some(
         (field: any) =>
           !field ||
-          Object.keys(field).some(
-            (key) => !["name", "value", "secret", "aliases"].includes(key),
-          ) ||
           !string(field.name, 120) ||
           !string(field.value, 4096) ||
           typeof field.secret !== "boolean" ||
@@ -108,17 +88,11 @@ export function validateSyncedPersonalData(
               field.aliases.some((alias: unknown) => !string(alias, 120)))),
       ) ||
       (item.source &&
-        (Object.keys(item.source).some(
-          (key) => !["label", "url", "capturedAt"].includes(key),
-        ) ||
-          !string(item.source.label, 200) ||
+        (!string(item.source.label, 200) ||
           !string(item.source.capturedAt, 100) ||
           (item.source.url !== undefined && !string(item.source.url, 4096)))) ||
       (item.document &&
-        (Object.keys(item.document).some(
-          (key) => !["name", "mime", "content", "text"].includes(key),
-        ) ||
-          !string(item.document.name, 200) ||
+        (!string(item.document.name, 200) ||
           ![
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

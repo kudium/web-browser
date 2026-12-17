@@ -7,7 +7,8 @@ export interface SyncedNote {
 }
 /**
  * Backups exclude AI grants. Restored copies require the user to enable AI
- * access.
+ * access. Fields from newer browsers are kept, not rejected: one unknown field
+ * must never hide every backup, and an edit here must not drop it.
  */
 export function validateSyncedNotes(value: unknown): SyncedNote[] {
   if (!Array.isArray(value) || value.length > 1000)
@@ -18,9 +19,6 @@ export function validateSyncedNotes(value: unknown): SyncedNote[] {
     if (
       !item ||
       typeof item !== 'object' ||
-      Object.keys(item).some(
-        (key) => !['id', 'title', 'notes', 'scope', 'sensitive'].includes(key)
-      ) ||
       typeof item.id !== 'string' ||
       !/^[a-zA-Z0-9_-]{1,100}$/.test(item.id) ||
       ids.has(item.id) ||
@@ -39,13 +37,7 @@ export function validateSyncedNotes(value: unknown): SyncedNote[] {
     ids.add(item.id);
     size += item.notes.length;
     if (size > 1000000) throw new Error('Notes backup is too large.');
-    return {
-      id: item.id,
-      title: item.title,
-      notes: item.notes,
-      scope: item.scope,
-      ...(item.sensitive === undefined ? {} : { sensitive: item.sensitive }),
-    };
+    return { ...item };
   });
 }
 

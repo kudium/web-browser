@@ -20,13 +20,13 @@ import { envelopeSchema, opaqueId, targetSchema } from './validation';
 import { expectedRevision, syncStore } from './sync';
 import { latestRelease, updateAvailable, updaterManifest, releaseHistory } from './releases';
 import { useCasesPage, downloadPage, documentation, notesAndActivityDocumentation, unavailablePage, tutorialIndex, tutorialPage, releaseHistoryPage } from './pages';
-import { authPage, accountPage, accountSettingsPage, devicePage } from './account-pages';
+import { authPage, accountPage, storageSummary, accountSettingsPage, devicePage } from './account-pages';
 import { tutorials } from './tutorials';
 import { whatsNewPage } from './whats-new-page';
 import { homepage } from './home';
 import { homeImageNames } from './demo-images';
 import { privacyPage } from './privacy';
-import { managedSync, managedKeyRecord } from './managed-sync';
+import { managedSync, managedKeyRecord, clearCategories } from './managed-sync';
 import { analyticsConsentRequired } from './analytics-policy';
 import { createRelay } from './relay/routes';
 import { PostgresRelayStore } from './relay/postgres-store';
@@ -240,7 +240,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     if (!auth) return c.redirect('/sign-in');
     const session = await webSession(auth, c);
     if (!session) return c.redirect('/sign-in');
-    return c.html(accountPage(session.user.name, session.user.email, await store.status(syncAccountId(session.user.id))));
+    return c.html(accountPage(session.user.name, session.user.email, await store.usage(syncAccountId(session.user.id))));
   });
   app.get('/assets/account-relay.js', async c => { c.header('Content-Type','text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/account-relay.js',import.meta.url)).text()); });
   app.get('/assets/account-data.js', async c => { c.header('Content-Type','text/javascript; charset=utf-8'); return c.body(await Bun.file(new URL('../public/account-data.js',import.meta.url)).text()); });
@@ -254,7 +254,13 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
     if(!session)throw new HTTPException(401,{message:'unauthorized'});
     c.set('account',syncAccountId(session.user.id)); await next();
   });
-  app.get('/api/account-data/records',async c=>c.json({records:await managed!.list(c.get('account'))}));
+  app.get('/api/account-data/records',async c=>c.json(await managed!.list(c.get('account'))));
+  app.get('/api/account-data/usage',async c=>c.json(storageSummary(await store.usage(c.get('account')))));
+  app.post('/api/account-data/clear',async c=>{
+    const input=z.object({category:z.enum(clearCategories)}).strict().safeParse(await c.req.json());
+    if(!input.success)throw new HTTPException(400,{message:'invalid_request'});
+    return c.json(await managed!.clear(c.get('account'),input.data.category));
+  });
   app.post('/api/account-data/enroll',async c=>{
     const input=z.object({recoveryKey:z.string().max(64).optional()}).strict().safeParse(await c.req.json());
     if(!input.success)throw new HTTPException(400,{message:'invalid_request'});
