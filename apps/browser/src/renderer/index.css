@@ -114,6 +114,8 @@ button:disabled { cursor: default; }
     linear-gradient(140deg, color-mix(in srgb, var(--favorite-color) 22%, var(--gray-12) 28%), color-mix(in srgb, var(--favorite-color) 30%, black 45%) 42%, color-mix(in srgb, var(--favorite-color) 30%, black 45%) 65%, color-mix(in srgb, var(--favorite-color) 18%, var(--gray-12) 18%)) border-box;
   box-shadow:inset 0 0 0 1px color-mix(in srgb, black 60%, transparent), inset 0 .5px 0 color-mix(in srgb, white 10%, transparent), 0 .5px 1px var(--black-a2);
 }
+/* A clicked tile keeps its inner edge while it still has focus. */
+html[data-input-modality="pointer"] .radix-themes [data-layout=icons] .favorites-grid .sidebar-app.active:focus { box-shadow:inset 0 0 0 1px color-mix(in srgb, black 60%, transparent), inset 0 .5px 0 color-mix(in srgb, white 10%, transparent), 0 .5px 1px var(--black-a2); }
 .favorites-grid .sidebar-app.active:not([data-background-color]):is(:hover, :focus, :active) { background-color:transparent !important; }
 .favorites-grid .sidebar-app .app-icon { width: 25px; height: 25px; }
 .favorites-grid .sidebar-app .app-icon img, .favorites-grid .sidebar-app .app-icon svg { width: 21px; height: 21px; }
