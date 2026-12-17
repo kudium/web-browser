@@ -30,7 +30,7 @@ await require('esbuild').build({
     build.onResolve({filter:/browser\/client$/},()=>({path:'browser',namespace:'fixture'}));
     build.onResolve({filter:/\/BrowserRecommendations$/},()=>({path:'recommendations',namespace:'fixture'}));
     build.onLoad({filter:/^recommendations$/,namespace:'fixture'},()=>({loader:'js',contents:'export function BrowserRecommendations(){return "All tasks complete";}'}));
-    build.onLoad({filter:/.*/,namespace:'fixture'},({path:p})=>({loader:'js',contents:p==='browser'?'export const browser={nativeMenu:async()=>undefined};':`const entries=[{id:'one',noteId:'list',title:'Review the launch checklist and confirm the remaining details',today:'2026-12-13'},{id:'two',noteId:'list',title:'Send the approved design',today:'2026-12-13'}];export function useTodoEntries(){return {entries,day:'2026-12-13'};}`}));
+    build.onLoad({filter:/.*/,namespace:'fixture'},({path:p})=>({loader:'js',contents:p==='browser'?'export const browser={nativeMenu:async items=>{window.menus=(window.menus||[]).concat([items.map(i=>i.label)]);return null;}};':`const entries=[{id:'one',noteId:'list',title:'Review the launch checklist and confirm the remaining details',today:'2026-12-13'},{id:'two',noteId:'list',title:'Send the approved design',today:'2026-12-13'}];export function useTodoEntries(){return {entries,day:'2026-12-13'};}`}));
   }}],
 });
 // Optional reproduction of the pre-fix native boundary, without editing production CSS.
@@ -57,7 +57,10 @@ await app.whenReady();
     for(const width of [360,240])for(const appearance of ['light','dark']){
       window.setContentSize(width+400,500);
       fs.writeFileSync(path.join(temporary,'index.html'),`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script>window.sidebarWidth=${width};window.appearance=${JSON.stringify(appearance)}</script><script src="renderer.js"></script>`);
-      await window.loadFile(path.join(temporary,'index.html'));app.focus({steal:true});window.focus();window.webContents.focus();
+      await window.loadFile(path.join(temporary,'index.html'));
+      // Keyboard checks must not depend on which app is in front.
+      if(!window.webContents.debugger.isAttached())window.webContents.debugger.attach('1.3');await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
+      if(nativeMouse){app.focus({steal:true});window.focus();}window.webContents.focus();
       await until('document.hasFocus() && !!document.querySelector(".suggestions-widget[data-open=true]")','Widget ready');await wait(300);
       assert.equal(await evaluate('document.querySelector(".workspace-sidebar").getBoundingClientRect().width'),width,'Actual sidebar width');
       await mouseMove({x:width+50,y:20});
@@ -66,12 +69,19 @@ await app.whenReady();
       await move('.suggestion-open');const hover=await metrics();
       await capture(`${width}-${appearance}-hover`);
       assert.equal(hover.opacity,'1','Native hover reveals Complete');assert.equal(hover.pointer,'auto');assert.equal(hover.region,'no-drag','Visible widget excludes window dragging');assert(hover.fit);assert.deepEqual(hover.label,before.label,'Hover does not shrink the title');
+      const snooze=async()=>{await wait(250);return evaluate(`(()=>{const b=document.querySelector('.suggestion-snooze-overlay button'),r=b.getBoundingClientRect(),o=document.querySelector('.suggestion-open').getBoundingClientRect(),q=document.querySelector('.suggestion-queue-picker').getBoundingClientRect(),s=getComputedStyle(b);return{opacity:s.opacity,pointer:s.pointerEvents,size:[r.width,r.height],overTitle:r.left<o.right&&r.right<=q.left+1,centered:Math.abs(r.y+r.height/2-q.y-q.height/2)<=1}})()`);};
+      assert.deepEqual(await snooze(),{opacity:'1',pointer:'auto',size:[24,24],overTitle:true,centered:true},'Hover reveals Snooze over the title');
+      await mouseMove({x:width+50,y:20});assert.equal((await snooze()).opacity,'0','Snooze hides without hover');await capture(`${width}-${appearance}-idle`);
+      await move('.suggestion-snooze-overlay button');await wait(250);await capture(`${width}-${appearance}-snooze-hover`);
+      await click('.suggestion-snooze-overlay button');assert.deepEqual(await evaluate('window.menus'),[['For 1 Hour','Until Tomorrow','Until Next Week']]);
+      assert.equal(await evaluate('window.opened'),0,'Snooze does not open the task');await evaluate('document.activeElement.blur();undefined');
       await click('.suggestion-complete-overlay');await until('window.changes.length===1','Native click completes task');
       assert.equal(await evaluate('window.opened'),0,'Completion does not open the task');
       assert.deepEqual(await evaluate('window.changes[0]'),{action:'todoChange',id:'list',taskId:'one',change:'complete',scope:undefined});
       await evaluate('document.activeElement.blur();undefined');await move('.sidebar-navigation');assert.equal((await metrics()).opacity,'1','Pending Complete stays visible without hover');assert.equal((await metrics()).disabled,true);await capture(`${width}-${appearance}-pending`);
       await evaluate('window.fail();undefined');await until('!!document.querySelector("[role=alert]")','Save error remains actionable');await capture(`${width}-${appearance}-error`);
       await evaluate('document.querySelector(".suggestion-open").focus();undefined');window.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await until('document.activeElement.matches(".suggestion-complete-overlay:focus-visible")','Tab reaches Complete with keyboard focus');assert.equal((await metrics()).opacity,'1','Keyboard focus reveals Complete');assert.notEqual(await evaluate('getComputedStyle(document.activeElement).boxShadow'),'none','Shared visible keyboard highlight');await capture(`${width}-${appearance}-focus`);
+      window.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await until('document.activeElement.matches(".suggestion-snooze-overlay button:focus-visible")','Tab then reaches Snooze');await wait(250);await capture(`${width}-${appearance}-snooze-focus`);await evaluate('document.querySelector(".suggestion-complete-overlay").focus();undefined');
       window.webContents.sendInputEvent({type:'keyDown',keyCode:'Space'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Space'});await until('window.changes.length===2','Keyboard completion retries');
       await evaluate('window.finish();undefined');await until('document.querySelector(".suggestion-open").textContent.includes("Send the approved design")','Completion advances to next task');
       await click('.suggestion-complete-overlay');await until('window.changes.length===3','Next task can complete');await evaluate('window.finish();undefined');await until('!document.querySelector(".suggestion-complete-overlay")','Completed tasks leave the widget');

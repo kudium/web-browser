@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@radix-ui/themes';
 import {
   Check,
+  Clock,
   ExternalLink,
   Mail,
   Phone,
@@ -20,7 +21,12 @@ import {
 } from '../../browser/todos';
 import { browser } from '../../browser/client';
 import { useSuggestionSnoozes } from '../../utils/suggestionSnoozes';
-import { SuggestionMenu, type SuggestionActions } from './SuggestionMenu';
+import {
+  SuggestionMenu,
+  SuggestionMenuButton,
+  type SuggestionAction,
+  type SuggestionActions,
+} from './SuggestionMenu';
 import { PanelPopoverContent } from './PanelDialog';
 import { BrowserRecommendations } from './BrowserRecommendations';
 import { useTodoEntries } from './useTodoEntries';
@@ -228,7 +234,7 @@ export function ActionSuggestions({
     setError('');
   };
   const skip = count > 1 ? [{ label: 'Show Next', run: next }] : [];
-  const taskActions = (item: TodoEntry): SuggestionActions => {
+  const snoozeActions = (item: TodoEntry): SuggestionAction[] => {
     const inDays = (days: number) => {
       const date = new Date();
       date.setDate(date.getDate() + days);
@@ -242,6 +248,17 @@ export function ActionSuggestions({
         run: () => changeTask(item, 'schedule', localDay(date)),
       };
     };
+    return [
+      {
+        label: 'For 1 Hour',
+        sublabel: 'Stays in Today',
+        run: () => snooze(taskKey(item), Date.now() + HOUR),
+      },
+      { label: 'Until Tomorrow', ...inDays(1) },
+      { label: 'Until Next Week', ...inDays(7) },
+    ];
+  };
+  const taskActions = (item: TodoEntry): SuggestionActions => {
     const copy = (text: string) => () =>
       run(() => navigator.clipboard.writeText(text));
     return [
@@ -251,18 +268,7 @@ export function ActionSuggestions({
         ...skip,
       ],
       [
-        {
-          label: 'Snooze',
-          actions: [
-            {
-              label: 'For 1 Hour',
-              sublabel: 'Stays in Today',
-              run: () => snooze(taskKey(item), Date.now() + HOUR),
-            },
-            { label: 'Until Tomorrow', ...inDays(1) },
-            { label: 'Until Next Week', ...inDays(7) },
-          ],
-        },
+        { label: 'Snooze', actions: snoozeActions(item) },
         {
           label: 'Remove From Today',
           sublabel: 'Stays in its note',
@@ -388,6 +394,17 @@ export function ActionSuggestions({
                     'Run'
                   )}
                 </button>
+                {task && (
+                  <span className="suggestion-snooze-overlay">
+                    <SuggestionMenuButton
+                      label="Snooze"
+                      actions={() => snoozeActions(task)}
+                      disabled={busy}
+                    >
+                      <Clock size={14} />
+                    </SuggestionMenuButton>
+                  </span>
+                )}
                 {count > 1 && (
                   <Popover.Root open={picker} onOpenChange={setPicker}>
                     <Popover.Trigger>

@@ -188,6 +188,21 @@ test('snoozing to a day moves the task, and Remove From Today clears its day', a
   expect(screen.getByText('Discover fallback')).toBeInTheDocument();
 });
 
+test('the Snooze button opens only the snooze options, built when pressed', async () => {
+  show();
+  expect(browser.nativeMenu).not.toHaveBeenCalled();
+  let shown: NativeMenuItem[] = [];
+  jest.mocked(browser.nativeMenu).mockImplementationOnce(async (items) => {
+    shown = items;
+    return (items[0] as { id: string }).id;
+  });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Snooze' })); });
+  expect(labels(shown)).toEqual(['For 1 Hour', 'Until Tomorrow', 'Until Next Week']);
+  expect(screen.queryByText('First')).not.toBeInTheDocument();
+  expect(screen.getByText('Second')).toBeInTheDocument();
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange' }));
+});
+
 test('deleting asks first', async () => {
   jest.mocked(browser.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   show();

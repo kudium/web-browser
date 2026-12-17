@@ -1,5 +1,14 @@
-import { createContext, useContext, type ReactNode } from 'react';
-import { NativeContextMenu as Menu } from './NativeContextMenu';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from 'react';
+import {
+  NativeContextMenu as Menu,
+  showNativeContextMenu,
+} from './NativeContextMenu';
 
 export interface SuggestionAction {
   label: string;
@@ -34,6 +43,45 @@ const items = (actions: SuggestionAction[]): ReactNode[] =>
       </Menu.Item>
     ),
   );
+
+/** A shortcut to some of a suggestion's actions, also built only when opened. */
+export function SuggestionMenuButton({
+  label,
+  actions,
+  disabled,
+  children,
+}: {
+  label: string;
+  actions: () => SuggestionAction[];
+  disabled: boolean;
+  children: ReactNode;
+}) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className="chrome-icon-button workspace-row-action"
+      aria-label={label}
+      aria-haspopup="menu"
+      title={label}
+      disabled={disabled}
+      onClick={() => {
+        showNativeContextMenu(
+          <Menu.Content>{items(actions())}</Menu.Content>,
+          () => mounted.current,
+        ).catch(() => {});
+      }}
+    >
+      {children}
+    </button>
+  );
+}
 
 /**
  * Every suggestion says what can be done with it: `actions` is required, so a

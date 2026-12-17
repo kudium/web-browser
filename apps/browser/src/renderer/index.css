@@ -6525,6 +6525,16 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
 .action-suggestions .recommendation-card:focus-within .suggestion-complete-overlay,
 .action-suggestions .suggestion-task-actions > .suggestion-complete-overlay:disabled { opacity:1; pointer-events:auto; }
 @media (hover:none) { .action-suggestions .suggestion-task-actions > .suggestion-complete-overlay { opacity:1; pointer-events:auto; } }
+/* Snooze floats over the end of the title from a zero-width anchor, so nothing moves. */
+.action-suggestions .suggestion-snooze-overlay { --sidebar-action-size:24px; position:relative; width:0; height:24px; margin-right:-2px; }
+.action-suggestions .suggestion-snooze-overlay > button { position:absolute; top:0; right:0; display:inline-flex; align-items:center; justify-content:center; color:var(--gray-11); opacity:0; pointer-events:none; }
+.action-suggestions .suggestion-snooze-overlay > button:is(:hover,:focus-visible) { background:var(--gray-a3); color:var(--gray-12); }
+.action-suggestions .recommendation-card:is(:hover,:focus-within) .suggestion-snooze-overlay > button { opacity:1; pointer-events:auto; }
+.action-suggestions .recommendation-card:is(:hover,:focus-within) .suggestion-main:has(.suggestion-snooze-overlay) .suggestion-open strong { mask-image:linear-gradient(to left,transparent 14px,black 34px); }
+@media (hover:none) {
+  .action-suggestions .suggestion-snooze-overlay > button { opacity:1; pointer-events:auto; }
+  .action-suggestions .suggestion-main:has(.suggestion-snooze-overlay) .suggestion-open strong { mask-image:linear-gradient(to left,transparent 14px,black 34px); }
+}
 
 /* Task text shares the Notes typeface, including when captured links wrap it. */
 .todo-row .todo-content .todo-rich-text > .todo-title { display:block; width:100%; min-height:28px; margin:0; padding:5px 0; border:0; border-radius:0; background:transparent; color:var(--gray-12); font:inherit; font-size:var(--note-font-size,14px); line-height:1.5; box-shadow:none; resize:none; field-sizing:content; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }

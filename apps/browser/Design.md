@@ -174,6 +174,9 @@ hover and check the transparent primary button. Functional tests alone cannot
 detect a nested focus background or a shortened label. See `AIWorkingTabsBadge`
 and the shared row-action rules in `src/renderer/index.css` for the current pattern.
 
+Task suggestions show Complete over the task icon and Snooze over the end of the title
+on hover or keyboard focus, without moving the title. Snooze opens the same native
+options as the card's context menu, built only when pressed.
 The space Suggestions widget owns one native no-drag boundary on its visible
 surface. Its layout-only native menu wrapper cannot provide that boundary.
 Preserve this exclusion when resetting descendant drag metadata, and keep the
