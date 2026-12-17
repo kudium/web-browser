@@ -1,63 +1,80 @@
-/* Radix Themes owns control appearance. Kudium supplies layout and code typography. */
-.radix-themes { --default-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-.hooks-library .rt-TextFieldRoot { width: 100%; min-width: 0; }
-.hooks-library .rt-TextFieldInput { width: 100%; min-width: 0; }
-.hooks-library .rt-TextAreaRoot { width: 100%; resize: vertical; }
-.hooks-library .hook-source-label .rt-TextAreaInput,
-.hooks-library [data-action-source].rt-TextAreaInputRoot { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.7; }
-.ui-native-select { position: relative; }
-.ui-native-select select { appearance: none; cursor: pointer; padding-right: 40px; }
-.ui-select-chevron { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--gray-11); pointer-events: none; }
-.hooks-library .ui-checkbox { appearance: auto; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--accent-9); }
-.hooks-library [data-hook-action] fieldset { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; margin: 0; }
-.hooks-library [data-hook-action] fieldset legend { float: none; font-size: 12px; margin-bottom: 10px; }
-.hooks-library [data-hook-action] fieldset label { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--gray-5); border-radius: var(--radius-2); background: var(--color-panel-solid); }
-.hooks-library [data-hook-action] { background: var(--color-panel-solid); padding: 0; margin: 0 0 12px; }
-.hooks-library [data-remove-action] { margin: 0 12px 12px; }
-.hooks-library .rt-Button { font-family: var(--default-font-family); cursor: pointer; }
-.hooks-library .rt-Button[hidden] { display: none; }
-.hooks-library .hook-action-toolbar .rt-Button { height: var(--space-7); }
-.hooks-library .hook-license-confirm { display: flex; flex-direction: row; align-items: flex-start; }
-.hooks-library .hook-import-file input[type=file] { display: block; }
-
-.hooks-library .hook-publish-actions > .rt-Button { margin-left: auto; flex-shrink: 0; }
-.hooks-library .hook-install-card > .rt-Button { width: 100%; }
-.hooks-library .rt-Button[aria-pressed="true"] { color: var(--accent-11); background: var(--accent-3); }
-@media (max-width: 650px) {
-  .hooks-library .hook-publish-actions > .rt-Button { width: 100%; margin-left: 0; }
-  .hooks-library .rt-Button { min-height: 44px; }
+/* Kudium's web kit. Radix Themes draws the controls; this file sets the brand
+   tokens and the few shared pieces Radix does not have. See docs/web-ui.md. */
+.radix-themes {
+  --default-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* One teal for the whole site: Radix's brighter teal never appears next to ours. */
+  --teal-9: #2f7d78;
+  --teal-10: #286e6a;
+  --teal-11: #286e6a;
+  --teal-contrast: #fff;
+  --ui-ink: #1d1d1f;
+  --ui-muted: #6e6e73;
+  --ui-fill: #f5f5f7;
+  --ui-fill-hover: #ececef;
+  --ui-line: #e5e5ea;
+  --ui-field-line: #d2d2d7;
+  --ui-radius: 18px;
+  --ui-focus: 0 0 0 4px rgb(47 125 120 / 18%);
 }
 
-/* CodeMirror: the same editing engine as the desktop app. */
-.hook-code-editor { min-width: 0; border: 1px solid var(--gray-6); border-radius: var(--radius-3); overflow: hidden; background: #fff; }
-.hook-code-toolbar, .hook-code-status { background: var(--gray-2); color: var(--gray-11); font-size: 11px; padding: 10px 12px; }
-.hook-code-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--gray-5); }
-.hook-code-status { border-top: 1px solid var(--gray-5); }
-.hook-code-editor .cm-editor { font-size: 12px; color: #24272d; }
-.hook-code-editor .cm-scroller { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.7; min-height: 250px; max-height: 480px; overflow: auto; }
-.hook-code-editor .cm-content { padding: 12px 0; }
-.hook-code-editor .cm-gutters { background: var(--gray-2); color: var(--gray-9); border-right: 1px solid var(--gray-5); }
-.hook-code-editor .cm-activeLine, .hook-code-editor .cm-activeLineGutter { background: #edf6f5; }
-.hook-code-editor:focus-within { outline: 2px solid var(--accent-8); outline-offset: 2px; }
-.hook-code-editor .cm-focused { outline: none; }
-.hook-stage-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-.hooks-library .hook-stage-tabs [aria-selected=true] { background: var(--accent-3); color: var(--accent-11); box-shadow: inset 0 0 0 1px var(--accent-7); }
-.hook-stage-hint, .hook-code-help { margin: 0; color: var(--gray-11); font-size: 12px; line-height: 1.6; }
-.hooks-library .hook-stage-panel { border: 0; overflow: visible; }
-.hooks-library .hook-stage-panel > summary { display: none; }
-.hooks-library .hook-stage-panel > label { padding: 0; }
-.hooks-library [data-hook-action] .hook-code-editor { margin: 0; }
-.hooks-library [hidden] { display: none !important; }
+/* Controls */
+.radix-themes .rt-Button { font-family: var(--default-font-family); font-weight: 500; letter-spacing: -.01em; cursor: pointer; transition: background-color .15s, color .15s, opacity .15s; }
+.radix-themes .rt-Button:is(a):hover { text-decoration: none; }
+.radix-themes .rt-Button.rt-r-size-3 { --button-height: 40px; height: 40px; padding: 0 18px; font-size: 15px; gap: 7px; }
+.radix-themes .rt-Button.rt-r-size-2 { height: 34px; padding: 0 14px; font-size: 13px; gap: 6px; }
+.radix-themes .rt-Button.rt-r-size-1 { height: 28px; padding: 0 11px; font-size: 12px; }
+.radix-themes .rt-Button.rt-variant-soft[data-accent-color="gray"] { background: #e8e8ed; color: var(--ui-ink); }
+.radix-themes .rt-Button.rt-variant-soft[data-accent-color="gray"]:hover { background: #dedee3; }
+.radix-themes .rt-Button:is(:disabled, [data-disabled]) { opacity: .45; cursor: default; }
+.radix-themes .rt-Button:focus-visible { outline: 2px solid var(--teal-9); outline-offset: 3px; }
+.radix-themes :is(.rt-TextFieldRoot, .rt-TextAreaRoot) { width: 100%; min-width: 0; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--ui-field-line); transition: box-shadow .15s; }
+.radix-themes .rt-TextFieldRoot { height: 44px; }
+.radix-themes .rt-TextAreaRoot { resize: vertical; }
+.radix-themes :is(.rt-TextFieldInput, .rt-TextAreaInput) { width: 100%; min-width: 0; font-size: 15px; color: var(--ui-ink); letter-spacing: -.01em; }
+/* The wrapper shows focus, so the field must not add the site-wide outline as well. */
+.radix-themes :is(.rt-TextFieldInput, .rt-TextAreaInput):focus-visible { outline: 0; }
+.radix-themes .rt-TextFieldInput { text-indent: 13px; }
+.radix-themes .rt-TextAreaInput { padding: 11px 13px; line-height: 1.5; }
+.radix-themes :is(.rt-TextFieldInput, .rt-TextAreaInput)::placeholder { color: #86868b; opacity: 1; }
+.radix-themes :is(.rt-TextFieldRoot, .rt-TextAreaRoot):focus-within { outline: 0; box-shadow: inset 0 0 0 1px var(--teal-9), var(--ui-focus); }
+.ui-native-select { position: relative; }
+.radix-themes .ui-native-select select { appearance: none; -webkit-text-fill-color: var(--ui-ink); cursor: pointer; text-indent: 0; padding: 0 36px 0 13px; }
+.ui-select-chevron { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--ui-muted); pointer-events: none; }
+.ui-checkbox { width: 17px; height: 17px; margin: 0; flex-shrink: 0; accent-color: var(--teal-9); }
+.ui-checkbox:focus-visible { outline: 2px solid var(--teal-9); outline-offset: 3px; }
 
-.hook-edit-status { color: var(--gray-11); font-size: 12px; }
+/* Segmented control */
+.ui-segmented { display: inline-flex; width: fit-content; max-width: 100%; padding: 3px; gap: 2px; border-radius: 99px; background: #e8e8ed; }
+.ui-segmented > * { appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 16px; border: 0; border-radius: 99px; background: transparent; color: #515154; font: 500 14px var(--default-font-family); letter-spacing: -.01em; white-space: nowrap; cursor: pointer; transition: color .15s, background-color .15s; }
+.ui-segmented > :hover { color: var(--ui-ink); }
+.ui-segmented > :is([aria-current="page"], [aria-selected="true"]) { background: #fff; color: var(--ui-ink); box-shadow: 0 1px 4px rgb(0 0 0 / 10%); }
+.ui-segmented > :focus-visible { outline: 2px solid var(--teal-9); outline-offset: 1px; }
 
-.hook-code-errors { border: 1px solid var(--red-7); border-radius: var(--radius-3); background: var(--red-2); color: var(--red-11); padding: 16px; white-space: pre-line; font-size: 13px; line-height: 1.7; }
-[data-hook-feedback] { white-space: pre-line; }
+/* Page heading */
+.ui-page-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 20px; }
+.ui-page-heading > div:first-child { flex: 1 1 320px; min-width: 0; }
+.ui-page-heading h1 { font-size: 40px; line-height: 1.1; font-weight: 650; letter-spacing: -.035em; }
+.ui-page-heading p { margin-top: 8px; font-size: 17px; line-height: 1.45; letter-spacing: -.015em; color: var(--ui-muted); }
+.ui-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.hook-code-editor { position:relative; }
-.hook-copy-button { position:absolute; z-index:4; top:48px; right:12px; width:auto; min-height:30px; padding:5px 12px; border:0; border-radius:8px; background:rgb(250 251 252 / 92%); color:#343b40; font:500 12px system-ui; box-shadow:0 2px 10px rgb(0 0 0 / 10%); backdrop-filter:blur(12px); cursor:pointer; opacity:0; transition:opacity .15s; }
-.hook-code-editor:is(:hover, :focus-within) .hook-copy-button { opacity:1; }
-.hook-copy-button:focus-visible { outline:2px solid var(--teal-ink); outline-offset:2px; }
-.hook-copy-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-@media (hover:none) { .hook-copy-button { opacity:1; } }
-@media (prefers-reduced-motion:reduce) { .hook-copy-button { transition:none; } }
+/* Fields and groups */
+.ui-field { display: grid; gap: 7px; min-width: 0; align-content: start; }
+.ui-field-label { font-size: 13px; font-weight: 500; color: var(--ui-ink); }
+.ui-field small { font-size: 12px; line-height: 1.5; color: var(--ui-muted); }
+.ui-field small code { padding: 1px 5px; border-radius: 5px; background: var(--ui-fill); color: var(--ui-ink); }
+.ui-group { display: grid; gap: 20px; min-width: 0; margin: 0; padding: 26px 28px 28px; border: 0; border-radius: var(--ui-radius); background: #fff; }
+.ui-group > legend { float: left; width: 100%; padding: 0; font-size: 19px; line-height: 1.3; font-weight: 600; letter-spacing: -.025em; }
+.ui-group > .ui-group-description { margin-top: -15px; font-size: 13px; line-height: 1.5; color: var(--ui-muted); }
+@media (max-width: 650px) {
+  .ui-page-heading h1 { font-size: 32px; }
+  .ui-page-heading p { font-size: 16px; }
+  .ui-group { padding: 22px 20px; }
+  /* 16px stops phones zooming into a focused field; 44px keeps touch targets comfortable. */
+  .radix-themes :is(.rt-TextFieldInput, .rt-TextAreaInput) { font-size: 16px; }
+  .radix-themes .rt-Button.rt-r-size-3 { height: 44px; }
+  .radix-themes .rt-Button.rt-r-size-2 { height: 40px; }
+  .ui-segmented > * { height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .radix-themes .rt-Button, .radix-themes :is(.rt-TextFieldRoot, .rt-TextAreaRoot), .ui-segmented > * { transition: none; }
+}

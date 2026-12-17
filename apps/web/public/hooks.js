@@ -110,7 +110,7 @@
           const name = document.createElement('span'); name.textContent = change.slug;
           const detail = document.createElement('span'); detail.className = 'hook-repository-row-meta';
           const label = document.createElement('span'); label.textContent = `v${change.version}`;
-          const badge = document.createElement('span'); badge.className = `hook-repository-status ${change.status}`;
+          const badge = document.createElement('span'); badge.className = 'hook-repository-status'; badge.dataset.status = change.status;
           badge.textContent = {created:'New',updated:'Updated',unchanged:'Unchanged'}[change.status];
           detail.append(label,badge); item.append(name,detail);
           return item;
@@ -139,6 +139,16 @@
     repository.addEventListener('submit', event => {event.preventDefault();void run(true);});
     sync.addEventListener('click', () => {void run(false);});
   }
+  // The website filter behaves like a menu: Escape and clicks elsewhere close it.
+  const popover = document.querySelector('[data-hook-popover]');
+  if (popover) {
+    popover.addEventListener('toggle', () => { if (popover.open) popover.querySelector('input').focus(); });
+    popover.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !popover.open) return;
+      event.preventDefault(); popover.open = false; popover.querySelector('summary').focus();
+    });
+    document.addEventListener('pointerdown', event => { if (popover.open && !popover.contains(event.target)) popover.open = false; });
+  }
   let loadingHooks = false;
   const more = document.querySelector("[data-hook-more]");
   if (more)
@@ -162,7 +172,7 @@
         const next = doc.querySelector("[data-hook-more]");
         if (next) {
           more.href = next.href;
-          more.textContent = "Load more hooks";
+          more.textContent = "Show more";
         } else more.remove();
       } catch {
         more.textContent = "Try loading again";
@@ -248,7 +258,9 @@
           author.textContent = comment.author.name + " · @" + comment.author.username;
           const date = document.createElement("time");
           date.textContent = new Date(comment.createdAt).toLocaleDateString();
-          meta.append(author, date);
+          const actions = document.createElement("span");
+          actions.className = "hook-comment-actions";
+          meta.append(author, date, actions);
           const text = document.createElement("p");
           text.textContent = comment.body;
           article.append(meta, text);
@@ -266,7 +278,7 @@
                 button.disabled = false;
               }
             });
-            meta.append(button);
+            actions.append(button);
           };
           if (viewer === comment.author.id) {
             action("Edit", () => {
@@ -408,15 +420,34 @@
     const uploadInput = publish.querySelector('[data-hook-images]');
     const previews = publish.querySelector('[data-image-previews]');
     const uploadFeedback = publish.querySelector('[data-image-feedback]');
+    const previewCard = publish.querySelector('[data-hook-preview]');
+    const updatePreview = () => {
+      const text = (name, fallback) => publish.elements.namedItem(name).value.trim() || fallback;
+      previewCard.querySelector('[data-preview-name]').textContent = text('name', 'Your hook');
+      previewCard.querySelector('[data-preview-description]').textContent = text('description', 'Its description appears here.');
+      const image = previewCard.querySelector('[data-preview-image]');
+      image.hidden = !screenshotKeys.length;
+      previewCard.querySelector('[data-preview-mark]').hidden = !image.hidden;
+      const src = screenshotKeys.length ? '/hook-images/' + screenshotKeys[0] + '/thumb.webp' : '';
+      if (src && image.getAttribute('src') !== src) image.src = src;
+    };
+    for (const name of ['name', 'description'])
+      publish.elements.namedItem(name).addEventListener('input', updatePreview);
+    // A browser cannot focus an invalid field inside a closed section.
+    publish.addEventListener('invalid', event => {
+      for (let section = event.target.closest('details'); section; section = section.parentElement.closest('details')) section.open = true;
+    }, true);
     const renderImages = () => {
       previews.replaceChildren();
       screenshotKeys.forEach((key,index) => {
         const card = document.createElement('div');
         const image = document.createElement('img');image.src='/hook-images/'+key+'/thumb.webp';image.alt='Screenshot '+(index+1);
-        const remove = document.createElement('button');remove.type='button';remove.textContent='Remove';remove.setAttribute('aria-label','Remove screenshot '+(index+1));
+        const remove = document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Remove screenshot '+(index+1));
         remove.onclick=()=>{if(uploading)return;screenshotKeys=screenshotKeys.filter(k=>k!==key);renderImages();};
         card.append(image,remove);previews.append(card);
       });
+      uploadInput.closest('label').hidden = screenshotKeys.length >= 3;
+      updatePreview();
     };
     renderImages();
     uploadInput.addEventListener('change',async()=>{
@@ -438,13 +469,14 @@
       finally{uploading=false;uploadInput.disabled=false;uploadInput.value='';publish.querySelectorAll('button[type=submit]').forEach(b=>b.disabled=false);}
     });
     const targets = publish.elements.namedItem("sites");
-    const applicability = publish.elements.namedItem("applicability");
     const updateTargets = () => {
-      const general = applicability.value === "general";
+      const general = publish.elements.namedItem("applicability").value === "general";
       targets.required = !general;
       targets.closest("label").hidden = general;
     };
-    applicability.addEventListener("change", updateTargets);
+    publish.addEventListener("change", (event) => {
+      if (event.target.name === "applicability") updateTargets();
+    });
     updateTargets();
 
     const actionsSection = publish.querySelector('[data-hook-actions]');
@@ -562,8 +594,8 @@
           actionList.querySelectorAll("[data-code-editor]").forEach(field => field.dispatchEvent(new Event("hook-editor-destroy")));
           actionList.replaceChildren();
           (pkg.actions || []).forEach(addAction);
-          actionsSection.open = !!pkg.actions?.length;
           updateTargets();
+          updatePreview();
           feedback(raw.manifestVersion === 1 ? "Manifest loaded. Review it before publishing under your account." : "Package loaded. Review it before publishing.");
         } catch (e) {
           feedback(e.message);

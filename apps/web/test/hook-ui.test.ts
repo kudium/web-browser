@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
-import { hookPublishPage } from '../src/hook-pages';
+import { hookIndexPage, hookPublishPage } from '../src/hook-pages';
 import { Button } from '../src/components/web-ui';
 import { createApp } from '../src/app';
 import type { Database } from '../src/db';
@@ -13,7 +13,7 @@ test('hook editor preserves native form fields inside Radix controls', () => {
   expect(html).toContain('/assets/radix-themes.css?v=');
   expect(html).toContain('rt-TextFieldRoot');
   expect(html).toMatch(/<input[^>]*name="name"/);
-  expect(html).toMatch(/<select[^>]*name="applicability"/);
+  expect(html).toMatch(/<input[^>]*type="radio"[^>]*name="applicability"[^>]*checked=""[^>]*value="site"/);
   expect(html).toMatch(/<textarea[^>]*name="after"/);
   expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*data-action-context/);
   expect(html).toContain('data-hook-button-template');
@@ -52,4 +52,27 @@ test('editor assets bundle locally and inline editor styles use a per-response C
   expect(bundle.status).toBe(200);
   expect(bundle.headers.get('Content-Type')).toContain('javascript');
   expect(await bundle.text()).toContain('hook-source-replaced');
+});
+
+
+test('only links inside sentences underline on hover', async () => {
+  const app = createApp({ db: {} as Database, assetOrigins: [] });
+  for (const path of ['/assets/site.css', '/assets/hooks.css', '/assets/ui.css', '/assets/home.css', '/assets/whats-new.css']) {
+    const css = await (await app.request(path)).text();
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selector, body]) => selector.includes(':hover') && /text-decoration:\s*underline/.test(body))
+      .map(([, selector]) => selector.trim());
+    expect(rules).toEqual(path === '/assets/site.css' ? ['p a:not([class]):hover'] : []);
+  }
+});
+
+test('marketplace filters keep the search and leave defaults out of links', () => {
+  const html = hookIndexPage({ items: [], nextCursor: undefined } as unknown as Parameters<typeof hookIndexPage>[0], { q: 'reader', kind: 'site', site: 'github.com', sort: 'trending' });
+  expect(html).toContain('href="/hooks?q=reader&amp;kind=general&amp;sort=trending"');
+  expect(html).toContain('href="/hooks?q=reader&amp;kind=site&amp;sort=trending"');
+  expect(html).toContain('aria-label="Stop filtering by github.com"');
+  expect(html).toMatch(/<input[^>]*type="hidden"[^>]*name="kind"[^>]*value="site"/);
+  const plain = hookIndexPage({ items: [], nextCursor: undefined } as unknown as Parameters<typeof hookIndexPage>[0], { q: '', kind: 'all', site: '' });
+  expect(plain).toContain('href="/hooks?kind=general"');
+  expect(plain).not.toContain('data-hook-popover');
 });

@@ -61,11 +61,13 @@ function mount(field: HTMLTextAreaElement) {
   const mode = field.dataset.codeEditor!;
   const root = field.closest<HTMLElement>('.rt-TextAreaRoot')!;
   const host = document.createElement('div'); host.className = 'hook-code-editor';
-  const toolbar = document.createElement('div'); toolbar.className = 'hook-code-toolbar';
-  const language = document.createElement('span'); language.textContent = mode === 'css' ? 'CSS' : mode === 'action' ? 'JavaScript · Action handler' : 'JavaScript';
-  const status = document.createElement('div'); status.className = 'hook-code-status';
+  const footer = document.createElement('div'); footer.className = 'hook-code-footer';
+  const language = document.createElement('span'); language.textContent = mode === 'css' ? 'CSS' : 'JavaScript';
+  const status = document.createElement('span');
   const label = mode === 'action' ? 'Action handler code' : `${field.name} code`;
   const limit = field.maxLength > 0 ? field.maxLength : 20000;
+  // The length only matters as it nears the limit.
+  const position = (line: number, column: number, length: number) => `Line ${line}, column ${column}` + (length > limit * 0.8 ? ` · ${(limit - length).toLocaleString()} characters left` : '');
   const view = new EditorView({ parent: host, state: EditorState.create({ doc: field.value, extensions: [
     basicSetup, lintGutter(), linter(current => {
       const source = current.state.doc.toString();
@@ -86,7 +88,7 @@ function mount(field: HTMLTextAreaElement) {
         field.dispatchEvent(new Event('input', { bubbles: true }));
       }
       const line = update.state.doc.lineAt(update.state.selection.main.head);
-      status.textContent = `Ln ${line.number}, Col ${update.state.selection.main.head - line.from + 1} · ${update.state.doc.length.toLocaleString()} / ${limit.toLocaleString()} characters`;
+      status.textContent = position(line.number, update.state.selection.main.head - line.from + 1, update.state.doc.length);
     }),
   ] }) });
   const copyStatus = document.createElement('span');
@@ -103,8 +105,8 @@ function mount(field: HTMLTextAreaElement) {
   copy.setAttribute('aria-label', `Copy ${label}`);
   host.append(copy, copyStatus);
   views.set(field, view);
-  toolbar.append(language); host.prepend(toolbar); host.append(status);
-  status.textContent = `Ln 1, Col 1 · ${field.value.length.toLocaleString()} / ${limit.toLocaleString()} characters`;
+  footer.append(language, status); host.append(footer);
+  status.textContent = position(1, 1, field.value.length);
   root.hidden = true; root.after(host);
   field.addEventListener('hook-source-replaced', () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: field.value } }));
   field.addEventListener('hook-editor-destroy', () => { view.destroy(); host.remove(); views.delete(field); });
@@ -113,8 +115,8 @@ function mount(field: HTMLTextAreaElement) {
 if (form) {
   let changed = false;
   let publishing = false;
-  const editStatus = document.createElement('span'); editStatus.className = 'hook-edit-status'; editStatus.setAttribute('role', 'status'); editStatus.textContent = 'Ready to edit';
-  form.querySelector('.hook-publish-actions')!.prepend(editStatus);
+  const editStatus = document.createElement('span'); editStatus.className = 'hook-edit-status'; editStatus.setAttribute('role', 'status'); 
+  form.querySelector('.hook-publish-actions')!.append(editStatus);
   form.addEventListener('input', () => { changed = true; editStatus.textContent = 'Unsaved changes'; });
   form.addEventListener('submit', () => { publishing = true; });
   // Failed publishing restores the unload warning without blocking the success redirect.
@@ -148,13 +150,13 @@ if (form) {
   const panels = [...stages.querySelectorAll<HTMLDetailsElement>(':scope > details')];
   const names = ['Before load', 'After load', 'CSS'];
   const hints = [
-    'Runs when the document is created. Async work does not pause website scripts.',
-    'Runs after resources finish loading and on navigation within the page.',
-    'Applied at document start and on route changes.',
+    'Runs as the page opens, before its own content appears.',
+    'Runs once the page has loaded, and again when it changes page without reloading.',
+    'Applied from the start, so the page never flashes its old look.',
   ];
-  const tabs = document.createElement('div'); tabs.className = 'hook-stage-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Code stage');
+  const tabs = document.createElement('div'); tabs.className = 'ui-segmented'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Code stage');
   const hint = document.createElement('p'); hint.className = 'hook-stage-hint';
-  const help = document.createElement('p'); help.id = 'hook-code-help'; help.className = 'hook-code-help'; help.textContent = 'Tab to indent · Esc then Tab to leave · ⌘/Ctrl+Space for suggestions · ⌘/Ctrl+F to find';
+  const help = document.createElement('p'); help.id = 'hook-code-help'; help.className = 'hook-code-help'; help.textContent = 'Press Esc then Tab to leave the editor.';
   function select(index: number, focus = false) {
     panels.forEach((panel, i) => { panel.hidden = i !== index; panel.open = true; });
     [...tabs.children].forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === index)); (tab as HTMLElement).tabIndex = i === index ? 0 : -1; });
@@ -163,7 +165,7 @@ if (form) {
     views.forEach(view => view.requestMeasure());
   }
   panels.forEach((panel, i) => {
-    const tab = button(names[i], () => select(i)); tab.id = `hook-stage-tab-${i}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `hook-stage-panel-${i}`);
+    const tab = document.createElement('button'); tab.type = 'button'; tab.textContent = names[i]; tab.addEventListener('click', () => select(i)); tab.id = `hook-stage-tab-${i}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `hook-stage-panel-${i}`);
     panel.id = `hook-stage-panel-${i}`; panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
     panel.classList.add('hook-stage-panel'); tabs.append(tab);
     tab.addEventListener('keydown', event => {

@@ -1,13 +1,29 @@
 # Web UI controls
 
-The web app uses Radix UI Themes 3, matching the desktop browser: teal accent,
-gray neutrals, large radii, a solid panel background and system typography.
+The web app uses Radix UI Themes 3 for its controls, with system typography.
 `Layout` supplies the theme and serves package CSS locally with a content version.
-`public/ui.css` contains layout integration; component appearance belongs to Radix.
+`public/ui.css` is the kit: brand tokens, control sizes and the few shared pieces
+Radix does not have. `src/components/web-ui.tsx` holds the matching components.
 
-Hooks pages use `src/components/web-ui.tsx` for buttons and fields. Import these
-controls for new forms rather than adding unstyled native buttons. Button retains
-HTML's submit default; set `type="button"` explicitly for actions such as add/remove.
+| Use | For |
+| --- | --- |
+| `Button` / `Button primary` | Neutral pill by default. One `primary` per view. |
+| `Segmented` | Switching between views. Never underlined tabs. |
+| `PageHeading` | Title, one-line description, page actions. |
+| `FormGroup` + `Field` | A titled white group, with label, control and hint. |
+
+Rules:
+
+- **Links:** only links inside sentences underline on hover. Navigation, tabs,
+  buttons, cards and list links change color or surface. A test enforces this.
+- **Color:** one teal. `ui.css` maps Radix's teal to the brand teal; use
+  `--ui-ink`, `--ui-muted`, `--ui-fill` and `--ui-line` rather than new grays.
+- **Surfaces:** white pages with gray tiles, or a gray page with white groups.
+  No borders around cards, and no card inside a card.
+- **Text:** 12px is the smallest size. Say each thing once.
+- Edit the existing rule in `hooks.css`; do not append a later override.
+
+Button retains HTML's submit default; set `type="button"` for other actions.
 
 The service renders static React markup with vanilla JavaScript enhancement, not
 a hydrated React app. Radix TextField, TextArea and Button render usable native
@@ -19,9 +35,9 @@ Dynamic comments and reports clone server-rendered control templates so their
 styles match the original page. Keep data attributes on the actual input or
 textarea, not the surrounding visual wrapper.
 
-The initial component migration covers the Hooks marketplace, publishing,
-comments and moderation. Marketing and account pages retain their existing
-custom layouts and controls within the shared theme.
+The kit covers the Hooks marketplace, hook pages, the editor, GitHub publishing,
+comments and moderation. Marketing, docs and account pages keep their own layouts
+and controls in `site.css` and have not moved to the kit yet.
 
 Validation: `bun run check`, `bun test test/hook-ui.test.ts`.
 
