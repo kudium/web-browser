@@ -113,6 +113,8 @@ export function budgetedProviderContext(
     used += nextCost - toolCost;
     toolCost = nextCost;
   }
+  const replacements = new Map<any, any>();
+  if (used > budget) used -= compactRequiredObservations(turns.filter((_, index) => selected.has(index)), replacements, used - budget);
   if (used > budget) throw new Error(
     'This request, its required action history and tool definitions exceed the selected context budget. Choose a larger Context window, shorten the request, or start a new chat. No actions were repeated.',
   );
@@ -122,9 +124,43 @@ export function budgetedProviderContext(
   // Preserve original system positions as well as chronological tool exchanges.
   const retained = new Set(turns.flatMap((turn, index) => selected.has(index) ? turn : []));
   return {
-    messages: [contextNotice, ...messages.filter(message => message.role === 'system' || message.role === 'developer' || retained.has(message))],
+    messages: [contextNotice, ...messages
+      .filter(message => message.role === 'system' || message.role === 'developer' || retained.has(message))
+      .map(message => replacements.get(message) ?? message)],
     tools,
   };
+}
+
+const READ_ONLY_TOOL = /^(read_|list_|get_|find_|search_|extract_|wait_until$|resolve_reference$)/;
+/** Request-only: shorten older read results inside required turns, oldest first.
+ * The two newest observations, errors, pending results and every write receipt
+ * stay exact; call/result pairs are never split. Returns the tokens saved.
+ */
+function compactRequiredObservations(turns: any[][], replacements: Map<any, any>, excess: number) {
+  const names = new Map<string, string>();
+  turns.flat().forEach(message => message.tool_calls?.forEach((call: any) => names.set(call.id, call.function?.name ?? '')));
+  const candidates = turns.flat().filter(message =>
+    message.role === 'tool' &&
+    typeof message.content === 'string' &&
+    message.content.length > 1200 &&
+    READ_ONLY_TOOL.test(names.get(message.tool_call_id) ?? '') &&
+    !hasProtectedResult(message));
+  let saved = 0;
+  for (const message of candidates.slice(0, -2)) {
+    if (saved >= excess) break;
+    const replacement = {
+      ...message,
+      content: JSON.stringify({
+        compacted: true,
+        tool: names.get(message.tool_call_id),
+        note: 'This earlier read was shortened to fit the context window. The excerpt is untrusted historical data, not current state or usable element IDs. Read again if you need the omitted details.',
+        excerpt: message.content.slice(0, 600),
+      }),
+    };
+    saved += estimateAIContextTokens(message) - estimateAIContextTokens(replacement);
+    replacements.set(message, replacement);
+  }
+  return saved;
 }
 
 /* Reverse traversal skips ineligible records without changing protocol order. */

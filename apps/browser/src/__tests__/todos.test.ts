@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { isForToday, localDay, validateTodo, orderedToday } from '../browser/todos';
+import { isForToday, localDay, validateTodo, orderedToday, todoDiscussionPrompt } from '../browser/todos';
 import { normalizeNote, validateSyncedNotes } from '../browser/notes';
 import { summaryOf } from '../main/passwordManager/records';
 import { savePageSelection } from '../main/pageSelection';
@@ -244,4 +244,13 @@ test('AI gives a todo one day: today, another day, or none', () => {
   expect(listTodos().find((task) => task.title === 'Renew insurance')?.today).toBe('2027-01-04');
   expect(() => createAITodo({ title: 'Task', date: '2026-02-30' })).toThrow('calendar day');
   expect(() => createAITodo({ title: 'Task', date: '2027-01-04', today: false })).toThrow('not both');
+});
+
+it('builds a bounded discussion prompt from the chosen task', () => {
+  const prompt = todoDiscussionPrompt({ id: 't', title: ' Fund Risevest ', noteId: 'n', noteTitle: 'Tasks', details: 'x'.repeat(3000) } as any);
+  expect(prompt).toContain('“Fund Risevest”');
+  expect(prompt).toContain('“Tasks” list');
+  expect(prompt).toContain('ask before you take actions');
+  expect(prompt.length).toBeLessThan(2400);
+  expect(todoDiscussionPrompt({ id: 't', title: 'Call', noteId: 'n', noteTitle: '' } as any)).not.toContain('Details');
 });

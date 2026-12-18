@@ -1205,6 +1205,14 @@ export class PasswordVault {
     return this.publicNoteSummaries(scope).filter(note => note.allowAI && !note.sensitive);
   }
 
+  /** Count only: todo lists in scope that the user has not shared with AI. */
+  hiddenAITodoLists(scope?: string) {
+    this.checkNoteAccess();
+    return this.publicNoteSummaries(scope).filter(
+      (note) => note.noteType === 'todo' && (!note.allowAI || note.sensitive),
+    ).length;
+  }
+
   aiNotes(scope?: string, todosOnly = false) {
     return this.aiNoteSummaries(scope).filter(note => !todosOnly || note.noteType === 'todo').flatMap(note => {
       const item = this.ordinaryNotes?.get

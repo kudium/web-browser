@@ -107,3 +107,15 @@ export function orderedToday(entries: TodoEntry[]): TodoEntry[] {
     .sort((a, b) => a.rank - b.rank)
     .map(({ task }) => task);
 }
+/** The user's explicit hand-off of one task to the AI composer; the user still reviews and sends it. */
+export function todoDiscussionPrompt(task: TodoEntry): string {
+  const details = (task.details || task.markdown || '').trim().slice(0, 2000);
+  return [
+    `Help me get this to-do done: “${task.title.trim().slice(0, 500)}”`,
+    task.noteTitle ? `It is in my “${task.noteTitle.slice(0, 120)}” list.` : '',
+    details ? `Details:\n${details}` : '',
+    'Suggest a short plan and the first step, then ask before you take actions or change the to-do.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}

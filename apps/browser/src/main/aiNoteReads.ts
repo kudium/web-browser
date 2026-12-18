@@ -72,8 +72,14 @@ export function listAINoteData(
     entries.push(entry);
     bytes += size;
   }
+  const hiddenLists = vault.hiddenAITodoLists(scope);
   return {
     todos: entries,
+    // Counts only, so an empty result is not mistaken for an empty list.
+    listsNotSharedWithAI: hiddenLists || undefined,
+    notice: hiddenLists
+      ? `${hiddenLists} todo ${hiddenLists === 1 ? 'list is' : 'lists are'} not shared with AI, so ${hiddenLists === 1 ? 'its' : 'their'} tasks are not included. Do not say the user's todos are empty. Ask the user to turn on Allow AI access for the list, or to use Discuss with AI on a task.`
+      : undefined,
     localToday: day,
     total: tasks.length,
     nextOffset:

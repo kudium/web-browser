@@ -17,6 +17,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { OPEN_TERMINAL_LINK } from '../../browser/terminalLinks';
+import { terminalShortcut } from '../../browser/terminalKeys';
 import {
   PanelDropdownContent,
   PanelDialogContent,
@@ -177,6 +178,22 @@ function TerminalSurface({
       }
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      const shortcut = terminalShortcut(event);
+      if (shortcut) {
+        if (event.type === 'keydown') {
+          event.preventDefault();
+          if ('scroll' in shortcut) {
+            if (shortcut.scroll === 'top') terminal.scrollToTop();
+            else terminal.scrollToBottom();
+          } else if (ready) {
+            window.electron.siteDeveloper
+              .terminal(group, { action: 'write', tab, data: shortcut.input })
+              .then(() => readyRef.current())
+              .catch(sendError);
+          }
+        }
+        return false;
+      }
       if (
         event.type === 'keydown' &&
         (event.metaKey || event.ctrlKey) &&

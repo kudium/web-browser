@@ -12,6 +12,7 @@ import {
 } from '../main/passwordManager';
 import { isGroupLocked } from '../main/groupLocks';
 import { removeSiteProfile } from '../main/siteSettings';
+import { forgetProjectTerminals } from '../main/projectTerminal';
 import type { IApp } from '../types';
 
 jest.mock('electron', () => ({
@@ -26,6 +27,7 @@ jest.mock('../main/groupLocks', () => ({
 }));
 jest.mock('../main/history', () => ({ removeProfileHistory: jest.fn() }));
 jest.mock('../main/siteSettings', () => ({ removeSiteProfile: jest.fn() }));
+jest.mock('../main/projectTerminal', () => ({ forgetProjectTerminals: jest.fn() }));
 jest.mock('../main/passwordManager', () => ({
   passwordVault: jest.fn(() => ({
     status: () => ({ initialized: false }),
@@ -107,6 +109,7 @@ it('cancellation leaves the group session and settings intact', async () => {
     expect(await f.run()).toEqual({ removed: false });
     expect(f.clear.clearStorageData).not.toHaveBeenCalled();
     expect(removeSiteProfile).not.toHaveBeenCalled();
+    expect(forgetProjectTerminals).not.toHaveBeenCalled();
     expect(showBrowserDialog).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ defaultId: 0, cancelId: 0 })
@@ -126,6 +129,7 @@ it('deletes the unique profile only after explicit confirmation', async () => {
     expect(f.clear.clearStorageData).toHaveBeenCalledTimes(1);
     expect(f.clear.clearCache).toHaveBeenCalledTimes(1);
     expect(removeSiteProfile).toHaveBeenCalledWith('work');
+    expect(forgetProjectTerminals).toHaveBeenCalledWith('["work","default"]');
   } finally {
     f.dispose();
   }

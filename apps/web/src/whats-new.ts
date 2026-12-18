@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.62', date: '2026-12-18', title: 'Terminals that remember',
+    highlights: [
+      ['Terminal tabs stay with their group', 'New terminal tabs and their folders are saved with the group. They come back after a restart and after you archive and reopen the group. Deleting a group still removes its terminal history.'],
+      ['Familiar Mac shortcuts in the terminal', 'Command-Left and Command-Right jump to the start or end of the line, Option-Left and Option-Right move by word, and Command-Delete clears to the start of the line. Command-Up and Command-Down scroll to the top or bottom.'],
+      ['Discuss a to-do with AI', 'Right-click a to-do suggestion in the sidebar and choose Discuss with AI. The chat opens with the task ready, and you can edit it before sending.'],
+      ['AI is clear about your to-dos', 'When a to-do list is not shared with AI, AI now says so instead of saying you have none. Turn on Allow AI access for the list to let AI read it.'],
+      ['Longer AI tasks', 'AI is less likely to stop with a context window error. Older page reads are shortened when space runs low, and AI reads the page again if it needs the details.'],
+    ],
+  },
+  {
     version: '1.0.61', date: '2026-12-18', title: 'A more helpful AI and a quieter sidebar',
     highlights: [
       ['AI suggests follow-ups', 'When a task needs checking later, AI offers a to-do with a link back to the tab. Click it to add it. AI can mark it done afterwards, and when it has nothing to do it can look at what is due today. Turn this off in Preferences › AI Assistant.'],

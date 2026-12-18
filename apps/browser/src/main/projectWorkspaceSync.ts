@@ -302,8 +302,9 @@ export class ProjectWorkspaceSync {
     }
     for (const key of this.fingerprints.keys())
       if (!groups.has(key)) {
+        // Keep the baseline so an archived group resumes saving when reopened
+        // instead of being treated as a fresh link that needs review.
         this.fingerprints.delete(key);
-        this.baselines.delete(key);
         this.dirty.delete(key);
       }
   }

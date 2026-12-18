@@ -309,7 +309,11 @@ it('keeps stopped tabs stopped on attach and preserves settings when locking a g
   expect(attached).toMatchObject({ running: false, height: 260, open: true });
   expect(spawn).toHaveBeenCalledTimes(1);
   manager.prune(new Set());
-  expect(manager.request('group', { action: 'list' }).tabs).toHaveLength(0);
+  manager.prune(new Set());
+  manager.prune(new Set());
+  expect(manager.request('group', { action: 'list' })).toMatchObject({ tabs: [{ id: created.selected, running: false }], height: 260 });
+  manager.prune();
+  expect(manager.request('group', { action: 'list' }).tabs).toHaveLength(1);
   manager.dispose();
 });
 it('runs a saved command in a new named terminal without writing into an existing running session', () => {
@@ -861,5 +865,43 @@ it('loads terminal declarations on the first request without spawning and preser
     terminals.request('group', { action: 'remove', tab: state.tabs[0].id });
     expect(terminals.request('group', { action: 'list' }).tabs.map(tab => tab.name)).toEqual(['Shell']);
     expect(spawn).not.toHaveBeenCalled();
+  } finally { terminals.dispose(); fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+it('keeps terminal tabs, folders and output while a group is archived and rebuilds unlinked groups from saved definitions', () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-terminal-prune-')));
+  fs.mkdirSync(path.join(folder, 'web'));
+  let linked: string | undefined = folder;
+  const terminals = new ProjectTerminals(host, () => {
+    if (!linked) throw new Error('Link a project folder first.');
+    return linked;
+  });
+  try {
+    terminals.request('group', { action: 'show' });
+    const created = terminals.request('group', { action: 'create', cwd: 'web' });
+    data('build output');
+    terminals.prune(new Set());
+    terminals.prune(new Set(['group']));
+    terminals.prune(new Set());
+    expect(pty.kill).not.toHaveBeenCalled();
+    terminals.prune(new Set());
+    terminals.prune(new Set());
+    expect(pty.kill).toHaveBeenCalledTimes(1);
+    terminals.prune(new Set());
+    expect(pty.kill).toHaveBeenCalledTimes(1);
+    terminals.prune(new Set(['group']));
+    const reopened = terminals.request('group', { action: 'attach', tab: created.selected, cols: 80, rows: 24 });
+    expect(reopened.tabs.map(tab => [tab.name, tab.cwd])).toEqual([['Shell 1', '.'], ['web', 'web']]);
+    expect(reopened).toMatchObject({ selected: created.selected, running: false, open: true });
+    expect(reopened.data).toContain('build output');
+    terminals.request('group', { action: 'open', tab: created.selected, cols: 80, rows: 24 });
+    expect(spawn).toHaveBeenLastCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({ cwd: path.join(folder, 'web') }));
+
+    fs.writeFileSync(path.join(folder, 'kudium.workspace.json'), JSON.stringify({ version: 1, terminals: terminals.definitions('group') }));
+    linked = undefined;
+    terminals.prune();
+    linked = folder;
+    const relinked = terminals.request('group', { action: 'show' });
+    expect(relinked.tabs.map(tab => [tab.name, tab.cwd, tab.running])).toEqual([['Shell 1', '.', false], ['web', 'web', false]]);
   } finally { terminals.dispose(); fs.rmSync(folder, { recursive: true, force: true }); }
 });

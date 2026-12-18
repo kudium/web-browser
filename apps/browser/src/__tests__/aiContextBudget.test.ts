@@ -77,6 +77,30 @@ it('fails explicitly rather than silently truncating required current text or ac
   ]) expect(() => budgetedProviderContext(endpoint, messages, [], 8192)).toThrow('required action history');
 });
 
+it('shortens older reads within a long run instead of failing, keeping writes, errors and recent reads exact', () => {
+  const page = (n: number) => `page ${n} `.repeat(1500);
+  const messages: any[] = [
+    { role: 'system', content: 'Policy' },
+    { role: 'user', content: 'Check my todos' },
+    ...exchange('read_page', 'r1', page(1)),
+    ...exchange('list_tabs', 'r2', page(2)),
+    ...exchange('click', 'w1', '{"clicked":true}'),
+    ...exchange('read_page', 'e1', JSON.stringify({ error: 'x'.repeat(3000) })),
+    ...exchange('read_page', 'r3', page(3)),
+    ...exchange('list_todos', 'r4', page(4)),
+  ];
+  const original = JSON.stringify(messages);
+  const result = budgetedProviderContext(endpoint, messages, [], 16384);
+  const text = (id: string) => result.messages.find((m: any) => m.tool_call_id === id)?.content;
+  expect(JSON.parse(text('r1'))).toMatchObject({ compacted: true, tool: 'read_page' });
+  expect(text('w1')).toBe('{"clicked":true}');
+  expect(text('e1')).toContain('error');
+  expect(text('r3')).toBe(page(3));
+  expect(text('r4')).toBe(page(4));
+  expect(estimateAIContextTokens(result.messages)).toBeLessThanOrEqual(16384 - 4096);
+  expect(JSON.stringify(messages)).toBe(original);
+});
+
 it('counts image content without charging base64 as text or removing it', () => {
   const image = { type: 'image_url', image_url: { url: `data:image/png;base64,${'a'.repeat(200000)}` } };
   expect(estimateAIContextTokens(image)).toBe(2048);

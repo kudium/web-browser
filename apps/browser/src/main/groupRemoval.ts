@@ -12,6 +12,7 @@ import { passwordVault, withPersonalData } from './passwordManager';
 import { removeProfileHistory } from './history';
 import { removeSiteProfile } from './siteSettings';
 import { watchIPCRequest } from './ipcRequestBinding';
+import { forgetProjectTerminals } from './projectTerminal';
 import {
   activateGroupRemovalJournal,
   removalSteps,
@@ -215,6 +216,7 @@ export function registerGroupRemoval(
           };
           let operation = journal.begin(intent);
           committed = true;
+          forgetProjectTerminals(JSON.stringify([intent.group, intent.space]));
           const steps = removalSteps(operation);
           while (operation.next < steps.length) {
             const step = steps[operation.next];

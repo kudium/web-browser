@@ -964,6 +964,20 @@ export function Main() {
       }),
     [setAIPane]
   );
+  useEffect(() => {
+    const discuss = (event: Event) => {
+      const text = (event as CustomEvent).detail;
+      if (typeof text !== 'string' || !text.trim() || text.length > 4000) return;
+      setAIMounted(true);
+      setAIPane('assistant');
+      setAIPromptRequest((previous) => ({
+        text,
+        token: (previous?.token || 0) + 1,
+      }));
+    };
+    window.addEventListener('kudiumbrowser-discuss-todo', discuss);
+    return () => window.removeEventListener('kudiumbrowser-discuss-todo', discuss);
+  }, [setAIPane]);
   useEffect(
     () =>
       window.electron.siteDeveloper?.onAskAI?.((text) => {

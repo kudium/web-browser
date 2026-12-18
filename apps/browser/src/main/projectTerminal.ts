@@ -69,6 +69,8 @@ type Workspace = {
   tabs: Session[];
 };
 const MAX_OUTPUT = 128 * 1024;
+const ABSENT_PRUNES = 3;
+const MAX_RETAINED_GROUPS = 128;
 type DirectoryCheck = {
   pty: IPty;
   timer?: ReturnType<typeof setTimeout>;
@@ -79,6 +81,7 @@ type DirectoryCheck = {
 };
 export class ProjectTerminals {
   private loadedDefinitions = new Set<string>();
+  private absent = new Map<string, number>();
   private groups = new Map<string, Workspace>();
 
   private hosts = new Set<BrowserWindow>();
@@ -304,21 +307,42 @@ export class ProjectTerminals {
       if (tab.running) this.stop(group, tab);
     });
     this.groups.delete(group);
+    this.absent.delete(group);
+    // If the group returns, rebuild its tabs from kudium.workspace.json rather than a lone new shell.
+    if (workspace)
+      this.loadedDefinitions.delete(JSON.stringify([group, workspace.folder]));
     this.save();
   }
 
   prune(present?: Set<string>) {
     this.groups.forEach((workspace, group) => {
       try {
-        if (
-          (present && !present.has(group)) ||
-          this.folderFor(group) !== workspace.folder
-        )
+        if (this.folderFor(group) !== workspace.folder) {
           this.invalidate(group);
+          return;
+        }
       } catch {
         this.invalidate(group);
+        return;
       }
+      if (!present || present.has(group)) {
+        this.absent.delete(group);
+        return;
+      }
+      // Layouts briefly omit groups while windows reload or merge; act only on a sustained absence.
+      const misses = (this.absent.get(group) || 0) + 1;
+      this.absent.set(group, misses);
+      // Archived groups keep their tabs, folders and output for when they reopen; only their shells stop.
+      if (misses === ABSENT_PRUNES)
+        workspace.tabs.forEach((tab) => {
+          if (tab.running) this.stop(group, tab);
+        });
     });
+    // Bound retained state for groups that never return, oldest first.
+    for (const group of [...this.groups.keys()]) {
+      if (this.groups.size <= MAX_RETAINED_GROUPS) break;
+      if ((this.absent.get(group) || 0) >= ABSENT_PRUNES) this.invalidate(group);
+    }
   }
 
   dispose() {
@@ -1066,6 +1090,11 @@ export class ProjectTerminals {
 }
 
 let shared: ProjectTerminals | undefined;
+/** Permanent group deletion: stop shells and erase retained tabs and output. */
+export function forgetProjectTerminals(group: string) {
+  shared?.invalidate(group);
+  shared?.flush();
+}
 export function projectTerminalDefinitions(group: string) {
   return shared?.definitions(group);
 }

@@ -415,6 +415,21 @@ it('coalesces repeated edits into one delayed save and removes deleted scripts',
   }
 });
 
+it('keeps saving a group after it is archived and reopened', async () => {
+  await link();
+  const saved = [...tabs];
+  tabs = [];
+  sync.refresh();
+  sync.flush();
+  tabs = saved;
+  tabs[0].sessionName = 'Reopened name';
+  sync.refresh();
+  sync.flush();
+  expect(readWorkspaceManifest(folder)?.group?.name).toBe('Reopened name');
+  expect(sync.notice(key())).toBeUndefined();
+  expect(sync.pending(key())).toBe(false);
+});
+
 it('keeps an existing manifest at startup and respects the project-write preference', async () => {
   await link();
   sync.dispose();

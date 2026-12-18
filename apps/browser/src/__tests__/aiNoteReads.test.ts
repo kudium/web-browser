@@ -82,6 +82,10 @@ it('excludes opt-outs and other groups, includes shared tasks, and observes revo
       (item) => item.recordId,
     ),
   ).toEqual(['shared', 'mine']);
+  const result = listAINoteData(vault, 'group:a', {}, true);
+  expect(result).toMatchObject({ listsNotSharedWithAI: 1, notice: expect.stringContaining('not shared with AI') });
+  expect(JSON.stringify(result)).not.toContain('Track private');
+  expect(listAINoteData(vault, 'group:b', {}, true)).toMatchObject({ listsNotSharedWithAI: undefined, notice: undefined });
   expect(vault.search('other', 'group:a')).toEqual([]);
   vault.save({ ...vault.edit('mine', 'group:a'), allowAI: false }, 'group:a');
   expect(

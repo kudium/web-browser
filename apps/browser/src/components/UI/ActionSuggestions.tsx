@@ -30,7 +30,7 @@ import {
 import { PanelPopoverContent } from './PanelDialog';
 import { BrowserRecommendations } from './BrowserRecommendations';
 import { useTodoEntries } from './useTodoEntries';
-import { openTodoNote } from './noteNavigation';
+import { discussTodoWithAI, openTodoNote } from './noteNavigation';
 const HOUR = 3600000;
 const copyLabels = {
   web: 'Copy Link',
@@ -265,6 +265,7 @@ export function ActionSuggestions({
       [
         { label: 'Complete', disabled: busy, run: act },
         { label: 'Open Note', run: () => openTodoNote(item.noteId, item.id) },
+        { label: 'Discuss with AI', run: () => discussTodoWithAI(item) },
         ...skip,
       ],
       [

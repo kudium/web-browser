@@ -151,12 +151,25 @@ test('a task suggestion has a menu about that task, built only when opened', asy
   expect(browser.nativeMenu).not.toHaveBeenCalled();
   const items = await choose('Email: ada@example.com', 'Hide Suggestions');
   expect(labels(items)).toEqual([
-    'Complete', 'Open Note', 'Show Next',
+    'Complete', 'Open Note', 'Discuss with AI', 'Show Next',
     'Snooze', 'For 1 Hour', 'Until Tomorrow', 'Until Next Week', 'Remove From Today',
     'Copy Task', 'Copy Email Address', 'Delete Task…', 'Hide Suggestions',
   ]);
   expect(hide).toHaveBeenCalledTimes(1);
   expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange' }));
+});
+
+test('Discuss with AI hands the task to the AI composer without changing it', async () => {
+  const discussed = jest.fn();
+  const listener = (event: Event) => discussed((event as CustomEvent).detail);
+  window.addEventListener('kudiumbrowser-discuss-todo', listener);
+  try {
+    show();
+    await choose('First', 'Discuss with AI');
+    expect(discussed).toHaveBeenCalledTimes(1);
+    expect(discussed.mock.calls[0][0]).toContain('“First”');
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'todoChange' }));
+  } finally { window.removeEventListener('kudiumbrowser-discuss-todo', listener); }
 });
 
 test('snoozing for an hour hides only the suggestion and returns it later', async () => {
