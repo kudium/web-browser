@@ -7,12 +7,12 @@ import path from 'path';
 import { hookExamples } from '../browser/hookExamples';
 
 const file = fs.readFileSync(
-  path.join(__dirname, '../main/siteDeveloper.ts'),
+  path.join(__dirname, '../main/siteDeveloperPreloadSource.ts'),
   'utf8'
 );
 const template = file.slice(
   file.indexOf('String.raw`') + 11,
-  file.indexOf('`;\nlet preloadPath')
+  file.lastIndexOf('`;')
 );
 // Autofill has its own DOM tests; this harness isolates website hook lifecycle.
 const source = new Function('installPersonalDataAutofill', 'createPersonalDataMatching', 'createAutofillPopupPlacement', 'installPageTranslation', 'pageHookBody', 'compareAutofillPriority', `return String.raw\`${template}\``)(() => {}, () => ({ score: () => 0 }), () => ({}), () => {}, pageHookBody, () => 0);

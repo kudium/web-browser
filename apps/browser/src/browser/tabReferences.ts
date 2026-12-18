@@ -11,6 +11,20 @@ export function tabDeepLink(tab: IApp, groupOnly = false): string {
   url.searchParams.set('space', tab.spaceId || 'default');
   return url.href;
 }
+/**
+ * A link the AI shows the user so they can jump to this tab, e.g. when it
+ * needs them to act there. Pass an empty title for locked groups.
+ */
+export function tabLinkMarkdown(tab: IApp, title = '', groupName = '') {
+  const clean = (value: string) => value.replace(/[\[\]\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const name = clean(title);
+  const group = clean(groupName);
+  const label = name ? `Open “${name}” in Kudium` : 'Open the tab in Kudium';
+  const url = tabDeepLink(tab);
+  // Plain words for chat apps that cannot open kudium:// links.
+  const where = group && name ? `${group} › ${name}` : group || name || undefined;
+  return { label, url, markdown: `[${label}](${url})`, ...(where ? { where } : {}) };
+}
 /** A deliberate Copy for AI action includes a bounded website recovery URL. */
 export function tabAIReference(tab: IApp): string {
   const reference = tabDeepLink(tab);

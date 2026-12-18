@@ -187,6 +187,7 @@ it('routes MCP saved-data reads by group metadata without waking or selecting a 
     personalDataScope,
     emit: select,
     passwordVault: () => vault,
+    getBrowserPreferences: () => ({ aiFollowUps: true }),
     readEnabledData: (_tab: unknown, _signal: unknown, read: () => unknown) =>
       read(),
     listAINoteData,

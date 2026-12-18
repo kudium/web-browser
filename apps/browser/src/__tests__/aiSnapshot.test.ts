@@ -51,24 +51,3 @@ it('reduces bytes while preserving actionable receipts and meaningful form state
   }
 });
 
-it('reports pending Cloudflare verification without exposing a challenge-solving action', () => {
-  document.body.innerHTML =
-    '<main>Performing security verification</main><iframe src="https://challenges.cloudflare.com/turnstile/widget"></iframe>';
-  Object.defineProperty(document.body, 'innerText', {
-    value: 'Performing security verification',
-    configurable: true,
-  });
-  const rects = jest
-    .spyOn(Element.prototype, 'getClientRects')
-    .mockReturnValue([{ width: 20 }] as any);
-  try {
-    expect(readAIPage(0).verification).toEqual(
-      expect.objectContaining({ provider: 'Cloudflare', status: 'pending' })
-    );
-    document.body.innerHTML = '<main>Normal page</main>';
-    expect(readAIPage().verification).toBeUndefined();
-  } finally {
-    rects.mockRestore();
-    delete (document.body as any).innerText;
-  }
-});

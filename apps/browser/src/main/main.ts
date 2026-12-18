@@ -319,6 +319,7 @@ export const createNewWindow = async ({
       spellcheck: true,
       webSecurity: true,
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       nodeIntegrationInWorker: false,
       webviewTag: false,

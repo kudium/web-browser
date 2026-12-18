@@ -2,7 +2,7 @@ import { aiFormFields, verifyAIForm } from '../browser/aiForm';
 import { readProjectKnowledge, projectKnowledgeMessage } from './projectKnowledge';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import { aiActivityToolMetadata, aiActivityDebugCapture } from './aiActivityDebug';
-import { AIActivityLogStore, aiTransferLogMetadata } from '../browser/aiActivityLog';
+import { AI_SENSITIVE_ACTIVITY, aiActivitySummary, aiTransferLogMetadata, type AIActivityAllowance } from '../browser/aiActivityLog';
 import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
 import { AIControllerSessions } from './aiControllerSessions';
@@ -33,6 +33,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  Notification,
   powerMonitor,
   webContents,
   WebContents,
@@ -135,6 +136,7 @@ import { AIRunCapCounter, AIRunCaps, aiRunCaps } from '../browser/aiRunCaps';
 import { AI_AUDIT_FILE, AIAuditApproval, AIAuditLog, aiAuditSince } from './aiAudit';
 import { MCPClientContext } from './mcpClients';
 import { getBrowserPreferences } from './preferences';
+import { untrustedCertificate } from './websiteCertificates';
 import { linkedProjectFolder, onProjectChanged } from './developerProject';
 import { projectFileNavigation } from './projectFileNavigation';
 import { localDocumentURL } from './localDocuments';
@@ -147,8 +149,9 @@ import { isGroupLocked } from './groupLocks';
 import { hookNotifications, hookScriptHash } from './hookNotifications';
 import { browserActivity } from './activity';
 import { emailService } from './email';
-import { createAITodo, validateAITodo } from './aiTodos';
-import { localDay } from '../browser/todos';
+import { createAITodo, updateAITodo, validateAITodo } from './aiTodos';
+import { isForToday, localDay } from '../browser/todos';
+import { aiFollowUpContext } from '../browser/aiFollowUps';
 import { EMAIL_LIMITS, isEmailAddress } from '../browser/email';
 import { browserEmailContexts } from '../browser/emailGroups';
 import { AIInputAttention } from './aiInputAttention';
@@ -170,6 +173,9 @@ import {
   AIAccessMode,
   AIAccessStatus,
   AI_ACCESS_MODES,
+  AI_FULL_ACCESS_REVIEW_CHOICE,
+  AI_FULL_ACCESS_REVIEW_DETAIL,
+  aiFullAccessReviewOffered,
   aiAccessMode,
   userTaskAccess,
   requiresAIPrivateReview,
@@ -317,6 +323,32 @@ import { readAIProviderCredentials, rememberedAIProviderCredentials, readAIProvi
 import { aiEngine, openCodeModel, bindAIEngineProject, type AIEngine } from '../browser/aiEngines';
 import { AIOpenCode } from './aiOpenCode';
 import { AIT3 } from './aiT3';
+import { AI_CHALLENGE_HANDOFF_TEXT, AI_CHALLENGE_MANUAL_HANDOFF_TEXT, AI_LOAD_FAILED_HINT, AI_NO_CHANGE_HINT, AI_STILL_LOADING_HINT, focusAIChallenge } from '../browser/aiChallenges';
+import { T3_FULL_ACCESS_CHOICE, automaticT3Decision, t3SessionAllow } from '../browser/aiT3Approvals';
+import { createAITabState } from './aiTabState';
+import { createAIHumanChecks } from './aiHumanCheck';
+import { createAIActivityRecorder } from './aiActivityRecorder';
+import {
+  readAIPageProgram,
+  readAIPage,
+  findAIElement,
+  resolveAISelector,
+  settleAIPage,
+  aiPageActionSource,
+  resolveAIPagePoint,
+  actAIPage,
+} from './aiPagePrograms';
+
+export {
+  readAIPageProgram,
+  readAIPage,
+  findAIElement,
+  resolveAISelector,
+  settleAIPage,
+  aiPageActionSource,
+  resolveAIPagePoint,
+  actAIPage,
+};
 
 // Embedders and isolated desktop fixtures prepare storage before registering AI.
 export { initializeLocalStorage } from './localStorage';
@@ -343,1052 +375,6 @@ let sharedConfiguration:
 type AIConfiguration = NonNullable<typeof sharedConfiguration>;
 const configurationListeners = new Set<() => void>();
 
-// Fixed page programs: model output is data, never executable JavaScript.
-export function readAIPage(
-  maxText = 18000,
-  wantedLabel = '',
-  wantedRole = '',
-  wantedNode?: Element,
-  allowHiddenFileInput = false
-) {
-  const labelFor = (node: Element) => {
-    const root = node.getRootNode() as Document | ShadowRoot;
-    const labelledBy = (node.getAttribute('aria-labelledby') || '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((labelId) => root.getElementById?.(labelId)?.textContent || '')
-      .join(' ')
-      .trim();
-    const labels = Array.from((node as HTMLInputElement).labels || [])
-      .map((associatedLabel) => associatedLabel.textContent || '')
-      .join(' ')
-      .trim();
-    const buttonValue =
-      node instanceof HTMLInputElement &&
-      ['button', 'submit', 'reset'].includes(node.type)
-        ? node.value
-        : '';
-    let contextualLabel = '';
-    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
-    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
-      let parent = node.parentElement;
-      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
-        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
-        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
-        if (label) contextualLabel = (label.textContent || '').trim();
-        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
-          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
-        if (contextualLabel && contextualLabel.length <= 180) break;
-        contextualLabel = '';
-      }
-    }
-    return (
-      labelledBy ||
-      node.getAttribute('aria-label') ||
-      labels ||
-      contextualLabel ||
-      buttonValue ||
-      node.getAttribute('placeholder') ||
-      node.textContent ||
-      node.getAttribute('title') ||
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
-  };
-
-  const roleFor = (node: Element) => {
-    const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0];
-    if (explicit) return explicit;
-    if (node instanceof HTMLButtonElement) return 'button';
-    if (node instanceof HTMLAnchorElement && node.hasAttribute('href'))
-      return 'link';
-    if (
-      node instanceof HTMLTextAreaElement ||
-      (node as HTMLElement).isContentEditable
-    )
-      return 'textbox';
-    if (node instanceof HTMLSelectElement)
-      return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
-    if (node instanceof HTMLInputElement) {
-      if (['button', 'submit', 'reset'].includes(node.type)) return 'button';
-      if (['checkbox', 'radio'].includes(node.type)) return node.type;
-      if (node.type === 'range') return 'slider';
-      if (node.type === 'number') return 'spinbutton';
-      if (node.type === 'search') return 'searchbox';
-      if (!['password', 'hidden', 'file'].includes(node.type)) return 'textbox';
-    }
-    return 'generic';
-  };
-  const valueFor = (node: Element) => {
-    if (
-      node instanceof HTMLInputElement &&
-      ['password', 'hidden', 'file'].includes(node.type)
-    )
-      return undefined;
-    if (
-      node instanceof HTMLInputElement ||
-      node instanceof HTMLTextAreaElement ||
-      node instanceof HTMLSelectElement
-    )
-      return node.value;
-    if (node.getAttribute('role') === 'combobox') return node.getAttribute('aria-valuetext') || (node.textContent || '').replace(/\s+/g,' ').trim();
-    return undefined;
-  };
-  const signature = (node: Element) =>
-    JSON.stringify([
-      node.tagName,
-      ...[
-        'aria-label',
-        'aria-labelledby',
-        'contenteditable',
-        'placeholder',
-        'type',
-        'href',
-        'role',
-        'disabled',
-        'aria-disabled',
-        'readonly',
-        'aria-readonly',
-        'accept',
-        'multiple',
-        'size',
-      ].map((attribute) => node.getAttribute(attribute)),
-      (node as HTMLElement).isContentEditable ? null : (node.textContent || '').slice(0, 180),
-      (node as HTMLElement).isContentEditable ? null : labelFor(node),
-      node.matches(':disabled'),
-      node instanceof HTMLSelectElement
-        ? [
-            node.value,
-            node.options.length,
-            Array.from(
-              { length: Math.min(200, node.options.length) },
-              (_, index) => node.options[index]
-            ).map((option) => [
-              option.value,
-              option.label,
-              option.disabled,
-              option.parentElement?.hasAttribute('disabled'),
-              option.selected,
-            ]),
-          ]
-        : undefined,
-    ]);
-  const nodes: Element[] = [];
-  let visitedNodes = 0;
-  const collect = (root: Document | ShadowRoot) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    let node = walker.nextNode() as Element | null;
-    while (node && nodes.length < 250 && visitedNodes < 50000) {
-      visitedNodes += 1;
-      const ancestor = node.parentElement?.closest('a,button,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"]');
-      if (
-        (wantedNode || !ancestor || labelFor(ancestor) !== labelFor(node)) &&
-        (!wantedLabel || wantedRole || !['listbox','menu','grid','region'].includes(roleFor(node)) || !Array.from(node.children).some(child=>labelFor(child)===wantedLabel)) &&
-        (!['HTML', 'BODY'].includes(node.tagName)) &&
-        !(node instanceof HTMLLabelElement && node.control) &&
-        (node === wantedNode || node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[role="link"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"],[aria-haspopup],[onclick],[contenteditable],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
-        ) || (getComputedStyle(node).cursor === 'pointer' && !!labelFor(node) && !Array.from(node.children).some(child => labelFor(child) === labelFor(node!))) || (!!wantedLabel && labelFor(node) === wantedLabel &&
-          !['HTML', 'BODY'].includes(node.tagName) &&
-          !Array.from(node.children).some(child => labelFor(child) === wantedLabel))) &&
-        ((allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file') ||
-          (node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')) &&
-        (!wantedLabel || labelFor(node) === wantedLabel) &&
-        (!wantedRole || roleFor(node) === wantedRole) &&
-        (!wantedNode || node === wantedNode)
-      )
-        nodes.push(node);
-      if (node.shadowRoot) collect(node.shadowRoot);
-      node = walker.nextNode() as Element | null;
-    }
-  };
-  collect(document);
-  const snapshotId =
-    window.crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-  const bounds = nodes.map((node) => {
-    const rect = node.getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-  });
-  (window as any).kudiumbrowserAISnapshot = {
-    id: snapshotId,
-    url: window.location.href,
-    viewport: {width:window.innerWidth,height:window.innerHeight,scrollX:window.scrollX,scrollY:window.scrollY},
-    createdAt: Date.now(),
-    entries: nodes.map((node, index) => ({
-      node,
-      uploadOnly: allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file',
-      signature: signature(node),
-      optionReceipts:
-        node instanceof HTMLSelectElement
-          ? new Map(
-              Array.from(
-                { length: Math.min(200, node.options.length) },
-                (_, optionIndex) => {
-                  const option = node.options[optionIndex];
-                  return [
-                    option,
-                    JSON.stringify([
-                      option.value,
-                      option.label,
-                      option.disabled,
-                      option.parentElement?.hasAttribute('disabled'),
-                      option.selected,
-                    ]),
-                  ];
-                }
-              )
-            )
-          : undefined,
-      width: bounds[index].width,
-      height: bounds[index].height,
-    })),
-  };
-  const pageText = maxText === 0 ? '' : document.body?.innerText || '';
-  const verificationText = (document.body?.textContent || '').slice(0, 4000);
-  const cloudflareFrame = Array.from(document.querySelectorAll('iframe')).some(
-    (frame) => {
-      try {
-        return (
-          new URL(frame.src).hostname === 'challenges.cloudflare.com' &&
-          frame.getClientRects().length > 0
-        );
-      } catch {
-        return false;
-      }
-    }
-  );
-  const cloudflareChallenge =
-    (cloudflareFrame ||
-      window.location.hostname === 'challenges.cloudflare.com') &&
-    /verify you are human|performing security verification|verifying|checking your browser/i.test(
-      verificationText + document.title
-    );
-  return {
-    ...(cloudflareChallenge
-      ? {
-          verification: {
-            provider: 'Cloudflare',
-            status: 'pending',
-            humanAction:
-              'If automatic verification does not finish, ask the user to complete the challenge in this tab.',
-          },
-        }
-      : {}),
-    snapshotId,
-    url: window.location.href,
-    title: document.title,
-    viewport: { width: window.innerWidth, height: window.innerHeight },
-    text: pageText.slice(0, maxText),
-    coverage: {
-      visitedNodes,
-      targetLimitReached: nodes.length === 250,
-      traversalLimitReached: visitedNodes === 50000,
-      textTruncated: pageText.length > maxText,
-      textOmitted: maxText === 0,
-      maxText,
-    },
-    elements: nodes.map((node, index) => ({
-      id: index,
-      tag: node.tagName,
-      bounds: bounds[index],
-      label: labelFor(node),
-      role: roleFor(node),
-      ...(node.hasAttribute('aria-expanded') ? {expanded:node.getAttribute('aria-expanded')==='true'} : {}),
-      ...(node.hasAttribute('aria-selected') ? {selected:node.getAttribute('aria-selected')==='true'} : {}),
-      value: valueFor(node)?.slice(0, 1000),
-      valueTruncated: (valueFor(node)?.length || 0) > 1000,
-      checked:
-        node instanceof HTMLInputElement &&
-        ['checkbox', 'radio'].includes(node.type)
-          ? node.checked
-          : node.getAttribute('aria-checked') || undefined,
-      readOnly:
-        node.hasAttribute('readonly') ||
-        node.getAttribute('aria-readonly') === 'true',
-      type: node.getAttribute('type'),
-      href: node.getAttribute('href'),
-      disabled:
-        node.matches(':disabled') ||
-        node.hasAttribute('disabled') ||
-        node.getAttribute('aria-disabled') === 'true',
-      multiple: node instanceof HTMLSelectElement ? node.multiple : undefined,
-      selectedValues:
-        node instanceof HTMLSelectElement
-          ? Array.from(
-              { length: Math.min(200, node.selectedOptions.length) },
-              (_, selectedIndex) => node.selectedOptions[selectedIndex]
-            ).map((option) => option.value)
-          : undefined,
-      optionsTruncated:
-        node instanceof HTMLSelectElement && node.options.length > 200,
-      options:
-        node instanceof HTMLSelectElement
-          ? Array.from(
-              { length: Math.min(200, node.options.length) },
-              (_, optionIndex) => node.options[optionIndex]
-            ).map((option) => ({
-              value: option.value,
-              label: option.label,
-              disabled:
-                option.disabled ||
-                !!option.parentElement?.hasAttribute('disabled'),
-              selected: option.selected,
-            }))
-          : undefined,
-    })),
-  };
-}
-export function findAIElement(label: string) {
-  const labelFor = (node: Element) => {
-    const root = node.getRootNode() as Document | ShadowRoot;
-    const labelledBy = (node.getAttribute('aria-labelledby') || '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((labelId) => root.getElementById?.(labelId)?.textContent || '')
-      .join(' ')
-      .trim();
-    const labels = Array.from((node as HTMLInputElement).labels || [])
-      .map((associatedLabel) => associatedLabel.textContent || '')
-      .join(' ')
-      .trim();
-    const buttonValue =
-      node instanceof HTMLInputElement &&
-      ['button', 'submit', 'reset'].includes(node.type)
-        ? node.value
-        : '';
-    let contextualLabel = '';
-    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
-    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
-      let parent = node.parentElement;
-      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
-        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
-        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
-        if (label) contextualLabel = (label.textContent || '').trim();
-        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
-          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
-        if (contextualLabel && contextualLabel.length <= 180) break;
-        contextualLabel = '';
-      }
-    }
-    return (
-      labelledBy ||
-      node.getAttribute('aria-label') ||
-      labels ||
-      contextualLabel ||
-      buttonValue ||
-      node.getAttribute('placeholder') ||
-      node.textContent ||
-      node.getAttribute('title') ||
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
-  };
-
-  let matches = 0;
-  const visit = (root: Document | ShadowRoot) => {
-    Array.from(root.querySelectorAll('*')).forEach((node) => {
-      const ancestor = node.parentElement?.closest('a,button,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"]');
-      if (
-        (!ancestor || labelFor(ancestor) !== labelFor(node)) &&
-        (!node.matches('[role="listbox"],[role="menu"],[role="grid"],[role="region"]') || !Array.from(node.children).some(child=>labelFor(child)===label)) &&
-        (node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
-        ) || (!['HTML','BODY','LABEL'].includes(node.tagName) && labelFor(node) === label && !Array.from(node.children).some(child=>labelFor(child)===label))) &&
-        node.getClientRects().length &&
-        getComputedStyle(node).visibility !== 'hidden'
-      ) {
-        if (labelFor(node) === label) matches += 1;
-      }
-      if (node.shadowRoot) visit(node.shadowRoot);
-    });
-  };
-  visit(document);
-  if (matches > 1)
-    throw new Error(
-      'Element label is ambiguous. Read the page and use an element ID.'
-    );
-  return matches === 1;
-}
-
-/**
- * Resolve one selector to exactly one visible element, or throw. Uploads alone
- * may opt into hidden native file inputs. Forms:
- * css=<selector>, xpath=<expression>, href=<url or path>, text=<label>,
- * role=<role>[name=<label>]. Runs in the isolated world like read_page.
- */
-export function resolveAISelector(
-  selector: string,
-  allowHiddenFileInput = false
-): Element {
-  const labelFor = (node: Element) => {
-    const root = node.getRootNode() as Document | ShadowRoot;
-    const labelledBy = (node.getAttribute('aria-labelledby') || '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((labelId) => root.getElementById?.(labelId)?.textContent || '')
-      .join(' ')
-      .trim();
-    const labels = Array.from((node as HTMLInputElement).labels || [])
-      .map((associatedLabel) => associatedLabel.textContent || '')
-      .join(' ')
-      .trim();
-    const buttonValue =
-      node instanceof HTMLInputElement &&
-      ['button', 'submit', 'reset'].includes(node.type)
-        ? node.value
-        : '';
-    let contextualLabel = '';
-    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
-    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
-      let parent = node.parentElement;
-      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
-        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
-        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
-        if (label) contextualLabel = (label.textContent || '').trim();
-        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
-          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
-        if (contextualLabel && contextualLabel.length <= 180) break;
-        contextualLabel = '';
-      }
-    }
-    return (
-      labelledBy ||
-      node.getAttribute('aria-label') ||
-      labels ||
-      contextualLabel ||
-      buttonValue ||
-      node.getAttribute('placeholder') ||
-      node.textContent ||
-      node.getAttribute('title') ||
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
-  };
-  const roleFor = (node: Element) => {
-    const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0];
-    if (explicit) return explicit;
-    if (node instanceof HTMLButtonElement) return 'button';
-    if (node instanceof HTMLAnchorElement && node.hasAttribute('href'))
-      return 'link';
-    if (
-      node instanceof HTMLTextAreaElement ||
-      (node as HTMLElement).isContentEditable
-    )
-      return 'textbox';
-    if (node instanceof HTMLSelectElement)
-      return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
-    if (node instanceof HTMLInputElement) {
-      if (['button', 'submit', 'reset'].includes(node.type)) return 'button';
-      if (['checkbox', 'radio'].includes(node.type)) return node.type;
-      if (node.type === 'range') return 'slider';
-      if (node.type === 'number') return 'spinbutton';
-      if (node.type === 'search') return 'searchbox';
-      if (!['password', 'hidden', 'file'].includes(node.type)) return 'textbox';
-    }
-    return 'generic';
-  };
-  const visible = (node: Element) =>
-    (allowHiddenFileInput && node instanceof HTMLInputElement && node.type === 'file') ||
-    (node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden');
-  const everywhere = (visit: (root: Document | ShadowRoot) => void) => {
-    const walk = (root: Document | ShadowRoot) => {
-      visit(root);
-      root.querySelectorAll('*').forEach((node) => {
-        if (node.shadowRoot) walk(node.shadowRoot);
-      });
-    };
-    walk(document);
-  };
-  const match = /^(css|xpath|href|text|role)=([\s\S]+)$/.exec(selector.trim());
-  if (!match)
-    throw new Error(
-      'Selector must be css=, xpath=, href=, text= or role=<role>[name=<label>].'
-    );
-  const [, kind, raw] = match;
-  let candidates: Element[] = [];
-  if (kind === 'css') {
-    everywhere((root) => {
-      candidates.push(...Array.from(root.querySelectorAll(raw)));
-    });
-  } else if (kind === 'xpath') {
-    const result = document.evaluate(
-      raw,
-      document,
-      null,
-      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-      null
-    );
-    for (let index = 0; index < result.snapshotLength; index += 1) {
-      const node = result.snapshotItem(index);
-      if (node instanceof Element) candidates.push(node);
-    }
-  } else if (kind === 'href') {
-    const wanted = raw.trim();
-    let absolute = '';
-    try {
-      absolute = new URL(wanted, window.location.href).href;
-    } catch {
-      absolute = '';
-    }
-    everywhere((root) => {
-      root.querySelectorAll('a[href]').forEach((anchor) => {
-        const link = anchor as HTMLAnchorElement;
-        const path = `${link.pathname}${link.search}`;
-        if (
-          link.href === absolute ||
-          link.getAttribute('href') === wanted ||
-          path === wanted
-        )
-          candidates.push(link);
-      });
-    });
-  } else {
-    const wanted =
-      kind === 'text'
-        ? { label: raw.replace(/\s+/g, ' ').trim(), role: '' }
-        : (() => {
-            const parsed =
-              /^([a-z]+)\[name=(?:"([^"]*)"|'([^']*)'|([^\]]*))\]$/.exec(
-                raw.trim()
-              );
-            if (!parsed)
-              throw new Error('Use role=<role>[name=<label>].');
-            return {
-              role: parsed[1],
-              label: (parsed[2] ?? parsed[3] ?? parsed[4])
-                .replace(/\s+/g, ' ')
-                .trim(),
-            };
-          })();
-    everywhere((root) => {
-      root
-        .querySelectorAll(kind === 'text' ? '*' :
-          'a,button,input,textarea,select,canvas,[role],[contenteditable],[tabindex]'
-        )
-        .forEach((node) => {
-          if (
-            !['HTML','BODY'].includes(node.tagName) &&
-            !(node instanceof HTMLLabelElement && node.control) &&
-            (kind !== 'text' || !Array.from(node.children).some(child => labelFor(child) === wanted.label)) &&
-            labelFor(node) === wanted.label &&
-            (!wanted.role || roleFor(node) === wanted.role)
-          )
-            candidates.push(node);
-        });
-    });
-  }
-  candidates = candidates.filter(visible);
-  if (candidates.length > 1)
-    throw new Error(
-      `Selector matched ${candidates.length} visible elements; make it unique.`
-    );
-  if (!candidates.length) throw new Error('No visible element matches that selector.');
-  return candidates[0];
-}
-
-/** Wait for the DOM to go quiet after an action: 100 ms without mutations, capped at 1 s. */
-export function settleAIPage() {
-  return new Promise<number>((resolve) => {
-    const start = performance.now();
-    let last = start;
-    const observer = new MutationObserver(() => {
-      last = performance.now();
-    });
-    observer.observe(document, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
-    });
-    const tick = () => {
-      const now = performance.now();
-      if (now - last >= 100 || now - start >= 1000) {
-        observer.disconnect();
-        resolve(Math.round(now - start));
-        return;
-      }
-      setTimeout(tick, 25);
-    };
-    // Timers rather than animation frames: a hidden window never paints.
-    setTimeout(tick, 25);
-  });
-}
-
-/** The supplied text is agent-owned; vault access stays in protected autofill. */
-export function aiPageActionSource(mode: AIAccessMode, approved = false) {
-  return `function(action,id,text,snapshotId,rebind){return (${actAIPage.toString()})(action,id,text,snapshotId,${approved || mode === 'standard' || mode === 'full'},rebind===true);}`;
-}
-
-/** Hit-test viewport coordinates, then route through the ordinary observed-target action. */
-export function resolveAIPagePoint(x: number, y: number, snapshotId: string) {
-  const snapshot = (window as any).kudiumbrowserAISnapshot;
-  if (!snapshot || snapshot.id !== snapshotId || snapshot.url !== window.location.href || Date.now()-snapshot.createdAt>30000)
-    throw new Error('Snapshot changed or expired. Read the page before a page-coordinate click.');
-  if (snapshot.viewport.width !== window.innerWidth || snapshot.viewport.height !== window.innerHeight || snapshot.viewport.scrollX !== window.scrollX || snapshot.viewport.scrollY !== window.scrollY)
-    throw new Error('Viewport changed. Read the page before a page-coordinate click.');
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x<0 || y<0 || x>=window.innerWidth || y>=window.innerHeight)
-    throw new Error('Coordinate is outside the viewport.');
-  let node = document.elementFromPoint(x,y);
-  while(node?.shadowRoot) {
-    const inner = node.shadowRoot.elementFromPoint(x,y);
-    if (!inner || inner === node) break;
-    node = inner;
-  }
-  if (!node || ['HTML','BODY','IFRAME'].includes(node.tagName)) throw new Error('No visible control at this coordinate. Use frameId for iframe contents.');
-  const rect = node.getBoundingClientRect();
-  return {node,x:x-rect.left,y:y-rect.top};
-}
-
-export function actAIPage(
-  action: string,
-  id: number,
-  text: string,
-  snapshotId?: string,
-  allowPassword = false,
-  rebind = false
-) {
-  const labelFor = (node: Element) => {
-    const root = node.getRootNode() as Document | ShadowRoot;
-    const labelledBy = (node.getAttribute('aria-labelledby') || '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((labelId) => root.getElementById?.(labelId)?.textContent || '')
-      .join(' ')
-      .trim();
-    const labels = Array.from((node as HTMLInputElement).labels || [])
-      .map((associatedLabel) => associatedLabel.textContent || '')
-      .join(' ')
-      .trim();
-    const buttonValue =
-      node instanceof HTMLInputElement &&
-      ['button', 'submit', 'reset'].includes(node.type)
-        ? node.value
-        : '';
-    let contextualLabel = '';
-    const fieldControl = 'input,textarea,select,[role="combobox"],[role="checkbox"],[role="switch"],[aria-haspopup="listbox"]';
-    if (node.matches(fieldControl) && !labelledBy && !node.getAttribute('aria-label') && !labels) {
-      let parent = node.parentElement;
-      for (let depth = 0; parent && depth < 2; depth += 1, parent = parent.parentElement) {
-        if (parent.querySelector(fieldControl) !== node || parent.querySelectorAll(fieldControl).length !== 1) continue;
-        const label = Array.from(parent.children).find(child => child !== node && !child.contains(node) && (child.matches('label,[data-label],legend,[class*="label"]') || !!child.querySelector('label,[data-label],legend')));
-        if (label) contextualLabel = (label.textContent || '').trim();
-        if (!contextualLabel && node.matches('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="switch"]'))
-          contextualLabel = Array.from(parent.childNodes).filter(child => child !== node && !(child instanceof Element && (child.contains(node) || child.matches('script,style,svg,[aria-hidden="true"]')))).map(child => child.textContent || '').join(' ').trim();
-        if (contextualLabel && contextualLabel.length <= 180) break;
-        contextualLabel = '';
-      }
-    }
-    return (
-      labelledBy ||
-      node.getAttribute('aria-label') ||
-      labels ||
-      contextualLabel ||
-      buttonValue ||
-      node.getAttribute('placeholder') ||
-      node.textContent ||
-      node.getAttribute('title') ||
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
-  };
-  const snapshot = (window as any).kudiumbrowserAISnapshot;
-  if (
-    !snapshot ||
-    (snapshotId && snapshot.id !== snapshotId) ||
-    snapshot.url !== window.location.href
-  )
-    throw new Error('Snapshot changed. Read the page again.');
-  const signatureOf = (element: HTMLElement) =>
-    JSON.stringify([
-    element.tagName,
-    ...[
-      'aria-label',
-      'aria-labelledby',
-      'contenteditable',
-      'placeholder',
-      'type',
-      'href',
-      'role',
-      'disabled',
-      'aria-disabled',
-      'readonly',
-      'aria-readonly',
-      'accept',
-      'multiple',
-      'size',
-    ].map((attribute) => element.getAttribute(attribute)),
-    element.isContentEditable ? null : (element.textContent || '').slice(0, 180),
-    element.isContentEditable ? null : labelFor(element),
-    element.matches(':disabled'),
-    element instanceof HTMLSelectElement
-      ? [
-          element.value,
-          element.options.length,
-          Array.from(
-            { length: Math.min(200, element.options.length) },
-            (_, index) => element.options[index]
-          ).map((option) => [
-            option.value,
-            option.label,
-            option.disabled,
-            option.parentElement?.hasAttribute('disabled'),
-            option.selected,
-          ]),
-        ]
-      : undefined,
-    ]);
-  const entry = snapshot.entries[id];
-  let node = entry?.node as HTMLElement | undefined;
-  const usable = (candidate: HTMLElement | undefined): candidate is HTMLElement =>
-    !!candidate?.isConnected &&
-    ((entry.uploadOnly === true && ['inspect', 'file_info'].includes(action) && candidate instanceof HTMLInputElement && candidate.type === 'file') ||
-      (candidate.getClientRects().length > 0 && getComputedStyle(candidate).visibility !== 'hidden'));
-  if (!usable(node) || (node && entry.signature !== signatureOf(node))) {
-    // A re-rendered page often replaces nodes in place. For low-risk actions,
-    // re-resolve the ref by its recorded fingerprint when exactly one visible
-    // control still matches; anything ambiguous fails closed.
-    if (!rebind) throw new Error('Target changed. Read the page again.');
-    const matches: HTMLElement[] = [];
-    const visit = (root: Document | ShadowRoot) => {
-      root
-        .querySelectorAll(
-          'a,button,input,textarea,select,canvas,[role="button"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
-        )
-        .forEach((candidate) => {
-          const element = candidate as HTMLElement;
-          if (usable(element) && signatureOf(element) === entry.signature)
-            matches.push(element);
-          if (candidate.shadowRoot) visit(candidate.shadowRoot);
-        });
-    };
-    visit(document);
-    if (matches.length !== 1)
-      throw new Error('Target changed. Read the page again.');
-    [node] = matches;
-    entry.node = node;
-  }
-  const signature = signatureOf(node);
-  if (entry.signature !== signature)
-    throw new Error('Target changed. Read the page again.');
-  if (
-    node.matches(':disabled') ||
-    node.hasAttribute('disabled') ||
-    node.getAttribute('aria-disabled') === 'true'
-  )
-    throw new Error('Target is disabled.');
-  if (action === 'read_options') {
-    if (!(node instanceof HTMLSelectElement))
-      throw new Error('Target is not a native select.');
-    const { offset, limit } = JSON.parse(text);
-    const options = Array.from(
-      { length: Math.min(limit, Math.max(0, node.options.length - offset)) },
-      (_, index) => {
-        const option = node.options[offset + index];
-        entry.optionReceipts.set(
-          option,
-          JSON.stringify([
-            option.value,
-            option.label,
-            option.disabled,
-            option.parentElement?.hasAttribute('disabled'),
-            option.selected,
-          ])
-        );
-        return {
-          index: offset + index,
-          value: option.value,
-          label: option.label,
-          disabled:
-            option.disabled || !!option.parentElement?.hasAttribute('disabled'),
-          selected: option.selected,
-        };
-      }
-    );
-    return {
-      snapshotId: snapshot.id,
-      elementId: id,
-      multiple: node.multiple,
-      offset,
-      total: node.options.length,
-      hasMore: offset + options.length < node.options.length,
-      options,
-    };
-  }
-  if (action === 'file_info') {
-    if (!(node instanceof HTMLInputElement) || node.type !== 'file')
-      throw new Error('Target is not a file input.');
-    return {
-      multiple: node.multiple,
-      directory: node.webkitdirectory,
-      accept: node.accept,
-      files: Array.from(node.files || []).map((file) => ({
-        name: file.name,
-        size: file.size,
-        ...(node.webkitdirectory
-          ? { relativePath: file.webkitRelativePath }
-          : {}),
-      })),
-    };
-  }
-  if (action === 'inspect') {
-    const label = labelFor(node) || node.tagName;
-    // Include form context so generic Submit/Continue buttons and Enter cannot
-    // bypass review on a checkout or destructive confirmation form.
-    const form = node.closest('form, [role="dialog"], [role="alertdialog"]');
-    const context = `${label} ${node.getAttribute('href') || ''} ${
-      form?.textContent?.slice(0, 4000) || ''
-    } ${Array.from(form?.querySelectorAll('input') || [])
-      .map((input) => `${input.name} ${input.autocomplete}`)
-      .join(' ')}`;
-    const sensitiveAction =
-      /\b(?:delete|remove|erase|destroy|pay|payment|purchase|buy|transfer|checkout|donate|subscribe|unsubscribe|publish|send|authorize|grant)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i.test(
-        context
-      );
-    const sensitiveInput =
-      /secret|api.?key|token|credit.?card|card.?number|security.?code|\bcvv\b|\bpin\b|\botp\b|social.?security|cc-number|cc-csc/i.test(
-        `${label} ${node.getAttribute('name') || ''} ${
-          node.getAttribute('autocomplete') || ''
-        }`
-      );
-    return {
-      snapshotId: snapshot.id,
-      label,
-      passwordInput:
-        node instanceof HTMLInputElement && node.type === 'password',
-      downloadURL: node instanceof HTMLAnchorElement && /^https?:/.test(node.href) ? node.href : undefined,
-      fileInput: node instanceof HTMLInputElement && node.type === 'file',
-      hiddenFileInput: node instanceof HTMLInputElement && node.type === 'file' &&
-        (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden'),
-      sensitiveAction,
-      safeInteraction:
-        !sensitiveAction &&
-        ((node instanceof HTMLAnchorElement && /^https?:/.test(node.href)) ||
-          node instanceof HTMLButtonElement ||
-          node instanceof HTMLInputElement ||
-          ['button', 'tab', 'menuitem', 'checkbox', 'radio'].includes(
-            node.getAttribute('role') || ''
-          ) ||
-          /^(?:search|next(?: page)?|previous(?: page)?|back|expand|collapse|show(?: more)?|hide|menu|close menu|open menu|log.?in|sign.?in|continue|submit)$/i.test(
-            label
-          )),
-      sensitiveInput,
-      contentEditable: node.isContentEditable,
-      htmlDraggable: Boolean(
-        node.draggable || node.closest('[draggable="true"]')
-      ),
-    };
-  }
-  if (
-    ![
-      'point_no_scroll',
-      'point_at_no_scroll',
-      'select_preview',
-      'key_validate',
-    ].includes(action)
-  )
-    node.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  if (action === 'key_focus' || action === 'key_validate' || action === 'text_focus') {
-    if (
-      node instanceof HTMLInputElement &&
-      (['file', 'hidden'].includes(node.type) ||
-        (node.type === 'password' && !allowPassword))
-    )
-      throw new Error(
-        'Password entry requires action approval. File and hidden targets use their dedicated tools.'
-      );
-    if (action === 'key_focus' || action === 'text_focus') node.focus();
-    if (action === 'text_focus') {
-      if (node.isContentEditable) {
-        const selection = window.getSelection();
-        if (!selection) throw new Error('Editor selection is unavailable.');
-        const inside = !!selection.rangeCount && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
-        if (text === 'replace' || !inside) {
-          const range = document.createRange(); range.selectNodeContents(node);
-          if (text !== 'replace') range.collapse(true);
-          selection.removeAllRanges(); selection.addRange(range);
-        }
-      } else if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
-        if (text === 'replace') node.select();
-      } else throw new Error('Focused target is not editable.');
-    }
-    if (
-      node instanceof HTMLInputElement &&
-      (['file', 'hidden'].includes(node.type) ||
-        (node.type === 'password' && !allowPassword))
-    )
-      throw new Error('Target changed to a protected field.');
-    const root = node.getRootNode() as Document | ShadowRoot;
-    if (root.activeElement !== node)
-      throw new Error('Target could not receive keyboard focus.');
-    return 'Focused observed target.';
-  }
-  if (
-    action === 'point' ||
-    action === 'point_no_scroll' ||
-    action === 'point_at' ||
-    action === 'point_at_no_scroll' ||
-    action === 'file_point'
-  ) {
-    if (
-      action === 'file_point' &&
-      (!(node instanceof HTMLInputElement) || node.type !== 'file')
-    )
-      throw new Error('Target is not a file input.');
-    if (
-      action !== 'file_point' &&
-      node instanceof HTMLInputElement &&
-      node.type === 'file'
-    )
-      throw new Error('Choose files yourself.');
-    const rect = node.getBoundingClientRect();
-    const left = Math.max(0, rect.left);
-    const top = Math.max(0, rect.top);
-    const right = Math.min(window.innerWidth, rect.right);
-    const bottom = Math.min(window.innerHeight, rect.bottom);
-    if (right <= left || bottom <= top)
-      throw new Error('Target is outside the viewport.');
-    let x = Math.floor((left + right) / 2);
-    let y = Math.floor((top + bottom) / 2);
-    if (action === 'point_at' || action === 'point_at_no_scroll') {
-      if (
-        Math.abs(rect.width - entry.width) > 0.5 ||
-        Math.abs(rect.height - entry.height) > 0.5
-      )
-        throw new Error('Target resized. Read the page again.');
-      const offset = JSON.parse(text);
-      if (
-        !Number.isFinite(offset.x) ||
-        !Number.isFinite(offset.y) ||
-        offset.x < 0 ||
-        offset.y < 0 ||
-        offset.x >= rect.width ||
-        offset.y >= rect.height
-      )
-        throw new Error('Coordinates are outside the observed target.');
-      x = rect.left + offset.x;
-      y = rect.top + offset.y;
-      if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight)
-        throw new Error('Coordinate is outside the viewport.');
-    }
-    let hit = document.elementFromPoint(x, y);
-    while (hit?.shadowRoot) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === hit) break;
-      hit = inner;
-    }
-    if (!hit || (hit !== node && !node.contains(hit)))
-      throw new Error('Target is covered by another element.');
-    return { x, y };
-  }
-  if (action === 'click') {
-    node.click();
-    return 'Clicked element.';
-  }
-  if (
-    node instanceof HTMLInputElement &&
-    (['file', 'hidden'].includes(node.type) ||
-      (node.type === 'password' && !allowPassword))
-  )
-    throw new Error(
-      'Password entry requires action approval. File and hidden targets use their dedicated tools.'
-    );
-  if (
-    node.hasAttribute('readonly') ||
-    node.getAttribute('aria-readonly') === 'true'
-  )
-    throw new Error('Target is read-only.');
-  const prepareSelection = () => {
-    if (!(node instanceof HTMLSelectElement))
-      throw new Error('Target is not a native select.');
-    const values = JSON.parse(text) as string[];
-    if (!node.multiple && values.length > 1)
-      throw new Error('This select allows only one option.');
-    const options = Array.from(node.options);
-    const selected = values.map((value) => {
-      const matches = options.filter((option) => option.value === value);
-      if (matches.length !== 1)
-        throw new Error(
-          'Option value is missing or ambiguous. Read the page again.'
-        );
-      const option = matches[0];
-      const state = JSON.stringify([
-        option.value,
-        option.label,
-        option.disabled,
-        option.parentElement?.hasAttribute('disabled'),
-        option.selected,
-      ]);
-      if (entry.optionReceipts?.get(option) !== state)
-        throw new Error(
-          'Option changed or was not observed. Use read_options before selecting.'
-        );
-      if (option.disabled || option.parentElement?.hasAttribute('disabled'))
-        throw new Error(
-          'Choose enabled option values from the observed options.'
-        );
-      return option;
-    });
-    return { values, options, selected };
-  };
-  if (action === 'select_preview')
-    return prepareSelection().selected.map((option) => ({
-      value: option.value,
-      label: option.label,
-    }));
-  node.focus();
-  if (action === 'select_options') {
-    actAIPage('inspect', id, '', snapshotId);
-    const { values, options, selected } = prepareSelection();
-    const select = node as HTMLSelectElement;
-    options.forEach((option) => {
-      option.selected = selected.includes(option);
-    });
-    if (!values.length) select.selectedIndex = -1;
-    node.dispatchEvent(new Event('input', { bubbles: true }));
-    node.dispatchEvent(new Event('change', { bubbles: true }));
-    const selectedValues = Array.from(select.selectedOptions).map(
-      (option) => option.value
-    );
-    return {
-      selectedValues,
-      confirmed:
-        node.isConnected &&
-        selectedValues.length === values.length &&
-        values.every((value) => selectedValues.includes(value)),
-    };
-  }
-  if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
-    const prototype =
-      node instanceof HTMLInputElement
-        ? HTMLInputElement.prototype
-        : HTMLTextAreaElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(node, text);
-  } else if (node instanceof HTMLSelectElement) {
-    const option = Array.from(node.options).find((item) => item.value === text);
-    if (
-      !option ||
-      option.disabled ||
-      option.parentElement?.hasAttribute('disabled')
-    )
-      throw new Error('Choose an enabled option value from read_page.');
-    node.value = text;
-  } else if (node.isContentEditable) {
-    actAIPage('text_focus', id, 'insert', snapshotId, allowPassword);
-    if (!document.execCommand('insertText', false, text)) throw new Error('Editor rejected text insertion.');
-  }
-  else throw new Error('Target is not editable.');
-  node.dispatchEvent(new Event('input', { bubbles: true }));
-  node.dispatchEvent(new Event('change', { bubbles: true }));
-  return 'Entered text.';
-}
 
 function createAIRegistrar(initialConfiguration?: AIConfiguration) {
   // Configuration outlives the browsing window so Preferences remains usable.
@@ -1435,6 +421,8 @@ return function registerScopedAI(
     /** Opens behind the user's current tab unless show is true. */
     createTab?: (item: IApp, signal: AbortSignal, show?: boolean) => Promise<WebContents>;
     wakeTab?: (id: string) => void;
+    /** The tab's last main-frame load failure, shown to the person as an error page. */
+    loadFailure?: (id: string) => { code: number; message: string; url: string } | undefined;
     /** Point out a ready tab with a toast instead of switching to it. */
     offerTab?: (id: string, title: string, message: string) => void;
     /** Persist group or tab field changes through the renderer-owned workspace. */
@@ -1494,9 +482,14 @@ return function registerScopedAI(
   let controlRevision = 0;
   let configurationDisposed = false;
   let configurationBusy = false;
+  let attentionTabId: string | undefined;
   const setHumanControl = (paused: boolean) => {
     controlRevision += 1;
     humanControl = paused;
+    if (!paused && attentionTabId) {
+      attentionTabId = undefined;
+      if (!host.isDestroyed()) sendUI('ai-event', { type: 'attention', text: '' });
+    }
     if (privateMode) return;
     try {
       if (paused)
@@ -1707,6 +700,22 @@ return function registerScopedAI(
     }
     permissionsChanged(true);
   };
+  /**
+   * Raise AI access to Full from an action review, as the AI panel's picker
+   * would. Raising access cannot widen an earlier approval wrongly, so the
+   * action the user just allowed is not cancelled; client and relay limits
+   * still cap external AI.
+   */
+  const useFullAccess = () => {
+    composerPreferences.save({accessMode:'full'});
+    accessMode = 'full';
+    if (!executionState().externalRun) executionState().taskAccessMode = undefined;
+    if (executionState().activeCheckpoint) {
+      executionState().activeCheckpoint!.accessMode = accessMode;
+      saveCheckpoint();
+    }
+    if (!executionState().conversationId || executionState().conversationId === conversationStore!.current().id) sendUI('ai-permissions-changed', permissionStatus());
+  };
   const actionSource = (approved = false) =>
     aiPageActionSource(effectiveAccessMode(), approved);
   /**
@@ -1749,6 +758,20 @@ return function registerScopedAI(
     const externalApp = executionState().externalSessionInfo?.app;
     if (externalApp) externalScopes.remember(externalApp, next);
     if (!executionState().conversationId && executionState().agentId) notifyExternalSessions(true);
+  };
+  /** Follow-up guidance plus today's due AI-visible todo titles, when the person turned it on. */
+  const followUpContext = () => {
+    if (getBrowserPreferences().aiFollowUps === false || privateMode) return '';
+    let due: string[] = [];
+    try {
+      const tab = access.tabs().find((item) => item.id === scopeTab() && !item.archived);
+      const day = localDay();
+      due = passwordVault().aiNotes(tab ? personalDataScope(tab) : undefined, true)
+        .flatMap((note) => note.todo?.items || [])
+        .filter((task) => !task.completedAt && isForToday(task, day))
+        .map((task) => task.title);
+    } catch { /* A locked or unavailable vault only removes the due list. */ }
+    return aiFollowUpContext(due);
   };
   const scopeTab = () => {
     const tabs = scopedAITabs(access.tabs(), executionState().groupId);
@@ -1849,7 +872,8 @@ return function registerScopedAI(
     context: { hardFloor?: boolean; uploadPermission?: boolean; reviewOrigin?: string } = {}
   ) => {
     options.signal?.throwIfAborted();
-    const allowed = () => {
+    const allowed = (how: AIActivityAllowance) => {
+      allowances.set(executionState(), how);
       if (['click','double_click','press_key','type','navigate','back','forward','reload','download_file'].includes(name)) {
         const tab = access.tabs().find(item => item.id === executionState().workingTabId);
         const contents = tab && access.contents(tab.id);
@@ -1866,7 +890,7 @@ return function registerScopedAI(
     };
     const mode = effectiveAccessMode();
     if (name === 'evaluate' && (mode === 'full' || (!forceReview && trustedGroup() &&
-        executionState().externalClient?.ceiling !== 'standard' && executionState().externalClient?.ceiling !== 'ask'))) return allowed();
+        executionState().externalClient?.ceiling !== 'standard' && executionState().externalClient?.ceiling !== 'ask'))) return allowed(mode === 'full' ? 'automatic' : 'trusted');
     const privateReview =
       forcePrivateReview ||
       ((executionState().externalRun ? mcp.privateDataDisclosed() : executionState().disclosureTaskPrivate) &&
@@ -1881,19 +905,19 @@ return function registerScopedAI(
     // including outside the linked project. Scope and file/target validation
     // still run; a persisted Block is checked before reaching this decision.
     if (name === 'upload_files' && mode === 'full' && !forceScopeReview)
-      return allowed();
+      return allowed('automatic');
     // Explicit human consent covers only these canonical files' folder and
     // destination. Ask-first and private-data reviews still take precedence.
     if (name === 'upload_files' && context.uploadPermission && mode !== 'ask' &&
-        !privateReview && !forceReview && !forceScopeReview) return allowed();
+        !privateReview && !forceReview && !forceScopeReview) return allowed('remembered');
     if (
       executionState().workspaceApproval > 0 &&
       !privateReview &&
       ['create_group', 'new_tab', 'navigate'].includes(name)
     )
-      return allowed();
+      return allowed('remembered');
     if (!requiresAIActionReview({mode, tool:name, safeInteraction, privateContext:privateReview,
-      hardFloor, scopeReview:forceScopeReview, forceReview})) return allowed();
+      hardFloor, scopeReview:forceScopeReview, forceReview})) return allowed(mode === 'full' ? 'automatic' : trustedGroup() ? 'trusted' : 'not-needed');
     // Reuse a concrete interaction approval only within this controller's
     // current authority and private context. Sensitive/forced actions stay separate.
     const actionConsent = executionState().actionConsent;
@@ -1905,13 +929,17 @@ return function registerScopedAI(
       (actionClass === 'interact' || actionClass === 'type') &&
       !hardFloor && !forcePrivateReview && !forceScopeReview && !forceReview && !aiSensitiveAction(name);
     if (reusableInteraction && actionConsent.covers(actionClass, origin, consentContext))
-      return allowed();
+      return allowed('remembered');
     if (actionClass !== 'interact' && actionClass !== 'type' &&
         !privateReview && !hardFloor && !forceScopeReview && !forceReview &&
         !aiSensitiveAction(name) && executionState().activeRun?.consent.covers(actionClass, origin))
-      return allowed();
+      return allowed('remembered');
     const privacyEpoch = privateReview ? personalDataRevision() : undefined;
     const controller = executionState().externalRun || executionState().run;
+    // Offer Full access only where it would stop this kind of prompt and the AI's limits allow it.
+    const offerFull = aiFullAccessReviewOffered({mode, buttons:options.buttons,
+      clientCeiling:executionState().externalClient?.ceiling, relayCeiling:executionState().relayConnector?.ceiling,
+      tool:name, safeInteraction, privateContext:privateReview, hardFloor, scopeReview:forceScopeReview, forceReview});
     return bindAction(
       target,
       options.signal || new AbortController().signal,
@@ -1926,9 +954,10 @@ return function registerScopedAI(
           const approvalDetail = reusableInteraction
             ? `${options.detail || ''}\n\nAllow ${actionClass === 'type' ? 'typing' : 'page interactions'} on ${origin || 'this website'} for this AI session. Permission, group or private-data changes require a new approval.`
             : options.detail || '';
-          const answer = await reviewNativeDialog(host, {
+          const review = await reviewNativeDialog(host, {
             ...options,
-            detail: approvalDetail,
+            detail: offerFull ? `${approvalDetail}\n\n${AI_FULL_ACCESS_REVIEW_DETAIL}` : approvalDetail,
+            ...(offerFull ? { buttons: [...options.buttons!, AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
             ...(privateReview
               ? {
                   title: 'Allow AI action',
@@ -1939,6 +968,8 @@ return function registerScopedAI(
               : {}),
           });
           check();
+          const choseFull = offerFull && review.response === 2;
+          const answer = choseFull ? { ...review, response: 1 } : review;
           if (
             privateReview &&
             (privateChanged ||
@@ -1974,7 +1005,11 @@ return function registerScopedAI(
             !aiSensitiveAction(name)
           )
             executionState().activeRun!.consent.remember(actionClass, origin);
-          if (answer.response === 1) allowed();
+          if (choseFull) {
+            useFullAccess();
+            recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: 'completed', summary: 'Full access turned on' });
+          }
+          if (answer.response === 1) allowed('approved');
           return answer;
         } finally {
           unsubscribe();
@@ -2250,7 +1285,17 @@ return function registerScopedAI(
     });
   };
   const inputAttention = new AIInputAttention(browserActivity);
-  const activityLog = new AIActivityLogStore();
+  const { activityLog, activityFile, flushActivity, recordActivity, finishActivity } = createAIActivityRecorder({
+    privateMode,
+    dataRoot,
+    isDisposed: () => configurationDisposed,
+    scopeTab: () => scopeTab(),
+    scopedTabs: () => scopedAITabs(access.tabs(), executionState().groupId),
+    send: (entry) => { if (!host.isDestroyed()) sendUI('ai-activity-log', entry); },
+  });
+  if (activityFile) app.on('before-quit', flushActivity);
+  /** How the current controller's last action was allowed, read when its log entry finishes. */
+  const allowances = new WeakMap<object, AIActivityAllowance>();
   const externalOperations = new AIExternalOperations();
   const externalScopes = new AIExternalScopeMemory();
   const reviewWith = async <O extends {message?: string}, R>(
@@ -2267,30 +1312,6 @@ return function registerScopedAI(
   const reviewNativeDialog = (owner: BrowserWindow, options: MessageBoxOptions) => reviewWith((host, options) => dialog.showMessageBox(host, options), owner, options);
 
   const uploadData = new AIUploadData();
-  const recordActivity = (value: Parameters<AIActivityLogStore['append']>[0]) => {
-    if (configurationDisposed) return;
-    // Capture display names once from in-scope cached metadata, never page probes.
-    const tabId = value.tabId || (['lifecycle', 'inference'].includes(value.kind) ? scopeTab() : undefined);
-    const tabs = scopedAITabs(access.tabs(), executionState().groupId);
-    const tab = tabId ? tabs.find((item) => item.id === tabId) : undefined;
-    const groupId = tab ? aiGroupId(tab) : value.groupId;
-    const group = tab || (groupId ? tabs.find((item) => aiGroupId(item) === groupId) : undefined);
-    const displayName = (name: string | undefined) => name?.replace(/[\u0000-\u001f]/g, '').slice(0, 180) || undefined;
-    const entry = activityLog.append({ ...value, ...(tab ? { tabId: tab.id, tabName: displayName(tab.customName || tab.name) } : {}),
-      groupId, groupName: displayName(group?.sessionName) || (!groupId ? 'All groups' : undefined) });
-    if (!host.isDestroyed()) sendUI('ai-activity-log', entry);
-    return entry;
-  };
-  const finishActivity = (id: number | undefined, value: Parameters<AIActivityLogStore['append']>[0]) => {
-    if (configurationDisposed) return;
-    const entry = id === undefined ? undefined : activityLog.update(id, value);
-    if (!entry) {
-      // Finishing an action that was cleared must not restore its old log row.
-      if (id !== undefined && id <= activityLog.clearedThrough) return;
-      recordActivity(value); return;
-    }
-    if (!host.isDestroyed()) sendUI('ai-activity-log', entry);
-  };
   const activityIdentity = () => {
     const owner = controllers.current();
     return {
@@ -2808,7 +1829,7 @@ return function registerScopedAI(
       }
     };
   };
-  /** Every run leaves one Activity entry with its receipts; never breaks the run. */
+  /** Every run leaves an audit line with its receipts; never breaks the run. */
   const recordRun = (
     kind: 'act' | 'run_script',
     intent: string,
@@ -2857,24 +1878,9 @@ return function registerScopedAI(
           ...(executionState().activeRun ? { caps: executionState().activeRun!.caps.summary() } : {}),
         });
       } catch {
-        /* The audit file is best effort; the Activity entry below still lands. */
+        /* The audit file is best effort. */
       }
-      browserActivity().create(
-        {
-          title: `${executionState().externalRun ? `${agent} ` : 'AI '}${
-            kind === 'act' ? 'steps' : 'script'
-          }${intent ? `: ${intent}` : ''}`.slice(0, 120),
-          message: `${
-            result.ok ? 'Completed' : `Stopped: ${result.error ?? 'failed'}`
-          } · ${result.receipts.length} step${
-            result.receipts.length === 1 ? '' : 's'
-          }${result.durationMs ? ` · ${result.durationMs} ms` : ''}\n${steps}`.slice(
-            0,
-            2000
-          ),
-        },
-        { source: 'ai', groupId: tab ? groupKey(tab) : undefined }
-      );
+      // Steps already appear in the AI activity log; Activity is kept for outcomes people act on.
     } catch {
       /* Receipts are a courtesy to the human, never a reason to fail a run. */
     }
@@ -3040,11 +2046,30 @@ return function registerScopedAI(
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
     });
+  const { tabLoadState, withLoadingHint, aiTabLink } = createAITabState(access);
+  /** Mark the tab where the AI needs the person, so the window can show it and jump there. */
+  const setAttention = (tabId?: string) => {
+    if (attentionTabId === tabId) return;
+    attentionTabId = tabId;
+    if (!host.isDestroyed()) sendUI('ai-event', { type: 'attention', text: '', ...(tabId ? { tabId } : {}) });
+  };
+  const { reportHumanCheck, providerChallengeFrame, watchHumanCheck, pendingChallenge } = createAIHumanChecks({
+    access,
+    aiTabLink,
+    emit: (event) => emit(event),
+    controllers,
+    resumeFromBanner: () => resumeFromBanner(),
+    humanControl: () => humanControl,
+    controlRevision: () => controlRevision,
+  });
   /**
    * click({ then: "snapshot" | "diff" }): once the DOM settles, return the
    * post-action observation with the receipt so the common click-then-look
    * costs one call. diff lists only elements added, removed or changed since
    * the last snapshot of the same document, usually a tenth of a full read.
+   * Clicks and key presses also report a human check that may be blocking
+   * them, with the tab link the user needs, and an action that changed
+   * nothing says so instead of inviting a retry.
    */
   const observeAfterAction = async (
     name: AITool,
@@ -3054,7 +2079,19 @@ return function registerScopedAI(
     signal: AbortSignal
   ) => {
     const then = args.then;
-    if (then !== 'snapshot' && then !== 'diff') return outcome;
+    const contents = access.contents(tabId);
+    if (!contents || contents.isDestroyed()) return outcome;
+    const blocking = async (result: unknown) => {
+      if (!['click', 'double_click', 'click_at', 'press_key'].includes(name) || result === undefined || Array.isArray(result))
+        return result;
+      // Pending dialogs come back first; the check can wait for the next action.
+      if (result && typeof result === 'object' && ('dialog' in result || 'pending' in result)) return result;
+      const verification = await pendingChallenge(contents, signal);
+      if (!verification) return result;
+      const extra = { verification, tabLink: aiTabLink(tabId) };
+      return result && typeof result === 'object' ? { ...result, ...extra } : { result, ...extra };
+    };
+    if (then !== 'snapshot' && then !== 'diff') return blocking(outcome);
     if (
       ![
         'click',
@@ -3067,29 +2104,35 @@ return function registerScopedAI(
       ].includes(name)
     )
       return outcome;
-    const contents = access.contents(tabId);
-    if (!contents || contents.isDestroyed()) return outcome;
     try {
       const previous = executionState().lastSnapshots.get(tabId);
       const snapshot = await observeAIPage(contents, signal, (reading) =>
         executeAIPageProtocol(
           contents,
-          `(async () => { await (${settleAIPage.toString()})(); return (${compactAIPage.toString()})((${readAIPage.toString()})(${
-            then === 'diff' ? 0 : 4000
-          })); })()`,
+          `(async () => { await (${settleAIPage.toString()})(); return (${compactAIPage.toString()})(${readAIPageProgram(then === 'diff' ? '0' : '4000')}); })()`,
           reading
         )
       );
       executionState().lastSnapshots.set(tabId, snapshot.elements);
+      const diff = previous ? diffAISnapshot(previous, snapshot.elements) : undefined;
+      const unchanged = !!diff && !diff.added.length && !diff.changed.length && !diff.removed.length;
+      const extras = {
+        ...(snapshot.verification ? { verification: snapshot.verification, tabLink: aiTabLink(tabId) } : {}),
+        ...(snapshot.frames ? { frames: snapshot.frames } : {}),
+        ...(unchanged && ['click', 'double_click', 'click_at', 'press_key'].includes(name)
+          ? { hint: AI_NO_CHANGE_HINT }
+          : {}),
+      };
       const observation =
-        then === 'diff' && previous
+        then === 'diff' && diff
           ? {
               snapshotId: snapshot.snapshotId,
               url: snapshot.url,
               title: snapshot.title,
-              ...diffAISnapshot(previous, snapshot.elements),
+              ...diff,
+              ...extras,
             }
-          : snapshot;
+          : { ...snapshot, ...extras };
       return { result: outcome, observation };
     } catch (error) {
       return { result: outcome, observation: { error: (error as Error).message } };
@@ -3635,6 +2678,13 @@ return function registerScopedAI(
             )))
       )
         throw new Error('Provide a title and up to five suggestions.');
+      if (args.tabId !== undefined && typeof args.tabId !== 'string')
+        throw new Error('tabId must be a tab ID from list_tabs.');
+      const feedbackTab = typeof args.tabId === 'string'
+        ? scopedAITabs(access.tabs(), executionState().groupId).find((tab) => tab.id === args.tabId)
+        : undefined;
+      if (args.tabId && !feedbackTab) throw new Error('That tab is outside the current AI scope.');
+      const tabLink = aiTabLink(feedbackTab?.id);
       emit({ type: 'status', text: `Waiting for your feedback: ${title}` });
       if (executionState().pendingFeedback)
         throw new Error('A feedback request is already waiting.');
@@ -3643,6 +2693,7 @@ return function registerScopedAI(
       const answer = await new Promise<string>((resolve, reject) => {
         const cleanup = () => {
           signal.removeEventListener('abort', abort);
+          if (feedbackTab && attentionTabId === feedbackTab.id && !humanControl) setAttention();
           executionState().pendingFeedback = undefined;
           executionState().inputAttention.finish(id);
           emit({ type: 'feedback', text: '' });
@@ -3661,21 +2712,38 @@ return function registerScopedAI(
         signal.addEventListener('abort', abort, { once: true });
         emit({
           type: 'message',
-          text: `${title}\n\n${reason}`,
+          text: `${title}\n\n${reason}${tabLink ? `\n\n${tabLink.markdown}` : ''}`,
           feedbackId: id,
           suggestions: args.suggestions as string[] | undefined,
         });
         emit({ type: 'feedback', text: '', feedbackId: id });
+        if (feedbackTab) setAttention(feedbackTab.id);
         if (!privateMode) {
           const target = access.tabs().find((item) => item.id === executionState().workingTabId) || access.tabs().find((item) => item.id === access.focused());
-          executionState().inputAttention.begin(id, { scope: target ? personalDataScope(target) : undefined, groupId: target ? groupKey(target) : executionState().groupId || undefined });
+          executionState().inputAttention.begin(id, title, { scope: target ? personalDataScope(target) : undefined, groupId: target ? groupKey(target) : executionState().groupId || undefined });
         }
       });
-      return { answered: true, answer };
+      return { answered: true, answer, ...(tabLink ? { tabLink } : {}) };
     }
     if (name === 'hand_off') {
-      const reason = aiHandoffReason(args.reason);
+      const allowed = scopedAITabs(access.tabs(), executionState().groupId);
+      const focused =
+        allowed.find(
+          (tab) => tab.id === executionState().workingTabId || tab.id === access.focused()
+        )?.id || allowed[0]?.id;
+      const contents = focused ? access.contents(focused) : undefined;
+      const page = contents && !contents.isDestroyed() ? contents : undefined;
+      // Read before pausing: pausing aborts this run's signal.
+      const challenge = page ? await pendingChallenge(page, signal) : undefined;
+      const resumesAutomatically = !!challenge && !!page && providerChallengeFrame(page);
+      const tabLink = aiTabLink(focused);
+      const reason = challenge
+        ? `${aiHandoffReason(args.reason)}\n\n${resumesAutomatically ? AI_CHALLENGE_HANDOFF_TEXT : AI_CHALLENGE_MANUAL_HANDOFF_TEXT}`
+        : aiHandoffReason(args.reason);
+      const ownerId = controllers.current()?.id;
       setHumanControl(true);
+      const revision = controlRevision;
+      setAttention(focused);
       controllers.stop(controllers.current()?.id);
       controllers.values().forEach(state => { if (state !== executionState()) state.run?.abort(); });
       if (controllers.current()) executionState().run?.abort();
@@ -3687,11 +2755,6 @@ return function registerScopedAI(
         resumable: !!executionState().run,
         text: reason,
       });
-      const allowed = scopedAITabs(access.tabs(), executionState().groupId);
-      const focused =
-        allowed.find(
-          (tab) => tab.id === executionState().workingTabId || tab.id === access.focused()
-        )?.id || allowed[0]?.id;
       if (focused)
         sendUI('browser-tab-request', {
           action: 'select',
@@ -3699,9 +2762,41 @@ return function registerScopedAI(
         });
       host.show();
       host.focus();
-      const contents = focused && access.contents(focused);
-      if (contents && !contents.isDestroyed()) contents.focus();
-      return { paused: true, humanRequired: true, reason };
+      if (page) {
+        page.focus();
+        if (challenge) executeAIPageProtocol(page, `(${focusAIChallenge.toString()})()`, new AbortController().signal).catch(() => undefined);
+        if (resumesAutomatically) watchHumanCheck(page, revision, ownerId);
+      }
+      // macOS keeps another app in front; a notification (read by VoiceOver) says where to go.
+      if (challenge && focused && !privateMode && getBrowserPreferences().activityNotifications && Notification.isSupported())
+        setTimeout(() => {
+          if (host.isFocused() || !humanControl || controlRevision !== revision) return;
+          const notification = new Notification({
+            title: 'Human check needed',
+            body: 'Kudium is waiting for you to confirm you are human. The AI continues once it clears.',
+          });
+          notification.on('click', () => {
+            host.show();
+            host.focus();
+            sendUI('browser-tab-request', { action: 'select', id: focused });
+            const target = access.contents(focused);
+            if (target && !target.isDestroyed()) {
+              target.focus();
+              executeAIPageProtocol(target, `(${focusAIChallenge.toString()})()`, new AbortController().signal).catch(() => undefined);
+            }
+          });
+          notification.on('failed', () => { /* OS settings may block banners. */ });
+          notification.show();
+        }, 300);
+      return {
+        paused: true,
+        humanRequired: true,
+        reason,
+        ...(challenge ? { verification: challenge, resumesAutomatically } : {}),
+        ...(tabLink
+          ? { tabLink, next: `Show the user ${tabLink.markdown} so they can find the tab.` }
+          : {}),
+      };
     }
     const tabs = scopedAITabs(access.tabs(), executionState().groupId);
     if (name === 'get_current_tab')
@@ -3743,6 +2838,7 @@ return function registerScopedAI(
             title,
             url,
             focused: id === access.focused(),
+            ...tabLoadState(id),
             groupId: group.id,
             reference: `@${group.slug}/${page.slug}`,
             deepLink: tabDeepLink(entry),
@@ -3796,6 +2892,22 @@ return function registerScopedAI(
     if (id && tab) {
       executionState().workingTabId = id;
       emit({ type: 'status', tabId: id, text: `Action: ${name}` });
+    }
+    if (name === 'update_todo') {
+      const currentScope = dataScope;
+      return bindAction(tab, signal, async (checkOwner) => {
+        if (effectiveAccessMode() === 'ask') {
+          const answer = await approve(name, {
+            type: 'question', signal,
+            message: args.todoChange === 'complete' ? 'Mark this todo complete?' : args.todoChange === 'undo' ? 'Reopen this todo?' : 'Move this todo to another day?',
+            buttons: ['Cancel', 'Update todo'], defaultId: 1, cancelId: 0,
+          });
+          signal.throwIfAborted();
+          if (answer.response !== 1) throw new Error('User declined updating this todo. Do not retry it unchanged.');
+        } else allowances.set(executionState(), effectiveAccessMode() === 'full' ? 'automatic' : 'not-needed');
+        checkOwner();
+        return updateAITodo(passwordVault(), args, currentScope);
+      });
     }
     if (name === 'create_todo') {
       const todo = validateAITodo(args);
@@ -4272,7 +3384,10 @@ return function registerScopedAI(
     }
     const dataOrigin = isNoteRead ? (id ? access.contents(id)?.getURL() : undefined) || tab?.url : undefined;
     if (name === 'list_notes' || name === 'list_todos')
-      return readEnabledData(tab, signal, () => listAINoteData(passwordVault(), dataScope, args, name === 'list_todos'));
+      return readEnabledData(tab, signal, () => {
+        const result = listAINoteData(passwordVault(), dataScope, args, name === 'list_todos');
+        return name === 'list_todos' ? { ...result, followUps: getBrowserPreferences().aiFollowUps !== false } : result;
+      });
     if (name === 'search_personal_data')
       return readEnabledData(tab, signal, () => {
         const vault = passwordVault();
@@ -5036,6 +4151,8 @@ return function registerScopedAI(
         destination: destination ? 'group' : 'browser',
       };
     }
+    if (['fill_personal_data', 'attach_personal_document', 'fill_saved_login'].includes(name) && contents && untrustedCertificate(contents))
+      throw new Error('This page’s security certificate is invalid, so saved data stays off here.');
     if (name === 'fill_personal_data') {
       return bindAction(tab, signal, async (checkOwner) => {
         const epoch = personalDataRevision();
@@ -5585,6 +4702,8 @@ return function registerScopedAI(
           return executeAIFrame(contents, frameId, code, executionSignal);
         if (
           protocolUpload ||
+          // Electron holds executeJavaScript until loading ends; the protocol runs now.
+          contents.isLoading() ||
           !contents.getURL() ||
           contents.getURL() === 'about:blank' ||
           tab.openerTabId ||
@@ -5686,7 +4805,7 @@ return function registerScopedAI(
         args.format !== 'detailed'
       )
         throw new Error('format must be compact or detailed.');
-      const observation = `(${readAIPage.toString()})()`;
+      const observation = readAIPageProgram('');
       const observationCode =
         args.format === 'compact'
           ? `(${compactAIPage.toString()})(${observation})`
@@ -5857,12 +4976,16 @@ return function registerScopedAI(
         args.format !== 'detailed'
       )
         throw new Error('format must be compact or detailed.');
-      const observation = `(${readAIPage.toString()})(${maxText})`;
-      return pageProgram(
+      const observation = readAIPageProgram(String(maxText));
+      const page = await pageProgram(
         args.format === 'compact'
           ? `(${compactAIPage.toString()})(${observation})`
           : observation
       );
+      const state = tabLoadState(id);
+      return page && typeof page === 'object' && state.state !== 'ready'
+        ? { ...page, ...state, hint: state.state === 'failed' ? AI_LOAD_FAILED_HINT : AI_STILL_LOADING_HINT }
+        : page;
     }
     // Unload handlers are no longer inspected before every navigation: that
     // cost a protocol attach per frame and timed out on busy dev servers.
@@ -6954,22 +6077,37 @@ return function registerScopedAI(
         ok:result.ok, ...(result.error ? {error:result.error} : {}), durationMs:result.durationMs, steps:[], approvals:[]});
     };
     const kind = name === 'set_scope' || name === 'switch_group' || (name === 'resolve_reference' && typeof args.reference === 'string' && args.reference.startsWith('kudium://')) ? 'scope' as const : 'tool' as const;
-    const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', summary: name.replace(/_/g, ' ') });
+    // Readable context from cached state only: the control's visible label and the site.
+    const state = executionState();
+    allowances.delete(state);
+    const element = tabId && args.elementId !== undefined
+      ? state.lastSnapshots.get(tabId)?.find((entry) => entry.id === args.elementId)
+      : undefined;
+    const target = typeof element?.label === 'string' ? element.label.replace(/[\u0000-\u001f]/g, ' ').slice(0, 80) : undefined;
+    let site: string | undefined;
     try {
-      const result = await executeTool(...parameters);
+      const page = tabId ? access.contents(tabId) : undefined;
+      site = page && !page.isDestroyed() ? new URL(page.getURL()).host || undefined : undefined;
+    } catch { site = undefined; }
+    const readable = { summary: aiActivitySummary(name, args, target), ...(target ? { target } : {}), ...(site ? { site } : {}),
+      ...(AI_SENSITIVE_ACTIVITY.has(name) ? { sensitive: true } : {}), accessMode: effectiveAccessMode() };
+    const allowance = () => { const how = allowances.get(state); return how ? { allowedBy: how } : {}; };
+    const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', ...readable });
+    try {
+      const result = await reportHumanCheck(name, tabId, await executeTool(...parameters), signal);
       if (name === 'evaluate') recordEvaluation(result);
       const failed = result && typeof result === 'object' && (result.ok === false || result.isError === true || typeof result.error === 'string');
-      finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
+      finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, ...readable, ...allowance() });
       return result;
     } catch (error) {
-      finishActivity(log?.id, { ...identity, tabId, tool: name, kind, status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - started, summary: name.replace(/_/g, ' ') });
+      finishActivity(log?.id, { ...identity, tabId, tool: name, kind, status: signal.aborted ? 'cancelled' : 'failed', durationMs: Date.now() - started, ...readable, ...allowance() });
       if (name === 'evaluate') {
         const result: AIEvaluateResult = {ok:false,logs:[],error:(error as Error).message,
           url:tabId && scopedAITabs(access.tabs(), executionState().groupId).some(item => item.id === tabId) ? access.contents(tabId)?.getURL() || '' : '',durationMs:Date.now()-started};
         recordEvaluation(result);
         return result;
       }
-      throw error;
+      throw withLoadingHint(error, tabId);
     }
   };
   const execute = async (
@@ -7069,7 +6207,7 @@ return function registerScopedAI(
         signal.addEventListener('abort', revoke, {once:true});
         const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,
           prompt:[...projectMessages.map(message => message.content), prompt || 'Continue the current task.'].join('\n\n'), attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
-          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.`,
+          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.${followUpContext() ? `\n${followUpContext()}` : ''}`,
           onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
         };
         let summary:string;
@@ -7085,8 +6223,19 @@ return function registerScopedAI(
               return {answers};
             }
             const options = request.options || [];
+            // Kudium's own tools already pass Kudium's approvals; Full access answers the rest.
+            const automatic = automaticT3Decision(request, executionState().taskAccessMode === 'full');
+            if (automatic) return {decision:automatic};
             if (!options.length || options.length>5) throw new Error('Answer this provider request in T3 Code.');
-            const result = await tool('request_user_feedback', {title:'T3 Code needs a decision',reason:(request.prompt || 'Choose how to continue this provider operation.').slice(0,300),suggestions:options.map(option=>option.label.slice(0,200))},signal) as {answer:string};
+            const allow = t3SessionAllow(options);
+            const offerFull = request.type === 'approval' && !!allow && options.length < 5 && effectiveAccessMode() !== 'full';
+            const result = await tool('request_user_feedback', {title:'T3 Code needs a decision',reason:(request.prompt || 'Choose how to continue this provider operation.').slice(0,300),suggestions:[...options.map(option=>option.label.slice(0,200)), ...(offerFull ? [T3_FULL_ACCESS_CHOICE] : [])]},signal) as {answer:string};
+            if (offerFull && result.answer === T3_FULL_ACCESS_CHOICE) {
+              // Same task-only grant as asking for full access in the prompt; it ends with this task.
+              executionState().taskAccessMode = 'full';
+              permissionsChanged();
+              return {decision:allow!.decision};
+            }
             const chosen = options.find(option=>option.label===result.answer);
             if (!chosen) throw new Error('Choose one of the provider’s decisions.');
             return {decision:chosen.decision};
@@ -7109,6 +6258,7 @@ return function registerScopedAI(
     }
     const messages: any[] = recovery?.messages ?? [
       { role: 'system', content: aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy)) },
+      ...(followUpContext() ? [{ role: 'system', content: followUpContext() }] : []),
       {
         role: 'system',
         content: `Current time: ${new Date().toString()}. UTC: ${new Date().toISOString()}. User timezone: ${
@@ -8426,6 +7576,7 @@ return function registerScopedAI(
     }
     if (action === 'clear') {
       const through = activityLog.clear();
+      activityFile?.flush(() => []);
       if (!host.isDestroyed()) sendUI('ai-activity-log-cleared', through);
       return through;
     }
@@ -9353,6 +8504,8 @@ return function registerScopedAI(
     releaseAITextRequests();
     openCode.dispose();
     void t3.dispose();
+    flushActivity();
+    app.removeListener('before-quit', flushActivity);
     configurationDisposed = true;
     externalOperations.dispose(); uploadData.dispose();
     configurationListeners.delete(refreshConfiguration);

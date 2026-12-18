@@ -51,7 +51,10 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu, runtimeDir }) =>
     const r=await run(`document.querySelector('${tile('two')}').getBoundingClientRect().toJSON()`);
     main.webContents.sendInputEvent({type:'mouseMove',x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)});await wait(350);
     await until("!!document.querySelector('.tab-hover-preview')");
-    assert.equal(await run("document.querySelector('.tab-hover-preview').dataset.side"),'bottom','Single favorite preview opens below its tile');
+    // Beside the sidebar, never over neighbouring favorites or the group list below.
+    const placed=await run(`(()=>{const p=document.querySelector('.tab-hover-preview'),r=p.getBoundingClientRect(),s=document.querySelector('#workspace-sidebar').getBoundingClientRect(),t=document.querySelector('${tile('two')}').getBoundingClientRect();return{side:p.dataset.side,clear:r.left>=s.right-1||r.right<=s.left+1,level:Math.abs(r.top-t.top)<=1}})()`);
+    if(placed.side==='bottom')assert(width<640,'Only narrow windows fall back below: '+JSON.stringify(placed));
+    else assert(placed.clear&&placed.level,'Single favorite preview opens beside the sidebar: '+JSON.stringify(placed));
     await shot(`single-favorites-${width}-${appearance}-hover`);
     main.webContents.sendInputEvent({type:'mouseMove',x:width-40,y:740});await wait(100);
     main.focus();main.webContents.focus();

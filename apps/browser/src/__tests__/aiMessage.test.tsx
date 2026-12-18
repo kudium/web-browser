@@ -310,3 +310,45 @@ it('message reuse passes original content, uses the latest callback and never of
   view.rerender(<div className="ai-message"><AIMessage text="Still working" streaming onReuse={next} reuseLabel="Reply to" /></div>);
   expect(screen.queryByRole('button',{name:'Reply to'})).not.toBeInTheDocument();
 });
+
+it('shows a tab link as a chip with the tab site icon', () => {
+  const groups = [{ id: 'g', name: 'Work', slug: 'work', tabs: [{ id: 'page', name: 'Inbox', slug: 'inbox', url: 'https://mail.example', icon: 'https://mail.example/icon.png' }] }];
+  const html = renderAIMessage('[Open “Inbox” in Kudium](kudium://tab/page?group=work&space=default)', groups);
+  const link = new DOMParser().parseFromString(html, 'text/html').querySelector('a')!;
+  expect(link.className).toBe('ai-tab-deep-link');
+  expect(link.textContent).toBe('Open “Inbox” in Kudium');
+  expect(link.querySelector('img.ai-tab-deep-link-icon')?.getAttribute('src')).toBe('https://mail.example/icon.png');
+  const unknown = renderAIMessage('[Tab](kudium://tab/other?group=work&space=default)', groups);
+  expect(new DOMParser().parseFromString(unknown, 'text/html').querySelector('span.ai-tab-deep-link-icon')).not.toBeNull();
+});
+
+it('turns an AI follow-up link into one quiet "Add to todo" chip that reports the click', async () => {
+  const html = renderAIMessage('Done. [Add to todo](kudium://todo/new?title=Check%20the%20delivery&date=2026-12-24&tab=page)');
+  const button = new DOMParser().parseFromString(html, 'text/html').querySelector('button.ai-follow-up')!;
+  expect(button).not.toBeNull();
+  expect(JSON.parse(button.getAttribute('data-follow-up')!)).toEqual({ title: 'Check the delivery', date: '2026-12-24', tabId: 'page' });
+  expect(button.textContent).toContain('Add to todo');
+  // Malformed follow-ups stay plain text, never a working link.
+  const bad = renderAIMessage('[Add to todo](kudium://todo/new?title=&date=tomorrow)');
+  expect(new DOMParser().parseFromString(bad, 'text/html').querySelector('button, a[href]')).toBeNull();
+
+  const seen: unknown[] = [];
+  const listener = (event: Event) => {
+    const detail = (event as CustomEvent).detail;
+    seen.push(detail.followUp);
+    detail.settle(true);
+  };
+  window.addEventListener('kudiumbrowser-add-follow-up', listener);
+  try {
+    render(<div className="ai-message"><AIMessage text="[Add to todo](kudium://todo/new?title=Check%20the%20delivery&tab=page)" /></div>);
+    const chip = screen.getByRole('button', { name: 'Add to todo: Check the delivery' });
+    fireEvent.click(chip);
+    expect(seen).toEqual([{ title: 'Check the delivery', tabId: 'page' }]);
+    await waitFor(() => expect(chip.textContent).toContain('Added to todos'));
+    expect((chip as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(chip);
+    expect(seen).toHaveLength(1);
+  } finally {
+    window.removeEventListener('kudiumbrowser-add-follow-up', listener);
+  }
+});

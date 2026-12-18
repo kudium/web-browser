@@ -1,4 +1,5 @@
-import { addTodo } from './todos';
+import { addTodo, changeTodo } from './todos';
+import type { PasswordVault } from './passwordManager/vault';
 import { isTodoDate, localDay } from '../browser/todos';
 
 export function validateAITodo(input: Record<string, unknown>) {
@@ -58,5 +59,34 @@ export function createAITodo(
     created: true,
     // The stored field: the task's one day, as list_todos returns it.
     today: todo.date,
+  };
+}
+
+/** Complete, reopen or reschedule a task the AI can already read; nothing else is reachable. */
+export function updateAITodo(
+  vault: Pick<PasswordVault, 'aiNotes'>,
+  input: Record<string, unknown>,
+  scope?: string,
+) {
+  const { recordId, taskId, todoChange, date } = input;
+  if (typeof recordId !== 'string' || !recordId || recordId.length > 100 || typeof taskId !== 'string' || !taskId || taskId.length > 100)
+    throw new Error('Provide recordId and taskId from list_todos.');
+  if (!['complete', 'undo', 'schedule'].includes(todoChange as string))
+    throw new Error('todoChange must be complete, undo or schedule.');
+  if (todoChange === 'schedule' ? !isTodoDate(date) : date !== undefined)
+    throw new Error(todoChange === 'schedule' ? 'schedule needs date as YYYY-MM-DD.' : 'date is only used with schedule.');
+  const note = vault.aiNotes(scope, true).find((item) => item.id === recordId);
+  const task = note?.todo?.items.find((item) => item.id === taskId);
+  if (!note || !task)
+    throw new Error('That todo is unavailable or not shared with AI. Use list_todos.');
+  if (todoChange === 'complete' && task.completedAt) return { recordId, taskId, completed: true, unchanged: true };
+  if (todoChange === 'undo' && !task.completedAt) return { recordId, taskId, completed: false, unchanged: true };
+  changeTodo(note.id, taskId, todoChange as string, note.scope, undefined, undefined, undefined, todoChange === 'schedule' ? (date as string) : undefined);
+  return {
+    recordId,
+    taskId,
+    title: task.title,
+    completed: todoChange === 'complete',
+    ...(todoChange === 'schedule' ? { today: date } : {}),
   };
 }

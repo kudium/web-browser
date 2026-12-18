@@ -12,7 +12,7 @@ const query=new URLSearchParams(location.search),anchor=document.querySelector('
 document.querySelector('#favorite-layout').dataset.layout=query.get('layout')||'icons';
 window.electron={platform:'darwin'};
 const entries=[{id:'reference-one',title:'Design system',detail:'studio.example',icon:''},{id:'reference-two',title:'Typography',detail:'studio.example',icon:''}];
-const tab={id:'favorite',name:'Atlas Studio',sessionId:'studio',url:'https://studio.example/',icon:''};
+const tab={id:'favorite',name:'Atlas Studio',sessionId:'studio',sessionName:'Atlas Studio',sessionSlug:'atlas-studio',url:'https://studio.example/',icon:''};
 createRoot(document.querySelector('#root')).render(<Theme appearance={query.get('theme')}>
 {query.get('mode')==='single'?<TabHoverPreview enabled blocked={false} scope="fixture" tabs={[tab]} states={{}} thumbnails={{}} isAllowed={()=>true}/>:
 <AnchoredTabPreview target={{kind:'session',id:'studio',anchor,interaction:query.get('mode')}} title="Atlas Studio" entries={entries} selectedId="reference-one" onSelect={noop} onRemove={noop} onNewTab={noop} onBack={noop} onClose={noop} onEnter={noop} onLeave={noop}/>}</Theme>);
@@ -40,10 +40,13 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       const popup=mode==='single'?'.tab-hover-preview':'.anchored-tab-preview';
       for(let i=0;i<40&&!await run(`!!document.querySelector('${popup}')`);i++)await wait(25);
       assert(await run(`!!document.querySelector('${popup}')`), `Preview rendered: ${width}/${theme}/${mode}`);
-      const metrics=await run(`(()=>{const popup=document.querySelector('${popup}'),p=popup.getBoundingClientRect(),a=document.querySelector('#anchor').getBoundingClientRect();return{side:popup.dataset.side,top:p.top,left:p.left,right:p.right,bottom:p.bottom,anchorBottom:a.bottom,anchorLeft:a.left,anchorRight:a.right,anchorTop:a.top}})()`);
-      const side=layout==='list'&&(width===900||mode==='single')?'right':'bottom';
-      assert.equal(metrics.side,side,'List previews prefer beside the row; icons prefer below');
-      if(side==='right')assert(metrics.left>=metrics.anchorRight+5&&Math.abs(metrics.top-metrics.anchorTop)<=1,'Popup anchors beside its favorite row: '+JSON.stringify(metrics));
+      const metrics=await run(`(()=>{const popup=document.querySelector('${popup}'),p=popup.getBoundingClientRect(),a=document.querySelector('#anchor').getBoundingClientRect(),g=document.querySelector('.favorites-grid').getBoundingClientRect();return{gridRight:g.right,side:popup.dataset.side,top:p.top,left:p.left,right:p.right,bottom:p.bottom,anchorBottom:a.bottom,anchorLeft:a.left,anchorRight:a.right,anchorTop:a.top}})()`);
+      const side=width===900||(layout==='list'&&mode==='single')?'right':'bottom';
+      assert.equal(metrics.side,side,'Favorites previews open beside the sidebar when there is room');
+      // Icon tiles open past the whole Favorites column, level with the tile, so the
+      // popup never covers neighbouring favorites or the group list below them.
+      if(side==='right'&&layout==='icons')assert(metrics.left>=metrics.gridRight+5&&Math.abs(metrics.top-metrics.anchorTop)<=1,'Icon preview opens beside the Favorites column: '+JSON.stringify(metrics));
+      else if(side==='right')assert(metrics.left>=metrics.anchorRight+5&&Math.abs(metrics.top-metrics.anchorTop)<=1,'Popup anchors beside its favorite row: '+JSON.stringify(metrics));
       else assert(metrics.top>=metrics.anchorBottom+5&&Math.abs(metrics.left-metrics.anchorLeft)<=1,'Popup anchors below its favorite item: '+JSON.stringify(metrics));
       assert(metrics.left>=8&&metrics.right<=width-8+1&&metrics.bottom<=640-8+1,'Popup fits the viewport');
       if(mode==='keyboard')assert.equal(await run('document.activeElement.getAttribute("aria-label")'),'Search preview');
@@ -59,6 +62,6 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     win.setContentSize(900,640); await win.loadFile(path.join(root,'index.html'),{query:{theme:'light',mode:'hover'}}); await wait(150);
     await run("document.querySelector('.favorites-grid').classList.remove('favorites-grid');window.dispatchEvent(new Event('resize'))"); await wait(100);
     assert.equal(await run("document.querySelector('.anchored-tab-preview').dataset.side"),'right');
-    console.log('PASS 24 production preview layouts: list Favorites beside rows with narrow collision fallback, icons below, light/dark, 900/360px, hover and keyboard focus; ordinary sidebar side placement retained. Evidence: '+root);
+    console.log('PASS 24 production preview layouts: list rows and icon tiles beside the Favorites column with a below fallback in narrow windows, light/dark, 900/360px, hover and keyboard focus; ordinary sidebar side placement retained. Evidence: '+root);
   } finally { win.destroy(); app.quit(); }
 })().catch(error=>{console.error(error);app.exit(1)});

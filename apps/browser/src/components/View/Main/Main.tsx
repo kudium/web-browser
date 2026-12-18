@@ -1,7 +1,9 @@
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
 import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
-import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink } from '../../../browser/tabReferences';
+import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink, tabLinkMarkdown } from '../../../browser/tabReferences';
+import { parseAIFollowUp, aiFollowUpLink } from '../../../browser/aiFollowUps';
+import { localDay } from '../../../browser/todos';
 import {
   shouldShowOnboarding,
   type OnboardingAction,
@@ -102,6 +104,7 @@ import {
   RotateCw,
   Sparkles,
   MessageCircle,
+  Hand,
   Terminal,
   X,
   GripVertical,
@@ -187,6 +190,7 @@ import { minimizePage, remainingMinimizedPages, type MinimizedPage } from '../..
 import { PANEL_GAP, PANEL_HEADER_HEIGHT, pageDividerLeft, pageFrameStyle, pageSlots } from '../../../browser/panelFrame';
 import { AnchoredTabPreview } from '../../UI/AnchoredTabPreview';
 import { BrowserCaptureImage } from '../../UI/BrowserCaptureImage';
+import { tabTooltip } from '../../../utils/tabTooltip';
 import { useAnchoredPreview } from '../../../utils/useAnchoredPreview';
 import {
   DOWNLOADS_PAGE,
@@ -318,6 +322,10 @@ export function Main() {
   const aiNeedsReply = Object.values(aiActivities).some(activity => activity.feedbackId);
   const aiActivityTab = Object.values(aiActivities).find(activity => activity.activeTabId)?.activeTabId;
   const aiWorkingTabIds = new Set(Object.values(aiActivities).flatMap(activity => activity.workingTabIds));
+  // The tab where the AI needs the person (a hand-off or a question about it).
+  const [aiAttention, setAIAttention] = useState<string>();
+  const aiAttentionRef = useRef(aiAttention);
+  aiAttentionRef.current = aiAttention;
   useEffect(() => {
     let activityReceived = false;
     window.electron.ai
@@ -331,6 +339,7 @@ export function Main() {
       })
       .catch(() => {});
     return window.electron.ai.onEvent((event) => {
+      if (event.type === 'attention') setAIAttention(event.tabId);
       if (event.type === 'feedback') {
         activityReceived = true;
         setAIActivities(previous => updateAIActivities(previous, event));
@@ -563,6 +572,8 @@ export function Main() {
     };
   }, []);
   const { appList, lastIndex } = useAppList();
+  const aiAttentionTab = aiAttention ? appList.find((tab) => tab.id === aiAttention && !tab.archived) : undefined;
+  const aiAttentionGroup = aiAttentionTab ? groupKey(aiAttentionTab) : undefined;
   const aiWorkingTabs = appList.filter(
     (tab) => !tab.archived && !lockedGroup(tab) && aiWorkingTabIds.has(tab.id)
   );
@@ -1530,6 +1541,38 @@ export function Main() {
     return () => window.removeEventListener('kudiumbrowser-open-tab-reference', open);
   }, [select]);
   useEffect(() => {
+    // Follow-ups accepted from an AI reply go into the tab's group, linked back to the tab.
+    const add = (event: Event) => {
+      const detail = (event as CustomEvent<{ followUp?: unknown; settle?: (added: boolean) => void }>).detail;
+      const settle = typeof detail?.settle === 'function' ? detail.settle : () => {};
+      const raw = detail?.followUp as { title?: string; date?: string; tabId?: string } | undefined;
+      const followUp = raw && typeof raw.title === 'string' ? parseAIFollowUp(aiFollowUpLink({ title: raw.title, date: raw.date, tabId: raw.tabId })) : undefined;
+      if (!followUp) return settle(false);
+      const tab = followUp.tabId ? AppManager.getAll().find((item) => item.id === followUp.tabId && !item.archived) : undefined;
+      const usable = tab && !lockedGroup(tab) ? tab : undefined;
+      const first = usable && AppManager.getAll().find((item) => !item.archived && groupKey(item) === groupKey(usable));
+      const link = usable ? tabLinkMarkdown(usable, usable.customName || usable.name, first?.sessionName || first?.name || '') : undefined;
+      window.electron
+        .passwordManager({
+          action: 'todoFollowUp',
+          title: followUp.title,
+          date: followUp.date,
+          markdown: link?.markdown,
+          scope: usable ? personalDataScope(usable) : undefined,
+        })
+        .then(() => {
+          settle(true);
+          setMoveMessage(!followUp.date || followUp.date === localDay() ? 'Added to Today.' : `Added for ${new Date(`${followUp.date}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' })}.`);
+        })
+        .catch(() => {
+          settle(false);
+          setMoveMessage('Could not add the todo. Try again.');
+        });
+    };
+    window.addEventListener('kudiumbrowser-add-follow-up', add);
+    return () => window.removeEventListener('kudiumbrowser-add-follow-up', add);
+  }, []);
+  useEffect(() => {
     if (
       selected &&
       selected.id !== selectedId &&
@@ -2211,6 +2254,11 @@ export function Main() {
             .catch((error) => setMoveMessage(String(error)));
         if (action === 'command') setPaletteOpen(true);
         if (action === 'quick-tab') openQuickTab();
+        if (action === 'ai-attention-tab') {
+          const tab = AppManager.getAll().find((item) => item.id === aiAttentionRef.current && !item.archived);
+          if (tab && !lockedGroup(tab)) select(tab);
+          else setMoveMessage('No tab needs you right now.');
+        }
         if (action === 'new-session') openNewGroup(active.id);
         if (action === 'new-space') openCreateSpace();
         if (action === 'group-settings' && selected && !isQuickTab(selected)) setEditingGroup(selected);
@@ -2562,9 +2610,20 @@ export function Main() {
     () =>
       browser.onTabRequest(async (request) => {
         if (request.action === 'open-reference' && request.url) {
-          const item = resolveTabReference(request.url, AppManager.getAll());
+          const all = AppManager.getAll();
+          const item = resolveTabReference(request.url, all);
+          // A link to a tab that was closed since brings it back from Archive.
+          const reference = item ? undefined : parseTabReference(request.url);
+          const archived = reference?.tab
+            ? all.find((tab) => tab.archived && tab.id === reference.tab && groupKey(tab) === reference.group && (tab.spaceId || 'default') === reference.space)
+            : undefined;
           if (item) select(item);
-          else setMoveMessage('This tab reference is unavailable. The tab may have moved, been removed, or belong to another browser profile.');
+          else if (archived && !lockedGroup(archived)) {
+            const restored = { ...archived, archived: false, restorationId: crypto.randomUUID() };
+            AppManager.set(all.map((tab) => (tab.id === archived.id ? restored : tab)));
+            select(restored);
+            setMoveMessage('Reopened the tab from Archive.');
+          } else setMoveMessage('This tab reference is unavailable. The tab may have moved, been removed, or belong to another browser profile.');
           return;
         }
         if (request.action === 'extension-group-update') {
@@ -3953,7 +4012,7 @@ export function Main() {
                         className="sidebar-group-tab-select"
                         data-sidebar-tab-id={tab.id}
                         data-tab-hover-id={hoverTabPreviews ? tab.id : undefined}
-                        title={hoverTabPreviews ? undefined : `${tab.customName || states[tab.id]?.title || tab.name}\n${tab.url}`}
+                        title={hoverTabPreviews ? undefined : tabTooltip(tab, tab.customName || states[tab.id]?.title || tab.name, states[tab.id]?.url || tab.url)}
                         role={
                           renameTarget?.id === tab.id &&
                           renameTarget.axis === 'folder'
@@ -4147,6 +4206,9 @@ export function Main() {
                 />
                 {item.favorite && !locked && favoriteMarks.has(favoriteKey(item, 'group')) && (
                   <span className="favorite-marker" aria-hidden="true">{favoriteMarks.get(favoriteKey(item, 'group'))}</span>
+                )}
+                {!locked && aiAttentionGroup === groupKey(item) && (
+                  <span className="sidebar-ai-attention" role="img" aria-label="AI needs you in this group" title="AI needs you here" />
                 )}
                 {protectedGroup && (
                   <LockKeyhole
@@ -5208,11 +5270,11 @@ export function Main() {
                       }
                       data-tab-hover-id={hoverTabPreviews && !renaming ? item.id : undefined}
                       title={hoverTabPreviews ? undefined :
-                        states[item.id]?.discarded
-                          ? `${
-                              tabPageTitle(states[item.id]?.title, item.name)
-                            } — Sleeping tab, reloads when selected`
-                          : tabPageTitle(states[item.id]?.title, item.name)
+                        tabTooltip(
+                          item,
+                          item.customName || tabPageTitle(states[item.id]?.title, item.name),
+                          states[item.id]?.discarded ? 'Sleeping tab, reloads when selected' : undefined,
+                        )
                       }
                       className="horizontal-tab-select"
                       onClick={(event) => {
@@ -5227,14 +5289,20 @@ export function Main() {
                       }}
                     >
                       {horizontalTabPreviews && <TabThumbnail tab={item} url={tabState?.url || item.url} thumbnail={tabThumbnails[item.id]} />}
-                      {aiActivityTab === item.id ? (
+                      {aiAttention === item.id && !lockedGroup(item) ? (
+                        <Hand
+                          className="ai-tab-attention"
+                          size={14}
+                          aria-label="AI needs you on this tab"
+                        />
+                      ) : aiActivityTab === item.id ? (
                         <Sparkles
                           className="ai-tab-active"
                           size={15}
                           aria-label="AI active on this tab"
                         />
                       ) : null}
-                      {aiActivityTab !== item.id &&
+                      {aiActivityTab !== item.id && (aiAttention !== item.id || lockedGroup(item)) &&
                         (states[item.id]?.loading ? (
                           <LoadingIcon />
                         ) : (

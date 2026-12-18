@@ -31,6 +31,7 @@ import { GroupIcon as GroupIdentityIcon } from './GroupIcon';
 import { AppIcon } from './AppIcon/AppIcon';
 import { ChromeIconButton } from './ChromeIconButton';
 import { FormInput } from './FormControls';
+import { favoriteTilePreviewPlacement, isFavoriteIconTile } from '../../utils/favoritePreviewAnchor';
 import type { AnchoredPreviewTarget } from '../../utils/useAnchoredPreview';
 
 export interface PreviewEntry {
@@ -136,17 +137,18 @@ export function AnchoredTabPreview({
     measure();
     return () => observer.disconnect();
   }, [viewportElement]);
+  const iconTile = isFavoriteIconTile(target.anchor);
   const measureSide = useCallback(
     () =>
-      (!target.anchor.closest('.favorites-grid') ||
-        !!target.anchor.closest('.favorites-space-layout[data-layout="list"]')) &&
-      target.anchor.getBoundingClientRect().right +
-        8 +
-        Math.min(280, window.innerWidth - 16) <=
-      window.innerWidth - 8
-        ? ('right' as const)
-        : ('bottom' as const),
-    [target.anchor],
+      iconTile
+        ? favoriteTilePreviewPlacement(target.anchor, 280).side
+        : target.anchor.getBoundingClientRect().right +
+              8 +
+              Math.min(280, window.innerWidth - 16) <=
+            window.innerWidth - 8
+          ? ('right' as const)
+          : ('bottom' as const),
+    [target.anchor, iconTile],
   );
   const [side, setSide] = useState(measureSide);
   useLayoutEffect(() => {
@@ -161,8 +163,14 @@ export function AnchoredTabPreview({
     };
   }, [target.anchor, measureSide]);
   const anchorRef = useMemo(
-    () => ({ current: target.anchor }),
-    [target.anchor],
+    () => ({
+      current: iconTile
+        ? favoriteTilePreviewPlacement(target.anchor, 280).anchor
+        : target.anchor,
+    }),
+    // Side changes when the window resizes, which moves the sidebar edge used.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [target.anchor, iconTile, side],
   );
   const matches = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();

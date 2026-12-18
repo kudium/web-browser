@@ -1,3 +1,4 @@
+jest.mock('../main/runtimePreloads', () => ({ runtimePreload: () => '/test/preload.cjs' }));
 jest.mock('fs', () => ({ writeFileSync: jest.fn() }));
 jest.mock('../main/hookTheme', () => ({
   getHookTheme: () => ({ frame: '#243b38' }),

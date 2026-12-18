@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 
 const mockIPC = new EventEmitter();
 const mockWindows: any[] = [];
+jest.mock('../main/runtimePreloads', () => ({ runtimePreload: () => '/test/preload.cjs' }));
 jest.mock('fs', () => ({ mkdirSync: jest.fn(), writeFileSync: jest.fn(), rmSync: jest.fn() }));
 jest.mock('electron', () => ({
   app: { whenReady: async () => {}, getPath: () => '/tmp' },

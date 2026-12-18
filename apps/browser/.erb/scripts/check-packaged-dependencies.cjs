@@ -29,6 +29,12 @@ function verifyPackagedDependencies(resources, platform, arch) {
           `Runtime dependency resolved outside the package: ${name}`
         );
     });
+    // Generated preloads must ship inside the signed archive, never be written at runtime.
+    for (const name of ['site-developer-preload.cjs', 'script-runtime-preload.cjs', 'hook-panel-preload.cjs', 'hook-scene-preload.cjs', 'ai-input-preload.cjs']) {
+      const file = path.join(directory, 'dist/main', name);
+      if (!fs.existsSync(file) || !fs.readFileSync(file, 'utf8').includes('ipcRenderer'))
+        throw new Error(`Packaged preload is missing: ${name}`);
+    }
     if (metadata.dependencies?.['@browsermt/bergamot-translator']) {
       for (const name of ['translator-worker.cjs', 'bergamot-translator-worker.js', 'bergamot-translator-worker.wasm']) {
         const file = path.join(resources, 'app.asar.unpacked/dist/main/translation-engine', name);

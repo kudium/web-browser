@@ -1,3 +1,4 @@
+import { runtimePreload } from './runtimePreloads';
 import {hookPanelVisualStyle,onHookVisualsChanged} from './hookVisuals';
 import {
   app,
@@ -77,11 +78,7 @@ const available = (e: Entry) =>
 function initialize() {
   if (listening) return;
   listening = true;
-  preload = path.join(app.getPath('userData'), 'hook-panel-preload.cjs');
-  fs.writeFileSync(
-    preload,
-    `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('kudiumHookPanel',{invoke:(action,payload=null)=>ipcRenderer.invoke('hook-panel-event',{kind:'action',action,payload}),onAppearanceChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-appearance',listener);return()=>ipcRenderer.removeListener('hook-panel-appearance',listener)},openLink:url=>ipcRenderer.invoke('hook-panel-event',{kind:'link',url}),onThemeChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-theme',listener);return()=>ipcRenderer.removeListener('hook-panel-theme',listener)},onUpdate:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-panel-update',listener);return()=>ipcRenderer.removeListener('hook-panel-update',listener)}});`,
-  );
+  preload = runtimePreload('hook-panel');
   ipcMain.handle('hook-panel-event', async (event, request) => {
     const e = views.get(event.sender);
     if (!e || event.senderFrame !== event.sender.mainFrame || !available(e) || e.refreshing)

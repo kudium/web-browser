@@ -75,10 +75,13 @@ export function trackAppError(
     ...validatedErrorFrames(frames).map((frame) => `    at ${frame}`),
   ].join('\n');
   try {
-    client.captureException(error, distinctId, {
-      ...properties(),
-      source,
-      ...(feature ? { feature } : {}),
+    client.captureException(error, {
+      distinctId,
+      properties: {
+        ...properties(),
+        source,
+        ...(feature ? { feature } : {}),
+      },
     });
     client.flush().catch(() => {});
   } catch {

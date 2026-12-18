@@ -8,6 +8,7 @@ export function copyExtensionPreloads(destination: string) {
     path.join(destination, 'legacy-storage-decrypt.cjs')
   );
   require('./copy-translation-engine.cjs').copyTranslationEngine(destination);
+  require('./write-runtime-preloads.cjs').writeRuntimePreloads(destination);
   [
     ['electron-chrome-extensions/preload', 'chrome-extension-api.preload.js'],
     ['electron-chrome-web-store/preload', 'chrome-web-store.preload.js'],

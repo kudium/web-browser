@@ -49,3 +49,10 @@ it('validates composable wait conditions', () => {
   expect(() => aiWaitCondition({ fn: 'x', timeoutMs: 50 })).toThrow('timeoutMs');
   expect(() => aiWaitCondition({ loadState: 'idle' })).toThrow('loadState');
 });
+
+it('compares a detailed read with a compact snapshot as unchanged', () => {
+  const detailed = [{ id: 1, role: 'button', label: 'Nothing', tag: 'BUTTON', disabled: false, readOnly: false, value: null, bounds: { x: 1 } }];
+  const compact = [{ id: 0, role: 'button', label: 'Nothing' }];
+  expect(diffAISnapshot(detailed, compact)).toEqual({ added: [], removed: [], changed: [], unchanged: 1 });
+  expect(diffAISnapshot(detailed, [{ ...compact[0], disabled: true }]).changed).toHaveLength(1);
+});

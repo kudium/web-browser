@@ -8,18 +8,10 @@ import {
   SCRIPT_RUNTIME_LOG,
   SCRIPT_RUNTIME_PARTITION,
   ScriptRuntimeWindow,
-  scriptRuntimePreloadSource,
 } from './aiScriptRuntime';
+import { runtimePreload } from './runtimePreloads';
 
-let preloadPath: string | undefined;
-function scriptRuntimePreload() {
-  if (!preloadPath) {
-    preloadPath = path.join(app.getPath('userData'), 'script-runtime-preload.cjs');
-    fs.mkdirSync(path.dirname(preloadPath), { recursive: true });
-    fs.writeFileSync(preloadPath, scriptRuntimePreloadSource);
-  }
-  return preloadPath;
-}
+const scriptRuntimePreload = () => runtimePreload('script-runtime');
 
 const prepared = new WeakSet<Electron.Session>();
 /** An in-memory partition that cancels every request and grants no permission. */

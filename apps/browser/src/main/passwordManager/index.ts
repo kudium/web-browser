@@ -1,3 +1,4 @@
+import { untrustedCertificate } from '../websiteCertificates';
 import { duplicateReviewOptions } from './duplicates';
 import { notifyAutofillSaved } from './saveToast';
 import { compareScopedAutofill } from '../../browser/autofillPriority';
@@ -13,6 +14,7 @@ import { setActiveNote } from '../activeNote';
 import { showAppToast } from '../appToast';
 import { listSuggestions, runSuggestion } from '../hookSuggestions';
 import { listTodos, addTodo, changeTodo, deleteCompletedTodos } from '../todos';
+import { isTodoDate } from '../../browser/todos';
 import { runAutoLogin, buildAutoLoginMenu } from './autoLogin';
 import { getGroupLocks } from '../groupLocks';
 import {
@@ -206,7 +208,7 @@ export function personalDataFormAvailable(contents: WebContents) {
   try {
     const url = new URL(contents.getURL());
     const scope = pageScopes.get(contents.id)?.();
-    return isPersonalDataWebsite(url.href) && preferences.personalDataAutofill !== false &&
+    return isPersonalDataWebsite(url.href) && !untrustedCertificate(contents) && preferences.personalDataAutofill !== false &&
       !preferences.personalDataAutofillExcludedSites.includes(url.origin) &&
       !getGroupLocks().locked((scope || '').replace(/^group:/, ''));
   } catch { return false; }
@@ -338,6 +340,7 @@ export function registerPasswordManager(
       const url = new URL(page.getURL());
       return (
         isPersonalDataWebsite(page.getURL()) &&
+        !untrustedCertificate(page) &&
         !preferences.personalDataAutofillExcludedSites.includes(url.origin)
       );
     } catch {
@@ -381,6 +384,8 @@ export function registerPasswordManager(
       page.isDestroyed() ||
       event.senderFrame !== page.mainFrame ||
       !isPersonalDataWebsite(page.getURL()) ||
+      // Saved logins never fill a page with an invalid certificate.
+      untrustedCertificate(page) ||
       getGroupLocks().locked(
         (pageScopes.get(page.id)?.() || '').replace(/^group:/, ''),
       )
@@ -1204,6 +1209,13 @@ export function registerPasswordManager(
       case 'todoAdd':
         if (request.id && !request.initialNote && !vault.isOrdinaryNote(request.id)) await authenticate();
         return addTodo(request.title, request.today === true, request.scope, request.id, undefined, undefined, undefined, request.initialNote);
+      case 'todoFollowUp': {
+        if (typeof request.title !== 'string' || !request.title.trim() || request.title.length > 200) throw new Error('Invalid follow-up.');
+        if (request.date !== undefined && !isTodoDate(request.date)) throw new Error('Invalid follow-up date.');
+        if (request.markdown !== undefined && (typeof request.markdown !== 'string' || request.markdown.length > 2000)) throw new Error('Invalid follow-up link.');
+        if (request.scope !== undefined && (typeof request.scope !== 'string' || !/^group:[^\s]{1,200}$/.test(request.scope))) throw new Error('Invalid follow-up group.');
+        return addTodo(request.title.trim(), request.date || true, request.scope, undefined, undefined, undefined, undefined, undefined, request.markdown);
+      }
       case 'todoDeleteCompleted':
         if (!Array.isArray(request.tasks) || !request.tasks.length || request.tasks.length > 500) throw new Error('Invalid completed tasks.');
         if (request.tasks.some(task => !vault.isOrdinaryNote(task?.noteId))) await authenticate();

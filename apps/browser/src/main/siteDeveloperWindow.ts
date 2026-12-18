@@ -98,6 +98,7 @@ export function createHookEditorWindow(
     }),
     webPreferences: {
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
       preload: app.isPackaged

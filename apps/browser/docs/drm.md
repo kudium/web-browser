@@ -19,7 +19,12 @@ installation finishes may need reloading.
 `.erb/scripts/browser-runtime.cjs` downloads Mac arm64/x64 archives from the
 pinned official ECS release and verifies their SHA-256 before installation or
 packaging. The npm Electron dependency stays pinned to base 45.5.0 for tooling
-and ABI-compatible native headers. npm Git and remote package dependencies are
+and ABI-compatible native headers. Electron patch updates therefore wait for a
+matching Castlabs `+wvcus` release: check
+`gh api repos/castlabs/electron-releases/releases` before moving the npm pin, and
+update `version`, `baseVersion` and both checksums in `browser-runtime.cjs`
+together. On 2026-12-18 npm had Electron 45.8.2 but the newest ECS was
+45.5.0+wvcus, so the app stays on 45.5.0. npm Git and remote package dependencies are
 blocked in this workspace, so the implementation selects verified binary archives
 without changing npm's dependency-fetch policy.
 

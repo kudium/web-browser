@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import {
   RenderErrorBoundary,
   renderFailureMessage,
+  windowReload,
 } from '../components/UI/RenderErrorBoundary';
 
 it('preserves navigation and lets a failed panel retry', () => {
@@ -39,7 +40,29 @@ it('explains disk and loading failures without guessing', () => {
     'Your disk is full'
   );
   expect(renderFailureMessage(new Error('Loading chunk 123 failed'))).toContain(
-    'Quit and reopen'
+    'Reload the window'
   );
   expect(renderFailureMessage(new Error('unknown'))).not.toContain('disk');
+});
+
+it('offers a window reload, not a futile retry, when view code failed to load', () => {
+  const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const reload = jest.spyOn(windowReload, 'run').mockImplementation(() => {});
+  function Editor(): never {
+    throw Object.assign(new Error('Loading chunk 571 failed'), { name: 'ChunkLoadError' });
+  }
+  try {
+    render(
+      <RenderErrorBoundary label="Note editor">
+        <Editor />
+      </RenderErrorBoundary>
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('not yet saved will be lost');
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload window' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally {
+    reload.mockRestore();
+    quiet.mockRestore();
+  }
 });

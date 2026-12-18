@@ -1,0 +1,238 @@
+/**
+ * Human checks and tab links through the real MCP server, in the background.
+ * A local Turnstile-shaped fixture stands in for a CAPTCHA: the AI must see
+ * it, never get it solved, hand off with a tab link, and continue by itself
+ * once the person answers it. Run with:
+ * node .erb/scripts/background-electron.cjs ai-human-check-smoke.cjs
+ */
+const electron = require('electron');
+const { app, BrowserWindow, WebContentsView, dialog } = electron;
+const fs = require('fs'),
+  os = require('os'),
+  path = require('path'),
+  http = require('http'),
+  assert = require('assert');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-human-check-'));
+app.setPath('userData', root);
+require('esbuild').buildSync({
+  entryPoints: ['src/main/ai.ts'],
+  bundle: true,
+  minify: true,
+  platform: 'node',
+  external: ['electron'],
+  outfile: path.join(root, 'ai.cjs'),
+});
+fs.writeFileSync(
+  path.join(root, 'preload.cjs'),
+  `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),events:()=>events,resume:()=>ipcRenderer.invoke('ai-resume-external')});`
+);
+// Never show a real notification on the Mac running the check.
+const notifications = [];
+class FakeNotification {
+  constructor(options) { this.options = options; }
+  on() { return this; }
+  show() { notifications.push(this.options); }
+  static isSupported() { return true; }
+}
+Object.defineProperty(electron, 'Notification', { value: FakeNotification, configurable: true });
+
+const decode = (result) => {
+  assert(!result.isError, JSON.stringify(result));
+  return JSON.parse(result.content[0].text);
+};
+const pages = {
+  '/check': `<title>Checkout</title><h1>Checkout</h1>
+    <div class="cf-turnstile" data-sitekey="test"><iframe src="/widget" width="300" height="65" title="Widget containing a Cloudflare security challenge"></iframe>
+    <input type="hidden" name="cf-turnstile-response" value=""></div>
+    <button onclick="document.title='Pressed'">Pay</button><button>Nothing</button>`,
+  '/widget': `<label><input type="checkbox" id="human"> Verify you are human</label>`,
+  '/plain': `<title>Plain</title><p>No check here</p><button>Nothing</button>`,
+  // The widget frame comes from the real provider origin (served locally below).
+  '/real': `<title>Sign in</title><div class="cf-turnstile"><iframe src="https://challenges.cloudflare.com/widget" width="300" height="65"></iframe>
+    <input type="hidden" name="cf-turnstile-response" value=""></div><input id="code" aria-label="Code">`,
+};
+
+(async () => {
+  await app.whenReady();
+  // Serve the provider widget locally so its frame has the provider's origin.
+  electron.protocol.handle('https', (request) =>
+    new URL(request.url).hostname === 'challenges.cloudflare.com'
+      ? new Response('<label><input type="checkbox"> Verify you are human</label>', { headers: { 'content-type': 'text/html' } })
+      : new Response('blocked', { status: 404 }));
+  // /slow sends its first part, then holds the connection open until released.
+  let releaseSlow = () => {};
+  const server = http.createServer((request, response) => {
+    if (request.url !== '/slow') return response.end(pages[request.url] || 'missing');
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.write('<title>Orders</title><h1>Orders</h1><p>Loading orders…</p>');
+    releaseSlow = () => response.end('<button>Export orders</button>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const reserve = http.createServer();
+  await new Promise((resolve) => reserve.listen(0, '127.0.0.1', resolve));
+  const port = reserve.address().port;
+  await new Promise((resolve) => reserve.close(resolve));
+
+  const host = new BrowserWindow({ show: true, webPreferences: { preload: path.join(root, 'preload.cjs') } });
+  const view = new WebContentsView();
+  host.contentView.addChildView(view);
+  view.setBounds({ x: 0, y: 0, width: 800, height: 500 });
+  await view.webContents.loadURL(`${base}/plain`);
+  const tabs = [{ id: 'first', name: 'Shop', url: `${base}/plain`, sessionId: 'shop', sessionName: 'Shopping' }];
+  const ai = require(path.join(root, 'ai.cjs'));
+  await ai.initializeLocalStorage();
+  ai.registerAI(host, {
+    tabs: () => tabs,
+    focused: () => 'first',
+    contents: (id) => (id === 'first' ? view.webContents : undefined),
+  });
+  await host.loadURL('data:text/html,Human check test');
+  const evaluate = (code) => host.webContents.executeJavaScript(code);
+  await evaluate(`test.mcp('update',{enabled:true,port:${port}})`);
+  const connection = (await evaluate(`test.mcp('connection')`)).mcpServers.kudiumbrowser;
+  const client = new Client({ name: 'human-check-smoke', version: '1' }, { capabilities: {} });
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
+  const approvals = [];
+  dialog.showMessageBox = async (_host, options) => {
+    approvals.push(options.message);
+    return { response: 1 };
+  };
+  // Actions that wait for approval finish through get_operation, as an outside AI would poll.
+  const call = async (name, args = {}) => {
+    let result = await client.callTool({ name, arguments: name === 'hand_off' ? args : { tabId: 'first', ...args } });
+    for (let attempt = 0; attempt < 100 && !result.isError; attempt += 1) {
+      const value = JSON.parse(result.content[0].text);
+      if (!value || value.status !== 'running' || !value.operationId) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const polled = await client.callTool({ name: 'get_operation', arguments: { operationId: value.operationId } });
+      if (polled.isError) return polled;
+      const state = JSON.parse(polled.content[0].text);
+      if (state.pending) continue;
+      if (state.error) return { isError: true, content: [{ type: 'text', text: JSON.stringify(state.error) }] };
+      return { content: [{ type: 'text', text: JSON.stringify(state.result) }] };
+    }
+    return result;
+  };
+  const results = {};
+
+  // A plain page reports no check; a click that changes nothing says so.
+  let page = decode(await call('read_page', { maxText: 0 }));
+  assert(!page.verification, 'plain page has no check');
+  const nothing = page.elements.find((element) => element.label === 'Nothing');
+  const still = decode(await call('click', { elementId: nothing.id, snapshotId: page.snapshotId, then: 'diff' }));
+  assert.match(still.observation?.hint || '', /No change detected/);
+  results.noChangeHint = still.observation.hint;
+
+  // Loading a page with a check reports it with the tab link.
+  const loaded = decode(await call('navigate', { url: `${base}/check` }));
+  assert.equal(loaded.verification?.provider, 'Cloudflare', JSON.stringify(loaded));
+  assert.match(loaded.tabLink?.markdown || '', /^\[Open “Checkout” in Kudium\]\(kudium:\/\/tab\/first\?/);
+  assert.equal(loaded.tabLink.where, 'Shopping › Checkout');
+  results.navigate = { verification: loaded.verification.kind, tabLink: loaded.tabLink };
+
+  page = decode(await call('read_page', { maxText: 0 }));
+  assert.equal(page.verification?.status, 'pending');
+  const pay = page.elements.find((element) => element.label === 'Pay');
+  const clicked = decode(await call('click', { elementId: pay.id, snapshotId: page.snapshotId }));
+  assert.equal(clicked.verification?.provider, 'Cloudflare', JSON.stringify(clicked));
+  assert(clicked.tabLink);
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const pausedFor = async (ms) => {
+    await wait(ms);
+    return !!(await call('read_page', { maxText: 0 })).isError;
+  };
+  const resumeByHand = async () => {
+    await evaluate('test.resume()');
+    await client.callTool({ name: 'list_tabs', arguments: {} });
+    await call('read_page', { maxText: 0 });
+  };
+
+  // 1. A check made only of page markup is focused but never ends the hand-off by itself.
+  let handed = decode(await call('hand_off', { reason: 'Please confirm you are human on the checkout page.' }));
+  assert.equal(handed.paused, true);
+  assert.equal(handed.resumesAutomatically, false);
+  assert.match(handed.reason, /Choose Resume when you are done/);
+  assert.match(handed.next, /kudium:\/\/tab\/first/);
+  await wait(500);
+  assert.equal(await view.webContents.executeJavaScript('document.activeElement?.tagName'), 'IFRAME', 'the check has keyboard focus');
+  let events = await evaluate('test.events()');
+  assert(events.some((event) => event.type === 'attention' && event.tabId === 'first'), 'tab marked for attention');
+  await view.webContents.executeJavaScript(`document.querySelector('[name="cf-turnstile-response"]').value = 'token'`);
+  assert(await pausedFor(3000), 'a fake check cannot restart the AI');
+  await resumeByHand();
+  results.fakeCheck = 'stays paused until Resume';
+
+  // 2. A check served by its provider: the AI continues once the person answers it.
+  decode(await call('navigate', { url: `${base}/real` }));
+  handed = decode(await call('hand_off', { reason: 'Please confirm you are human.' }));
+  assert.equal(handed.resumesAutomatically, true, JSON.stringify(handed));
+  assert.match(handed.reason, /continues by itself/);
+  assert((await call('read_page', { maxText: 0 })).isError, 'paused while the person has control');
+  await view.webContents.executeJavaScript(`document.querySelector('[name="cf-turnstile-response"]').value = 'token'`);
+  let resumed;
+  for (let attempt = 0; attempt < 20 && !resumed; attempt += 1) {
+    await wait(500);
+    const reading = await call('read_page', { maxText: 0 });
+    if (!reading.isError) resumed = JSON.parse(reading.content[0].text);
+  }
+  assert(resumed, 'AI continues once the check clears');
+  assert(!resumed.verification, 'the check is answered');
+  events = await evaluate('test.events()');
+  assert(events.some((event) => event.type === 'attention' && !event.tabId), 'attention cleared');
+  assert(events.some((event) => event.type === 'status' && /Human check complete/.test(event.text)));
+  results.providerCheck = 'resumed by itself';
+  results.notifications = notifications.length;
+
+  // 3. Typing elsewhere on the page hands resuming back to the person.
+  await client.callTool({ name: 'list_tabs', arguments: {} });
+  await call('read_page', { maxText: 0 });
+  decode(await call('navigate', { url: `${base}/real` }));
+  handed = decode(await call('hand_off', { reason: 'Please confirm you are human and enter the code.' }));
+  assert.equal(handed.resumesAutomatically, true);
+  await wait(300);
+  await view.webContents.executeJavaScript(`document.getElementById('code').focus()`);
+  await view.webContents.executeJavaScript(`document.querySelector('[name="cf-turnstile-response"]').value = 'token'`);
+  assert(await pausedFor(3000), 'typing in the page keeps the AI paused');
+  events = await evaluate('test.events()');
+  assert(events.some((event) => event.type === 'status' && event.text === 'Choose Resume when you are done.'));
+  await resumeByHand();
+  results.typingElsewhere = 'stays paused until Resume';
+  results.approvals = approvals;
+  // Feedback requests accept the tab they are about (validation runs before any prompt).
+  const feedback = await call('request_user_feedback', { title: '', reason: 'x' });
+  assert(feedback.isError && /Provide a title/.test(feedback.content[0].text), JSON.stringify(feedback));
+  const outside = await call('request_user_feedback', { title: 'Which size?', reason: 'x', tabId: 'missing' });
+  assert(outside.isError && /outside the current AI scope/.test(outside.content[0].text), JSON.stringify(outside));
+
+  // 4. A page that is still loading is reported as loading, not missing.
+  view.webContents.loadURL(`${base}/slow`).catch(() => {});
+  await wait(500);
+  const listed = decode(await client.callTool({ name: 'list_tabs', arguments: {} }));
+  const listedTab = (listed.tabs || listed).find((tab) => tab.id === 'first');
+  assert.equal(listedTab?.state, 'loading', JSON.stringify(listed));
+  const partial = decode(await call('read_page', { maxText: 2000 }));
+  assert.equal(partial.state, 'loading', 'read_page marks an unfinished page');
+  assert.match(partial.hint || '', /still loading/);
+  const missing = await call('find_element', { label: 'Export orders' });
+  assert(missing.isError && /still loading/.test(missing.content[0].text), JSON.stringify(missing));
+  results.loadingLookup = missing.content[0].text;
+  releaseSlow();
+  await wait(500);
+  const finished = decode(await call('read_page', { maxText: 2000 }));
+  assert(!finished.state, 'ready pages carry no state');
+  assert(finished.elements.some((element) => /Export orders/.test(element.label)));
+  results.loading = { listed: listedTab.state, read: partial.state };
+
+  console.log('HUMAN_CHECK_SMOKE', JSON.stringify(results, null, 2));
+  await client.close();
+  server.close();
+  app.exit(0);
+})().catch((error) => {
+  console.error(error);
+  app.exit(1);
+});

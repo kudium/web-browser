@@ -16,6 +16,10 @@ export const AI_ACCESS_MODES = [
   },
 ] as const;
 export type AIAccessMode = (typeof AI_ACCESS_MODES)[number]['id'];
+/** Extra button on AI action reviews that also switches AI access to Full. */
+export const AI_FULL_ACCESS_REVIEW_CHOICE = 'Allow and use Full access';
+export const AI_FULL_ACCESS_REVIEW_DETAIL =
+  'Allow and use Full access stops these questions: AI can act without asking for supported browser actions. Protected actions still ask. Change it anytime in the AI panel.';
 export interface AIAccessStatus {
   mode: AIAccessMode;
   effectiveMode: AIAccessMode;
@@ -157,5 +161,25 @@ export function requiresAIActionReview(request: {
     !!request.forceReview ||
     requiresAIPrivateActionReview(request.mode, !!request.privateContext) ||
     requiresAIApproval(request.mode, request.tool, request.safeInteraction)
+  );
+}
+
+/**
+ * Whether an action review offers "Allow and use Full access": only when Full
+ * access would stop this kind of prompt and the client and relay limits allow
+ * Full. Hard-floor and scope reviews still ask in Full access, so they never offer it.
+ */
+export function aiFullAccessReviewOffered(request: {
+  mode: AIAccessMode;
+  buttons?: readonly string[];
+  clientCeiling?: AIAccessMode;
+  relayCeiling?: AIAccessMode;
+} & Omit<Parameters<typeof requiresAIActionReview>[0], 'mode'>): boolean {
+  const { mode, buttons, clientCeiling, relayCeiling, ...review } = request;
+  return (
+    mode !== 'full' &&
+    buttons?.length === 2 &&
+    aiEffectiveAccessMode('full', clientCeiling, relayCeiling) === 'full' &&
+    !requiresAIActionReview({ ...review, mode: 'full' })
   );
 }

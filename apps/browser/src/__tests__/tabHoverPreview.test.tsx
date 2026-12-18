@@ -72,7 +72,8 @@ test('a single delayed preview serves horizontal and vertical anchors using cach
   fireEvent.pointerOut(screen.getByText('Vertical'));
   fireEvent.pointerOver(screen.getByText('Favorite'));
   wait();
-  expect(document.querySelector('.tab-hover-preview')?.getAttribute('data-side')).toBe('bottom');
+  // Icon tiles preview beside the sidebar so neighbouring favorites stay clickable.
+  expect(document.querySelector('.tab-hover-preview')?.getAttribute('data-side')).toBe('right');
   fireEvent.pointerOut(screen.getByText('Favorite'));
   fireEvent.pointerOver(screen.getByText('List favorite'));
   wait();

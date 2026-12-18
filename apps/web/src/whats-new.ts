@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.61', date: '2026-12-18', title: 'A more helpful AI and a quieter sidebar',
+    highlights: [
+      ['AI suggests follow-ups', 'When a task needs checking later, AI offers a to-do with a link back to the tab. Click it to add it. AI can mark it done afterwards, and when it has nothing to do it can look at what is due today. Turn this off in Preferences › AI Assistant.'],
+      ['Fewer interruptions from AI', 'Approve an action and switch the task to Full access in one step. AI also waits for pages that are still loading instead of giving up, and hands human checks such as CAPTCHAs to you with a link to the tab.'],
+      ['A clearer Activity page', 'AI no longer adds routine run receipts there. A question waiting for your answer is removed once you reply.'],
+      ['Previews that stay out of the way', 'Hover previews for Favorites open beside the sidebar instead of over your other favorites and groups, so they no longer block clicks.'],
+      ['See where a tab belongs', 'Tab tooltips and previews show the tab’s group and the @name AI uses for it.'],
+      ['Easier recovery', 'If part of the browser fails to load, Reload window fixes it without quitting Kudium.'],
+    ],
+  },
+  {
     version: '1.0.60', date: '2026-12-17', title: 'Quick tabs that keep your place',
     highlights: [
       ['Keep your quick tabs', 'Quick tabs in each space share a login and stay on this Mac after a restart. Choose when unused tabs close, set a custom number of hours, or choose Never. Private and temporary windows keep quick tabs in memory only.'],

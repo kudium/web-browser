@@ -14,6 +14,12 @@ import { TodoDatePicker, taskDateLabel } from './TodoDatePicker';
 import { EmptyState } from './EmptyState';
 import { openTodoNote } from './noteNavigation';
 
+/** Follow-ups from AI replies keep only a link back to their tab. */
+const TAB_LINK_DETAILS = /^\[[^\]\n]{1,200}\]\((kudium:\/\/tab\/[^)\s]{1,600})\)$/;
+function TaskTabLink({href,title}:{href:string;title:string}) {
+  return <button type="button" className="todo-source todo-tab-link" aria-label={`Open the tab for ${title}`}
+    onClick={()=>window.dispatchEvent(new CustomEvent('kudiumbrowser-open-tab-reference',{detail:href}))}>Open tab</button>;
+}
 function TaskDetails({text}:{text:string}) {
   const html=useMemo(()=>renderAIMessage(text),[text]);
   return <details className="todo-selection-details"><summary>Details</summary><div className="ai-markdown" dangerouslySetInnerHTML={{__html:html}} /></details>;
@@ -146,10 +152,11 @@ function TaskChecklist({
               <TaskTextEditor title={task.title} markdown={task.markdown || task.title}
                 plain={!task.markdown && !/https?:\/\/|\*\*|_[^_]+_|`/.test(task.title)}
                 disabled={busy} onSave={(title, markdown) => onChange(task, 'rename', title, markdown)} />
-              {task.details && <TaskDetails text={task.details} />}
-              {todayView && (fromNote || otherDay) && <div className="todo-meta">
-                {fromNote && <button type="button" className="todo-source" title="Open note" aria-label={`Open ${task.noteTitle}`} onClick={() => openTodoNote(task.noteId, task.id)}>{task.noteTitle}</button>}
-                {otherDay && <small className="todo-scheduled-date">{taskDateLabel(task.today)}</small>}
+              {task.details && !TAB_LINK_DETAILS.test(task.details.trim()) && <TaskDetails text={task.details} />}
+              {((todayView && (fromNote || otherDay)) || (task.details && TAB_LINK_DETAILS.test(task.details.trim()))) && <div className="todo-meta">
+                {task.details && TAB_LINK_DETAILS.test(task.details.trim()) && <TaskTabLink href={task.details.trim().match(TAB_LINK_DETAILS)![1]} title={task.title} />}
+                {todayView && fromNote && <button type="button" className="todo-source" title="Open note" aria-label={`Open ${task.noteTitle}`} onClick={() => openTodoNote(task.noteId, task.id)}>{task.noteTitle}</button>}
+                {todayView && otherDay && <small className="todo-scheduled-date">{taskDateLabel(task.today)}</small>}
               </div>}
               </div>
               <div className="todo-row-actions">

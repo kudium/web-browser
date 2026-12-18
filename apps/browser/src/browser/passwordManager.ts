@@ -95,6 +95,14 @@ type VaultOperation =
       today?: boolean;
       initialNote?: VaultItem;
     }
+  | {
+      /** A follow-up the person accepted from an AI reply. */
+      action: 'todoFollowUp';
+      title: string;
+      date?: string;
+      /** Tab link Markdown, stored as the task details. */
+      markdown?: string;
+    }
   | { action: 'moveNote'; id: string; destination?: string }
   | { action: 'reviewDuplicates' }
   | { action: 'status' | 'lock' | 'authenticate' | 'createOS' }

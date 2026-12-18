@@ -18,6 +18,7 @@ import { ActivityStore } from './activityStore';
 import { getGroupLocks } from './groupLocks';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
 import type { BrowserActivity } from '../browser/activity';
+import { isRetiredAIActivity } from '../browser/activity';
 
 let store: ActivityStore | undefined;
 const watchers = new Set<WebContents>();
@@ -107,7 +108,7 @@ export function browserActivity() {
         );
         if (!Array.isArray(entries) || entries.length > 1000)
           throw new Error('Invalid activity store.');
-        return entries as BrowserActivity[];
+        return (entries as BrowserActivity[]).filter((entry) => !isRetiredAIActivity(entry));
       },
       save: (entries) => {
         const temporary = `${file}.${randomUUID()}.tmp`;

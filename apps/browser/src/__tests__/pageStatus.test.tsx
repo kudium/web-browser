@@ -50,7 +50,7 @@ it('keeps first loads blank and distinguishes offline, timeout, certificate and 
   expect(screen.queryByText('Opening website')).toBeNull();
   expect(pageFailure(-106).title).toBe('You’re offline');
   expect(pageFailure(-118).title).toMatch(/too long/);
-  expect(pageFailure(-202).title).toMatch(/isn’t secure/);
+  expect(pageFailure(-202).title).toMatch(/isn’t private/);
   expect(pageFailure(-10000).title).toMatch(/stopped responding/);
 });
 it('makes leaving an insecure page the main choice and continuing explicit', () => {
@@ -70,6 +70,28 @@ it('makes leaving an insecure page the main choice and continuing explicit', () 
   expect(screen.getByText('old.example.com')).toBeVisible();
   expect(screen.queryByText('Try again')).toBeNull();
   fireEvent.click(screen.getByText('Continue anyway'));
+  expect(allowInsecure).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Go back'));
+  expect(back).toHaveBeenCalledTimes(1);
+});
+it('makes going back the main choice for a bad certificate and keeps visiting behind Details', () => {
+  const allowInsecure = jest.fn();
+  const back = jest.fn();
+  render(
+    <Theme>
+      <PageStatus
+        state={{ error: 'net::ERR_CERT_AUTHORITY_INVALID', errorCode: -202, failedURL: 'https://bank.example/', canGoBack: true } as BrowserState}
+        url="https://bank.example"
+        retry={jest.fn()}
+        back={back}
+        allowInsecure={allowInsecure}
+      />
+    </Theme>
+  );
+  expect(screen.getByText('This connection isn’t private', { selector: 'h1' })).toBeVisible();
+  expect(screen.getByText('Visit this website anyway')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Details'));
+  fireEvent.click(screen.getByText('Visit this website anyway'));
   expect(allowInsecure).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('Go back'));
   expect(back).toHaveBeenCalledTimes(1);

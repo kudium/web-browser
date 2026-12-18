@@ -73,7 +73,9 @@ export interface AIEvent {
     | 'handoff'
     | 'done'
     | 'activity'
-    | 'feedback';
+    | 'feedback'
+    /** The tab where the AI needs the person; no tabId clears it. */
+    | 'attention';
   contextNotice?: string;
   text: string;
 }
@@ -132,6 +134,7 @@ export const AI_TOOLS = [
   'save_personal_data',
   'manage_note',
   'create_todo',
+  'update_todo',
   'list_notes',
   'list_todos',
   'create_activity',

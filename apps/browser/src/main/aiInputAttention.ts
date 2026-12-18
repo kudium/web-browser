@@ -3,22 +3,21 @@
 import type { ActivityStore } from './activityStore';
 import type { BrowserActivity } from '../browser/activity';
 
-/** One alert per pending question; notification failures never block an answer. */
+/** One alert per pending question, removed once answered; failures never block an answer. */
 export class AIInputAttention {
   private pending?: { token: string; activityId?: string };
 
-  constructor(private store: () => Pick<ActivityStore, 'create' | 'read'>) {}
+  constructor(private store: () => Pick<ActivityStore, 'create' | 'delete'>) {}
 
-  begin(token: string, context: Pick<BrowserActivity, 'scope' | 'groupId'>) {
+  begin(token: string, question: string, context: Pick<BrowserActivity, 'scope' | 'groupId'>) {
     if (this.pending?.token === token) return;
     if (this.pending) this.finish(this.pending.token);
     this.pending = { token };
     try {
       const activity = this.store().create(
         {
-          title: 'AI needs your reply',
-          message:
-            'The assistant is waiting for an answer. Open Chat to continue.',
+          title: 'AI is waiting for your answer',
+          message: `${question.replace(/\s+/g, ' ').trim().slice(0, 200) || 'The assistant asked a question.'}\nAnswer it in Chat to continue.`,
         },
         { source: 'ai', ...context },
       );
@@ -34,7 +33,8 @@ export class AIInputAttention {
     this.pending = undefined;
     if (activityId) {
       try {
-        this.store().read(activityId);
+        // An answered question is no longer news; leave nothing behind.
+        this.store().delete(activityId);
       } catch {
         /* Answering must still resume. */
       }

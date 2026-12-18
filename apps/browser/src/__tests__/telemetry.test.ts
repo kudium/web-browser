@@ -110,7 +110,9 @@ it('never includes extra user content in events, errors or stacks', () => {
       $process_person_profile: false,
     },
   });
-  const [error, , props] = mockException.mock.calls[0];
+  const [error, { distinctId, properties: props }] = mockException.mock.calls[0];
+  expect(typeof distinctId).toBe('string');
+  expect(props).toMatchObject({ source: 'operation', feature: 'file_saved', $process_person_profile: false });
   expect(error.name).toBe('TypeError');
   expect(error.stack).toBe('TypeError: Kudium operation error (file_saved)');
   expect(JSON.stringify([mockCapture.mock.calls, props])).not.toMatch(

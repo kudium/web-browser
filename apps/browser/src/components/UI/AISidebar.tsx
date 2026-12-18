@@ -899,7 +899,7 @@ export function AISidebar({
         else activeExternalAgents.delete(owner);
         setExternalBusy(activeExternalAgents.size > 0);
       }
-      if (event.type === 'activity') return;
+      if (event.type === 'activity' || event.type === 'attention') return;
       if (event.source !== 'external' && event.conversationId && event.conversationId !== selectedChatId.current) return;
       // External controllers own their own status and completion. Their
       // requests must not clear the built-in model's stream or busy state.

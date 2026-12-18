@@ -88,6 +88,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     groupKey: (tab: any) => tab.sessionId,
     aiGroupId: (tab: any) => tab.sessionId,
     lockedGroup: () => false,
+    aiAttentionGroup: undefined,
     groupAccess: { protected: [] },
     appList: tabs,
     selected: item,

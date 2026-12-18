@@ -15,10 +15,20 @@ export interface AISnapshotDiff {
 const identity = (element: AISnapshotElement) =>
   `${String(element.role ?? '')}\u0000${String(element.label ?? '')}`;
 
-/** State that matters for a diff: everything except ids and geometry. */
+const OMITTED_WHEN_FALSE = new Set(['disabled', 'readOnly', 'valueTruncated', 'optionsTruncated']);
+/**
+ * State that matters for a diff: everything except ids, geometry and what
+ * the compact format leaves out, so a detailed read compares equal to the
+ * compact snapshot taken after an action.
+ */
 const state = (element: AISnapshotElement) => {
-  const { id, bounds, x, y, width, height, ...rest } = element;
-  return JSON.stringify(rest, Object.keys(rest).sort());
+  const { id, bounds, x, y, width, height, tag, ...rest } = element;
+  const kept = Object.fromEntries(
+    Object.entries(rest).filter(
+      ([key, value]) => value !== null && value !== undefined && !(value === false && OMITTED_WHEN_FALSE.has(key))
+    )
+  );
+  return JSON.stringify(kept, Object.keys(kept).sort());
 };
 
 /**

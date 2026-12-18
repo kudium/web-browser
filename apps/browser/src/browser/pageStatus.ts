@@ -1,5 +1,7 @@
 /** The page only works over HTTP and the user asked to choose first. */
 export const INSECURE_PAGE = -20001;
+/** Chromium's certificate errors (ERR_CERT_*). */
+export const isCertificateFailure = (code?: number) => code !== undefined && code <= -200 && code >= -299;
 export function pageFailure(code?: number) {
   if (code === INSECURE_PAGE)
     return {
@@ -32,10 +34,11 @@ export function pageFailure(code?: number) {
       title: 'This website took too long to respond',
       description: 'The server may be busy. Try again in a moment.',
     };
-  if (code !== undefined && code <= -200 && code >= -299)
+  if (isCertificateFailure(code))
     return {
-      title: 'This connection isn’t secure',
-      description: 'The website’s security certificate could not be verified.',
+      title: 'This connection isn’t private',
+      description:
+        'The website’s security certificate could not be verified. Someone on the network may be pretending to be this site to steal passwords or other information.',
     };
   return {
     title: 'This website is unavailable',

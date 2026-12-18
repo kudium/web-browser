@@ -3,6 +3,8 @@ import { Popover } from '@radix-ui/themes';
 import type { BrowserState, IApp } from '../../types';
 import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
 import { TabThumbnail } from './TabThumbnail';
+import { tabGroupLabel } from '../../utils/tabTooltip';
+import { favoriteTilePreviewPlacement, isFavoriteIconTile } from '../../utils/favoritePreviewAnchor';
 
 export const TAB_HOVER_PREVIEW_DELAY = 180;
 type Target = { id: string; anchor: HTMLElement };
@@ -106,9 +108,12 @@ export function TabHoverPreview({
   )
     return null;
   const state = states[tab.id];
-  const below = !!target.anchor.closest('.horizontal-tabs') ||
-    (!!target.anchor.closest('.favorites-grid') &&
-      !target.anchor.closest('.favorites-space-layout[data-layout="list"]'));
+  // Favorites icon tiles preview beside the sidebar so the popup never covers
+  // neighbouring favorites or the group list below them.
+  const tile = isFavoriteIconTile(target.anchor)
+    ? favoriteTilePreviewPlacement(target.anchor, 240)
+    : undefined;
+  const side = tile?.side ?? (target.anchor.closest('.horizontal-tabs') ? 'bottom' : 'right');
   return (
     <Popover.Root
       open
@@ -116,11 +121,11 @@ export function TabHoverPreview({
         if (!open) close();
       }}
     >
-      <Popover.Anchor virtualRef={{ current: target.anchor }} />
+      <Popover.Anchor virtualRef={{ current: tile?.anchor ?? target.anchor }} />
       <Popover.Content
         className="tab-hover-preview"
         role="tooltip"
-        side={below ? 'bottom' : 'right'}
+        side={side}
         align="start"
         sideOffset={6}
         collisionPadding={8}
@@ -138,6 +143,9 @@ export function TabHoverPreview({
         <div className="tab-hover-preview-title">
           {tab.customName || state?.title || tab.name || tab.url}
         </div>
+        {tabGroupLabel(tab) && (
+          <div className="tab-hover-preview-group">{tabGroupLabel(tab)}</div>
+        )}
       </Popover.Content>
     </Popover.Root>
   );

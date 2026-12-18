@@ -71,6 +71,7 @@ const classes: Partial<Record<AITool, AIActionClass>> = {
   list_autofill_data: 'saved-data',
   create_email_alias: 'saved-data',
   create_todo: 'saved-data',
+  update_todo: 'saved-data',
   list_email_aliases: 'saved-data',
   wait_for_email: 'read',
   get_email_context: 'read',

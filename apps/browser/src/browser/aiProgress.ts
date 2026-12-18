@@ -33,6 +33,7 @@ const progress: Record<string, string> = {
   scroll: 'Scrolling the page…',
   create_task: 'Saving the task…',
   create_todo: 'Adding your todo…',
+  update_todo: 'Updating your todo…',
   hand_off: 'Preparing for your input…',
   request_user_feedback: 'Waiting for your input…',
   request_personal_data: 'Waiting for private information…',

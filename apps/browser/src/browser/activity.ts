@@ -21,6 +21,15 @@ export interface BrowserActivity extends ActivityInput {
   scope?: string;
   groupId?: string;
 }
+/**
+ * Entries earlier versions added automatically that told people nothing new:
+ * step receipts for AI runs (still in the audit log) and answered reply alerts.
+ */
+export function isRetiredAIActivity(entry: Pick<BrowserActivity, 'source' | 'title' | 'message' | 'asRead' | 'noteId' | 'url'>) {
+  if (entry.source !== 'ai' || entry.noteId || entry.url) return false;
+  if (entry.title === 'AI needs your reply') return entry.asRead;
+  return /\b(?:steps|script)(?:: |$)/.test(entry.title) && /^(?:Completed|Stopped: [^\n]*) · \d+ steps?\b/.test(entry.message || '');
+}
 export const activityLink = (id: string) => `#kudiumbrowser-activity-${id}`;
 export function validateActivity(value: unknown): ActivityInput {
   if (!value || typeof value !== 'object' || Array.isArray(value))

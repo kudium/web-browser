@@ -69,6 +69,7 @@ export const shortcutActions = [
     keys: ['Mod+KeyS', 'Mod+Shift+KeyS'],
   },
   { id: 'ai-sidebar', title: 'Toggle Assistant', keys: ['Mod+KeyI'] },
+  { id: 'ai-attention-tab', title: 'Go to the tab where AI needs you', keys: ['Mod+Alt+KeyJ'] },
   { id: 'next-space', title: 'Next space', keys: ['Mod+Alt+Shift+ArrowRight'] },
   {
     id: 'previous-space',
@@ -92,7 +93,7 @@ const addedActions = new Set<ShortcutAction>([
   'today-todos', 'tasks-sidebar',
   'site-settings', 'copy-link-menu', 'translation-options', 'picture-in-picture',
   'address-extensions', 'switch-group',
-  'space-search', 'quick-tab',
+  'space-search', 'quick-tab', 'ai-attention-tab',
 ]);
 export const capturesShortcutInDOM = (action: ShortcutAction) => addedActions.has(action) || action === 'extensions';
 const codes =

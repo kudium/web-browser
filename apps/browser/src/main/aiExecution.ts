@@ -3,6 +3,7 @@ import type { AIExecution } from '../browser/ai';
 const effects = new Set([
   'create_task',
   'create_todo',
+  'update_todo',
   'configure_site_hooks',
   'save_global_hook',
   'set_page_appearance',

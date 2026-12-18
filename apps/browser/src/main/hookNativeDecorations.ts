@@ -1,3 +1,4 @@
+import { runtimePreload } from './runtimePreloads';
 import {
   app,
   BrowserWindow,
@@ -195,11 +196,7 @@ export function layoutNativeDecoration(
     return;
   }
   if (!preload) {
-    preload = path.join(app.getPath('userData'), 'hook-scene-preload.cjs');
-    fs.writeFileSync(
-      preload,
-      `const {contextBridge,ipcRenderer}=require('electron');let restorePending=false;ipcRenderer.on('hook-scene-event',(_e,value)=>{if(value?.kind==='kudium-scene'&&value.type==='visibility'&&value.value)restorePending=false;});contextBridge.exposeInMainWorld('kudiumScene',{restore:()=>{if(restorePending)return;restorePending=true;ipcRenderer.send('hook-scene-restore');},onEvent:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('hook-scene-event',listener);return()=>ipcRenderer.removeListener('hook-scene-event',listener)}});`,
-    );
+    preload = runtimePreload('hook-scene');
   }
   const pool = partitions.get(owner) || [];
   const used = new Set(

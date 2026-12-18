@@ -3,6 +3,7 @@ import { Tooltip } from '@radix-ui/themes';
 import { LockKeyhole } from 'lucide-react';
 import type { IApp } from '../../types';
 import { TabIcon } from './TabIcon';
+import { tabGroupLabel } from '../../utils/tabTooltip';
 import { FavoriteRemoveButton } from './FavoriteRemoveButton';
 import { ShowTabInGroupButton } from './ShowTabInGroupButton';
 
@@ -30,7 +31,8 @@ export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview
   const title = locked ? 'Locked group' : tab.customName || tab.name;
   return (
     <div className="favorite-row" data-reveal={!locked && !!onReveal || undefined}>
-    <Tooltip content={locked ? title : `${title} · ${tab.sessionName || 'Tab'}`} open={dragging || (hoverPreview && !locked) ? false : undefined}>
+    <Tooltip content={locked ? title : <>{title}{tabGroupLabel(tab) && <span className="tooltip-secondary">{tabGroupLabel(tab)}</span>}</>} open={dragging || (hoverPreview && !locked) ? false : undefined}
+      className="sidebar-tooltip favorite-tooltip" disableHoverableContent>
       <button
         type="button"
         className={`sidebar-app${selected ? ' active' : ''}`}

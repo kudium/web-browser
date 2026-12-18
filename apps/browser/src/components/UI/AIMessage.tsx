@@ -8,6 +8,7 @@ import type { AIContextReference } from '../../browser/aiContext';
 import { AIReferencePicker } from './AIReferencePicker';
 import { browser } from '../../browser/client';
 import { parseTabReference } from '../../browser/tabReferences';
+import { parseAIFollowUp, type AIFollowUp } from '../../browser/aiFollowUps';
 import { parseAISuggestions } from '../../browser/aiSuggestions';
 import { splitAIRichResponse } from '../../browser/aiRichResponses';
 import { RenderErrorBoundary } from './RenderErrorBoundary';
@@ -82,7 +83,45 @@ export function renderAIMessage(text: string, groups: AIGroup[] = []) {
   document.querySelectorAll('a').forEach((link) => {
     try {
       const href = link.getAttribute('href') || '';
-      if (parseTabReference(href)) { link.classList.add('ai-tab-deep-link'); return; }
+      const reference = parseTabReference(href);
+      if (reference) {
+        // Show the tab as a chip with its site icon, so the user can spot it.
+        link.classList.add('ai-tab-deep-link');
+        const tab = reference.tab ? groups.flatMap((group) => group.tabs).find((entry) => entry.id === reference.tab) : undefined;
+        const icon = document.createElement(tab && /^(https?:|data:image\/)/i.test(tab.icon) ? 'img' : 'span');
+        icon.className = 'ai-tab-deep-link-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        if (icon instanceof HTMLImageElement) { icon.src = tab!.icon; icon.alt = ''; icon.referrerPolicy = 'no-referrer'; }
+        link.prepend(icon);
+        if (tab && !link.title) link.title = tab.name;
+        return;
+      }
+      const followUp = parseAIFollowUp(href);
+      if (followUp) {
+        // One click adds the follow-up; the person's click is the consent.
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ai-follow-up';
+        button.dataset.followUp = JSON.stringify(followUp);
+        const label = followUp.date ? new Date(`${followUp.date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+        button.title = `Add “${followUp.title}” to your todos${label ? ` for ${label}` : ''}`;
+        const icon = document.createElement('span');
+        icon.className = 'ai-follow-up-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.textContent = link.textContent?.trim() || 'Add to todo';
+        // The spoken name starts with the visible text, then names the todo.
+        button.setAttribute('aria-label', `${text.textContent}: ${followUp.title}${label ? `, ${label}` : ''}`);
+        button.append(icon, text);
+        if (label) {
+          const when = document.createElement('span');
+          when.className = 'ai-follow-up-date';
+          when.textContent = label;
+          button.append(when);
+        }
+        link.replaceWith(button);
+        return;
+      }
       if (/^#kudiumbrowser-(?:note|activity)-[a-zA-Z0-9_-]{1,100}$/.test(href))
         return;
       const url = new URL(href);
@@ -200,6 +239,26 @@ export function AIMessage({
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const click = (event: MouseEvent) => {
+      const followUp = (event.target as HTMLElement).closest<HTMLButtonElement>('button.ai-follow-up');
+      if (followUp) {
+        event.preventDefault();
+        if (followUp.disabled) return;
+        let value: AIFollowUp;
+        try { value = JSON.parse(followUp.dataset.followUp || ''); } catch { return; }
+        followUp.disabled = true;
+        followUp.setAttribute('aria-busy', 'true');
+        const settle = (added: boolean) => {
+          followUp.removeAttribute('aria-busy');
+          const text = followUp.querySelector('span:not(.ai-follow-up-icon):not(.ai-follow-up-date)');
+          if (added) {
+            followUp.classList.add('ai-follow-up-added');
+            if (text) text.textContent = 'Added to todos';
+            followUp.setAttribute('aria-label', `Added to todos: ${value.title}`);
+          } else followUp.disabled = false;
+        };
+        window.dispatchEvent(new CustomEvent('kudiumbrowser-add-follow-up', { detail: { followUp: value, settle } }));
+        return;
+      }
       const deepLink = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.ai-tab-deep-link');
       if (deepLink && parseTabReference(deepLink.getAttribute('href') || '')) {
         event.preventDefault();

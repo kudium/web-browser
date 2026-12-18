@@ -1,10 +1,25 @@
 /* eslint-disable react/require-default-props */
 import { CSSProperties, useEffect, useRef, useState } from 'react';
-import { Bug, Copy, Trash2, X } from 'lucide-react';
+import { Bug, Copy, Search, Trash2, X } from 'lucide-react';
 import {
   AIActivityLogEntry,
+  AI_ACTIVITY_ALLOWANCE_LABELS,
   mergeAIActivityLog,
 } from '../../browser/aiActivityLog';
+
+/** Sensitive actions that ran without a prompt: the ones worth reviewing. */
+export const doneWithoutAsking = (entry: AIActivityLogEntry) =>
+  !!entry.sensitive && entry.status !== 'cancelled' && (entry.allowedBy === 'automatic' || entry.allowedBy === 'trusted');
+const dayLabel = (time: number, now = new Date()) => {
+  const day = new Date(time);
+  const start = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const difference = Math.round((start(now) - start(day)) / 86400000);
+  if (difference === 0) return 'Today';
+  if (difference === 1) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+};
+const targetLine = (entry: AIActivityLogEntry) =>
+  [entry.groupName, entry.tabName, entry.site].filter(Boolean).join(' · ');
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { EmptyState } from './EmptyState';
 import { frameResizeObserver } from '../../utils/frameResizeObserver';
@@ -47,6 +62,7 @@ export function AIActivityLog({
     return () => { mounted.current = false; };
   }, []);
   const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [height, setHeight] = useState(() => {
@@ -106,12 +122,20 @@ export function AIActivityLog({
     observer.observe(parent);
     return () => observer.disconnect();
   }, [open]);
+  const search = query.trim().toLowerCase();
   const visible = entries.filter(
     (entry) =>
-      filter === 'all' ||
-      (filter === 'errors'
-        ? entry.status === 'failed'
-        : entry.source === filter),
+      (filter === 'all' ||
+        (filter === 'errors'
+          ? entry.status === 'failed'
+          : filter === 'unasked'
+          ? doneWithoutAsking(entry)
+          : filter === 'approved'
+          ? entry.allowedBy === 'approved'
+          : entry.source === filter)) &&
+      (!search ||
+        [entry.summary, entry.agent, entry.groupName, entry.tabName, entry.site, entry.target]
+          .some((value) => value?.toLowerCase().includes(search))),
   );
   const clear = async () => {
     setClearing(true);
@@ -187,11 +211,23 @@ export function AIActivityLog({
           onChange={(event) => setFilter(event.target.value)}
         >
           <option value="all">All</option>
+          <option value="unasked">Done without asking</option>
+          <option value="approved">Approved by you</option>
           <option value="internal">Internal</option>
           <option value="external">External</option>
           <option value="errors">Errors</option>
         </select>
-        <span className="ai-activity-log-count">{visible.length}</span>
+        <label className="ai-activity-log-search">
+          <Search size={12} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search"
+            aria-label="Search AI activity"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <span className="ai-activity-log-count" aria-label={`${visible.length} entries`}>{visible.length}</span>
         <button type="button" aria-label="Debug capture" aria-pressed={debugCapture}
           title={debugCapture ? 'Disable debug capture and remove captured inputs' : 'Capture redacted tool inputs and scripts for this window'}
           disabled={changingDebug || !window.electron.ai.activityDebug} onClick={toggleDebug}>
@@ -234,7 +270,7 @@ export function AIActivityLog({
         {!visible.length && !error && (
           <EmptyState
             title={loading ? 'Loading activity…' : 'No activity yet'}
-            description="Internal and external AI actions appear here."
+            description={entries.length ? 'Nothing matches this filter.' : 'Internal and external AI actions appear here and are kept after you quit.'}
           />
         )}
         {visible.length > 100 && (
@@ -246,58 +282,58 @@ export function AIActivityLog({
         {visible
           .slice(-100)
           .reverse()
-          .map((entry) => (
-            <details
-              key={entry.id}
-              className="ai-activity-log-entry"
-              data-status={entry.status}
-            >
-              <summary>
-                <span
-                  className="ai-activity-log-status"
-                  title={entry.status}
-                  aria-label={entry.status}
-                />
-                <span className="ai-activity-log-summary">
-                  <span>{entry.summary}</span>
-                  {(entry.groupName || entry.tabName) && (
-                    <small className="ai-activity-log-target" title={[entry.groupName, entry.tabName].filter(Boolean).join(' · ')}>
-                      {[entry.groupName, entry.tabName].filter(Boolean).join(' · ')}
-                    </small>
-                  )}
-                </span>
-                <time dateTime={new Date(entry.time).toISOString()}>
-                  {new Date(entry.time).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
-              </summary>
-              <div className="ai-activity-log-details">
-                <span>
-                  {entry.source === 'external' ? 'External' : 'Internal'} ·{' '}
-                  {entry.agent} · {entry.status}
-                  {entry.durationMs !== undefined
-                    ? ` · ${entry.durationMs} ms`
-                    : ''}
-                </span>
-                {entry.tabId && (
-                  <button
-                    type="button"
-                    onClick={() => onFocusTab?.(entry.tabId!)}
-                    disabled={!onFocusTab}
-                  >
-                    Go to tab
-                  </button>
-                )}
-                <pre>{JSON.stringify((({debug: _debug, ...metadata}) => metadata)(entry), null, 2)}</pre>
-                {entry.debug && <details><summary>Captured inputs (redacted)</summary>
-                  <pre>{entry.debug.arguments}</pre>
-                  {entry.debug.script && <><strong>Script (literal values redacted)</strong><pre>{entry.debug.script}</pre></>}
-                </details>}
+          .map((entry, index, list) => {
+            const day = dayLabel(entry.time);
+            const newDay = index === 0 || dayLabel(list[index - 1].time) !== day;
+            const unasked = doneWithoutAsking(entry);
+            const where = targetLine(entry);
+            return (
+              <div key={entry.id}>
+                {newDay && <h4 className="ai-activity-log-day">{day}</h4>}
+                <details className="ai-activity-log-entry" data-status={entry.status}>
+                  <summary>
+                    <span className="ai-activity-log-status" title={entry.status} aria-label={entry.status} />
+                    <span className="ai-activity-log-summary">
+                      <span>{entry.summary}</span>
+                      {where && <small className="ai-activity-log-target" title={where}>{where}</small>}
+                    </span>
+                    {unasked && <span className="ai-activity-log-badge" title="Ran without asking">Auto</span>}
+                    <time dateTime={new Date(entry.time).toISOString()}>
+                      {new Date(entry.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </time>
+                  </summary>
+                  <div className="ai-activity-log-details">
+                    <dl>
+                      <dt>By</dt>
+                      <dd>{entry.agent} · {entry.source === 'external' ? 'External' : 'Internal'}</dd>
+                      {entry.allowedBy && (<><dt>Allowed</dt><dd>{AI_ACTIVITY_ALLOWANCE_LABELS[entry.allowedBy]}</dd></>)}
+                      {entry.files?.length ? (<><dt>Files</dt><dd>{entry.files.join(', ')}</dd></>) : null}
+                      <dt>Result</dt>
+                      <dd>
+                        {{ running: 'Running', completed: 'Done', failed: 'Failed', cancelled: 'Stopped' }[entry.status]}
+                        {entry.durationMs !== undefined ? ` · ${entry.durationMs < 1000 ? `${entry.durationMs} ms` : `${(entry.durationMs / 1000).toFixed(1)} s`}` : ''}
+                        {' · '}
+                        {new Date(entry.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })}
+                      </dd>
+                    </dl>
+                    {entry.tabId && (
+                      <button type="button" className="ai-activity-log-open" onClick={() => onFocusTab?.(entry.tabId!)} disabled={!onFocusTab}>
+                        Go to tab
+                      </button>
+                    )}
+                    <details className="ai-activity-log-technical">
+                      <summary>Technical details</summary>
+                      <pre>{JSON.stringify((({debug: _debug, ...metadata}) => metadata)(entry), null, 2)}</pre>
+                      {entry.debug && <details><summary>Captured inputs (redacted)</summary>
+                        <pre>{entry.debug.arguments}</pre>
+                        {entry.debug.script && <><strong>Script (literal values redacted)</strong><pre>{entry.debug.script}</pre></>}
+                      </details>}
+                    </details>
+                  </div>
+                </details>
               </div>
-            </details>
-          ))}
+            );
+          })}
       </div>
     </div>
   );

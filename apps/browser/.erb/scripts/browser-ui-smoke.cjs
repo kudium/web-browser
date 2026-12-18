@@ -119,7 +119,7 @@ eventBus.registerOnMain(ipcMain, windows);
 const evaluate = async (win, code) => { try { return await win.webContents.executeJavaScript(code); } catch (error) { console.error('Failed UI expression:', code); throw error; } };
 const createSpace = async(win) => {
   await evaluate(win, `document.querySelector('.system-space-switcher button').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
-  await wait(100);nativeContextMenu.items.find(item=>item.label==='Create space…').click();nativeContextMenu.closePopup(win);await wait(100);
+  await wait(100);nativeContextMenu.items.find(item=>['Create space…','New Space…'].includes(item.label)).click();nativeContextMenu.closePopup(win);await wait(100);
 };
 const input = (win, id, value) =>
   evaluate(
@@ -137,6 +137,19 @@ const tab = (win, name) =>
       name
     )}));el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));})();undefined`
   );
+const realDoubleClick = async (win, selector) => {
+  const point = await evaluate(win, `(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+Math.min(40,r.width/2)),y:Math.round(r.y+r.height/2)};})()`);
+  win.focus(); win.webContents.focus();
+  for (const clickCount of [1, 2]) {
+    win.webContents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount});
+    win.webContents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount});
+  }
+  await wait(150);
+};
+const workspaceTab = async (win, name) => {
+  await tab(win, 'Workspace'); await wait(100);
+  await evaluate(win, `Array.from(document.querySelectorAll('[aria-label="Workspace management"] button')).find(el=>el.textContent.includes(${JSON.stringify(name)})).click();undefined`);
+};
 app
   .whenReady()
   .then(async () => {
@@ -544,7 +557,8 @@ app
       console.log('Download library passed: real download, search, clear preserves file, desktop and narrow layouts. Screenshots: ' + out);
       server.close(); app.exit(0); return;
     }
-    if (process.argv.includes('--ai-background-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--tab-switcher-only') || process.argv.includes('--ai-download-ui-only') || process.argv.includes('--library-ui-only')) require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
+    // The first-run tour is a modal that hides website views; fixtures start past it.
+    require(path.join(runtimeDir,'preferences.js')).updateBrowserPreferences({setupCompleted:true});
     const main = await create('main', 1160, 850);
     if (process.argv.includes('--recent-panel-native-only')) {
       await require('./recent-panel-native-acceptance.cjs')({main,evaluate,runtimeDir,out,url});
@@ -1221,11 +1235,11 @@ app
       await evaluate(main, `document.querySelector('[aria-label="Toggle AI sidebar"]').click();undefined`);await wait(300);
       assert(!(await evaluate(main, `document.querySelector('.ai-panel-slot').inert`)));
       const leftWidth = await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`);
-      await evaluate(main, `document.querySelector('[aria-label="Collapse sidebar"]').click();undefined`);await wait(50);
+      await evaluate(main, `document.querySelector('[aria-label="Hide sidebar"]').click();undefined`);await wait(50);
       const leftClosing = await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`);
       if(motion) assert(leftClosing>76 && leftClosing<leftWidth,'Expected animated left sidebar collapse');
       await wait(220);assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),76);
-      await evaluate(main, `document.querySelector('[aria-label="Expand sidebar"]').click();undefined`);await wait(50);
+      await evaluate(main, `document.querySelector('[aria-label="Show sidebar"]').click();undefined`);await wait(50);
       const leftOpening=await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`);
       if(motion) assert(leftOpening>76 && leftOpening<leftWidth,'Expected animated left sidebar expansion');
       await wait(280);assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),leftWidth);
@@ -1716,9 +1730,8 @@ app
     }
     // Existing scenarios need these pages: visit them rather than preload them.
     if (!process.argv.includes('--website-tabs-only') && !process.argv.includes('--opener-flow-only')) {
-    await evaluate(main, `document.getElementById('page-tab-personal-messages').click();undefined`);
-    await wait(300);
-    for (const id of ['work-home', 'notes', 'personal-home']) {
+    // Visit Messages last before Home: Control+Tab follows recent-tab order.
+    for (const id of ['work-home', 'notes', 'personal-messages', 'personal-home']) {
       // Identify fixture tabs by ID: loaded titles and group labels can change.
       main.webContents.send('browser-tab-request',{action:'select',id});
       await wait(300);
@@ -1731,7 +1744,10 @@ app
     await evaluate(main, `document.getElementById('page-tab-personal-home').click();undefined`);
     await wait(300);
     }
-    const views = main.contentView.children.filter(view => view instanceof WebContentsView && view.webContents.session !== main.webContents.session);
+    // Later steps index views as Home, Messages, Work, Notes, whatever order they opened in.
+    const fixtureOrder = ['/home', '/messages', '/work', '/notes'];
+    const fixtureRank = (view) => { const index = fixtureOrder.findIndex((suffix) => view.webContents.getURL().endsWith(suffix)); return index < 0 ? fixtureOrder.length : index; };
+    const views = main.contentView.children.filter(view => view instanceof WebContentsView && view.webContents.session !== main.webContents.session).sort((a, b) => fixtureRank(a) - fixtureRank(b));
     assert.equal(views.length, (process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only')) ? 1 : 4);
     if (process.argv.includes('--ipc-boundaries-only')) {
       const before=main.contentView.children.filter(view => view instanceof WebContentsView && view.webContents.session !== main.webContents.session);
@@ -3373,7 +3389,7 @@ app
       await wait(200);
       assert(views[0].getVisible() && views[2].getVisible());
       // New tab starts in the chosen side's account.
-      await evaluate(main, `document.querySelector('[data-pane="right"] button[aria-label="New tab in current session"]').click();undefined`);
+      await evaluate(main, `document.querySelector('[data-pane="right"] button[aria-label="New tab in current group"]').click();undefined`);
       await wait(150);
       await input(main, 'input[aria-label="Search tabs or enter a website"]', url+'/work-extra');
       await wait(100);
@@ -3399,25 +3415,23 @@ app
       console.log(`UI captures: ${out}`);
       Object.values(windows).forEach(win=>win.close());server.close();app.quit();return;
     }
+    // The switcher commits when Control is released, as on a real keyboard.
+    const controlTab = async (contents) => {
+      contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['control'] });
+      contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab', modifiers: ['control'] });
+      contents.sendInputEvent({ type: 'keyUp', keyCode: 'Control', modifiers: [] });
+      await wait(250);
+    };
     views[0].webContents.focus();
-    views[0].webContents.sendInputEvent({
-      type: 'keyDown',
-      keyCode: 'Tab',
-      modifiers: ['control'],
-    });
-    await wait(200);
+    await controlTab(views[0].webContents);
     assert(
       await evaluate(
         main,
         "document.querySelector('#page-tab-personal-messages').getAttribute('aria-selected') === 'true'"
       )
     );
-    views[1].webContents.sendInputEvent({
-      type: 'keyDown',
-      keyCode: 'Tab',
-      modifiers: ['control', 'shift'],
-    });
-    await wait(200);
+    // A second Control+Tab returns to the previous tab.
+    await controlTab(views[1].webContents);
     await input(
       main,
       'input[aria-label="Website address"]',
@@ -3436,11 +3450,13 @@ app
       ),
       2
     );
+    // The sidebar toggle shares the window controls' row; navigation sits centred in the address bar.
     const headerCenters = await evaluate(
       main,
-      `['Collapse sidebar','Back','Forward','Reload'].map(label=>{const rect=document.querySelector('button[aria-label="'+label+'"]').getBoundingClientRect();return rect.y+rect.height/2;})`
+      `(() => { const center = (element) => { const rect = element.getBoundingClientRect(); return rect.y + rect.height / 2; }; const visible = (label) => [...document.querySelectorAll('button[aria-label="' + label + '"]')].find((button) => button.getBoundingClientRect().height > 0); const bar = document.querySelector('.address-bar'); return { toggle: center(visible('Hide sidebar')), bar: bar && center(bar), navigation: ['Back', 'Forward', 'Reload'].map((label) => visible(label) && center(visible(label))) }; })()`
     );
-    assert(headerCenters.every((center) => Math.abs(center - 20) < 0.1));
+    assert(Math.abs(headerCenters.toggle - 18) < 0.5, `Sidebar toggle centre ${headerCenters.toggle}`);
+    assert(headerCenters.bar && headerCenters.navigation.every((center) => center && Math.abs(center - headerCenters.bar) < 0.5), JSON.stringify(headerCenters));
     if (process.platform === 'darwin')
       assert.deepEqual(main.getWindowButtonPosition(), { x: 12, y: 11 });
     for (const appearance of ['light', 'dark']) {
@@ -3455,39 +3471,45 @@ app
       );
       await wait(150);
       assert(nativeContextMenu instanceof Menu);
-      assert(nativeContextMenu.items.some(item=>item.label==='Rename Session'));
-      assert(nativeContextMenu.items.find(item=>item.label==='Move to Space').submenu.items.length>0);
+      assert(nativeContextMenu.items.some(item=>item.label==='Group Settings…'));
+      assert(nativeContextMenu.items.find(item=>item.label==='Move to space').submenu.items.length>0);
       assert.equal(await evaluate(main, `document.querySelectorAll('.rt-BaseMenuContent').length`),0);
       if(appearance==='light') {
-        const renameAction = nativeContextMenu.items.find(item=>item.label==='Rename Session');
-        renameAction.click();
+        // Groups are renamed by double-clicking their row.
         nativeContextMenu.closePopup(main);
         main.focus();
         main.webContents.focus();
-        await wait(150);
-        assert(await evaluate(main, `(()=>{const input=document.querySelector('.inline-tab-name');const style=getComputedStyle(input);return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px' && style.outlineStyle==='none';})()`));
+        const row = await evaluate(main, `(()=>{const rect=document.querySelector('.sidebar-apps .sidebar-app').getBoundingClientRect();return {x:Math.round(rect.x+40),y:Math.round(rect.y+rect.height/2)};})()`);
+        for (const clickCount of [1, 2]) {
+          main.webContents.sendInputEvent({type:'mouseDown',...row,button:'left',clickCount});
+          main.webContents.sendInputEvent({type:'mouseUp',...row,button:'left',clickCount});
+        }
+        await wait(200);
+        // Renaming tints the whole row instead of drawing a boxed field.
+        assert(await evaluate(main, `(()=>{const input=document.querySelector('.inline-tab-name');const style=getComputedStyle(input);return style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px' && style.outlineStyle==='none';})()`));
         await evaluate(main, `document.querySelector('.inline-tab-name').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);
       } else nativeContextMenu.closePopup(main);
       await wait(100);
 
     }
     // At minimum width, every navigation control must fit inside the sidebar.
-    await evaluate(main, `document.querySelector('.sidebar-resize-handle').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));undefined`);
+    await evaluate(main, `document.querySelector('.sidebar-resize-handle:not(.favorites-column-divider)').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));undefined`);
     await wait(150);
     assert(await evaluate(main, `(()=>{
       const sidebar=document.querySelector('.workspace-sidebar').getBoundingClientRect();
       const buttons=Array.from(document.querySelectorAll('.sidebar-navigation button'));
       return buttons.every(button=>{const rect=button.getBoundingClientRect();return rect.left>=sidebar.left && rect.right<=sidebar.right;}) &&
-        document.querySelector('.sidebar-resize-handle').getBoundingClientRect().top>=40;
+        // The resize handle must never sit under the window controls.
+        Array.from(document.querySelectorAll('.sidebar-resize-handle')).every(handle=>{const rect=handle.getBoundingClientRect();return !rect.width || rect.top>=40 || rect.left>=80;});
     })()`));
     const reloads = await views[0].webContents.executeJavaScript('window.performance.timeOrigin');
-    const reloadButton = await evaluate(main, `(()=>{const rect=document.querySelector('button[aria-label="Reload"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};})()`);
+    const reloadButton = await evaluate(main, `(()=>{const rect=[...document.querySelectorAll('button[aria-label="Reload"]')].map(button=>button.getBoundingClientRect()).find(rect=>rect.width>0);return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};})()`);
     main.webContents.sendInputEvent({type:'mouseDown',...reloadButton,button:'left',clickCount:1});
     main.webContents.sendInputEvent({type:'mouseUp',...reloadButton,button:'left',clickCount:1});
     await wait(300);
     assert((await views[0].webContents.executeJavaScript('window.performance.timeOrigin'))>reloads);
     assert.equal(await evaluate(main, `localStorage.getItem('kudiumbrowser-sidebar-width')`),'240');
-    await evaluate(main, `document.querySelector('.sidebar-resize-handle').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
+    await evaluate(main, `document.querySelector('.sidebar-resize-handle:not(.favorites-column-divider)').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
     await wait(350);
     // Resize across the native website region, then collapse/restore and reset.
     main.focus();
@@ -3503,13 +3525,14 @@ app
     assert.equal(resizedWidth,420);
     assert.equal(await evaluate(main, `localStorage.getItem('kudiumbrowser-sidebar-width')`),'420');
     assert.equal(views[0].getBounds().x,420);
-    await evaluate(main, `document.querySelector('button[aria-label="Collapse sidebar"]').click();undefined`);
+    await evaluate(main, `document.querySelector('button[aria-label="Hide sidebar"]').click();undefined`);
     await wait(350);
-    assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),76);
-    await evaluate(main, `document.querySelector('button[aria-label="Expand sidebar"]').click();undefined`);
+    // Hiding removes the sidebar entirely; the toggle moves to the tab row.
+    assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),0);
+    await evaluate(main, `document.querySelector('button[aria-label="Show sidebar"]').click();undefined`);
     await wait(350);
     assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),420);
-    await evaluate(main, `document.querySelector('.sidebar-resize-handle').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
+    await evaluate(main, `document.querySelector('.sidebar-resize-handle:not(.favorites-column-divider)').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
     await wait(350);
     assert.equal(await evaluate(main, `document.querySelector('.workspace-sidebar').getBoundingClientRect().width`),300);
     await evaluate(
@@ -3522,7 +3545,7 @@ app
       (await main.capturePage()).toPNG()
     );
     const beforeCommandWindows = BrowserWindow.getAllWindows().length;
-    await evaluate(main, `document.querySelector('button[aria-label="New tab"]').click();undefined`);
+    await evaluate(main, `document.querySelector('button[aria-label="New tab in current group"]').click();undefined`);
     await wait(150);
     assert(await evaluate(main, `!!document.querySelector('.smart-command')`));
     assert.equal(BrowserWindow.getAllWindows().length,beforeCommandWindows);
@@ -3568,7 +3591,8 @@ app
     assert.equal(
       await evaluate(
         main,
-        `JSON.parse(localStorage.getItem('user_apps')).at(-1).sessionId`
+        // New tabs are inserted beside their group, not necessarily last.
+        `JSON.parse(localStorage.getItem('user_apps')).find(app=>app.url.endsWith('/another')).sessionId`
       ),
       'personal'
     );
@@ -3597,7 +3621,7 @@ app
     );
     const add = await create('add-app', 540, 760);
     assert(
-      (await evaluate(add, 'document.body.innerText')).includes('Edit session')
+      (await evaluate(add, 'document.body.innerText')).includes('Edit group')
     );
     await wait(150);
     assert(
@@ -3619,7 +3643,7 @@ app
     assert.equal((await evaluate(settings, `window.electron.browser.preferences('get')`)).allowPopups,false);
     await evaluate(settings, `document.querySelector('button[role="switch"]').click();undefined`);
     await wait(150);
-    await tab(settings, 'Sessions');
+    await workspaceTab(settings, 'Groups');
     await wait(100);
     assert(await evaluate(settings, `(()=>{
       const list=document.querySelector('.app-list');
@@ -3635,7 +3659,7 @@ app
       return main.scrollTop>0 && last.bottom<=bounds.bottom+1 && last.top>=bounds.top && sidebar.getBoundingClientRect().top===sidebarTop;
     })()`));
     await evaluate(settings, `document.querySelector('.preferences-main').scrollTop=0;undefined`);
-    await tab(settings, 'Spaces');
+    await workspaceTab(settings, 'Spaces');
     await wait(150);
     assert(
       await evaluate(
@@ -3665,8 +3689,8 @@ app
       (await settings.capturePage()).toPNG()
     );
     settings.setSize(760,600);
-    for(const page of ['Sessions','Spaces','Appearance']) {
-      await tab(settings,page);
+    for(const page of ['Groups','Spaces','Appearance']) {
+      if(page==='Appearance')await tab(settings,page);else await workspaceTab(settings,page);
       await wait(100);
       assert(await evaluate(settings, `(()=>{const panel=document.querySelector('.preferences-main');return panel.scrollWidth<=panel.clientWidth+1 && document.querySelector('.preferences-sidebar').getBoundingClientRect().right<=panel.getBoundingClientRect().left+1;})()`),`Preferences overflow at narrow size: ${page}`);
     }
@@ -3770,38 +3794,37 @@ app
     }
     main.focus();
     main.webContents.focus();
-    // Different origins must create a sidebar session, even from the horizontal plus.
-    await evaluate(main, `document.querySelector('button[aria-label="New tab in current session"]').click();undefined`);
-    await wait(200);
-    await input(main, 'input[aria-label="Search tabs or enter a website"]', url.replace('127.0.0.1', 'localhost') + '/isolated');
-    await evaluate(main, `document.querySelector('.command-dialog form').requestSubmit();undefined`);
-    await wait(700);
-    const created = await evaluate(main, `JSON.parse(localStorage.getItem('user_apps')).at(-1)`);
-    assert(created.sessionId && created.pinned);
+    // The horizontal plus adds to the current group; Add group starts a separate session.
+    const groupsBefore = await evaluate(main, `JSON.parse(localStorage.getItem('user_apps')).map(item=>item.sessionId)`);
+    await evaluate(main, `document.querySelector('button[aria-label="Add group"]').click();undefined`);
+    await wait(250);
+    await input(main, 'input[aria-label="Group name"]', 'Isolated');
+    await input(main, 'input[aria-label="New tab address"]', url.replace('127.0.0.1', 'localhost') + '/isolated');
+    await evaluate(main, `document.querySelector('form.group-editor').requestSubmit();undefined`);
+    await wait(900);
+    const created = await evaluate(main, `JSON.parse(localStorage.getItem('user_apps')).find(item=>item.url.endsWith('/isolated'))`);
+    assert(created && created.sessionId && !groupsBefore.includes(created.sessionId) && created.pinned, 'Add group creates a separate pinned session');
     assert.equal(await evaluate(main, `document.querySelectorAll('.horizontal-tab').length`), 1);
-    assert.equal(created.name, 'Home');
-    await evaluate(main, `document.querySelector('.horizontal-tab-select').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
-    await wait(100);
+    await realDoubleClick(main, '.horizontal-tab-select');
     assert(await evaluate(main, `document.activeElement.matches('.inline-tab-name')`));
     await input(main, '.horizontal-tab .inline-tab-name', 'My page');
     await evaluate(main, `document.querySelector('.inline-tab-name').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));undefined`);
     await wait(100);
-    assert.equal(await evaluate(main, `document.querySelector('.horizontal-tab-select').textContent`), 'My page');
-    await evaluate(main, `document.querySelector('.sidebar-app[aria-current="page"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
-    await wait(100);
+    assert.equal(await evaluate(main, `document.querySelector('.horizontal-tab-title').textContent`), 'My page');
+    await realDoubleClick(main, '.sidebar-app[aria-current="page"]');
     await evaluate(main, `document.querySelector('.sidebar-app .inline-tab-name').focus();undefined`);
     await input(main, '.sidebar-app .inline-tab-name', 'My account');
     await evaluate(main, `document.querySelector('.inline-tab-name').dispatchEvent(new FocusEvent('focusout',{bubbles:true}));undefined`);
     await wait(100);
     assert.equal(await evaluate(main, `document.querySelector('.sidebar-app[aria-current="page"] strong').textContent`), 'My account');
-    await evaluate(main, `document.querySelector('.horizontal-tab-select').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));undefined`);
-    await wait(100);
+    await realDoubleClick(main, '.horizontal-tab-select');
     await input(main, '.horizontal-tab .inline-tab-name', 'Cancel this');
     await evaluate(main, `document.querySelector('.inline-tab-name').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined`);
     await wait(100);
-    assert.equal(await evaluate(main, `document.querySelector('.horizontal-tab-select').textContent`), 'My page');
-    assert(await evaluate(main, `!!document.querySelector('.browser-actions button[aria-label="Browser Preferences"]') && !!document.querySelector('.browser-actions button[aria-label="Toggle AI sidebar"]')`));
-    assert(await evaluate(main, `!!document.querySelector('button[aria-label="Browser Preferences"] svg') && !document.querySelector('button[aria-label="Browser Preferences"] span')`));
+    assert.equal(await evaluate(main, `document.querySelector('.horizontal-tab-title').textContent`), 'My page');
+    // Preferences live in the Browser options menu; Chat is the labelled AI toggle.
+    assert(await evaluate(main, `!!document.querySelector('.browser-actions button[aria-label="Browser options"]') && !!document.querySelector('.browser-actions .chat-toolbar-button')`));
+    assert(await evaluate(main, `!!document.querySelector('button[aria-label="Browser options"] svg')`));
     assert(await evaluate(windows.settings, `!!document.querySelector('input[aria-label="Search settings"]')`));
     // Cancelling an account change must leave the tab in its original profile.
     const cancelSource = await evaluate(main, `JSON.parse(localStorage.getItem('user_apps')).find(item=>item.id===document.querySelector('[role="tab"][aria-selected="true"]').id.replace('page-tab-',''))`);
@@ -3822,7 +3845,7 @@ app
     const detached = await evaluate(main, `JSON.parse(localStorage.getItem('user_apps')).at(-1)`);
     assert.notEqual(detached.sessionId, beforeDrag.sessionId);
     assert.equal(detached.customName, 'My page');
-    await evaluate(main, `(()=>{const apps=JSON.parse(localStorage.getItem('user_apps'));apps.push({id:'merge-target',name:'Target page',sessionName:'Target account',url:${JSON.stringify(url.replace('127.0.0.1','localhost') + '/target-account')},icon:'',sessionId:'merge-target',spaceId:apps.find(item=>item.id===${JSON.stringify(detached.id)}).spaceId,pinned:true});localStorage.setItem('user_apps',JSON.stringify(apps));})();undefined`);
+    await evaluate(main, `(()=>{const apps=JSON.parse(localStorage.getItem('user_apps'));apps.push({id:'merge-target',name:'Target page',sessionName:'Target account',url:${JSON.stringify(url.replace('127.0.0.1','localhost') + '/target-account')},icon:'',sessionId:'merge-target',spaceId:apps.find(item=>item.id===${JSON.stringify(detached.id)}).spaceId,pinned:true});/* Stack groups open on click; folder groups (the default) expand instead. */apps.forEach(item=>{if(item.sessionId==='merge-target'||item.sessionId===${JSON.stringify(detached.sessionId)})item.groupDisplay='stack';});localStorage.setItem('user_apps',JSON.stringify(apps));})();undefined`);
     main.reload();
     await wait(900);
     // Lazy restored sessions load only when selected.
@@ -3863,10 +3886,10 @@ app
       assert.equal(metrics.compact, metrics.width <= 600, 'Website responsive breakpoint is incorrect');
     };
     await verifyWebsiteViewport();
-    await evaluate(main, `document.querySelector('button[aria-label="Collapse sidebar"]').click();undefined`);
+    await evaluate(main, `document.querySelector('button[aria-label="Hide sidebar"]').click();undefined`);
     await wait(200);
     await verifyWebsiteViewport();
-    await evaluate(main, `document.querySelector('button[aria-label="Expand sidebar"]').click();undefined`);
+    await evaluate(main, `document.querySelector('button[aria-label="Show sidebar"]').click();undefined`);
     main.setSize(1160,850);
     await wait(200);
     await verifyWebsiteViewport();

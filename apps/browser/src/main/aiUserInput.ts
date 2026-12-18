@@ -1,5 +1,7 @@
 /* The dedicated, sandboxed input window never uses the application preload. */
 import { app, BrowserWindow, ipcMain } from 'electron';
+import { runtimePreload } from './runtimePreloads';
+import { AI_PRIVATE_INPUT_CHANNEL } from './runtimePreloadSources';
 import type { IpcMainEvent } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -64,16 +66,8 @@ export async function requestAIInput(
   signal: AbortSignal
 ): Promise<Record<string, string> | null> {
   signal.throwIfAborted();
-  const channel = `ai-private-input-${randomUUID()}`;
-  const preload = path.join(app.getPath('userData'), `${channel}.cjs`);
-  fs.mkdirSync(path.dirname(preload), { recursive: true });
-  fs.writeFileSync(
-    preload,
-    `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('inputForm',{respond:value=>ipcRenderer.send(${JSON.stringify(
-      channel
-    )},value)});`,
-    { mode: 0o600 }
-  );
+  const channel = AI_PRIVATE_INPUT_CHANNEL;
+  const preload = runtimePreload('ai-input');
   const win = new BrowserWindow({
     parent: host,
     modal: true,
@@ -140,7 +134,6 @@ export async function requestAIInput(
     win.once('closed', () => {
       ipcMain.removeListener(channel, receive);
       signal.removeEventListener('abort', abort);
-      fs.rmSync(preload, { force: true });
       if (!settled) {
         settled = true;
         resolve(null);

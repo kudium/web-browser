@@ -17,7 +17,7 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
   '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
 require('esbuild').buildSync({ entryPoints: ['src/main/websiteCertificates.ts'],
   bundle: true, platform: 'node', outfile: path.join(root, 'handler.cjs') });
-const { allowWebsiteCertificateErrors, certificateErrorFor } = require(path.join(root, 'handler.cjs'));
+const { allowWebsiteCertificateErrors, allowRejectedCertificate, certificateErrorFor, untrustedCertificate } = require(path.join(root, 'handler.cjs'));
 let secure, server, window;
 const watchdog = setTimeout(() => app.exit(2), 15000);
 const listen = (host) => new Promise((resolve) => host.listen(0, '127.0.0.1', resolve));
@@ -38,24 +38,39 @@ app.whenReady().then(async () => {
   let appEvents = 0, changes = 0;
   app.on('certificate-error', (_event, contents, requestURL, error) => {
     assert.equal(contents, window.webContents);
-    assert.equal(requestURL, url);
+    assert.equal(new URL(requestURL).origin, new URL(url).origin);
     assert.equal(error, 'net::ERR_CERT_AUTHORITY_INVALID');
     appEvents++;
   });
-  const completed = new Promise((resolve) => {
-    allowWebsiteCertificateErrors(window.webContents, () => { changes++; resolve(); });
-  });
-  await window.loadURL(`http://127.0.0.1:${server.address().port}`);
-  await window.webContents.executeJavaScript("document.querySelector('input').focus();undefined");
-  await completed;
-  assert.equal(appEvents, 1, 'App event dispatch completes before the native request callback');
-  assert.equal(changes, 1);
-  assert.equal(certificateErrorFor(window.webContents.session, new URL(url).origin), 'net::ERR_CERT_AUTHORITY_INVALID');
+  let completed;
+  const next = () => new Promise((resolve) => { completed = resolve; });
+  allowWebsiteCertificateErrors(window.webContents, () => { changes++; completed?.(); });
+  const origin = new URL(url).origin;
+
+  // 1. Opening the page fails: an invalid certificate is no longer accepted silently.
+  const page = `${origin}/page`;
+  await assert.rejects(window.loadURL(page), /ERR_CERT_AUTHORITY_INVALID/);
+  assert.equal(certificateErrorFor(window.webContents.session, origin), undefined);
+  assert.equal(changes, 0);
+
+  // 2. The person chooses to visit anyway: that certificate loads, marked untrusted.
+  assert.equal(allowRejectedCertificate(window.webContents.session, page), true);
+  const loaded = next();
+  await window.loadURL(page);
+  await loaded;
+  assert.equal(certificateErrorFor(window.webContents.session, origin), 'net::ERR_CERT_AUTHORITY_INVALID');
+  assert.equal(untrustedCertificate(window.webContents), true);
+
+  // 3. The native callback still completes after app event dispatch (Electron 45 use-after-free guard).
+  const fetched = next();
+  await window.webContents.executeJavaScript(`fetch(${JSON.stringify(url)}).then(() => 'ok', () => 'failed')`);
+  await Promise.race([fetched, new Promise((resolve) => setTimeout(resolve, 500))]);
+  assert(appEvents >= 1, 'App event dispatch completes before the native request callback');
   window.destroy();
   await Promise.all([close(server), close(secure)]);
   clearTimeout(watchdog);
   fs.rmSync(root, { recursive: true, force: true });
-  console.log('Website certificate native smoke passed: input-triggered TLS error, app event dispatch and clean shutdown.');
+  console.log('Website certificate native smoke passed: rejected by default, visit-anyway exception, app event dispatch and clean shutdown.');
   app.quit();
 }).catch((error) => {
   console.error(error);

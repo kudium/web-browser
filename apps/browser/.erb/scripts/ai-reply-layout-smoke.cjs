@@ -226,10 +226,10 @@ app.whenReady().then(async () => {
         await clickAction('Debug capture');
         assert(await run(`document.querySelector('[aria-label="Debug capture"]').getAttribute('aria-pressed')==='true'`),'Native click enables explicit debug capture');
         await run(`window.logUpdate({id:1,time:Date.now(),source:'external',agent:'Fixture',tool:'evaluate',kind:'tool',status:'completed',summary:'evaluate',debug:{arguments:'{"n":41}',script:'return args.n + 0 /* redacted */'}})`);await pause(80);
-        await run(`document.querySelector('.ai-activity-log-entry > summary').click();document.querySelector('.ai-activity-log-details details > summary').click()`);await pause(80);
-        assert(await run(`(()=>{const p=document.querySelector('.ai-activity-log-details details pre'),r=p.getBoundingClientRect(),b=document.querySelector('[aria-label="Debug capture"]').getBoundingClientRect();return p.textContent.includes('41')&&r.left>=0&&r.right<=innerWidth&&b.right<=innerWidth;})()`),'Redacted expandable inputs and debug control fit the production layout');await capture('activity-debug');
+        await run(`document.querySelector('.ai-activity-log-entry > summary').click();document.querySelector('.ai-activity-log-technical > summary').click();document.querySelector('.ai-activity-log-technical details > summary').click()`);await pause(80);
+        assert(await run(`(()=>{const p=document.querySelector('.ai-activity-log-technical details pre'),r=p.getBoundingClientRect(),b=document.querySelector('[aria-label="Debug capture"]').getBoundingClientRect();return p.textContent.includes('41')&&r.left>=0&&r.right<=innerWidth&&b.right<=innerWidth;})()`),'Redacted expandable inputs and debug control fit the production layout');await capture('activity-debug');
         await clickAction('Debug capture');
-        assert(await run(`!document.querySelector('.ai-activity-log-details details')`),'Disabling removes captured inputs from retained rows');
+        assert(await run(`!document.querySelector('.ai-activity-log-technical details')`),'Disabling removes captured inputs from retained rows');
 
         await run(`document.querySelector('[aria-label="Activity log"]').click()`);await pause(80);
         await run(`window.setWorkingTabs([])`);await pause(100);

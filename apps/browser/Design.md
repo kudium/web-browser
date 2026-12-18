@@ -72,10 +72,21 @@ Preserve draggable blank header space outside the search and actions. Preserve D
 drag/drop targets. Run `node .erb/scripts/run-window-drag-region-smoke.cjs`
 and use `--os-mouse` on macOS to verify actual window movement after scrolling.
 
-Favorite-item thumbnail and group previews open below icon tiles. In the vertical
+Favorite-item thumbnail and group previews for icon tiles open beside the sidebar,
+level with the tile (`favoriteTilePreviewPlacement`), never below it: a popup under a
+tile covers neighbouring favorites and the group list the pointer is moving toward,
+and swallows those clicks. Use the opposite sidebar edge when the window side lacks
+room, and fall back below the tile only when neither side fits. In the vertical
 Favorites list, open beside the row toward the current-space column, using shared
 popup collision handling and falling back below when there is insufficient room.
-Regular sidebar previews retain side placement.
+Regular sidebar previews retain side placement. Favorite name tooltips are labels
+only: not hoverable and click-through (`.favorite-tooltip`).
+
+Tab tooltips and hover previews say where a tab belongs: the tab name first, then a
+secondary line with its group name and the group's AI alias (`Atlas Studio ·
+@atlas-studio`). Build this with `tabTooltip`/`tabGroupLabel` everywhere (sidebar
+tabs, horizontal tabs, favorite tiles and thumbnail previews) instead of formatting
+it per component; locked favorites keep only “Locked group”.
 
 Icon tiles share the column width, so their edges line up with the groups. A favorite
 group draws up to four page icons in a two-by-two grid. Tiles that draw the same icon
@@ -821,6 +832,39 @@ Verified the actual production sidebar and shared confirmation in disposable Ele
 - Keep native editing actions in text fields. Background actions belong to the sidebar itself. Child menus must prevent bubbling so that a second unrelated menu does not appear.
 - Support keyboard context-menu access on focusable tab and group controls. Opening a menu must preserve selection and must not load an unloaded page. Recheck group access before applying a delegated selection.
 - Keep Inspect Element in development/debug fallback menus. It must not replace the actual element’s actions.
+
+## Tab links and human checks in AI replies
+When the AI needs the user in a tab (hand_off, request_user_feedback with tabId, a waiting human check), its result carries `tabLink` and the reply shows it as a Markdown link. In the Kudium chat, `kudium://tab` links render as a quiet inline chip: the tab's site icon (a globe when unknown), the label `Open “<title>” in Kudium`, a gray-a3 fill that steps to a4 on hover and a5 on keyboard focus, no underline. Locked groups never show page titles; the label becomes “Open the tab in Kudium”. Clicking opens the tab; nothing opens on render.
+
+The AI never clicks or solves CAPTCHA, Turnstile or hCaptcha checks, even when the user asks. On a hand-off for a check, Kudium brings the tab forward, moves keyboard focus to the check (Tab, then Space answers it; puzzles keep the provider's audio option), and resumes the AI by itself once two consecutive reads find the check gone, for up to 10 minutes.
+
+While the AI waits for the person, that tab shows a small accent hand instead of its icon in horizontal tabs, and its group row shows a 6px accent dot after the name (hover actions may cover it). Both clear when the person resumes, answers or the check clears. ⌥⌘J (“Go to the tab where AI needs you”, customizable) selects that tab. Locked groups show no marker. Links to tabs that were closed since reopen them from Archive. `tabLink.where` gives “Group › Tab” in plain words for chat apps that cannot open `kudium://` links. A notification is shown only when Kudium is not the frontmost app and activity notifications are on.
+
+Reviewed the chip and markers with the production stylesheet in light and dark (hidden Electron window). Hover was not captured in a screenshot. The end-to-end flow (detect on load and click, no-change note, hand-off focus, attention marker, automatic resume) is covered by `.erb/scripts/ai-human-check-smoke.cjs`, run with `background-electron.cjs`.
+
+## Invalid website certificates
+A page whose HTTPS certificate fails verification does not load. The warning page reuses the shared page-status layout: “This connection isn’t private”, the host, one plain sentence of risk, **Go back** as the primary action and **Try again** as a soft secondary. “Visit this website anyway” stays inside Details as a small ghost button, below a note that saved logins, autofill and site permissions stay off. The exception covers only the certificate shown, for that origin, until Kudium quits; addresses the browser chose itself (HTTPS upgrades) never get one. Reviewed in light and dark with production styles; `.erb/scripts/website-certificate-smoke.cjs` covers rejection, the exception and Electron 45’s deferred callback.
+
+## AI follow-ups and the Activity page
+
+- **Follow-ups are offers.** When finished work needs checking later, the AI ends
+  its reply with one quiet "Add to todo" chip (`kudium://todo/new?title=&date=&tab=`,
+  parsed by `src/browser/aiFollowUps.ts`). Clicking it is the consent: the todo is
+  added to the tab's group with the tab link as its details, and the row shows
+  "Open tab". At most one chip per reply; never a primary button.
+- **Closing the loop.** `update_todo` completes, reopens or reschedules only
+  AI-enabled todos. Ask first asks; other modes act and record it in the AI
+  activity log. It never deletes todos.
+- **Idle time.** With **Follow-ups and Today** on (Settings › AI), the assistant
+  gets today's due titles, as data, and may mention one it could help with. External
+  AIs get the same rule through MCP instructions and `list_todos.followUps`.
+- **Activity is for outcomes.** Activity entries must say what happened and what
+  to do next. Never add entries for steps, progress or what the chat reply already
+  says: run receipts live in the AI activity log and audit log. A question alert
+  names the question and disappears once answered.
+
+## AI activity log: visibility instead of prompts
+Fewer prompts are acceptable only when what the AI did stays easy to review. Each entry is one readable line (“Clicked “Pay””, “Opened shop.example”) built from tool names, visible control labels and host names, never typed text, scripts, commands or values. Details list who acted, how it was allowed (Automatic: Full access or trusted group, Approved by you, Earlier approval, No approval needed) and the result; raw JSON moves under “Technical details”. Sensitive actions that ran without asking carry a quiet gray “Auto” badge and have their own filter, “Done without asking”. Search covers summaries, agents, groups, tabs and sites; day headings stick while scrolling. The log is kept across restarts in an encrypted file (OS key, metadata only, no debug captures, latest 500 within the audit retention setting) and never written in private windows; Clear removes the file. Reviewed in light and dark with production styles.
 
 ## AI takeover visibility
 Show Take control only while an AI task/tool is busy. An enabled, listening external AI server means it is ready for requests, not that AI is working, and must not display takeover by itself. Keep Resume external AI available when that listening server is explicitly paused. Completed work hides takeover again without hiding connection settings or changing the selected panel.

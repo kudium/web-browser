@@ -74,6 +74,8 @@ export interface BrowserPreferences {
   permissions: 'ask' | 'block';
   allowPopups: boolean;
   activityNotifications: boolean;
+  /** AI offers follow-up todos and mentions todos due today when a task is done. */
+  aiFollowUps: boolean;
   activityToasts: boolean;
   lowBatteryAlerts: boolean;
   activitySoundName: ActivitySoundName;
@@ -144,6 +146,7 @@ export const defaultPreferences: BrowserPreferences = {
   permissions: 'ask',
   allowPopups: true,
   activityNotifications: false,
+  aiFollowUps: true,
   activityToasts: false,
   lowBatteryAlerts: true,
   activitySoundName: 'system',
@@ -202,6 +205,14 @@ export const preferenceControls: PreferenceControl[] = [
     ],
   },
 
+  {
+    key: 'aiFollowUps',
+    section: 'ai',
+    title: 'Follow-ups and Today',
+    description:
+      'When a task needs checking later, AI offers a todo you can add with one click. When it finishes, it may mention one todo due today it could help with. It never adds or changes todos without you.',
+    kind: 'toggle',
+  },
   {
     key: 'writeBrowserInstructions',
     section: 'ai',

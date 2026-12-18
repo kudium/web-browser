@@ -2,49 +2,76 @@
 import { EventEmitter } from 'events';
 import type { Session, WebContents } from 'electron';
 import {
+  allowRejectedCertificate,
   allowWebsiteCertificateErrors,
   certificateErrorFor,
+  untrustedCertificate,
 } from '../main/websiteCertificates';
 
-it('loads invalid certificates and keeps warnings scoped to the session and origin', async () => {
-  const session = {} as Session;
-  const contents = Object.assign(new EventEmitter(), { session, isDestroyed: () => false });
-  const changed = jest.fn();
-  allowWebsiteCertificateErrors(contents as unknown as WebContents, changed);
+const page = (session: Session, url = 'https://expired.example/path') => {
+  let destroyed = false;
+  const contents = Object.assign(new EventEmitter(), {
+    session,
+    isDestroyed: () => destroyed,
+    getURL: () => url,
+    destroy: () => { destroyed = true; },
+  });
+  return contents;
+};
+const fail = (contents: EventEmitter, fingerprint = 'sha256/one', url = 'https://expired.example/path') => {
   const event = { preventDefault: jest.fn() };
   const callback = jest.fn();
-  contents.emit(
-    'certificate-error',
-    event,
-    'https://expired.example/path',
-    'net::ERR_CERT_DATE_INVALID',
-    {},
-    callback,
-    true
-  );
-  expect(event.preventDefault).toHaveBeenCalled();
-  expect(callback).not.toHaveBeenCalled();
-  expect(changed).not.toHaveBeenCalled();
+  contents.emit('certificate-error', event, url, 'net::ERR_CERT_DATE_INVALID', { fingerprint }, callback, true);
+  return { event, callback };
+};
+
+it('rejects an invalid certificate until the person chooses to visit, for that certificate only', async () => {
+  const session = {} as Session;
+  const contents = page(session);
+  const changed = jest.fn();
+  allowWebsiteCertificateErrors(contents as unknown as WebContents, changed);
+
+  // First visit: Chromium rejects it and the warning page shows.
+  let attempt = fail(contents);
+  expect(attempt.event.preventDefault).not.toHaveBeenCalled();
+  expect(certificateErrorFor(session, 'https://expired.example')).toBeUndefined();
+  expect(untrustedCertificate(contents as unknown as WebContents)).toBe(false);
+
+  // "Visit this website anyway" covers the certificate that was shown.
+  expect(allowRejectedCertificate(session, 'https://expired.example/other')).toBe(true);
+  attempt = fail(contents);
+  expect(attempt.event.preventDefault).toHaveBeenCalled();
+  expect(attempt.callback).not.toHaveBeenCalled();
   await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(callback).toHaveBeenCalledWith(true);
+  expect(attempt.callback).toHaveBeenCalledWith(true);
   expect(changed).toHaveBeenCalled();
-  expect(certificateErrorFor(session, 'https://expired.example')).toBe(
-    'net::ERR_CERT_DATE_INVALID'
-  );
-  expect(certificateErrorFor(session, 'https://valid.example')).toBeUndefined();
-  expect(
-    certificateErrorFor({} as Session, 'https://expired.example')
-  ).toBeUndefined();
+  expect(certificateErrorFor(session, 'https://expired.example')).toBe('net::ERR_CERT_DATE_INVALID');
+  expect(untrustedCertificate(contents as unknown as WebContents)).toBe(true);
+
+  // A different certificate for the same site is rejected again.
+  expect(fail(contents, 'sha256/two').event.preventDefault).not.toHaveBeenCalled();
+  // Other sessions and origins are unaffected.
+  expect(certificateErrorFor({} as Session, 'https://expired.example')).toBeUndefined();
+  expect(allowRejectedCertificate(session, 'https://never-seen.example')).toBe(false);
+});
+
+it('never accepts an address the browser chose itself', () => {
+  const session = {} as Session;
+  const contents = page(session);
+  allowWebsiteCertificateErrors(contents as unknown as WebContents, jest.fn(), () => true);
+  fail(contents);
+  expect(allowRejectedCertificate(session, 'https://expired.example')).toBe(false);
 });
 
 it('finishes the pending certificate callback without publishing a destroyed tab', async () => {
-  let destroyed = false;
-  const contents = Object.assign(new EventEmitter(), { session: {} as Session, isDestroyed: () => destroyed });
+  const session = {} as Session;
+  const contents = page(session, 'https://invalid.example');
   const changed = jest.fn();
   allowWebsiteCertificateErrors(contents as unknown as WebContents, changed);
-  const callback = jest.fn();
-  contents.emit('certificate-error', { preventDefault: jest.fn() }, 'https://invalid.example', 'net::ERR_CERT_AUTHORITY_INVALID', {}, callback);
-  destroyed = true;
+  fail(contents, 'sha256/x', 'https://invalid.example');
+  allowRejectedCertificate(session, 'https://invalid.example');
+  const { callback } = fail(contents, 'sha256/x', 'https://invalid.example');
+  contents.destroy();
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(callback).toHaveBeenCalledWith(false);
   expect(callback).toHaveBeenCalledTimes(1);

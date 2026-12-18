@@ -28,8 +28,11 @@ function write(file: string, content: string, mode = 0o644) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, { mode });
 }
-async function pack(dependencies: Record<string, string>, unpack = '') {
+const preloads = ['site-developer-preload.cjs', 'script-runtime-preload.cjs', 'hook-panel-preload.cjs', 'hook-scene-preload.cjs', 'ai-input-preload.cjs'];
+async function pack(dependencies: Record<string, string>, unpack = '', omit = '') {
   write('package.json', JSON.stringify({ dependencies }));
+  for (const name of preloads)
+    if (name !== omit) write(`dist/main/${name}`, "require('electron').ipcRenderer;");
   const archive = await createPackageWithOptions(source, path.join(resources, 'app.asar'), {
     unpackDir: unpack,
   });
@@ -53,6 +56,11 @@ function verify() {
 test('rejects a dependency that is available only in the development checkout', async () => {
   await pack({ 'node-pty': '^1.1.0' });
   expect(verify).toThrow('Packaged runtime dependency is missing: node-pty');
+});
+
+test('rejects an archive missing a generated preload', async () => {
+  await pack({}, '', 'ai-input-preload.cjs');
+  expect(verify).toThrow('Packaged preload is missing: ai-input-preload.cjs');
 });
 
 test('accepts runtime modules inside the archive', async () => {

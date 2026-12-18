@@ -50,6 +50,8 @@ import {
 import {
   certificateErrorFor,
   allowWebsiteCertificateErrors,
+  allowRejectedCertificate,
+  untrustedCertificate,
 } from './websiteCertificates';
 import { trackSecureNavigation } from './secureNavigation';
 import { effectiveInsecurePages } from '../browser/advancedPreferences';
@@ -1476,11 +1478,18 @@ export function registerElectronBrowser(
         configureScreenSharing(contents.session, permissionProfile, requester =>
           BrowserWindow.getAllWindows().find(host => !host.isDestroyed() && host.contentView.children.some(child => 'webContents' in child && child.webContents === requester))
         );
-        contents.session.setPermissionCheckHandler(
-          websitePermissionCheckHandler(permissionProfile)
+        const checkPermission = websitePermissionCheckHandler(permissionProfile);
+        // A page shown despite an invalid certificate may be an impostor:
+        // it gets none of the real site's permissions.
+        contents.session.setPermissionCheckHandler((requesting, ...rest) =>
+          !(requesting && untrustedCertificate(requesting)) && checkPermission(requesting, ...rest)
         );
         contents.session.setPermissionRequestHandler(
           (requesting, permission, callback, details) => {
+            if (requesting && untrustedCertificate(requesting)) {
+              callback(false);
+              return;
+            }
             const target =
               requesting &&
               [...views].find(
@@ -2335,6 +2344,10 @@ export function registerElectronBrowser(
         const failure = failures.get(request.id);
         if (failure?.code === INSECURE_PAGE)
           secureNavigations.get(contents)?.allow(failure.url);
+        // Certificate errors: visit anyway, for this certificate until quit.
+        else if (failure && failure.code <= -200 && failure.code >= -299 &&
+          allowRejectedCertificate(contents.session, failure.url))
+          contents.loadURL(failure.url).catch(() => {});
         break;
       }
       case 'reload-menu': {
@@ -2928,6 +2941,10 @@ export function registerElectronBrowser(
             }
           );
         }).finally(() => backgroundTabs.delete(item.id)),
+      loadFailure: (id) => {
+        const failure = failures.get(id);
+        return failure ? { code: failure.code, message: failure.message, url: failure.url } : undefined;
+      },
       wakeTab: (id) => {
         const item = configurations.get(id);
         if (!item || isGroupLocked(item) || removals.blocks(item) || views.has(id)) return;
