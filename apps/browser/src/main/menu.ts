@@ -142,6 +142,7 @@ export default class MenuBuilder {
           click: () => createPrivateWindow(),
         },
         this.action('New Tab…', 'command', false),
+        this.action('New Quick Tab', 'quick-tab'),
         this.action('New Group…', 'new-session', false),
         this.action('New Space…', 'new-space', false),
         separator,

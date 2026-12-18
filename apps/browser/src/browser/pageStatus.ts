@@ -1,4 +1,12 @@
+/** The page only works over HTTP and the user asked to choose first. */
+export const INSECURE_PAGE = -20001;
 export function pageFailure(code?: number) {
+  if (code === INSECURE_PAGE)
+    return {
+      title: 'This page isn’t secure',
+      description:
+        'It doesn’t offer an encrypted connection. Others on the network could see or change what you send and receive.',
+    };
   if (code === -3)
     return {
       title: 'Loading was stopped',

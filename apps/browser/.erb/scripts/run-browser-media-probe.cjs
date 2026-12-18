@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -39,7 +40,7 @@ let run;
 try {
   run = spawnSync(
     executable,
-    [path.join(__dirname, 'browser-media-probe.cjs'), ...args],
+    [...background(), path.join(__dirname, 'browser-media-probe.cjs'), ...args],
     {
       cwd: root,
       env,

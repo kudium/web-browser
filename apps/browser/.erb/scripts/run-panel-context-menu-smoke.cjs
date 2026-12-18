@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,7 +9,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 try {
   const child = spawnSync(
     require('electron'),
-    [path.join(__dirname, 'panel-context-menu-smoke.cjs')],
+    [...background(), path.join(__dirname, 'panel-context-menu-smoke.cjs')],
     {
       cwd: path.resolve(__dirname, '../..'),
       env,

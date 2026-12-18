@@ -11,6 +11,9 @@ import {
 } from '../browser/siteDeveloper';
 
 const changes = new EventEmitter();
+/** Private windows and temporary logins (private quick tabs) never write permissions to disk. */
+const inMemoryProfile = (profile: string) =>
+  profile.startsWith('private:') || profile.startsWith('disposable:');
 const privateSites = new Map<string, SiteSettings>();
 export function clearPrivateSiteSettings(prefix: string) {
   privateSites.forEach((_value, key) => {
@@ -146,7 +149,7 @@ function read(): Record<string, SiteSettings> {
   return sites;
 }
 export function getSiteSettings(profile: string, origin: string): SiteSettings {
-  const site = (profile.startsWith('private:') ? privateSites.get(keyFor(profile, origin)) : read()[keyFor(profile, origin)]) || {
+  const site = (inMemoryProfile(profile) ? privateSites.get(keyFor(profile, origin)) : read()[keyFor(profile, origin)]) || {
     permissions: {},
     muted: false,
   };
@@ -161,7 +164,7 @@ export function updateSiteSettings(
   origin: string,
   patch: Partial<SiteSettings>
 ) {
-  if (profile.startsWith('private:')) {
+  if (inMemoryProfile(profile)) {
     const previous = getSiteSettings(profile, origin);
     if (patch.developer) patch = { ...patch, developer: stampDeveloperEdits(previous.developer, patch.developer) };
     privateSites.set(keyFor(profile, origin), normalize({ ...previous, ...patch }));

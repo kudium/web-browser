@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -10,7 +11,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 try {
   const result = spawnSync(
     require('electron'),
-    [path.join(__dirname, 'page-translation-smoke.cjs')],
+    [...background(), path.join(__dirname, 'page-translation-smoke.cjs')],
     { env, stdio: 'inherit' },
   );
   if (result.error) throw result.error;

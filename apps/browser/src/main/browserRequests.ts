@@ -127,6 +127,7 @@ const commands = new Set<BrowserCommand['action']>([
   'reload-ignore-cache',
   'clear-cookies-reload',
   'reload-menu',
+  'allow-insecure-page',
   'stop',
   'navigate',
   'open-reference',

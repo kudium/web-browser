@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { isDisposableProfile } from '../utils/groups';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { app, BrowserWindow, ipcMain, WebContents } from 'electron';
@@ -119,6 +120,8 @@ export async function removeProfileHistory(profile: string) {
 export function recordVisit(url: string, title: string, profile: string) {
   if (quitting) return;
   if (typeof profile !== 'string' || profile.length > 256) return;
+  // Private quick tabs and AI scratch tabs use temporary logins and stay out of history.
+  if (isDisposableProfile(profile)) return;
   let address: URL;
   try {
     address = new URL(url);

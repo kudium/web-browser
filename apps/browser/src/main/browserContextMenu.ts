@@ -8,7 +8,7 @@ import {
   MenuItemConstructorOptions,
   WebContents,
 } from 'electron';
-import { nativeMenuLabels, openTargetLabel } from '../browser/menuLabels';
+import { nativeMenuLabels, openTargetLabel, openQuickTargetLabel } from '../browser/menuLabels';
 import { getBrowserPreferences } from './preferences';
 import { cleanLink } from '../utils/cleanLink';
 import { passwordGenerationMenu } from './passwordGenerationMenu';
@@ -88,7 +88,8 @@ export function showBrowserContextMenu(
   window: BrowserWindow,
   contents: WebContents,
   params: ContextMenuParams,
-  openTab: (url: string, newSession?: boolean) => void,
+  /** true opens a new group; 'quick' a quick tab. */
+  openTab: (url: string, newSession?: boolean | 'quick') => void,
   extensions: (MenuItem | MenuItemConstructorOptions)[] = [],
   pictureInPicture: (() => void) | undefined = undefined,
   hookActions: MenuItemConstructorOptions[] = [],
@@ -138,6 +139,15 @@ export function showBrowserContextMenu(
     ...(options.openInNewGroup === false
       ? []
       : [
+          ...(target === 'link'
+            ? [
+                {
+                  label: openQuickTargetLabel(target),
+                  enabled: canOpen(url),
+                  click: () => openTab(url, 'quick'),
+                },
+              ]
+            : []),
           {
             label: openTargetLabel(target, true),
             enabled: canOpen(url),

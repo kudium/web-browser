@@ -27,10 +27,19 @@ jest.mock('electron', () => ({
       id: 100 + mockWindows.length,
       options,
       webContents: Object.assign(new (require('events').EventEmitter)(), {
+        id: 500 + mockWindows.length,
         session: options.webPreferences.session,
         setWindowOpenHandler: jest.fn(),
+        isCurrentlyAudible: () => false,
+        isAudioMuted: () => false,
+        isLoading: () => false,
+        getTitle: () => 'Panel',
+        getURL: () => window.loadURL.mock.calls[0]?.[0] || '',
       }),
-      loadURL: jest.fn(() => Promise.resolve()),
+      loadURL: jest.fn((_url: string) => Promise.resolve()),
+      getSize: () => [420, 640],
+      setBounds: jest.fn(),
+      focus: jest.fn(),
       show: jest.fn(),
       showInactive: jest.fn(),
       isDestroyed: () => destroyed,
@@ -335,7 +344,7 @@ test('tab creation follows the active tab when groups share an extension profile
 
 test('sidebar API requests use the logical owning window instead of an unrelated focused window', () => {
   const create = jest.fn((_event, options) => options);
-  const query = jest.fn((_event, options) => options);
+  const query = jest.fn((_event, _options) => []);
   const f = fixture([
     ['tabs.create', { callback: create }],
     ['tabs.query', { callback: query }],
@@ -353,7 +362,12 @@ test('sidebar API requests use the logical owning window instead of an unrelated
     f.router.handlers
       .get('tabs.query')
       .callback(event, { currentWindow: true, active: true }),
-  ).toEqual({ currentWindow: false, active: true, windowId: 1 });
+  ).toEqual([]);
+  expect(query).toHaveBeenLastCalledWith(event, {
+    currentWindow: false,
+    active: true,
+    windowId: 1,
+  });
   expect(f.router.handlers.get('windows.getCurrent').callback(event)).toEqual({
     id: 1,
   });
@@ -397,7 +411,7 @@ test('an extension close request affects only its own open panel when other nati
 });
 
 test('extension popup windows retain profile and workspace tab context while reporting their own close identity', async () => {
-  const query = jest.fn((_event, options) => options);
+  const query = jest.fn((_event, _options) => []);
   const f = fixture([
     ['tabs.query', { callback: query }],
     ['windows.getCurrent', { callback: () => ({ id: 999 }) }],
@@ -431,7 +445,12 @@ test('extension popup windows retain profile and workspace tab context while rep
     f.router.handlers
       .get('tabs.query')
       .callback(event, { active: true, currentWindow: true }),
-  ).toMatchObject({ windowId: f.window.id, currentWindow: false });
+  ).toEqual([]);
+  expect(query).toHaveBeenLastCalledWith(event, {
+    active: true,
+    windowId: f.window.id,
+    currentWindow: false,
+  });
   const preventDefault = jest.fn();
   popup.webContents.emit(
     'will-redirect',
@@ -454,6 +473,73 @@ test('extension popup windows retain profile and workspace tab context while rep
   expect(f.store.lastFocusedWindowId).toBe(f.window.id);
   expect(f.window.listenerCount('closed')).toBe(0);
   expect(f.window.isDestroyed()).toBe(false);
+});
+
+test('an extension finds, focuses and closes only its own popup windows', async () => {
+  const workspaceTab = { id: 10, windowId: 1 };
+  const getTab = jest.fn(() => ({ id: -1 }));
+  const removeTabs = jest.fn();
+  const update = jest.fn();
+  const f = fixture([
+    ['tabs.query', { callback: () => [workspaceTab] }],
+    ['tabs.get', { callback: getTab }],
+    ['tabs.remove', { callback: removeTabs }],
+    ['windows.update', { callback: update }],
+    ['windows.get', { callback: (_event: any, id: number) => ({ id }) }],
+  ]);
+  const call = (name: string, event: any, ...args: any[]) =>
+    f.router.handlers.get(name).callback(event, ...args);
+  const page = `chrome-extension://${f.extension.id}/panel.html`;
+  await call('windows.create', f.event, {
+    type: 'popup',
+    url: `${page}?singleActionPopout=save`,
+  });
+  const popup = mockWindows[0];
+  const own = { id: popup.webContents.id, windowId: popup.id };
+  const other = { ...f.event, extension: { id: 'b'.repeat(32) } };
+
+  expect(call('tabs.query', f.event, { url: `${page}*` })).toContainEqual(
+    expect.objectContaining(own),
+  );
+  expect(call('tabs.query', f.event, { windowType: 'popup' })).toEqual([
+    expect.objectContaining(own),
+  ]);
+  expect(call('tabs.query', f.event, { windowType: 'normal' })).toEqual([
+    workspaceTab,
+  ]);
+  // Only * is a wildcard, so a dot cannot match another character.
+  for (const options of [
+    { url: page },
+    { url: `${page.replace('.html', 'xhtml')}*` },
+    { windowId: 1 },
+    { currentWindow: true },
+  ])
+    expect(call('tabs.query', f.event, options)).toEqual([workspaceTab]);
+  expect(call('tabs.query', other, {})).toEqual([workspaceTab]);
+  expect(call('tabs.get', f.event, own.id)).toMatchObject(own);
+  expect(call('tabs.get', other, own.id)).toEqual({ id: -1 });
+
+  call('windows.update', f.event, popup.id, { focused: true, width: 500 });
+  expect(popup.focus).toHaveBeenCalledTimes(1);
+  expect(popup.setBounds).toHaveBeenCalledWith({ width: 500 });
+  call('windows.update', other, popup.id, { focused: true });
+  expect(popup.focus).toHaveBeenCalledTimes(1);
+  expect(() =>
+    call('windows.update', f.event, popup.id, { width: 1 }),
+  ).toThrow('bounds');
+
+  call('tabs.remove', other, own.id);
+  expect(popup.isDestroyed()).toBe(false);
+  call('tabs.remove', f.event, [own.id, 10]);
+  expect(popup.isDestroyed()).toBe(true);
+  expect(removeTabs).toHaveBeenLastCalledWith(f.event, [10]);
+  expect(f.router.sendEvent).toHaveBeenCalledWith(
+    f.extension.id,
+    'tabs.onRemoved',
+    own.id,
+    { windowId: own.windowId, isWindowClosing: true },
+  );
+  expect(call('tabs.query', f.event, { windowType: 'popup' })).toEqual([]);
 });
 
 test('popup requests reject privileged destinations, foreign profiles and invalid options before creating a window', async () => {

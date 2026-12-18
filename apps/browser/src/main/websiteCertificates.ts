@@ -10,7 +10,9 @@ export function certificateErrorFor(session: Session, origin: string) {
 /** Only website contents opt in; app UI and update requests keep TLS checks. */
 export function allowWebsiteCertificateErrors(
   contents: WebContents,
-  changed: () => void
+  changed: () => void,
+  /** An address the browser chose, not the user, must prove its identity. */
+  requireValid: (url: string) => boolean = () => false
 ) {
   contents.on(
     'certificate-error',
@@ -23,6 +25,8 @@ export function allowWebsiteCertificateErrors(
       } catch {
         return;
       }
+      // Without preventDefault, Chromium rejects the certificate.
+      if (requireValid(url)) return;
       let sessionErrors = errors.get(contents.session);
       if (!sessionErrors) {
         sessionErrors = new Map();

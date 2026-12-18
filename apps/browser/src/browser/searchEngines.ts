@@ -109,3 +109,39 @@ export function searchUrl(engine: SearchEngine, query: string) {
   if (!query.trim()) throw new Error(`Enter a search for ${engine.name}.`);
   return engine.url.replaceAll('%s', encodeURIComponent(query.trim()));
 }
+
+/** What was searched, when a URL is one of these engines' result pages. */
+export function searchedText(engines: SearchEngine[], address: string): string | undefined {
+  let page: URL;
+  try { page = new URL(address); } catch { return undefined; }
+  for (const engine of engines) {
+    let template: URL;
+    try { template = new URL(engine.url.replaceAll('%s', '__kudium_query__')); } catch { continue; }
+    if (template.host !== page.host || template.pathname !== page.pathname) continue;
+    for (const [key, value] of template.searchParams) {
+      if (value !== '__kudium_query__') continue;
+      const text = page.searchParams.get(key)?.trim();
+      if (text) return text;
+    }
+  }
+  return undefined;
+}
+
+/** Distinct recent searches from history, newest first. */
+export function recentSearches(
+  engines: SearchEngine[],
+  records: { url: string; profile: string; visitedAt: number }[],
+  { hiddenProfiles = new Set<string>(), limit = 3 }: { hiddenProfiles?: Set<string>; limit?: number } = {}
+): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const record of [...records].sort((a, b) => b.visitedAt - a.visitedAt)) {
+    if (found.length >= limit) break;
+    if (hiddenProfiles.has(record.profile)) continue;
+    const text = searchedText(engines, record.url);
+    if (!text || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    found.push(text);
+  }
+  return found;
+}

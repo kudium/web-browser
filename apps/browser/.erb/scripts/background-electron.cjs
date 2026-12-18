@@ -12,6 +12,9 @@ const path = require('node:path');
 
 if (!process.versions.electron) {
   const { spawnSync } = require('node:child_process');
+  /** Arguments that load this file first; put them before the script path. */
+  exports.background = (env = process.env) =>
+    env.KUDIUM_SMOKE_FOREGROUND ? [] : ['-r', __filename];
   exports.runElectron = (script, args = [], options = {}) => {
     const env = { ...process.env, ...options.env };
     delete env.ELECTRON_RUN_AS_NODE;
@@ -123,6 +126,9 @@ if (!process.versions.electron) {
   });
 
   class BackgroundWindow extends electron.BrowserWindow {
+    // Electron finds browser windows by this name (fromId, getAllWindows).
+    static name = 'BrowserWindow';
+
     constructor(options = {}) {
       super({
         ...options,

@@ -2,6 +2,7 @@ import type { WebContents } from 'electron';
 import { isLocalFileURL } from '../utils/localFileURL';
 import type { AIDialogLifecycle } from './aiDialogs';
 import { addRequestRule, RequestRule } from './requestRules';
+import { insecureFallback } from './secureNavigation';
 
 export interface AINavigationReview {
   (
@@ -152,7 +153,8 @@ export function navigateAIPage(
       if (waitUntil === 'domcontentloaded' && !(start && !started)) finish();
     };
     loadFailed = (_event, code, description, _failedURL, mainFrame) => {
-      if (mainFrame && started)
+      // The browser is already opening the page over HTTP instead.
+      if (mainFrame && started && !insecureFallback(contents))
         fail(new Error(`Navigation failed (${code}): ${description}`));
     };
     inPage = (_event, destination, mainFrame) => {
@@ -169,6 +171,7 @@ export function navigateAIPage(
     ) => {
       if (!mainFrame) return;
       if (inPlace && !start) return;
+      if (insecureFallback(contents)) return;
       if (!started && (start || destination === url)) {
         started = true;
         return;
@@ -257,6 +260,9 @@ export function navigateAIPage(
             return false;
           }
           firstRequest = false;
+          // Returning to the address that was already approved.
+          if (destination === approved && insecureFallback(contents))
+            return false;
           const release = dialogs?.beginReview?.();
           // Without an outer dialog lease, pause only this navigation deadline.
           const localPause = !release;
@@ -325,6 +331,11 @@ export function navigateAIPage(
           if (finished) return undefined;
           complete();
           return undefined;
+        })
+        .catch((error) => {
+          const fallback = insecureFallback(contents);
+          if (fallback) return fallback.then(complete);
+          throw error;
         })
         .catch((error) => fail(error));
     } catch (error) {

@@ -1,4 +1,5 @@
 import { trackPageIdle } from './pageIdle';
+import { isQuickProfile, quickGroupId } from '../utils/quickTabs';
 import { handleExternalAppLink } from './externalAppLinks';
 import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
 import {registerHookVisualWindow} from './hookVisuals';
@@ -44,11 +45,15 @@ import {
   WebContentsView,
   webContents,
   RestoreOptions,
+  session as electronSession,
 } from 'electron';
 import {
   certificateErrorFor,
   allowWebsiteCertificateErrors,
 } from './websiteCertificates';
+import { trackSecureNavigation } from './secureNavigation';
+import { effectiveInsecurePages } from '../browser/advancedPreferences';
+import { INSECURE_PAGE } from '../browser/pageStatus';
 import { effectiveHookConfig, enableGlobalHookForRun } from './globalHooks';
 import { registerHookMarketplace, openHookInstallLink } from './hookMarketplace';
 import { registerTabReferences, openTabReference } from './tabReferences';
@@ -577,6 +582,7 @@ export function registerElectronBrowser(
       [...configurations.values()].map(tab => ({ ...tab, icon: icons.get(tab.id) || tab.icon })),
       url, loginProfileKey(source),
     );
+  const secureNavigations = new WeakMap<WebContents, ReturnType<typeof trackSecureNavigation>>();
   const publish = (id: string, view: WebContentsView, error?: string) => {
     const contents = view.webContents;
     if (window.isDestroyed() || !contents || contents.isDestroyed()) return;
@@ -642,6 +648,13 @@ export function registerElectronBrowser(
     sendState(state);
     activityLayoutChanges.emit('change');
     developerWindows.update();
+  };
+  const siteHost = (url: string) => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return '';
+    }
   };
   const validURL = (url: string) => {
     try {
@@ -736,9 +749,23 @@ export function registerElectronBrowser(
       return;
     }
     const ids = new Set(layout.apps.map((item) => item.id));
+    const quickBefore = new Set(
+      [...configurations.values()].map(storedProfileKey).filter(isQuickProfile)
+    );
     configurations.forEach((_, id) => {
       if (!ids.has(id)) close(id);
     });
+    // Closing a private window's last quick tab wipes its throwaway login.
+    if (!privateMode) {
+      const quickAfter = new Set(layout.apps.map(storedProfileKey));
+      quickBefore.forEach((profile) => {
+        if (quickAfter.has(profile)) return;
+        const partition = electronSession.fromPartition(profilePartition(profile));
+        partition.clearStorageData().catch(() => {});
+        partition.clearCache().catch(() => {});
+        clearPrivateSiteSettings(profile);
+      });
+    }
     if (layout.suspended && !suspended && !prepared) {
       if (pendingOverlay) {
         pendingOverlay = layout;
@@ -931,8 +958,27 @@ export function registerElectronBrowser(
           if (faviconSiteChanged(faviconPageURL, url)) icons.set(item.id, cachedIconFor(item, url, contents));
           faviconPageURL = url;
         });
-        allowWebsiteCertificateErrors(contents, () =>
-          publish(item.id, browserView)
+        const secureNavigation = trackSecureNavigation(
+          contents,
+          () =>
+            effectiveInsecurePages(
+              getBrowserPreferences().advanced,
+              loginProfileKey(configurations.get(item.id) || item)
+            ),
+          (url) => {
+            failures.set(item.id, {
+              message: 'This page has no encrypted connection',
+              code: INSECURE_PAGE,
+              url,
+            });
+            publish(item.id, browserView);
+          }
+        );
+        secureNavigations.set(contents, secureNavigation);
+        allowWebsiteCertificateErrors(
+          contents,
+          () => publish(item.id, browserView),
+          secureNavigation.requiresValidCertificate
         );
         if (!privateMode) trackTabIdle(contents, item.id);
         if (!privateMode)
@@ -1324,9 +1370,26 @@ export function registerElectronBrowser(
             window,
             contents,
             params,
-            (url, newSession) => {
+            (url, target) => {
               if (!validURL(url)) return;
               const source = configurations.get(item.id) || item;
+              if (target === 'quick') {
+                // The window gives quick tabs their space's quick login.
+                window.webContents.send('browser-tab-request', {
+                  action: 'create',
+                  app: {
+                    ...newPageTab(source, url, randomUUID()),
+                    icon: '',
+                    openerTabId: undefined,
+                    parentTabId: undefined,
+                    sessionId: quickGroupId(source.spaceId || 'default'),
+                    sessionProfileId: undefined,
+                    customName: undefined,
+                  },
+                });
+                return;
+              }
+              const newSession = target === true;
               window.webContents.send('browser-tab-request', {
                 action: 'create',
                 sourceId: source.id,
@@ -1603,6 +1666,7 @@ export function registerElectronBrowser(
           if (!declaredFavicons.length) refreshFavicon([]);
         });
         contents.on('did-fail-load', (_, code, description, url, mainFrame) => {
+          if (mainFrame && secureNavigation.failed(code, url)) return;
           if (mainFrame && code !== -3) {
             failures.set(item.id, { message: description, code, url });
             publish(item.id, browserView);
@@ -2225,6 +2289,13 @@ export function registerElectronBrowser(
           pictureInPicture.get(request.id)?.toggle();
         break;
       case 'back':
+        // A page stopped before it entered history is still the one behind this.
+        if (failures.get(request.id)?.code === INSECURE_PAGE &&
+          siteHost(contents.getURL()) !== siteHost(failures.get(request.id)!.url)) {
+          failures.delete(request.id);
+          publish(request.id, views.get(request.id)!);
+          break;
+        }
         if (contents.navigationHistory.canGoBack())
           contents.navigationHistory.goBack();
         break;
@@ -2258,6 +2329,12 @@ export function registerElectronBrowser(
             return undefined;
           })
           .catch(() => {});
+        break;
+      }
+      case 'allow-insecure-page': {
+        const failure = failures.get(request.id);
+        if (failure?.code === INSECURE_PAGE)
+          secureNavigations.get(contents)?.allow(failure.url);
         break;
       }
       case 'reload-menu': {

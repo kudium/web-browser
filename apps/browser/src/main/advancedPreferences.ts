@@ -13,8 +13,11 @@ import path from 'path';
 import { getDomain } from 'tldts';
 import {
   AdvancedPreferences,
+  ProxyPreference,
   defaultAdvanced,
   dnsProviders,
+  effectiveProxy,
+  effectiveWebRTC,
   siteRule,
 } from '../browser/advancedPreferences';
 import { extensionPrivacy } from './extensionPrivacy';
@@ -22,6 +25,7 @@ import { browserUserAgent } from './browserIdentity';
 import { browserProtection, applyProtectionStyles } from './browserProtection';
 import { getSiteSettings } from './siteSettings';
 import { addRequestRule } from './requestRules';
+import { secureResponse } from './secureNavigation';
 import { addRequestHeaderRule } from './requestHeaderRules';
 import { clearSessionSiteData } from './siteData';
 import { flushHistory, hasPendingHistory, setHistoryQuitting } from './history';
@@ -30,7 +34,7 @@ const profiles = new Map<Session, string>();
 extensionPrivacy.subscribe(() => {
   for (const contents of webContents.getAllWebContents()) {
     const preferences = configurations.get(contents.session);
-    if (!contents.isDestroyed() && preferences) contents.setWebRTCIPHandlingPolicy?.(extensionPrivacy.override(contents.session, 'webRTCIPHandlingPolicy') as import('../browser/advancedPreferences').AdvancedPreferences['webrtc'] || preferences.webrtc);
+    if (!contents.isDestroyed() && preferences) contents.setWebRTCIPHandlingPolicy?.((extensionPrivacy.override(contents.session, 'webRTCIPHandlingPolicy') as AdvancedPreferences['webrtc']) || effectiveWebRTC(preferences, profiles.get(contents.session) || ''));
   }
 });
 const configurations = new WeakMap<Session, AdvancedPreferences>();
@@ -178,11 +182,11 @@ export function applyAdvancedContents(
     preferences.acceptLanguages || originalLanguages.get(target)
   );
   contents.setUserAgent?.(ua);
-  contents.setWebRTCIPHandlingPolicy?.(extensionPrivacy.override(target, 'webRTCIPHandlingPolicy') as import('../browser/advancedPreferences').AdvancedPreferences['webrtc'] || preferences.webrtc);
+  contents.setWebRTCIPHandlingPolicy?.((extensionPrivacy.override(target, 'webRTCIPHandlingPolicy') as AdvancedPreferences['webrtc']) || effectiveWebRTC(preferences, profileId));
   contents.setBackgroundThrottling?.(preferences.energySaver);
   const initialRule = siteRule(preferences, contents.getURL());
   if (initialRule) contents.setZoomFactor(initialRule.zoom);
-  const proxy = preferences.profileProxies[profileId] || preferences.proxy;
+  const proxy = effectiveProxy(preferences, profileId);
   const proxyKey = JSON.stringify(proxy);
   if (proxyKeys.get(target) !== proxyKey && target.setProxy) {
     proxyKeys.set(target, proxyKey);
@@ -274,6 +278,8 @@ export function applyAdvancedContents(
     target.webRequest.onHeadersReceived(
       { urls: ['http://*/*', 'https://*/*'] },
       (details, callback) => {
+        if (details.resourceType === 'mainFrame')
+          secureResponse(target, details.webContentsId);
         const headers = { ...details.responseHeaders };
         const settings = configurations.get(target)!;
         const rule = siteRule(settings, pageURL(details));
@@ -359,6 +365,51 @@ export function registerAdvancedLifecycle() {
         );
       });
   });
+}
+const CONNECTION_CHECK = 'https://browser.kudium.com/cdn-cgi/trace';
+let connectionChecks: Promise<unknown> = Promise.resolve();
+/**
+ * Finds the public IP address websites see through a proxy. It uses a separate
+ * in-memory session, so it can test unsaved settings and sends no cookies.
+ */
+export function checkConnection(proxy: ProxyPreference) {
+  const check = connectionChecks.then(async () => {
+    const target = session.fromPartition('kudium-connection-check', {
+      cache: false,
+    });
+    try {
+      await target.setProxy({
+        mode: proxy.mode,
+        proxyRules: proxy.rules,
+        pacScript: proxy.pacURL,
+        proxyBypassRules: proxy.bypass,
+      });
+      await target.closeAllConnections();
+      const response = await target.fetch(CONNECTION_CHECK, {
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      const details = (await response.text()).slice(0, 4096);
+      const ip = details.match(/^ip=([\da-f.:]{2,45})$/im)?.[1];
+      if (!response.ok || !ip) throw new Error('Unexpected response');
+      const country = details.match(/^loc=([A-Z]{2})$/m)?.[1];
+      return { kind: 'connection' as const, ip, country };
+    } catch (error) {
+      const reason = String(error);
+      if (/PROXY|SOCKS|TUNNEL|PAC_|INVALID_AUTH/.test(reason))
+        throw new Error(
+          'Couldn’t connect through this proxy. Check the address, and that the proxy is running and doesn’t need a sign-in.'
+        );
+      throw new Error(
+        /Timeout|TIMED_OUT/i.test(reason)
+          ? 'The connection took too long. Try again.'
+          : 'Couldn’t check this connection. Check your internet connection and try again.'
+      );
+    }
+  });
+  connectionChecks = check.catch(() => {});
+  return check;
 }
 export async function advancedDiagnostic(
   action: string,

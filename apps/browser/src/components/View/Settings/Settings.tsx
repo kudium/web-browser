@@ -1,5 +1,6 @@
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
 import { AutoCollapseGroupSetting } from '../../UI/AutoCollapseGroupSetting';
+import { QuickTabCloseSetting } from '../../UI/QuickTabCloseSetting';
 import { WorkspaceAppearanceEditor } from '../../UI/WorkspaceAppearanceEditor';
 import { AddressBarSetting } from '../../UI/AddressBarSetting';
 import { HookIcon } from '../../UI/HookIcon';
@@ -561,6 +562,7 @@ export function Settings() {
                   (control) =>
                     control.section === item.id &&
                     control.key !== 'autoCollapseGroupsAfterMinutes' &&
+                    control.key !== 'quickTabsCloseAfterMinutes' &&
                     (control.key !== 'startPageURL' || preferences.startPage === 'custom' || !!filter) &&
                     !['personalDataAutofill', 'personalDataAutofillOnFocus'].includes(control.key) &&
                     item.id !== 'ai' &&
@@ -634,7 +636,8 @@ export function Settings() {
                       />
                     )}
                     {control.key === 'autoCollapseGroups' && <AutoCollapseGroupSetting preferences={preferences} disabled={!ready || busy} onChange={save} onInvalid={setError} />}
-                    {control.kind === 'select' && control.key !== 'addressBarPlacement' && control.key !== 'autoCollapseGroups' && (
+                    {control.key === 'quickTabsClose' && <QuickTabCloseSetting preferences={preferences} disabled={!ready || busy} onChange={save} onInvalid={setError} />}
+                    {control.kind === 'select' && control.key !== 'addressBarPlacement' && control.key !== 'autoCollapseGroups' && control.key !== 'quickTabsClose' && (
                       <Select.Root
                         value={String(preferences[control.key])}
                         disabled={!ready || busy}

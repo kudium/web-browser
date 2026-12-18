@@ -4,6 +4,14 @@ export interface ProxyPreference {
   pacURL: string;
   bypass: string;
 }
+/** The public address websites see through a connection. */
+export interface ConnectionCheck {
+  kind: 'connection';
+  ip: string;
+  country?: string;
+}
+/** What happens when a page would open over unencrypted HTTP. */
+export type InsecurePages = 'upgrade' | 'ask' | 'allow';
 export interface SiteRule {
   origin: string;
   javascript: boolean;
@@ -19,6 +27,8 @@ export interface AdvancedPreferences {
   dnsEndpoint: string;
   proxy: ProxyPreference;
   profileProxies: Record<string, ProxyPreference>;
+  insecurePages: InsecurePages;
+  profileInsecurePages: Record<string, InsecurePages>;
   userAgent: string;
   profileUserAgents: Record<string, string>;
   acceptLanguages: string;
@@ -54,6 +64,8 @@ export const defaultAdvanced: AdvancedPreferences = {
   dnsEndpoint: '',
   proxy: defaultProxy,
   profileProxies: {},
+  insecurePages: 'upgrade',
+  profileInsecurePages: {},
   userAgent: '',
   profileUserAgents: {},
   acceptLanguages: '',
@@ -206,6 +218,13 @@ export function validateAdvanced(value: unknown): AdvancedPreferences {
     throw new Error('Choose a DNS provider for secure-only DNS.');
   result.proxy = validateProxy(input.proxy);
   result.profileProxies = profiles(input.profileProxies, validateProxy);
+  const insecurePages = (item: unknown) =>
+    option(item, ['upgrade', 'ask', 'allow'], 'insecure page setting');
+  result.insecurePages = insecurePages(input.insecurePages);
+  result.profileInsecurePages = profiles(
+    input.profileInsecurePages,
+    insecurePages
+  );
   result.userAgent = text(input.userAgent, 'user agent');
   result.profileUserAgents = profiles(input.profileUserAgents, (item) =>
     text(item, 'user agent')
@@ -300,6 +319,24 @@ export function validateAdvanced(value: unknown): AdvancedPreferences {
   });
   return result;
 }
+export const effectiveProxy = (
+  preferences: AdvancedPreferences,
+  profile: string
+) => preferences.profileProxies[profile] || preferences.proxy;
+export const effectiveInsecurePages = (
+  preferences: AdvancedPreferences,
+  profile: string
+) => preferences.profileInsecurePages[profile] || preferences.insecurePages;
+/** WebRTC can reach the network around a proxy and reveal the real IP address. */
+export const effectiveWebRTC = (
+  preferences: AdvancedPreferences,
+  profile: string
+): AdvancedPreferences['webrtc'] =>
+  ['fixed_servers', 'pac_script'].includes(
+    effectiveProxy(preferences, profile).mode
+  )
+    ? 'disable_non_proxied_udp'
+    : preferences.webrtc;
 export function siteRule(preferences: AdvancedPreferences, url: string) {
   try {
     return preferences.siteRules.find(

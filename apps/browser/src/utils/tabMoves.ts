@@ -1,4 +1,5 @@
 import { IApp } from '../types';
+import { isQuickTab } from './quickTabs';
 import { groupKey, newGroupName } from './groups';
 
 export type SidebarSection = 'favorites' | 'pinned' | 'regular';
@@ -69,12 +70,15 @@ export function moveTab(
           sessionMode: target?.sessionMode || 'separate',
           sessionName: target
             ? target.sessionName || target.name
-            : newGroupName(
-                apps,
-                item.sessionName || item.name,
-                item.sessionNameCustom
-              ),
+            : isQuickTab(item)
+              ? newGroupName(apps.filter((tab) => tab.id !== sourceId), item.customName || item.name)
+              : newGroupName(
+                  apps,
+                  item.sessionName || item.name,
+                  item.sessionNameCustom
+                ),
           sessionNameCustom: target ? target.sessionNameCustom : false,
+          quickTabUsedAt: undefined,
           sessionNameGenerated: target ? target.sessionNameGenerated : true,
           spaceId: target ? target.spaceId : spaceId || item.spaceId,
           folderId: target?.folderId,

@@ -3,6 +3,8 @@ import type { OnBeforeRequestListenerDetails, Session } from 'electron';
 export interface RequestRule {
   (details: OnBeforeRequestListenerDetails): boolean | Promise<boolean>;
   check?(details: OnBeforeRequestListenerDetails): void;
+  /** Send an allowed request elsewhere. Rules run again for the new address. */
+  redirect?(details: OnBeforeRequestListenerDetails): string | undefined;
 }
 
 interface Registration {
@@ -30,17 +32,24 @@ export function addRequestRule(target: Session, rule: RequestRule): () => void {
           finished = true;
           snapshot.forEach((entry) => entry.pending.delete(cancelPending));
           let denied = cancel;
+          let redirectURL: string | undefined;
           if (!denied) {
             try {
               // No await between these authority checks and Chromium dispatch.
               snapshot.forEach((entry) => {
                 if (entry.active) entry.rule.check?.(details);
               });
+              snapshot.forEach((entry) => {
+                if (entry.active && !redirectURL)
+                  redirectURL = entry.rule.redirect?.(details);
+              });
             } catch {
               denied = true;
             }
           }
-          callback({ cancel: denied });
+          callback(
+            !denied && redirectURL ? { redirectURL } : { cancel: denied }
+          );
         };
         cancelPending = () => finish(true);
         let waiting = 0;

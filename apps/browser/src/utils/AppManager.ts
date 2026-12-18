@@ -16,17 +16,28 @@ import { normalizeFocusColor } from './focusColor';
 import { insertTabAfter } from './tabNeighbors';
 import { cachedWebsiteIcon } from '../browser/siteIcons';
 import { loginProfileKey } from './groups';
+import { QUICK_TABS_STORAGE_KEY, isQuickTab, normalizeQuickTab, quickTabStore } from './quickTabs';
 
 // Storage remains authoritative across windows and direct layout restores.
 // Cache only successful normalization; return independent mutable records.
 let savedApps: { raw: string; normalized: string } | undefined;
+
+/** Quick tabs have their own local list; it is never synced with the groups. */
+const saved = (tabs: IApp[]) => tabs.filter((tab) => !isQuickTab(tab));
+const quick = (tabs: IApp[]) => tabs.filter(isQuickTab);
+const quickChanged = () => eventBus.dispatch(EVENT_KEY.APP_LIST_UPDATE);
+// Other windows show the same quick tabs.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key === QUICK_TABS_STORAGE_KEY) quickChanged();
+  });
 
 export const AppManager = {
   commitWindowTabs(tabs: IApp[], removed: string[]) {
     const ids = new Set([...removed, ...tabs.map((tab) => tab.id)]);
     writeSavedList(STORAGE_KEY.USER_APPS, [
       ...AppManager.getStored().filter((tab) => !ids.has(tab.id)),
-      ...tabs,
+      ...saved(tabs),
     ]);
     eventBus.dispatch(EVENT_KEY.APP_LIST_UPDATE);
   },
@@ -35,9 +46,14 @@ export const AppManager = {
     const current = AppManager.getAll();
     const next = current.filter((item) => !removed.has(item.id));
     if (next.length === current.length) return;
-    const saved = windowWorkspace.save(AppManager.getStored(), next);
-    writeSavedList(STORAGE_KEY.USER_APPS, saved);
-    if (LocalStorage.get(STORAGE_KEY.USER_APPS) !== JSON.stringify(saved))
+    if (quick(current).length !== quick(next).length) quickTabStore.replace(quick(next));
+    if (saved(current).length === saved(next).length) {
+      quickChanged();
+      return;
+    }
+    const result = windowWorkspace.save(AppManager.getStored(), saved(next));
+    writeSavedList(STORAGE_KEY.USER_APPS, result);
+    if (LocalStorage.get(STORAGE_KEY.USER_APPS) !== JSON.stringify(result))
       throw new Error(
         'Group data was removed, but its saved tabs could not be updated. Restart to retry layout cleanup.'
       );
@@ -76,7 +92,10 @@ export const AppManager = {
     return apps.findIndex((app) => app[key] === value);
   },
 
-  getAll: (): IApp[] => windowWorkspace.visible(AppManager.getStored()),
+  getAll: (): IApp[] =>
+    windowWorkspace.state()?.kind === 'temporary'
+      ? windowWorkspace.visible(AppManager.getStored())
+      : [...windowWorkspace.visible(AppManager.getStored()), ...quickTabStore.all()],
   getStored: (): IApp[] => {
     const raw = LocalStorage.get(STORAGE_KEY.USER_APPS);
     if (raw && savedApps?.raw === raw)
@@ -175,6 +194,15 @@ export const AppManager = {
 
   add: (app: IApp, sourceId = app?.openerTabId) => {
     if (!app) return;
+    if (isQuickTab(app)) {
+      const tabs = quickTabStore.all();
+      const next = normalizeQuickTab({ ...app, quickTabUsedAt: Date.now() });
+      if (!next.icon) next.icon = cachedWebsiteIcon(AppManager.getAll(), next.url, loginProfileKey(next));
+      quickTabStore.replace(sourceId ? insertTabAfter(tabs, sourceId, next) : [...tabs, next]);
+      window.electron?.telemetry?.feature('tab_created');
+      quickChanged();
+      return;
+    }
     const existingApps = AppManager.getAll();
     if (app.archived) app.archivedAt = Date.now();
     app.position = existingApps.length + 1;
@@ -194,7 +222,7 @@ export const AppManager = {
     writeSavedList(
       STORAGE_KEY.USER_APPS,
       assignGroupSlugs(
-        windowWorkspace.save(AppManager.getStored(), next)
+        windowWorkspace.save(AppManager.getStored(), saved(next))
       )
     );
     window.electron?.telemetry?.feature('tab_created');
@@ -222,8 +250,11 @@ export const AppManager = {
       );
     if (JSON.stringify(next) !== JSON.stringify(current)) AppManager.set(next);
   },
-  set(dataList: IApp[], options?: { shared: boolean }) {
-    const previous = options?.shared ? AppManager.getStored() : AppManager.getAll();
+  set(allTabs: IApp[], options?: { shared: boolean }) {
+    // Synced and shared lists never contain quick tabs.
+    if (!options?.shared) quickTabStore.replace(quick(allTabs));
+    let dataList = saved(allTabs);
+    const previous = options?.shared ? AppManager.getStored() : saved(AppManager.getAll());
     const byId = new Map(previous.map((item) => [item.id, item]));
     dataList = dataList.map((item) => {
       if (lockedGroup(item)) return item;

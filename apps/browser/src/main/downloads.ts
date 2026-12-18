@@ -1,4 +1,5 @@
 import { localDocumentURL } from './localDocuments';
+import { profilePartition } from '../utils/groups';
 import fs from 'fs';
 import { aiDownloadPath, deleteAIDownloadFile, forgetAIDownloadText } from './aiDownloadFiles';
 import { reportStorageFailure, requestStorageCheck } from './storagePressureEvents';
@@ -670,7 +671,7 @@ export async function performDownloadAction(
       );
     const originalSession = privateMode
       ? target!
-      : session.fromPartition(`persist:kudiumbrowser-${source.profile}`);
+      : session.fromPartition(profilePartition(String(source.profile)));
     if (source.profile && !privateMode)
       sessionProfiles.set(originalSession, source.profile);
     trackDownloads(originalSession);

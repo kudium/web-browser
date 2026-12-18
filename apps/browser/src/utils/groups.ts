@@ -44,6 +44,7 @@ export function tabGroups(tabs: IApp[], spaceId: string) {
     const key = groupKey(tab);
     if (
       tab.archived ||
+      key.startsWith('quick:') ||
       (tab.spaceId || 'default') !== spaceId ||
       favorites.has(key) ||
       seen.has(key)

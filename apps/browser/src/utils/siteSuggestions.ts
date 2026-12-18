@@ -98,3 +98,28 @@ export function siteSuggestions(
 /** The characters completing `query` to the site's address. */
 export const completionSuffix = (query: string, site: SiteSuggestion | undefined) =>
   site && query === query.trimEnd() ? site.host.slice(typedHost(query).length) : '';
+
+/** The most visited websites across login profiles, for an empty command bar. */
+export function topSites(
+  records: HistoryRecord[],
+  { hiddenProfiles = new Set<string>(), excludedHosts = new Set<string>(), limit = 6 }: {
+    hiddenProfiles?: Set<string>;
+    excludedHosts?: Set<string>;
+    limit?: number;
+  } = {}
+): (SiteSuggestion & { profile: string })[] {
+  const merged = new Map<string, VisitedSite>();
+  for (const site of visitedSites(records)) {
+    if (hiddenProfiles.has(site.profile) || excludedHosts.has(site.host)) continue;
+    const known = merged.get(site.host);
+    merged.set(site.host, !known ? site : {
+      ...(known.last > site.last ? known : site),
+      visits: known.visits + site.visits, score: known.score + site.score,
+    });
+  }
+  const names = new Map(popularSites);
+  return [...merged.values()]
+    .sort((a, b) => b.score - a.score || a.host.localeCompare(b.host))
+    .slice(0, limit)
+    .map(({ host, url, profile }) => ({ host, url, profile, name: names.get(host), visited: true }));
+}

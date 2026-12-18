@@ -324,7 +324,7 @@ function validateClient(value, operation) {
 async function acceptance() {
   phase = 'sign-in';
   await textMatches(
-    /Security, prioritized|Email address|Your vault is locked|Vault loaded/,
+    /Security, prioritized|Welcome to Bitwarden|Email address|Your vault is locked|Vault loaded/,
   );
   let text = await popup.webContents.executeJavaScript(
     'document.body.innerText',
@@ -336,7 +336,7 @@ async function acceptance() {
       : 'signed-out';
   if (sessionPhase === 'restored') {
     assert(
-      !/Security, prioritized|Email address/.test(text),
+      !/Security, prioritized|Welcome to Bitwarden|Email address/.test(text),
       'Restart lost the signed-in account',
     );
     record(
@@ -347,9 +347,18 @@ async function acceptance() {
         'restart requires vault unlock while retaining the account session',
       );
   }
-  if (/Security, prioritized/.test(text)) {
-    await click(popup.webContents, 'Log in');
-    await textMatches(/Email address/);
+  if (/Security, prioritized|Welcome to Bitwarden/.test(text)) {
+    // The welcome page can ignore a click while it is still starting.
+    await wait(async () => {
+      if (
+        (
+          await popup.webContents.executeJavaScript('document.body.innerText')
+        ).includes('Email address')
+      )
+        return true;
+      await click(popup.webContents, 'Log in').catch(() => {});
+      return false;
+    }, 'sign-in form');
   }
   text = await popup.webContents.executeJavaScript('document.body.innerText');
   if (/Email address/.test(text)) {
@@ -549,6 +558,8 @@ async function acceptance() {
     type: 'spki',
   });
   record('passkey saved in Bitwarden through its confirmation UI');
+  await wait(() => create.isDestroyed(), 'passkey window closing after saving');
+  record('Bitwarden closes its passkey window after saving');
   const beforeUse = new Set(BrowserWindow.getAllWindows());
   phase = 'passkey-sign-in';
   await startCredential(false);
@@ -578,6 +589,8 @@ async function acceptance() {
   record(
     'same passkey signs in with verified signature, RP, origin, challenge, presence and verification flags',
   );
+  await wait(() => use.isDestroyed(), 'passkey window closing after sign-in');
+  record('Bitwarden closes its passkey window after signing in');
   const beforeCancel = new Set(BrowserWindow.getAllWindows());
   phase = 'passkey-cancel';
   await startCredential(false);
@@ -772,11 +785,11 @@ app
     await owner.loadURL('about:blank');
     await openPopup();
     if (process.argv.includes('--panel-only')) {
-      await textMatches(/Security, prioritized|Email address/);
+      await textMatches(/Security, prioritized|Welcome to Bitwarden|Email address/);
       if (
-        (
-          await popup.webContents.executeJavaScript('document.body.innerText')
-        ).includes('Security, prioritized')
+        /Security, prioritized|Welcome to Bitwarden/.test(
+          await popup.webContents.executeJavaScript('document.body.innerText'),
+        )
       )
         await click(popup.webContents, 'Log in');
       await textMatches(/Email address/);

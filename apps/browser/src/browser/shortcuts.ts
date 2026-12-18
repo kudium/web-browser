@@ -1,6 +1,7 @@
 /** Application-scoped physical key bindings; Mod means Command on macOS. */
 export const shortcutActions = [
   { id: 'new-window', title: 'New browser window', keys: ['Mod+KeyN'] },
+  { id: 'quick-tab', title: 'New quick tab', keys: ['Mod+Alt+Shift+KeyT'] },
   { id: 'extensions', title: 'Open extensions menu', keys: ['Mod+Alt+KeyX'] },
   { id: 'browser-options', title: 'Open browser options', keys: ['Mod+Alt+KeyO'] },
   { id: 'reload-options', title: 'Open reload options', keys: ['Mod+Alt+KeyR'] },
@@ -91,7 +92,7 @@ const addedActions = new Set<ShortcutAction>([
   'today-todos', 'tasks-sidebar',
   'site-settings', 'copy-link-menu', 'translation-options', 'picture-in-picture',
   'address-extensions', 'switch-group',
-  'space-search',
+  'space-search', 'quick-tab',
 ]);
 export const capturesShortcutInDOM = (action: ShortcutAction) => addedActions.has(action) || action === 'extensions';
 const codes =

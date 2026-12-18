@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -6,6 +7,6 @@ const output = process.env.KUDIUMBROWSER_SMOKE_OUTPUT || path.join(root, 'releas
 fs.mkdirSync(output, {recursive: true});
 const env = {...process.env, KUDIUMBROWSER_SMOKE_OUTPUT: output};
 delete env.ELECTRON_RUN_AS_NODE;
-const result = spawnSync(require('electron'), ['.erb/scripts/browser-ui-smoke.cjs', '--sign-in-only'], {cwd: root, env, stdio: 'inherit', timeout: 150000});
+const result = spawnSync(require('electron'), [...background(), '.erb/scripts/browser-ui-smoke.cjs', '--sign-in-only'], {cwd: root, env, stdio: 'inherit', timeout: 150000});
 console.log(`Public provider check artifacts: ${output}`);
 process.exit(result.status === 0 && !result.error ? 0 : 1);

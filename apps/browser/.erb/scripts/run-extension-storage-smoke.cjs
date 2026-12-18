@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -49,7 +50,7 @@ try {
   for (const args of [[], ['--restored']]) {
     const result = spawnSync(
       require('electron'),
-      [path.join(__dirname, 'extension-storage-smoke.cjs'), ...args],
+      [...background(), path.join(__dirname, 'extension-storage-smoke.cjs'), ...args],
       { env, stdio: 'inherit' },
     );
     if (result.error) throw result.error;

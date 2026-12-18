@@ -6,10 +6,12 @@ export function TerminalStatus({
   children,
   label,
   tone,
+  icon,
 }: {
   children: ReactNode;
   label: string;
   tone: 'loading' | 'error';
+  icon?: ReactNode;
 }) {
   return (
     <div
@@ -20,7 +22,8 @@ export function TerminalStatus({
     >
       <div className="connection-terminal">
         <div className="connection-status-icon" aria-hidden="true">
-          {tone === 'error' ? <WifiOff size={28} /> : <Globe2 size={28} />}
+          {icon ||
+            (tone === 'error' ? <WifiOff size={28} /> : <Globe2 size={28} />)}
         </div>
         {children}
       </div>

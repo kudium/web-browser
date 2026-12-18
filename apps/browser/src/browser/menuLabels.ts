@@ -23,8 +23,8 @@ export const nativeMenuLabels = {
   closeGroup: 'Unload Group',
   setCurrentPageAsHome: 'Set Current Page as Home',
   removeGroup: 'Remove Group…',
-  moveTabToGroup: 'Move to Group',
-  copyTabToGroup: 'Copy to Group',
+  moveTabToGroup: 'Move to Group…',
+  copyTabToGroup: 'Copy to Group…',
   moveTabToANewGroup: 'Move to New Group',
   renameTab: 'Rename',
   useWebsiteTitle: 'Use Website Title',
@@ -61,6 +61,8 @@ export const nativeMenuLabels = {
   addToDictionary: 'Add to Dictionary',
 } as const;
 
+export const openQuickTargetLabel = (target: string) =>
+  `Open ${target[0].toUpperCase()}${target.slice(1)} in Quick Tab`;
 export const openTargetLabel = (target: string, newSession: boolean) =>
   `Open ${target[0].toUpperCase()}${target.slice(1)} in New ${
     newSession ? 'Group' : 'Tab'

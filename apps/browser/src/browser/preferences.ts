@@ -40,6 +40,9 @@ export interface BrowserPreferences {
   showUnpinnedGroups: boolean;
   autoCollapseGroups: 'after-inactivity' | 'end-of-day' | 'never';
   autoCollapseGroupsAfterMinutes: number;
+  /** When unused quick tabs close; they always close when the browser quits. */
+  quickTabsClose: import('../utils/quickTabs').QuickTabClose;
+  quickTabsCloseAfterMinutes: number;
   addressBarPlacement: 'page' | 'sidebar' | 'header';
   personalDataAutofill: boolean;
   personalDataAutofillOnFocus: boolean;
@@ -108,6 +111,8 @@ export const defaultPreferences: BrowserPreferences = {
   showUnpinnedGroups: false,
   autoCollapseGroups: 'after-inactivity',
   autoCollapseGroupsAfterMinutes: 60,
+  quickTabsClose: '12h',
+  quickTabsCloseAfterMinutes: 720,
   addressBarPlacement: 'page',
   personalDataAutofill: true,
   personalDataAutofillOnFocus: true,
@@ -238,6 +243,8 @@ export const preferenceControls: PreferenceControl[] = [
     kind: 'toggle',
   },
   { key: 'autoCollapseGroups', section: 'appearance', title: 'Auto-collapse inactive groups', description: 'Keep the sidebar tidy. Tabs stay loaded, and active groups stay open.', kind: 'select', options: [{label:'After inactivity',value:'after-inactivity'},{label:'End of day',value:'end-of-day'},{label:'Never',value:'never'}] },
+  { key: 'quickTabsClose', section: 'appearance', title: 'Close quick tabs', description: 'Quick tabs share one login and stay open after you quit. They close after this long unused, and are never synced.', kind: 'select', options: [{label:'After 1 hour unused',value:'1h'},{label:'After 12 hours unused',value:'12h'},{label:'After 1 day unused',value:'1d'},{label:'After 1 week unused',value:'1w'},{label:'Custom',value:'custom'},{label:'Never',value:'never'}] },
+  { key: 'quickTabsCloseAfterMinutes', section: 'appearance', title: 'Quick tab duration', description: 'Minutes unused before a quick tab closes.', kind: 'number', min: 1, max: 43200 },
   { key: 'autoCollapseGroupsAfterMinutes', section: 'appearance', title: 'Inactive group duration', description: 'Minutes before an inactive group collapses.', kind: 'number', min: 1, max: 10080 },
   {
     key: 'showLinkPreview',
@@ -510,6 +517,7 @@ export type PreferenceAction =
   | 'protection-status'
   | 'update-protection'
   | 'network-test'
+  | 'connection-check'
   | 'network-log-start'
   | 'network-log-stop'
   | 'storage-info'

@@ -1,4 +1,5 @@
 import { matchNavigationTabs, isNavigationAddress } from '../../utils/navigationSuggestions';
+import { isQuickTab, quickTabSource } from '../../utils/quickTabs';
 import { suggestSearchGroups } from '../../utils/spaceGroupSearch';
 import { Dialog, Kbd, TextField, Text } from '@radix-ui/themes';
 import {
@@ -20,6 +21,7 @@ import { CollectionIcon } from './CollectionIcon';
 import {
   SearchEngine,
   matchSearchEngines,
+  recentSearches,
   searchUrl,
   validateSearchEngines,
 } from '../../browser/searchEngines';
@@ -30,7 +32,7 @@ import {
   loginProfileKey,
 } from '../../utils/groups';
 import { resolveAddress, cachedSearchEngines, defaultSearchEngine } from '../../utils/navigation';
-import { completionSuffix, siteSuggestions } from '../../utils/siteSuggestions';
+import { completionSuffix, siteSuggestions, topSites } from '../../utils/siteSuggestions';
 import { useSearchSuggestions } from '../../utils/hooks/useSearchSuggestions';
 import { useInlineCompletion } from '../../utils/hooks/useInlineCompletion';
 import { SuggestedSearch } from './SuggestedSearch';
@@ -240,19 +242,20 @@ export function CommandPalette({
     return matchNavigationTabs(scopedApps.filter(app => (!tagScope || app.tags?.includes(tagScope)) && !lockedGroup(app, access)), term);
   }, [apps, groupScope, tagScope, term, access]);
   const plainText = !tagScope && !/^[@#]/.test(term);
+  // Quick tabs suggest from every unlocked group, not only their own history.
+  const quickScope = Boolean(groupScope && isQuickTab(groupScope));
+  const historyProfile = groupScope && !quickScope ? loginProfileKey(groupScope) : undefined;
   const known = useMemo(() => {
     if (!open || searchScope || !plainText) return { sites: [] };
     const hiddenProfiles = new Set(
       AppManager.getAll().filter((item) => lockedGroup(item, access)).map(loginProfileKey)
     );
-    return siteSuggestions(history, query, {
-      hiddenProfiles,
-      profile: groupScope ? loginProfileKey(groupScope) : undefined,
-    });
-  }, [open, history, query, access, groupScope, searchScope, plainText]);
+    return siteSuggestions(history, query, { hiddenProfiles, profile: historyProfile });
+  }, [open, history, query, access, historyProfile, searchScope, plainText]);
   const matchingGroups = useMemo(
-    () => open ? suggestSearchGroups(apps.filter(item=>!lockedGroup(item,access)),query) : [],
-    [open,apps,query,access],
+    // Quick tabs is a group of the current space, listed even before it has tabs.
+    () => open ? suggestSearchGroups([...apps.filter(item=>!isQuickTab(item)&&!lockedGroup(item,access)),quickTabSource(active.id)],query) : [],
+    [open,apps,query,access,active.id],
   );
   const searches = useSearchSuggestions(query, open && plainText, searchScope?.id);
   const commands: CommandResult[] = [
@@ -335,9 +338,7 @@ export function CommandPalette({
   const currentChoice: CommandResult = {
     id: 'navigate-current',
     title: navigationTitle,
-    detail: `Current group · ${
-      sourceGroup?.sessionName || sourceGroup?.name
-    }`,
+    detail: `Current group · ${sourceGroup?.sessionName || sourceGroup?.name}`,
     icon: sourceGroup ? (
       <GroupIcon item={sourceGroup} tabs={apps} />
     ) : (
@@ -423,9 +424,9 @@ export function CommandPalette({
     return historySuggestions(history, query, {
       excludedURLs: [...matching.map((item) => item.url), ...(completion ? [completion.url] : [])],
       hiddenProfiles,
-      profile: groupScope ? loginProfileKey(groupScope) : undefined,
+      profile: historyProfile,
     });
-  }, [history, query, matching, completion, access, groupScope, searchScope, tagScope]);
+  }, [history, query, matching, completion, access, historyProfile, searchScope, tagScope]);
   const historyResults: CommandResult[] = historyMatches.map((record) => ({
     id: `history-${record.id}`,
     title: record.title || new URL(record.url).hostname,
@@ -448,6 +449,33 @@ export function CommandPalette({
       icon: <AppIcon icon={sourceGroup ? cachedWebsiteIcon(apps, site.url, loginProfileKey(sourceGroup)) : ''} title={site.name || site.host} url={site.url} />,
       run: () => navigate(site.url),
     }));
+  // An empty Quick tabs bar suggests where to go: recent searches, then frequent websites.
+  const quickStart = useMemo(() => {
+    if (!open || !quickScope || query.trim()) return { searches: [] as string[], sites: [] as ReturnType<typeof topSites> };
+    const hiddenProfiles = new Set(
+      AppManager.getAll().filter((item) => lockedGroup(item, access)).map(loginProfileKey)
+    );
+    return {
+      searches: recentSearches(engines, history, { hiddenProfiles, limit: 3 }),
+      sites: topSites(history, { hiddenProfiles, excludedHosts: openHosts, limit: 6 }),
+    };
+    // openHosts follows matching.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, quickScope, query, history, engines, access, matching]);
+  const recentSearchResults: CommandResult[] = quickStart.searches.map((text) => ({
+    id: `recent-search-${text}`,
+    title: text,
+    detail: 'Recent search',
+    icon: <History size={18} />,
+    run: () => runSearch(text),
+  }));
+  const topSiteResults: CommandResult[] = quickStart.sites.map((site) => ({
+    id: `top-site-${site.host}`,
+    title: site.name || site.host,
+    detail: site.name ? `Frequently visited · ${site.host}` : 'Frequently visited',
+    icon: <AppIcon icon={cachedWebsiteIcon(apps, site.url, site.profile)} title={site.name || site.host} url={site.url} />,
+    run: () => navigate(site.url),
+  }));
   // An engine scope builds its own address from the text.
   const runSearch = (text: string) =>
     navigate(searchScope ? text : searchUrl(defaultSearchEngine(engines), text));
@@ -492,7 +520,7 @@ export function CommandPalette({
     .map((item) => ({
       id: `group-${item.id}`,
       title: item.sessionName || item.name,
-      detail: item.sessionSlug ? `Group · @${item.sessionSlug}` : 'Group',
+      detail: isQuickTab(item) ? 'Group · Closes when unused' : item.sessionSlug ? `Group · @${item.sessionSlug}` : 'Group',
       icon: <GroupIcon item={item} tabs={apps} />,
       group: item,
       run: () => enterGroup(item),
@@ -563,7 +591,7 @@ export function CommandPalette({
   ];
   if (tagScope) results = tabResults;
   else if (term.startsWith('#')) results = tagResults;
-  else if (groupScope) results = isAddress || completion ? [...primary, ...typedSearch, ...tabResults, ...siteResults, ...searchResults, ...historyResults] : [...tabResults, ...historyResults, ...primary, ...siteResults, ...searchResults];
+  else if (groupScope) results = isAddress || completion ? [...primary, ...typedSearch, ...tabResults, ...siteResults, ...searchResults, ...historyResults] : [...tabResults, ...recentSearchResults, ...topSiteResults, ...historyResults, ...primary, ...siteResults, ...searchResults];
   else if (term.startsWith('@')) results = groupResults;
   else if (searchScope) results = [...primary, ...searchResults];
   else if (completion) results = [...primary, ...typedSearch, ...groupResults, ...folderResults, ...tagResults, ...engineResults, ...tabResults, ...siteResults, ...searchResults, ...historyResults, ...spaceResults, ...commandMatches];

@@ -1,9 +1,10 @@
-Use passkeys from your phone.
+Quick tabs that keep your place.
 
-- On a Mac, choose Use your phone when a website asks for a passkey, then scan the code with an iPhone or Android phone. Keep Bluetooth on for both. macOS asks for Bluetooth access the first time.
-- Websites such as Google no longer redirect without end when no passkey is found. Kudium waits for your choice instead.
-- Bitwarden's passkey suggestions stay available while you sign in. If Bitwarden is turned off for a website, Kudium tells you where to look.
-- Snooze a to-do suggestion from its card in the sidebar: for an hour, until tomorrow or until next week.
+- Quick tabs in each space share a login and stay on this Mac after a restart. Choose when unused tabs close, enter a custom number of hours, or choose Never. Private and temporary windows keep quick tabs in memory only.
+- Click the quieter Quick tabs heading to open a tab. Add and Close all appear on hover or keyboard focus. Closing quick tabs keeps their login.
+- Keep in a group, Move to Group and Copy to Group now use the searchable group picker. Locked groups stay hidden.
+- Group settings include connection controls for proxies and unencrypted pages, plus an IP address check that runs only on request. Groups sharing a login share these settings.
+- Extension sign-in popups can be found, reused and closed by their owning extension, with better cleanup when they close.
 
 Passkeys in iCloud Keychain on this Mac still need Apple's approval. You can use the same passkeys from your iPhone.
 

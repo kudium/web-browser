@@ -284,16 +284,57 @@ or closed; collections and groups with custom icons keep it. Sidebar rows and th
 strip use the same short names, with the full title in the tooltip. Keep Add tab at the
 end of each open group. Check with `run-browser-ui-smoke.cjs --space-sidebar-only`.
 
+## Quick tabs
+
+Quick tabs are short-lived tabs for a search or a quick look. Each space shows one
+quiet **Quick tabs** heading above its groups. The whole heading is one button that
+opens a new quick tab; on hover or keyboard focus it highlights and shows + and,
+when there are quick tabs, an icon-only Close all (broom) overlaid left of +.
+Close all closes the space's quick tabs at once and keeps their login. Empty, the
+section is that single row, and an empty space's Get started sits close under it,
+aligned with its label. Rows reuse the group tab row: Keep and Close overlay
+the trailing edge on hover or keyboard focus, and the title fills the row so the
+fade starts at the actions. Compact sidebars, space search and focus hide the
+section; quick tabs stay reachable from the tab strip.
+
+- **+**, ⌥⇧⌘T, File › New Quick Tab and the link menu's Open Link in Quick Tab
+  open them. + and the shortcut open the same command bar as a group's new tab,
+  with Quick tabs prefilled like a group. Back (or Backspace in the empty field)
+  clears it to pick another group, and typing "quick" lists Quick tabs as a
+  group. No blank tab is made. With nothing typed, the bar suggests up to three
+  recent searches and six frequently visited websites from the user's unlocked
+  groups; typed suggestions draw on the same history. Once quick tabs are open,
+  the bar lists them first like any group's tabs. An empty result list is hidden instead of leaving a blank strip. The heading text starts at the row icons, and its
+  + lines up with the row actions.
+- Each space's quick tabs behave like one group. They are kept on this Mac in
+  their own `kudiumbrowser-quick-tabs` list (`src/utils/quickTabs.ts`, merged by
+  `AppManager`) and come back after a reload or restart, but are never synced,
+  archived or listed as a group. Closing one removes it without Undo.
+- They share one lasting `quick-<space>` login, like a group's, kept after the
+  last quick tab closes and after quitting. Private and temporary windows keep
+  quick tabs in memory with a `disposable:quick-…` login per window load instead;
+  closing the last one wipes its cookies, storage, cache and site permissions.
+- Keep reuses the guarded Move to Group transfer and its confirmation; a new group
+  is named after the page. At most 10 per space; unused ones close after the
+  **Close quick tabs** preference, never while on screen: 1 hour, 12 hours (the
+  default), 1 day, 1 week, a custom 1–720 hours, or Never. The old "Only when I
+  quit" choice becomes Never. Keep, and Move/Copy to Group from the tab menu,
+  open the searchable group picker.
+
+Verify with `node .erb/scripts/run-browser-ui-smoke.cjs --quick-tabs-only` after
+`npm run build`. It checks the empty heading, + and the shortcut, the shared
+lasting login, quick tabs coming back after reloads, overlay actions on hover and
+keyboard focus, light/dark at 320/240px, Keep, closing without Undo while keeping
+the login, and the Move to Group picker.
+
 ## Native group destination menus
 
-Keep Move to Group and Copy to Group together in the shared tab context menu.
-Build their destination list only when the menu is requested, using cached group
-metadata. Deduplicate open groups and exclude the source group.
-
-Show the group name as the primary native label and its `@alias` as a secondary
-native sublabel. Do not concatenate equally emphasized name and alias text.
-On platforms without native sublabel support, use `Name (@alias)` as a fallback.
-Reuse this same destination list and identity treatment for both operations.
+Keep Move to Group… and Copy to Group… together in the shared tab context menu.
+Each opens the searchable `TabGroupPicker` (built on `GroupPicker`) where the menu
+was shown, instead of a native submenu. Build the destination list only when the
+picker opens. Deduplicate open groups and exclude the source group and locked
+groups. Show the group name with its `@alias` as secondary detail. Move also
+offers New group; Copy does not. Reuse this same picker for quick tabs' Keep.
 
 Copy keeps the original tab intact and creates a detached tab in the destination
 group. Reuse the guarded site-session transfer, including confirmation, deadlines,
@@ -1405,3 +1446,13 @@ transparency and contrast preferences.
 ## Automatic group collapse
 
 Appearance offers one Auto-collapse inactive groups row, defaulting to one hour. Presets, custom minutes, End of day and Never share the same select; disclose a minute input only for Custom. Collapse uses the existing group expansion model and preserves loaded pages. Protect active split-view groups, hovered/focused groups, favorites and locks. Reuse DeadlineTimer with the reminder scheduler, schedule only the next due group, and cancel on unmount or Never. There are no polling intervals, filesystem reads or IPC probes while waiting.
+
+## Group connection and unencrypted pages
+
+Group settings has a collapsed Connection section before Browser session. It edits the same per-login `profileProxies` and `profileInsecurePages` preferences as the main process uses; do not add a second store. Changes follow the session chosen in the dialog, name the other groups that share it, and are saved before tabs reload. The collapsed row shows the proxy type only when the group has its own. PAC URLs and browser-wide defaults stay in Preferences.
+
+Check IP address runs only on request, through a separate in-memory session, so unsaved settings can be tested and no group cookies are sent. It contacts `browser.kudium.com`. Discard the result when the connection or session changes.
+
+A custom proxy or PAC URL always restricts WebRTC to the proxy. Unencrypted pages default to HTTPS when available, returning to HTTP when HTTPS fails, has an invalid certificate, redirects back, or does not answer within six seconds. Ask before opening shows a status page with Go back as the main action; Continue anyway applies to that host and login until the browser quits. Local addresses and submitted forms are not changed.
+
+Checks, from `apps/browser`: `node .erb/scripts/background-electron.cjs secure-navigation-smoke.cjs` and `group-connection-review.cjs`. Evidence: `docs/evidence/group-connection/`.

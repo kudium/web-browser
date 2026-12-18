@@ -21,11 +21,12 @@ import { validateLinkRoutingRules } from '../browser/linkRouting';
 import { browserProtection } from './browserProtection';
 import { version as projectVersion } from '../../package.json';
 import { watchIPCRequest } from './ipcRequestBinding';
-import { validateAdvanced } from '../browser/advancedPreferences';
+import { validateAdvanced, validateProxy, type ProxyPreference } from '../browser/advancedPreferences';
 import {
   applyAdvancedContents,
   configureDNS,
   advancedDiagnostic,
+  checkConnection,
   waitForBrowserNetwork,
 } from './advancedPreferences';
 import {
@@ -293,6 +294,8 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
         ? saved.downloadDirectory
         : '';
     delete saved.downloadDirectory;
+    // Quick tabs now stay open after quitting, so "Only when I quit" means never.
+    if (saved.quickTabsClose === 'quit') saved.quickTabsClose = 'never';
     if (saved.systemSpaceRetentionDays === 7)
       saved.systemSpaceRetentionDays = 14;
     const result = {
@@ -493,7 +496,7 @@ export function registerPreferences(
   );
   ipcMain.handle(
     'browser-preference-action',
-    async (event, action: PreferenceAction, profileId?: string, storage?: StorageClearRequest | StorageSiteRequest | { refresh?: boolean }) => {
+    async (event, action: PreferenceAction, profileId?: string, storage?: StorageClearRequest | StorageSiteRequest | { refresh?: boolean } | { proxy: ProxyPreference }) => {
       const owner = ownerOf(event);
       const requestBinding = watchIPCRequest(event, isTrusted);
       try {
@@ -527,7 +530,7 @@ export function registerPreferences(
             return { kind: 'storage-site', site };
           }
           if (action === 'storage-list') {
-            if (storage && ('kind' in storage || 'origin' in storage || (storage.refresh !== undefined && typeof storage.refresh !== 'boolean'))) throw new Error('Invalid storage request.');
+            if (storage && ('kind' in storage || 'origin' in storage || 'proxy' in storage || (storage.refresh !== undefined && typeof storage.refresh !== 'boolean'))) throw new Error('Invalid storage request.');
             const report: StorageReport = { kind: 'storage-report', profiles: [], notices: [] };
             const targets = selected.slice(0, 50);
             if (selected.length > 50) report.notices.push('Showing the first 50 profiles. Choose a profile to inspect it individually.');
@@ -637,6 +640,10 @@ export function registerPreferences(
             owner
           );
         }
+        if (action === 'connection-check')
+          return await checkConnection(
+            validateProxy(storage && 'proxy' in storage ? storage.proxy : undefined)
+          );
         if (action === 'sync-status')
           return cloudSyncStatus(
             getBrowserPreferences().cloudSync,

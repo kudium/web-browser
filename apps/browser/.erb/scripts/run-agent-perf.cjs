@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const { background } = require('./background-electron.cjs');
 // Agent control benchmark (spec: docs/kudium-fast-agent-control-spec.md, section 5).
 //   node .erb/scripts/run-agent-perf.cjs            fresh engine inside Electron (default)
 //   node .erb/scripts/run-agent-perf.cjs --existing  a running Kudium Browser on --port (43187)
@@ -15,7 +16,7 @@ const args = process.argv.slice(2);
 if (!args.includes('--existing')) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require('electron'), ['.erb/scripts/agent-perf-electron.cjs', ...args], {
+  const result = spawnSync(require('electron'), [...background(), '.erb/scripts/agent-perf-electron.cjs', ...args], {
     cwd: appRoot,
     env,
     stdio: 'inherit',

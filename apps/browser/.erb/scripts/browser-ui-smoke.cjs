@@ -606,6 +606,10 @@ app
       await require('./page-panels-acceptance.cjs')({ main, evaluate, out, runtimeDir, insecure: url, nativeMenu: () => nativeContextMenu });
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
+    if (process.argv.includes('--quick-tabs-only')) {
+      await require('./quick-tabs-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
     if (process.argv.includes('--space-sidebar-only')) {
       await require('./space-sidebar-acceptance.cjs')({ main, evaluate, out, url, nativeMenu: () => nativeContextMenu });
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
@@ -3895,4 +3899,4 @@ app
 setTimeout(() => {
   console.error('UI check timed out');
   app.exit(1);
-}, process.argv.includes('--switching-stress-only') ? 180000 : (process.argv.includes('--sign-in-only') || process.argv.includes('--page-panels-only') || process.argv.includes('--space-sidebar-only') || process.argv.includes('--space-search-only')) ? 150000 : process.argv.includes('--compatibility-only') ? 120000 : (process.argv.includes('--real-sites-only') || process.argv.includes('--kuditrust-only')) ? (process.argv.includes('--inspect') ? 600000 : 240000) : nativePrivateDialogs?180000:(process.argv.includes('--compact-tab-preview-only') || process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only')) ? 45000 : 30000).unref();
+}, process.argv.includes('--switching-stress-only') ? 180000 : (process.argv.includes('--sign-in-only') || process.argv.includes('--page-panels-only') || process.argv.includes('--space-sidebar-only') || process.argv.includes('--quick-tabs-only') || process.argv.includes('--space-search-only')) ? 150000 : process.argv.includes('--compatibility-only') ? 120000 : (process.argv.includes('--real-sites-only') || process.argv.includes('--kuditrust-only')) ? (process.argv.includes('--inspect') ? 600000 : 240000) : nativePrivateDialogs?180000:(process.argv.includes('--compact-tab-preview-only') || process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only')) ? 45000 : 30000).unref();

@@ -138,6 +138,7 @@ export interface BrowserCommand {
     | 'reload-ignore-cache'
     | 'clear-cookies-reload'
     | 'reload-menu'
+    | 'allow-insecure-page'
     | 'stop'
     | 'navigate'
     | 'open-reference'
@@ -312,13 +313,14 @@ export interface BrowserClient {
   preferenceAction(
     action: PreferenceAction,
     profileId?: string,
-    storage?: import('./siteStorage').StorageClearRequest | import('./siteStorage').StorageSiteRequest | { refresh?: boolean }
+    storage?: import('./siteStorage').StorageClearRequest | import('./siteStorage').StorageSiteRequest | { refresh?: boolean } | { proxy: import('./advancedPreferences').ProxyPreference }
   ): Promise<
     | PreferenceInfo
     | import('./protection').BrowserProtectionStatus
     | BrowserPreferences
     | CloudSyncStatus
     | { kind: 'diagnostic'; text: string }
+    | import('./advancedPreferences').ConnectionCheck
     | import('./siteStorage').StorageReport
     | import('./siteStorage').StorageClearResult
       | import('./siteStorage').StorageSiteResult

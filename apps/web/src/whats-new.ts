@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.60', date: '2026-12-17', title: 'Quick tabs that keep your place',
+    highlights: [
+      ['Keep your quick tabs', 'Quick tabs in each space share a login and stay on this Mac after a restart. Choose when unused tabs close, set a custom number of hours, or choose Never. Private and temporary windows keep quick tabs in memory only.'],
+      ['A quieter Quick tabs heading', 'Click the heading to open a quick tab. Add and Close all appear on hover or keyboard focus, with tighter spacing in empty spaces. Closing tabs keeps their login.'],
+      ['Find the right group', 'Keep in a group, Move to Group and Copy to Group use the searchable group picker. Locked groups stay hidden.'],
+      ['Connection settings for each group', 'Set a group’s proxy, check its IP address on request, and choose how to handle unencrypted pages. Groups sharing a login share these connection settings.'],
+      ['Steadier extension sign-in', 'Extensions can find, reuse and close their own popup windows, with better cleanup when a popup closes.'],
+    ],
+  },
+  {
     version: '1.0.59', date: '2026-12-17', title: 'Use passkeys from your phone',
     highlights: [
       ['Your phone’s passkeys, on your Mac', 'When a website asks for a passkey, choose Use your phone and scan the code with an iPhone or Android phone. Keep Bluetooth on for both. macOS asks for Bluetooth access the first time.'],

@@ -56,6 +56,8 @@ export interface IApp {
   tabFavoriteOrder?: number;
   archived?: boolean;
   archivedAt?: number;
+  /** When this quick tab was last shown; quick tabs close after a period unused. */
+  quickTabUsedAt?: number;
   customName?: string;
   customIconEmoji?: string;
   customIconImage?: string;

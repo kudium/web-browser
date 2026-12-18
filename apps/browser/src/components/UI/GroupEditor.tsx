@@ -22,6 +22,12 @@ import { SpaceManager } from '../../utils/SpaceManager';
 import { GroupSettings, updateGroupSettings } from '../../utils/groupSettings';
 import { groupKey, loginProfileKey, groupTabs } from '../../utils/groups';
 import { GroupPicker } from './GroupPicker';
+import { GroupConnectionSettings } from './GroupConnectionSettings';
+import {
+  applyConnectionEdit,
+  checkConnectionEdit,
+  ConnectionEdit,
+} from '../../utils/groupConnection';
 import { aiGroups, aiGroupId, groupSlug } from '../../browser/aiGroups';
 import { PersonalData } from '../View/Settings/PasswordManager';
 import { GroupIcon } from './GroupIcon';
@@ -104,6 +110,10 @@ function GroupEditorContent({
     droppedProject?.folder || ''
   );
   const [linking, setLinking] = useState(false);
+  // Keyed by login, so choosing another session shows that session's settings.
+  const [connections, setConnections] = useState<
+    Record<string, ConnectionEdit>
+  >({});
   const slugEdited = useRef(false);
   const [error, setError] = useState('');
   useEffect(() => setError(''), [tabChanges]);
@@ -122,6 +132,19 @@ function GroupEditorContent({
       }
       return next;
     });
+  const chosenProfile =
+    draft.sessionMode === 'collection' &&
+    draft.folderId &&
+    draft.placement !== 'favorite'
+      ? collectionProfile(draft.spaceId, draft.folderId)
+      : draft.loginProfileId || ownProfile;
+  const sharedWith = [
+    ...new Set(
+      groups
+        .filter((tab) => loginProfileKey(tab) === chosenProfile)
+        .map((tab) => tab.sessionName || tab.name)
+    ),
+  ];
   if (showPersonalData)
     return (
       <div className="group-personal-data">
@@ -170,12 +193,9 @@ function GroupEditorContent({
               ?.folders.some((collection) => collection.id === draft.folderId)
           )
             throw new Error('Choose an existing collection.');
-          const selectedProfile =
-            draft.sessionMode === 'collection' &&
-            draft.folderId &&
-            draft.placement !== 'favorite'
-              ? collectionProfile(draft.spaceId, draft.folderId)
-              : draft.loginProfileId;
+          const selectedProfile = chosenProfile;
+          const connection = connections[selectedProfile];
+          checkConnectionEdit(connection);
           if (!creating && selectedProfile !== loginProfileKey(item)) {
             if (
               draft.sessionMode !== 'collection' &&
@@ -225,6 +245,26 @@ function GroupEditorContent({
           }));
           if (creating && additions.length)
             source = { ...additions.shift()!, id: source.id };
+          // Save first, so tabs never load through the previous connection.
+          if (connection) {
+            Object.entries(tabChanges.edits).forEach(([id, edit]) => {
+              const saved = AppManager.getAll().find((tab) => tab.id === id);
+              if (
+                edit.url !== undefined &&
+                edit.url !== saved?.url &&
+                !tabChanges.removed.includes(id)
+              )
+                websiteAddress(edit.url);
+            });
+            const { advanced } = await browser.preferences('get');
+            await browser.preferences('update', {
+              advanced: applyConnectionEdit(
+                advanced,
+                selectedProfile,
+                connection
+              ),
+            });
+          }
           const current = AppManager.getAll().map((tab) => {
             const edit = tabChanges.edits[tab.id];
             const patch = edit && {
@@ -320,7 +360,12 @@ function GroupEditorContent({
             onCreated?.(created);
           } else close();
         } catch (reason) {
-          setError(String(reason instanceof Error ? reason.message : reason));
+          setError(
+            String(reason instanceof Error ? reason.message : reason).replace(
+              /^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/,
+              ''
+            )
+          );
         }
       }}
     >
@@ -701,6 +746,15 @@ function GroupEditorContent({
             </Button>
           </>
         )}
+        <GroupConnectionSettings
+          profile={chosenProfile}
+          edit={connections[chosenProfile]}
+          onChange={(edit) => {
+            setError('');
+            setConnections((current) => ({ ...current, [chosenProfile]: edit }));
+          }}
+          sharedWith={sharedWith}
+        />
         <details className="group-editor-advanced settings-disclosure">
           <summary className="settings-disclosure-header">
             <ChevronRight size={15} aria-hidden="true" />

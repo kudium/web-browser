@@ -49,10 +49,10 @@ interface Context {
       callback: (event: ExtensionEvent, options?: any) => any,
       options?: { permission?: string },
     ) => void;
-    sendEvent(extensionId: string, name: string, details: unknown): void;
+    sendEvent(extensionId: string, name: string, ...details: unknown[]): void;
     handlers: Map<
       string,
-      { callback: (event: ExtensionEvent, details: any) => any }
+      { callback: (event: ExtensionEvent, ...details: any[]) => any }
     >;
   };
   store: {
@@ -157,6 +157,77 @@ export function attachExtensionSidePanels(
     };
   }
   const popupWindows = new WeakMap<WebContents, BrowserWindow>();
+  const popups = new Map<BrowserWindow, string>();
+  /**
+   * The tabs inside an extension's own popup windows. Extensions find their
+   * finished popups here to close them. `windowId` must be the popup's: the tab
+   * store maps these pages to the browser window that opened them.
+   */
+  const popupTabs = (
+    extensionId: string | undefined,
+    options: Record<string, unknown> = {},
+  ) => {
+    // "Current window" means the browser window that opened the popup.
+    if (options.currentWindow === true || options.lastFocusedWindow === true)
+      return [];
+    const matches = (value: unknown, text: string) =>
+      value === undefined ||
+      (Array.isArray(value) ? value : [value]).some(
+        (pattern) =>
+          typeof pattern === 'string' &&
+          new RegExp(
+            `^${pattern
+              .split('*')
+              .map((part) => part.replace(/[\\^$+?.()|[\]{}]/g, '\\$&'))
+              .join('.*')}$`,
+          ).test(text),
+      );
+    return [...popups]
+      .filter(([popup, id]) => id === extensionId && !popup.isDestroyed())
+      .map(([popup]) => {
+        const contents = popup.webContents;
+        const [width, height] = popup.getSize();
+        return {
+          id: contents.id,
+          windowId: popup.id,
+          windowType: 'popup',
+          index: 0,
+          groupId: -1,
+          active: true,
+          highlighted: true,
+          selected: true,
+          pinned: false,
+          discarded: false,
+          frozen: false,
+          autoDiscardable: true,
+          incognito: false,
+          audible: contents.isCurrentlyAudible(),
+          muted: contents.isAudioMuted(),
+          status: contents.isLoading() ? 'loading' : 'complete',
+          title: contents.getTitle(),
+          url: contents.getURL(),
+          width,
+          height,
+        };
+      })
+      .filter(
+        (tab) =>
+          matches(options.url, tab.url) &&
+          matches(options.title, tab.title) &&
+          Object.entries(options).every(
+            ([key, value]) =>
+              value === undefined ||
+              ['url', 'title', 'currentWindow', 'lastFocusedWindow'].includes(
+                key,
+              ) ||
+              (tab as Record<string, unknown>)[key] === value,
+          ),
+      )
+      .map(({ windowType, muted, ...tab }) => ({
+        ...tab,
+        mutedInfo: { muted },
+      }));
+  };
   const pageContexts = new Map<WebContents, { contextId: string; type: 'POPUP' | 'SIDE_PANEL'; owner: BrowserWindow; extensionId: string }>();
   const contextIds = new WeakMap<WebContents, string>();
   const workerContextIds = new Map<number, string>();
@@ -214,12 +285,77 @@ export function attachExtensionSidePanels(
     queryTabsHandler.callback = (event, options = {}) => {
       object(options);
       const owner = ctx.store.tabToWindow.get(event.sender);
-      return original(
-        event,
-        owner && !owner.isDestroyed() && options.currentWindow === true
-          ? { ...options, currentWindow: false, windowId: owner.id }
-          : options,
+      // Every workspace tab is in a normal window.
+      const tabs =
+        options.windowType !== undefined && options.windowType !== 'normal'
+          ? []
+          : original(
+              event,
+              owner && !owner.isDestroyed() && options.currentWindow === true
+                ? { ...options, currentWindow: false, windowId: owner.id }
+                : options,
+            );
+      return [...tabs, ...popupTabs(event.extension?.id, options)];
+    };
+  }
+  // Popup tabs stay outside the workspace tab store, so answer for them here.
+  const getTabHandler = ctx.router.handlers.get('tabs.get');
+  if (getTabHandler) {
+    const original = getTabHandler.callback;
+    getTabHandler.callback = (event, id) =>
+      popupTabs(event.extension?.id).find((tab) => tab.id === id) ||
+      original(event, id);
+  }
+  const removeTabsHandler = ctx.router.handlers.get('tabs.remove');
+  if (removeTabsHandler) {
+    const original = removeTabsHandler.callback;
+    removeTabsHandler.callback = (event, value) => {
+      const ids = Array.isArray(value) ? value : [value];
+      const own = popupTabs(event.extension?.id).filter((tab) =>
+        ids.includes(tab.id),
       );
+      const rest = ids.filter((id) => !own.some((tab) => tab.id === id));
+      for (const tab of own)
+        for (const popup of popups.keys())
+          if (popup.id === tab.windowId && !popup.isDestroyed())
+            popup.destroy();
+      return rest.length ? original(event, rest) : undefined;
+    };
+  }
+  // Extensions bring back a popup that is already open instead of making another.
+  const updateWindowHandler = ctx.router.handlers.get('windows.update');
+  if (updateWindowHandler) {
+    const original = updateWindowHandler.callback;
+    updateWindowHandler.callback = (event, id, changes = {}) => {
+      object(changes);
+      const popup = [...popups].find(
+        ([window, extensionId]) =>
+          window.id === id &&
+          extensionId === event.extension?.id &&
+          !window.isDestroyed(),
+      )?.[0];
+      if (popup) {
+        const bounds: Partial<Electron.Rectangle> = {};
+        for (const [key, side, minimum, maximum] of [
+          ['left', 'x', -100000, 100000],
+          ['top', 'y', -100000, 100000],
+          ['width', 'width', 100, 2000],
+          ['height', 'height', 100, 2000],
+        ] as const) {
+          const value = changes[key];
+          if (value === undefined) continue;
+          if (
+            !Number.isSafeInteger(value) ||
+            (value as number) < minimum ||
+            (value as number) > maximum
+          )
+            throw new Error('Invalid popup bounds');
+          bounds[side] = value as number;
+        }
+        if (Object.keys(bounds).length) popup.setBounds(bounds);
+        if (changes.focused === true) popup.focus();
+      }
+      return original(event, id, changes);
     };
   }
   const getWindowHandler = ctx.router.handlers.get('windows.get');
@@ -393,7 +529,6 @@ export function attachExtensionSidePanels(
         event.preventDefault();
     });
   };
-  const popups = new Map<BrowserWindow, string>();
   handle('windows.create', async (event, options) => {
     object(options);
     const extension =
@@ -475,6 +610,7 @@ export function attachExtensionSidePanels(
       !window.isDestroyed() &&
       !!ctx.session.extensions.getExtension(extension.id);
     const contents = popup.webContents;
+    const removed = { id: contents.id, windowId: popup.id };
     configureExtensionPage(contents, extension, window, available, () => true, 'POPUP');
     popups.set(popup, extension.id);
     popupWindows.set(contents, popup);
@@ -488,6 +624,12 @@ export function attachExtensionSidePanels(
       window.removeListener('closed', close);
       if (ctx.store.lastFocusedWindowId === popup.id && !window.isDestroyed())
         ctx.store.lastFocusedWindowId = window.id;
+      // Extensions wait for this to know their popup was closed.
+      if (ctx.session.extensions.getExtension(extension.id))
+        ctx.router.sendEvent(extension.id, 'tabs.onRemoved', removed.id, {
+          windowId: removed.windowId,
+          isWindowClosing: true,
+        });
     });
     ctx.store.addWindow(popup);
     try {

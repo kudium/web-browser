@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs'),
   os = require('node:os'),
@@ -75,7 +76,7 @@ try {
   for (const args of [[], ['--restored']]) {
     const result = spawnSync(
       require('electron'),
-      [path.join(__dirname, 'shared-bitwarden-storage-smoke.cjs'), ...args],
+      [...background(), path.join(__dirname, 'shared-bitwarden-storage-smoke.cjs'), ...args],
       { env, stdio: 'inherit', timeout: 60000 },
     );
     if (result.error) throw result.error;

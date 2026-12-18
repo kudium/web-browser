@@ -93,6 +93,14 @@ app
         return true;
       })() : message.command === 'groups' ? chrome.tabGroups.query({}) :
         message.command === 'targets' ? chrome.debugger.getTargets() :
+        message.command === 'openPopup' ? chrome.windows.create({type:'popup',url:chrome.runtime.getURL('alternate.html')+'?singleActionPopout=save',width:380,height:630}) :
+        message.command === 'findPopup' ? chrome.tabs.query({url:chrome.runtime.getURL('alternate.html')+'*'}) :
+        message.command === 'typedPopups' ? chrome.tabs.query({windowType:'popup'}) :
+        message.command === 'resizePopup' ? chrome.windows.update(message.windowId,{focused:true,width:500,height:600}) :
+        message.command === 'closePopup' ? chrome.tabs.query({url:chrome.runtime.getURL('alternate.html')+'*'}).then(async tabs=>{
+          for(const tab of tabs.filter(tab=>tab.url.includes('singleActionPopout=save'))) await chrome.windows.remove(tab.windowId);
+          return tabs.length;
+        }) :
         message.command === 'options' ? chrome.sidePanel.getOptions({}) :
         message.command === 'behavior' ? chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}) :
         chrome.sidePanel.open({windowId:message.windowId});
@@ -278,6 +286,40 @@ app
         `${type} worker debugger API`,
       );
       assert.equal(options.value.path, 'panel.html');
+      // Password managers find their finished popup through tabs.query to close it.
+      await tab.webContents.executeJavaScript(
+        `window.removedTabs=[];chrome.tabs.onRemoved.addListener((id,info)=>removedTabs.push([id,info.windowId]));1`,
+      );
+      const opened = await rpc({ command: 'openPopup' });
+      assert.equal(opened.ok, true, opened.error);
+      const popup = BrowserWindow.fromId(opened.value.id);
+      const popupTab = [popup.webContents.id, popup.id];
+      const found = await rpc({ command: 'findPopup' });
+      assert.deepEqual(
+        found.value.map((item) => [item.id, item.windowId]),
+        [[popup.webContents.id, popup.id]],
+        `${type} worker finds its own popup window`,
+      );
+      assert.deepEqual(
+        (await rpc({ command: 'typedPopups' })).value.map(
+          (item) => item.windowId,
+        ),
+        [popup.id],
+      );
+      assert.equal(
+        (await rpc({ command: 'resizePopup', windowId: popup.id })).ok,
+        true,
+      );
+      assert.deepEqual(popup.getSize(), [500, 600]);
+      assert.equal((await rpc({ command: 'closePopup' })).value, 1);
+      for (let i = 0; i < 100 && !popup.isDestroyed(); i++) await pause(20);
+      assert(popup.isDestroyed(), `${type} worker closes its own popup window`);
+      assert(!chrome.isDestroyed());
+      assert.deepEqual((await rpc({ command: 'findPopup' })).value, []);
+      assert.deepEqual(
+        await tab.webContents.executeJavaScript('removedTabs'),
+        [popupTab],
+      );
       await tab.webContents.executeJavaScript(
         `window.panelEvents=[];chrome.sidePanel.onOpened.addListener(info=>panelEvents.push({type:'opened',info}));chrome.sidePanel.onClosed.addListener(info=>panelEvents.push({type:'closed',info}));`,
       );

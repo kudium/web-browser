@@ -19,6 +19,10 @@ Kudium Browser brings website tabs, AI, linked project files and terminals into 
 
 ## Architecture and decisions
 
+Quick tabs share a persistent login per space and a separate local tab list across restarts. They are never synced or archived. Private and temporary windows retain in-memory tabs and disposable logins. Auto-close supports presets, custom hours and Never. Keep, Move and Copy group actions reuse the searchable GroupPicker.
+
+Group connection controls reuse per-login advanced preferences, so groups sharing a login share proxy and unencrypted-page policy. IP checks run only on request in a separate in-memory session without group cookies. See `apps/browser/Design.md` and `apps/browser/src/utils/groupConnection.ts`.
+
 The browser application lives in `apps/browser`, with Electron main-process code in `src/main` and shared browser models in `src/browser`. The website lives in `apps/web`. Release instructions are in `docs/build-and-release.md`.
 
 Developer project links reuse the existing file preview/editor and shared Git repository discovery. The Links menu reads prepared metadata, rather than starting folder scans or network calls. Project knowledge remains separate from browser configuration.

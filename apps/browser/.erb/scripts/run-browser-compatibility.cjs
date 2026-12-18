@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -38,7 +39,8 @@ for (const [name, args, executable] of [
   ],
   ['screen-sharing-picker', ['.erb/scripts/screen-sharing-picker-smoke.cjs']],
 ]) {
-  const run = spawnSync(executable || electron, args, {
+  // Node checks run as plain Node; Electron checks stay in the background.
+  const run = spawnSync(executable || electron, executable ? args : [...background(), ...args], {
     cwd: root,
     env,
     stdio: 'inherit',

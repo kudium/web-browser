@@ -369,6 +369,12 @@ advance the retained document's content key, so a reload replaces the invalid
 document even when its resource URL is unchanged. Ordinary panel hiding and
 tab changes retain the document. This also applies to other extension panels.
 
+Passkey, sign-in and unlock prompts open in extension popup windows. Bitwarden
+finds a finished prompt with `chrome.tabs.query`, then closes it with
+`chrome.windows.remove`. `extensionSidePanels.ts` therefore lists popup pages as
+tabs for the extension that opened them, and reports when they close. Other
+extensions and Kudium's own tabs never see them.
+
 Installation offers **All groups** by default or **This group**. All groups share
 one extension account and settings store, including future groups, while website
 cookies stay in their existing login profiles. This group keeps native extension

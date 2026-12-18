@@ -1,5 +1,6 @@
 // Verify the actual production renderer inside an ASAR, without a release or
 // personal profile. Keep tampered assets confined to disposable test archives.
+const { background } = require('./background-electron.cjs');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -37,7 +38,7 @@ fs.mkdirSync(output, { recursive: true });
       ...extraEnv,
     };
     delete env.ELECTRON_RUN_AS_NODE;
-    const result = spawnSync(require('electron'), [script, ...args], {
+    const result = spawnSync(require('electron'), [...background(), script, ...args], {
       cwd: appRoot,
       env,
       encoding: 'utf8',

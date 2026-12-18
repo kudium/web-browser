@@ -31,6 +31,13 @@ import { revealHorizontalTab } from '../../../utils/horizontalTabScroll';
 import { openActivityDestination, type BrowserActivity } from '../../../browser/activity';
 import { focusColorStyle, itemFocusColor } from '../../../utils/focusColor';
 import { TabIcon } from '../../UI/TabIcon';
+import {
+  expiredQuickTabs,
+  isQuickTab,
+  quickTabSource,
+  quickTabStore,
+  type QuickTabClose,
+} from '../../../utils/quickTabs';
 import { TabThumbnail } from '../../UI/TabThumbnail';
 import { TabHoverPreview } from '../../UI/TabHoverPreview';
 import { FavoriteTab } from '../../UI/FavoriteTab';
@@ -91,6 +98,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  BrushCleaning,
   RotateCw,
   Sparkles,
   MessageCircle,
@@ -240,6 +248,7 @@ import { createTabLabelCache, tabPageTitle } from '../../../utils/smartTabLabels
 import { GroupIcon, groupIconTabs, tabIconKey } from '../../UI/GroupIcon';
 import { SidebarFolderLabel } from '../../UI/SidebarFolderLabel';
 import { GroupPicker } from '../../UI/GroupPicker';
+import { KeepInGroupPicker, PickerAnchor, TabGroupPicker } from '../../UI/KeepInGroupPicker';
 import { SpaceDownloadsButton } from '../../UI/SpaceDownloadsButton';
 import { SidebarFileDropHint } from '../../UI/SidebarFileDropHint';
 import type { SidebarDropResult } from '../../../browser/sidebarDrop';
@@ -611,6 +620,8 @@ export function Main() {
   const [showUnpinnedGroups, setShowUnpinnedGroups] = useState(false);
   const [autoCollapseGroups, setAutoCollapseGroups] = useState<BrowserPreferences['autoCollapseGroups']>('after-inactivity');
   const [autoCollapseGroupsAfterMinutes, setAutoCollapseGroupsAfterMinutes] = useState(60);
+  const [quickTabsClose, setQuickTabsClose] = useState<QuickTabClose>('12h');
+  const [quickTabsCloseAfterMinutes, setQuickTabsCloseAfterMinutes] = useState(12 * 60);
   const touchGroupActivity = useRef<(item: IApp) => void>(() => {});
   const preview = useAnchoredPreview();
   const { target: previewTarget, close: closePreview } = preview;
@@ -879,6 +890,17 @@ export function Main() {
   const [collectionDrop, setCollectionDrop] = useState<{ id: string; after: boolean }>();
   const [dropTarget, setDropTarget] = useState<string>();
   const [moveMessage, setMoveMessage] = useState('');
+  // Move/Copy to Group open a searchable picker where the tab menu was shown.
+  const [tabGroupPicker, setTabGroupPicker] = useState<{ tab: IApp; copy: boolean; x: number; y: number } | null>(null);
+  const lastMenuPoint = useRef<{ x: number; y: number; at: number } | null>(null);
+  const closeTabGroupPicker = useCallback((open: boolean) => { if (!open) setTabGroupPicker(null); }, []);
+  useEffect(() => {
+    const remember = (event: MouseEvent) => {
+      lastMenuPoint.current = { x: event.clientX, y: event.clientY, at: Date.now() };
+    };
+    window.addEventListener('contextmenu', remember, true);
+    return () => window.removeEventListener('contextmenu', remember, true);
+  }, []);
   const [closedGroupUndo, setClosedGroupUndo] = useState<{
     kind: 'group' | 'tab';
     ids: string[];
@@ -1758,7 +1780,8 @@ export function Main() {
     const current = AppManager.getBy('id', item.id);
     if (!current || current.archived) return;
     AppManager.update('id', current.id, { ...current, archived: true });
-    setClosedGroupUndo({
+    // Quick tabs are gone once closed; there is nothing to undo.
+    if (!isQuickTab(current)) setClosedGroupUndo({
       kind: 'tab',
       ids: [current.id],
       selectedId: current.id,
@@ -1789,6 +1812,12 @@ export function Main() {
     setPaletteGroup(item);
     if (side) select(item, side);
     else selectGroup(item);
+    preview.close();
+    setPaletteOpen(true);
+  };
+  /** Open the command bar aimed at a new quick tab in this space. */
+  const openQuickTab = () => {
+    setPaletteGroup(quickTabSource(active.id));
     preview.close();
     setPaletteOpen(true);
   };
@@ -2040,6 +2069,8 @@ export function Main() {
       showUnpinnedGroups?: boolean;
       autoCollapseGroups?: BrowserPreferences['autoCollapseGroups'];
       autoCollapseGroupsAfterMinutes?: number;
+      quickTabsClose?: QuickTabClose;
+      quickTabsCloseAfterMinutes?: number;
       addressBarPlacement?: 'page' | 'sidebar' | 'header';
       addressBarFullUrl?: boolean;
       showLinkPreview?: boolean;
@@ -2058,6 +2089,8 @@ export function Main() {
       setNestedLinkTabs(preferences.nestedLinkTabs !== false);
       setAutoCollapseGroups(preferences.autoCollapseGroups || 'after-inactivity');
       setAutoCollapseGroupsAfterMinutes(preferences.autoCollapseGroupsAfterMinutes || 60);
+      setQuickTabsClose(preferences.quickTabsClose || '12h');
+      setQuickTabsCloseAfterMinutes(preferences.quickTabsCloseAfterMinutes || 12 * 60);
       setShowUnpinnedGroups(
         preferences.showUnpinnedGroups === true ||
           windowWorkspace.state()?.kind === 'temporary'
@@ -2177,9 +2210,10 @@ export function Main() {
             .windowRequest({ action: 'new-window' })
             .catch((error) => setMoveMessage(String(error)));
         if (action === 'command') setPaletteOpen(true);
+        if (action === 'quick-tab') openQuickTab();
         if (action === 'new-session') openNewGroup(active.id);
         if (action === 'new-space') openCreateSpace();
-        if (action === 'group-settings' && selected) setEditingGroup(selected);
+        if (action === 'group-settings' && selected && !isQuickTab(selected)) setEditingGroup(selected);
         if (action === 'site-settings' && selected && !lockedGroup(selected)) setSiteSettingsOpen(true);
         if (['assistant', 'ai-tasks', 'developer'].includes(action)) {
           setAIMounted(true);
@@ -3697,6 +3731,138 @@ export function Main() {
     })
   );
   const shownBeside = new Set(splitIds(split).filter((id) => id !== focusedTab?.id));
+  const quickTabs = appList.filter(
+    (tab) => isQuickTab(tab) && !tab.archived && (tab.spaceId || 'default') === active.id
+  );
+  // A quick tab's close timer counts from when it was last on screen.
+  useEffect(() => {
+    const id = selected?.id;
+    quickTabStore.touch(id);
+    return () => quickTabStore.touch(id);
+  }, [selected?.id]);
+  const onScreen = useRef(new Set<string>());
+  onScreen.current = new Set([...splitIds(split), ...(selected ? [selected.id] : [])]);
+  useEffect(() => {
+    const closeUnused = () => {
+      const expired = expiredQuickTabs(AppManager.getAll(), quickTabsClose, onScreen.current, Date.now(), quickTabsCloseAfterMinutes);
+      if (expired.length) AppManager.removeDeleted(expired.map((tab) => tab.id));
+    };
+    closeUnused();
+    const timer = window.setInterval(closeUnused, 60_000);
+    return () => window.clearInterval(timer);
+  }, [quickTabsClose, quickTabsCloseAfterMinutes]);
+  const keepDestinations = () =>
+    getTabGroups(AppManager.getAll(), active.id).filter((group) => !lockedGroup(group));
+  const keepQuickTab = (tab: IApp, group?: IApp) => {
+    if (!AppManager.getAll().some((item) => item.id === tab.id && isQuickTab(item))) return;
+    transferTab(tab, group).catch((error) => setMoveMessage(String(error)));
+  };
+  /** Close this space's quick tabs at once; their shared login is kept. */
+  const closeAllQuickTabs = () => {
+    const ids = new Set(quickTabs.map((tab) => tab.id));
+    if (!ids.size) return;
+    try {
+      AppManager.set(AppManager.getAll().map((tab) => (ids.has(tab.id) ? { ...tab, archived: true } : tab)));
+    } catch (error) {
+      setMoveMessage(String(error));
+    }
+  };
+  const renderQuickTabs = () => (
+    <section className="quick-tabs" aria-label="Quick tabs" data-empty={!quickTabs.length || undefined}>
+      <div className="quick-tabs-heading-row">
+        <button
+          type="button"
+          className="quick-tabs-heading"
+          aria-label="New quick tab"
+          title="New quick tab · Closes when unused"
+          onClick={openQuickTab}
+        >
+          <span>Quick tabs</span>
+          <span className="quick-tabs-add-icon" aria-hidden="true">
+            <Plus size={14} />
+          </span>
+        </button>
+        {quickTabs.length > 0 && (
+          <button
+            type="button"
+            className="quick-tabs-clear"
+            aria-label="Close all quick tabs"
+            title="Close all quick tabs"
+            onClick={closeAllQuickTabs}
+          >
+            <BrushCleaning size={14} />
+          </button>
+        )}
+      </div>
+      {quickTabs.length > 0 && (
+        <div className="sidebar-group-tabs quick-tabs-list">
+          {quickTabs.map((tab) => {
+            const title = tab.customName || states[tab.id]?.title || tab.name;
+            return (
+              <div
+                key={tab.id}
+                className={`sidebar-group-tab ${selected?.id === tab.id ? 'active' : ''}`}
+                data-shown={shownBeside.has(tab.id) || undefined}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  showTabContextMenu(tab.id, false, 'folder');
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    showTabContextMenu(tab.id, false, 'folder');
+                  }
+                }}
+              >
+                <div
+                  className="sidebar-group-tab-select"
+                  data-sidebar-tab-id={tab.id}
+                  title={`${title}\n${states[tab.id]?.url || tab.url}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-current={selected?.id === tab.id ? 'page' : undefined}
+                  onClick={() => {
+                    closePreview();
+                    select(tab);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      closePreview();
+                      select(tab);
+                    }
+                  }}
+                >
+                  <TabIcon tab={tab} />
+                  <span>{sidebarLabel(title)}</span>
+                </div>
+                <KeepInGroupPicker
+                  title={title}
+                  groups={keepDestinations}
+                  onKeep={(group) => keepQuickTab(tab, group)}
+                />
+                <button
+                  type="button"
+                  className="sidebar-group-tab-close"
+                  aria-label={`Close ${title}`}
+                  title="Close"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closePageTab(tab);
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
   const groupsShownBeside = new Set(
     appList.filter((tab) => shownBeside.has(tab.id)).map(groupKey)
   );
@@ -4606,32 +4772,10 @@ export function Main() {
       try { AppManager.set(setTabParent(AppManager.getAll(), item.id, parentId)); }
       catch (error) { setMoveMessage(String(error)); }
     };
-    const seenDestinations = new Set<string>([groupKey(item)]);
-    const destinations = appList.filter(candidate => {
-      const key = groupKey(candidate);
-      if (candidate.archived || seenDestinations.has(key)) return false;
-      seenDestinations.add(key);
-      return true;
-    });
     const destinationMenu = (copy: boolean) => (
-      <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>
-          {copy ? nativeMenuLabels.copyTabToGroup : nativeMenuLabels.moveTabToGroup}
-        </ContextMenu.SubTrigger>
-        <ContextMenu.SubContent>
-          {destinations.map(candidate => (
-            <ContextMenu.Item
-              key={candidate.id}
-              sublabel={candidate.sessionSlug ? `@${candidate.sessionSlug}` : undefined}
-              onSelect={() => {
-                transferTab(item, candidate, copy).catch(error => setMoveMessage(String(error)));
-              }}
-            >
-              {candidate.sessionName || candidate.name}
-            </ContextMenu.Item>
-          ))}
-        </ContextMenu.SubContent>
-      </ContextMenu.Sub>
+      <ContextMenu.Item onSelect={() => openTabGroupPicker(item, copy)}>
+        {copy ? nativeMenuLabels.copyTabToGroup : nativeMenuLabels.moveTabToGroup}
+      </ContextMenu.Item>
     );
     return (
     <ContextMenu.Content>
@@ -4756,6 +4900,27 @@ export function Main() {
       </ContextMenu.Item>
     </ContextMenu.Content>
     );
+  };
+  const openTabGroupPicker = (item: IApp, copy: boolean) => {
+    const point = lastMenuPoint.current;
+    const row = document.querySelector(`[data-sidebar-tab-id="${CSS.escape(item.id)}"]`)
+      || (document.activeElement !== document.body ? document.activeElement : null);
+    const box = row?.getBoundingClientRect();
+    const anchor = point && Date.now() - point.at < 60_000
+      ? point
+      : box
+        ? { x: box.left + 12, y: box.bottom }
+        : { x: window.innerWidth / 2, y: 80 };
+    setTabGroupPicker({ tab: item, copy, x: anchor.x, y: anchor.y });
+  };
+  const tabGroupDestinations = (item: IApp) => () => {
+    const seen = new Set<string>([groupKey(item)]);
+    return AppManager.getAll().filter((candidate) => {
+      const key = groupKey(candidate);
+      if (candidate.archived || lockedGroup(candidate) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   };
   const showTabContextMenu = (
     id: string,
@@ -5627,6 +5792,7 @@ export function Main() {
                   />
                 ) : (
                   <>
+                    {!filteringGroups && !scopeActive && !compact && renderQuickTabs()}
                     {filteringGroups && !filteredGroups.length && (
                       <button type="button" className="new-tab-button space-search-tabs-offer" onClick={() => {
                         setSpaceSearchMode('tabs'); saveSpaceSearchMode('tabs');
@@ -6396,6 +6562,22 @@ export function Main() {
             Closed “{closedGroupUndo.name}”.
           </BrowserNotice>
         )}
+        {tabGroupPicker && (
+          <TabGroupPicker
+            key={`${tabGroupPicker.tab.id}-${tabGroupPicker.copy}`}
+            label={tabGroupPicker.copy ? 'Copy to group' : 'Move to group'}
+            open
+            onOpenChange={closeTabGroupPicker}
+            groups={tabGroupDestinations(tabGroupPicker.tab)}
+            allowNewGroup={!tabGroupPicker.copy}
+            trigger={<PickerAnchor x={tabGroupPicker.x} y={tabGroupPicker.y} />}
+            onChoose={(group) => {
+              const { tab, copy } = tabGroupPicker;
+              setTabGroupPicker(null);
+              transferTab(tab, group, copy).catch((error) => setMoveMessage(String(error)));
+            }}
+          />
+        )}
         {moveMessage && (
           <BrowserNotice
             onDismiss={() => setMoveMessage('')}
@@ -6456,7 +6638,7 @@ export function Main() {
               else if (!item || showsBrowserStartPage(item, paneState)) content = (
                 <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? (side ? groupTabs(appList, item) : activeGroupTabs) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} />
               );
-              else content = <PageStatus state={paneState} url={item.url} retry={() => paneCommand({ action: 'reload' })} back={() => paneCommand({ action: 'back' })} />;
+              else content = <PageStatus state={paneState} url={item.url} retry={() => paneCommand({ action: 'reload' })} back={() => paneCommand({ action: 'back' })} allowInsecure={() => paneCommand({ action: 'allow-insecure-page' })} />;
               return (
                 <div
                   key={side || 'page'}

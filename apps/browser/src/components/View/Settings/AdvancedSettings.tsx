@@ -406,8 +406,26 @@ export function AdvancedSettings({
             )
           )}
           {row(
+            'Unencrypted pages',
+            'Pages that use http:// instead of https://. Use HTTPS when available opens the encrypted version first. Ask before opening also stops at pages that have none. Local addresses and submitted forms aren’t affected. A group can have its own choice in Group settings.',
+            choose(
+              'Unencrypted pages',
+              draft.insecurePages,
+              [
+                ['upgrade', 'Use HTTPS when available'],
+                ['ask', 'Ask before opening'],
+                ['allow', 'Open without asking'],
+              ],
+              (value) =>
+                set(
+                  'insecurePages',
+                  value as AdvancedPreferences['insecurePages']
+                )
+            )
+          )}
+          {row(
             'WebRTC IP handling',
-            'Restrict interface exposure or prevent WebRTC from using UDP outside your proxy. Calls may be affected.',
+            'Restrict interface exposure or prevent WebRTC from using UDP outside your proxy. Calls may be affected. Groups using a custom proxy or PAC URL always keep WebRTC inside it.',
             choose(
               'WebRTC IP handling',
               draft.webrtc,

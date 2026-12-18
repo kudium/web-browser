@@ -576,3 +576,37 @@ describe('known websites and live searches', () => {
     expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://duckduckgo.com/?q=weather%20london', sessionId: 'work' }));
   });
 });
+
+it('finds Quick tabs like any group, opens a quick tab in it, and Back clears it', () => {
+  window.electron = { ...(window.electron || {}), ipcRenderer: { ...(window.electron?.ipcRenderer || {}), sendMessage: jest.fn() } } as typeof window.electron;
+  const { input, select } = mount();
+  fireEvent.change(input, { target: { value: 'quick' } });
+  expect(screen.getByRole('option', { name: /Quick tabs.*Group · Closes when unused/ })).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: 'Tab' });
+  expect(screen.getByText('Quick tabs', { selector: '.command-search-scope span' })).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: 'Backspace' });
+  expect(screen.queryByRole('button', { name: 'Clear group scope' })).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { value: 'quick' } });
+  fireEvent.keyDown(input, { key: 'Tab' });
+  fireEvent.change(input, { target: { value: 'lisbon.example' } });
+  expect(screen.getByRole('option', { name: /Current group · Quick tabs/ })).toBeInTheDocument();
+  fireEvent.submit(input.closest('form')!);
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://lisbon.example/', sessionId: expect.stringMatching(/^quick:/) }));
+  expect(JSON.parse(localStorage.getItem('user_apps') || '[]').map((tab: IApp) => tab.id)).toEqual(['account']);
+});
+
+it('fills an empty Quick tabs bar with recent searches and frequent websites from every unlocked group', async () => {
+  (browser.history as jest.Mock).mockResolvedValue([
+    { id: '1', url: 'https://www.google.com/search?q=flights+to+lisbon', title: 'flights', profile: 'work', visitedAt: Date.now() - 10 },
+    { id: '2', url: 'https://github.com/kudium', title: 'GitHub', profile: 'work', visitedAt: Date.now() - 20 },
+    { id: '3', url: 'https://github.com/other', title: 'GitHub', profile: 'work', visitedAt: Date.now() - 30 },
+  ]);
+  window.electron = { ...(window.electron || {}), ipcRenderer: { ...(window.electron?.ipcRenderer || {}), sendMessage: jest.fn() } } as typeof window.electron;
+  const { quickTabSource } = jest.requireActual('../utils/quickTabs');
+  const { input, select } = mount(quickTabSource('default'));
+  expect(await screen.findByRole('option', { name: /flights to lisbon.*Recent search/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('option', { name: /GitHub.*Frequently visited · github.com/ }));
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://github.com/', sessionId: expect.stringMatching(/^quick:/) }));
+  fireEvent.change(input, { target: { value: 'flights' } });
+  expect(screen.queryByRole('option', { name: /Recent search/ })).not.toBeInTheDocument();
+});

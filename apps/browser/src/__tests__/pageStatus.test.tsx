@@ -53,3 +53,24 @@ it('keeps first loads blank and distinguishes offline, timeout, certificate and 
   expect(pageFailure(-202).title).toMatch(/isn’t secure/);
   expect(pageFailure(-10000).title).toMatch(/stopped responding/);
 });
+it('makes leaving an insecure page the main choice and continuing explicit', () => {
+  const allowInsecure = jest.fn();
+  const back = jest.fn();
+  render(
+    <Theme>
+      <PageStatus
+        state={{ error: 'x', errorCode: -20001, failedURL: 'http://old.example.com/', canGoBack: true } as BrowserState}
+        url="https://example.com"
+        retry={jest.fn()}
+        back={back}
+        allowInsecure={allowInsecure}
+      />
+    </Theme>
+  );
+  expect(screen.getByText('old.example.com')).toBeVisible();
+  expect(screen.queryByText('Try again')).toBeNull();
+  fireEvent.click(screen.getByText('Continue anyway'));
+  expect(allowInsecure).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Go back'));
+  expect(back).toHaveBeenCalledTimes(1);
+});

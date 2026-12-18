@@ -1,3 +1,4 @@
+const { background } = require('./background-electron.cjs');
 const { spawnSync } = require('child_process');
 const path = require('path');
 const appRoot = path.resolve(__dirname, '../..');
@@ -10,7 +11,7 @@ env.KUDIUMBROWSER_SMOKE_OUTPUT ||= path.join(
 );
 const result = spawnSync(
   require('electron'),
-  ['.erb/scripts/browser-ui-smoke.cjs', '--tab-switcher-only'],
+  [...background(), '.erb/scripts/browser-ui-smoke.cjs', '--tab-switcher-only'],
   { cwd: appRoot, env, stdio: 'inherit', timeout: 60000 },
 );
 if (result.error) console.error(result.error);

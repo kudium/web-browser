@@ -1,5 +1,6 @@
 // Render the actual tour/theme in Electron. Mock all browser operations and
 // isolate the profile, so the check never uses personal data or system settings.
+const { background } = require('./background-electron.cjs');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -104,7 +105,7 @@ fs.mkdirSync(output, { recursive: true });
     delete env.ELECTRON_RUN_AS_NODE;
     const result = spawnSync(
       require('electron'),
-      [path.join(temporary, 'main.cjs')],
+      [...background(), path.join(temporary, 'main.cjs')],
       { cwd: appRoot, env, encoding: 'utf8', timeout: 90000 },
     );
     fs.writeFileSync(

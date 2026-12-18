@@ -1064,13 +1064,14 @@ const electronHandler = {
     preferenceAction(
       action: PreferenceAction,
       profileId?: string,
-      storage?: import('../browser/siteStorage').StorageClearRequest | import('../browser/siteStorage').StorageSiteRequest | { refresh?: boolean }
+      storage?: import('../browser/siteStorage').StorageClearRequest | import('../browser/siteStorage').StorageSiteRequest | { refresh?: boolean } | { proxy: import('../browser/advancedPreferences').ProxyPreference }
     ): Promise<
       | PreferenceInfo
       | import('../browser/protection').BrowserProtectionStatus
       | BrowserPreferences
       | CloudSyncStatus
       | { kind: 'diagnostic'; text: string }
+      | import('../browser/advancedPreferences').ConnectionCheck
       | import('../browser/siteStorage').StorageReport
       | import('../browser/siteStorage').StorageClearResult
       | import('../browser/siteStorage').StorageSiteResult
