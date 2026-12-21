@@ -4,7 +4,7 @@ import {
   onBrowserPreferencesChanged,
 } from './preferences';
 import { pruneBrowsingHistory } from './history';
-import { pruneDownloadHistory } from './downloads';
+import { expireAIDownloads, pruneDownloadHistory } from './downloads';
 
 export function registerSystemSpaceRetention() {
   let running = false;
@@ -20,6 +20,12 @@ export function registerSystemSpaceRetention() {
     try {
       do {
         again = false;
+        try {
+          await expireAIDownloads();
+        } catch (error) {
+          console.error('AI download cleanup failed:', error);
+        }
+        if (stopped) return;
         const days = getBrowserPreferences().systemSpaceRetentionDays;
         try {
           await pruneBrowsingHistory(days);

@@ -1,3 +1,4 @@
+import { ManagedWorkspaceSettings } from './ManagedWorkspaceSettings';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, IconButton, TextField } from '@radix-ui/themes';
 import {
@@ -350,6 +351,7 @@ export function StorageSettings({
       className="storage-settings"
       aria-busy={loading || clearing || pendingDetails > 0}
     >
+      <ManagedWorkspaceSettings />
       <div className="storage-toolbar">
         <GroupPicker
           value={selected}

@@ -14,7 +14,7 @@ An Arc-inspired downloads panel toggles inside the browser sidebar, replacing th
 - [x] Progress, pause/resume/cancel controls for live transfers.
 - [x] Open completed files and reveal them in Finder / the file manager.
 - [x] Remove individual records and confirm clearing history.
-- [x] Clearing retains active transfers and never deletes downloaded files.
+- [x] Clearing retains active transfers, ordinary files and kept copies. It deletes verified temporary AI downloads.
 - [x] Main-frame IPC trust checks and actions restricted to recorded IDs.
 - [x] Incremental display for long lists.
 
@@ -22,7 +22,7 @@ An Arc-inspired downloads panel toggles inside the browser sidebar, replacing th
 
 History is stored in userData/download-history.json with atomic replacement and private file permissions. Records contain local filenames, paths, byte counts, type and timestamps. Records from unfinished downloads become interrupted on restart; they cannot resume without a live Electron DownloadItem. Files moved outside Kudium Browser may no longer open from history.
 
-Previously completed downloads cannot be reconstructed from the old in-memory-only implementation. Recording begins with this implementation. The library is local; cloud synchronization and file deletion are outside this feature.
+Previously completed downloads cannot be reconstructed from the old in-memory-only implementation. Recording begins with this implementation. The library is local; cloud synchronization is outside this feature.
 
 ## Verification
 
@@ -39,7 +39,9 @@ Sidebar verification: `npx electron .erb/scripts/browser-ui-smoke.cjs --download
 AI uses the same Chromium session and download manager as its selected tab, so
 authenticated downloads retain that group's login. `download_file({tabId,url})`
 requests the existing action authorization, saves to a unique folder beneath
-`userData/ai-downloads`, and returns the download ID when transfer begins. It does
+the current scope's `Downloads` directory in Kudium Workspace, and returns the
+download ID when transfer begins. Older records under `userData/ai-downloads`
+remain readable and eligible for cleanup. It does
 not change the user's download preferences. Approved page actions use this
 destination while AI owns the page; an observed link keeps its exact URL
 authorized for one response for up to 30 seconds, covering delayed responses
@@ -68,7 +70,14 @@ history, and are removed on final private-session cleanup. User-selected private
 downloads remain intact. Creating a destination failure cancels the download
 instead of throwing from Electron's event callback.
 
-Native regression: `electron .erb/scripts/mcp-smoke.cjs --ai-downloads-only` uses
+**Keep in workspace Files** saves a verified copy into the corresponding Files
+folder and retires the temporary download. Existing filenames receive a numeric
+suffix. Regular AI downloads expire after seven days by default, with one and
+thirty day options in Settings → Storage. Startup and hourly checks only target
+tracked, inactive AI files. Storage's Clear AI downloads leaves regular history
+alone. Clear downloads in the library also clears inactive history across filters.
+
+The native check `node .erb/scripts/background-electron.cjs mcp-smoke.cjs --ai-downloads-only` uses
 real HTTP downloads with the Save-location preference enabled. File-boundary,
 private cleanup, ordinary-download behavior, schema and parser-cache checks live
 in the corresponding Jest tests. The fixtures use disposable profiles and no

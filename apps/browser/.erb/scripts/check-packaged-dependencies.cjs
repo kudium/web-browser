@@ -42,6 +42,19 @@ function verifyPackagedDependencies(resources, platform, arch) {
           throw new Error(`Packaged offline translation engine is missing: ${name}`);
       }
     }
+    if (metadata.dependencies?.['kokoro-js']) {
+      fs.accessSync(path.join(directory, 'dist/main/naturalVoiceWorker.cjs'));
+      for (const voice of ['af_heart', 'am_michael', 'bf_emma', 'bm_george']) {
+        fs.accessSync(path.join(directory, 'node_modules/kokoro-js/voices', voice + '.bin'));
+      }
+      if (platform === 'darwin') {
+        const runtime = path.join(resources, 'app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v3/darwin', arch);
+        verifyBinaryArchitecture(path.join(runtime, 'onnxruntime_binding.node'), arch);
+        const library = fs.readdirSync(runtime).find(name => /^libonnxruntime.*\.dylib$/.test(name));
+        if (!library) throw Error('Packaged ONNX runtime library is missing.');
+        verifyBinaryArchitecture(path.join(runtime, library), arch);
+      }
+    }
     if (metadata.dependencies?.['node-pty']) {
       const unpacked = path.join(
         resources,

@@ -43,6 +43,7 @@ export interface BrowserContextMenuOptions {
   isCurrent?: () => boolean;
   /** Bind native OS features to the requesting frame. Enabled by default. */
   useFrame?: boolean;
+  readAloud?: (selection: string) => void;
   /** Browser-owned tab reference for connected external AI. Omitted in private views. */
   copyReference?: () => void;
   passwordGenerationAvailable?: () => boolean;
@@ -219,6 +220,9 @@ export function showBrowserContextMenu(
       : [{ label: 'Form', submenu: [generation] }],
   );
   const selection = params.selectionText.trim();
+  if (options.readAloud && !params.isEditable && (selection || params.mediaType === 'none')) {
+    items.push({ label: selection ? 'Read selection' : 'Read page', click: () => options.readAloud?.(selection) });
+  }
   const link = canOpen(params.linkURL) ? params.linkURL : '';
   const selectedContent = selection
     ? selection + (link && !selection.includes(link) ? `\n${link}` : '')

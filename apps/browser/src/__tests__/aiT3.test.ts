@@ -162,6 +162,11 @@ function fixture(kind = 'success') {
                 event('turn-item.created', item);
                 event('turn-item.updated', item);
               }
+              if (kind === 'transport' || kind === 'browser-failed') {
+                event('turn-item.created', kind === 'transport'
+                  ? {id:'error',runId:'run',type:'error',failure:{class:'transport_error',retryable:true},retry:{attempt:3}}
+                  : {id:'notice',runId:'run',type:'system_notice',title:'MCP server kudium-chat failed to start'});
+              }
               if (kind === 'failure')
                 event('run.updated', { ...run, status: 'failed' });
               if (kind === 'disconnect') finishStream();
@@ -267,7 +272,7 @@ test('questions from repeated stream events are answered once through the shared
   ).toHaveLength(1);
   await f.ai.dispose();
 });
-test.each(['abort-race', 'failure', 'disconnect'])(
+test.each(['abort-race', 'failure', 'disconnect', 'transport', 'browser-failed'])(
   'stopping or failing interrupts the owned run and removes browser access (%s)',
   async (kind) => {
     const f = fixture(kind);

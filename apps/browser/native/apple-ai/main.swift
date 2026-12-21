@@ -350,6 +350,7 @@ func serve() async {
 Task {
     do {
         if #available(macOS 26.0, *) {
+            if CommandLine.arguments.contains("--dictate") { try await dictate(); exit(0) }
             if CommandLine.arguments.contains("--serve") { await serve() }
             try await infer()
         }
@@ -364,3 +365,56 @@ Task {
     exit(0)
 }
 dispatchMain()
+
+import Speech
+import AVFoundation
+
+// Chat dictation uses Speech independently of Foundation Models availability.
+func dictate() async throws {
+    guard SpeechTranscriber.isAvailable,
+          let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else {
+        emit(["error": "On-device dictation is unavailable for this Mac or language."])
+        return
+    }
+    let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+    if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        guard CommandLine.arguments.contains("--install") else {
+            emit(["install": true])
+            return
+        }
+        try await request.downloadAndInstall()
+    }
+    guard CommandLine.arguments.contains("--audio") else {
+        emit(["ready": true])
+        return
+    }
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard !data.isEmpty, data.count <= 8_000_000,
+          let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(data.count / 2)),
+          let samples = buffer.int16ChannelData else {
+        emit(["error": "No usable recording. Try again."])
+        return
+    }
+    buffer.frameLength = buffer.frameCapacity
+    data.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples[0], count: Int(buffer.frameLength) * 2))
+    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    async let transcript: String = collectSpeech(transcriber)
+    let input = AsyncStream<AnalyzerInput>.makeStream()
+    input.continuation.yield(AnalyzerInput(buffer: buffer))
+    input.continuation.finish()
+    if let end = try await analyzer.analyzeSequence(input.stream) {
+        try await analyzer.finalizeAndFinish(through: end)
+    } else {
+        await analyzer.cancelAndFinishNow()
+    }
+    emit(["text": try await transcript])
+}
+
+func collectSpeech(_ transcriber: SpeechTranscriber) async throws -> String {
+    var text = ""
+    for try await result in transcriber.results where result.isFinal {
+        text += String(result.text.characters)
+    }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}

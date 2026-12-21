@@ -9,7 +9,7 @@ import { AIControllerSessions } from './aiControllerSessions';
 import { AIExternalOperations } from './aiExternalOperations';
 import { AIUploadData } from './aiUploadData';
 import { authorizeAIDownloads, authorizeAIDownloadURL, releaseAIDownloads, deleteManagedDownload } from './downloads';
-import { readAIDownloadFile } from './aiDownloadFiles';
+import { aiDownloadForUpload, readAIDownloadFile } from './aiDownloadFiles';
 import { listAINoteData } from './aiNoteReads';
 import { MCPAccessReview, focusMCPApproval } from './mcpApproval';
 import { registerWorkspaceAccess } from './aiWorkspaceAccess';
@@ -20,6 +20,7 @@ import { AICompletionContract } from './aiCompletionContract';
 import { AILoopGuard } from './aiLoopGuard';
 import { aiGroupTier, aiModelTier, routeRequest } from '../browser/aiModelTiers';
 import { LocalModels } from './aiLocalModels';
+import { dictate } from './aiDictation';
 import { appleDaemon } from './aiAppleDaemon';
 import { appleEngineLoopEnabled, appleEngineTurn } from './aiAppleEngineLoop';
 import { isPrivateSession } from './privateSessions';
@@ -320,7 +321,8 @@ import type { IApp } from '../types';
 import { aiNewGroupName, aiNewGroupFields } from './aiNewGroup';
 import type { DownloadRecord } from '../browser/downloads';
 import { readAIProviderCredentials, rememberedAIProviderCredentials, readAIProviderModels, type AIProviderCredentials } from './aiProviderCredentials';
-import { aiEngine, openCodeModel, bindAIEngineProject, type AIEngine } from '../browser/aiEngines';
+import { finishProcessing, processingFolder, retireEmptyChat, chatFolder, workspaceFolder, sharedFolder, workspaceOptions, isManagedFolder } from './kudiumWorkspace';
+import { browserWorkspaceId, aiEngine, openCodeModel, bindAIEngineProject, type AIEngine } from '../browser/aiEngines';
 import { AIOpenCode } from './aiOpenCode';
 import { AIT3 } from './aiT3';
 import { AI_CHALLENGE_HANDOFF_TEXT, AI_CHALLENGE_MANUAL_HANDOFF_TEXT, AI_LOAD_FAILED_HINT, AI_NO_CHANGE_HINT, AI_STILL_LOADING_HINT, focusAIChallenge } from '../browser/aiChallenges';
@@ -619,7 +621,9 @@ return function registerScopedAI(
   }
   activeConfiguration = { settings, key, remembered, providerKeys };
   const openCode = new AIOpenCode();
-  const t3 = new AIT3({filename: privateMode ? undefined : path.join(dataRoot, 'ai-t3-threads.json')});
+  const t3 = new AIT3({
+    filename: privateMode ? undefined : path.join(dataRoot, 'ai-t3-threads.json'),
+  });
   const releaseAITextRequests = registerAITextRequests(hostContents, () => ({
     endpoint: settings.endpoint, model: settings.model, key,
     contextWindow: aiContextWindow(settings.contextWindowsByModel, settings.endpoint, settings.model),
@@ -883,7 +887,7 @@ return function registerScopedAI(
           const identity = actionFingerprint(tab);
           const authority = executionState(); const revision = authority.authorityRevision;
           authorizeAIDownloads(contents, owner, signal, () => authority.authorityRevision === revision && controllers.owner(tab.id) === owner && access.contents(tab.id) === contents &&
-            !contents.isDestroyed() && access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity));
+            !contents.isDestroyed() && access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity), authority.groupId);
         }
       }
       return {response:1, checkboxChecked:false};
@@ -1471,7 +1475,15 @@ return function registerScopedAI(
           !item.archived && aiGroupId(item) === executionState().groupId && item.aiTrusted === true
       );
   /** The scope group's manifest, when its linked folder has one (cached by mtime). */
-  const scopeFolder = () => (executionState().groupId === null || parseCollectionReference(executionState().groupId!) ? undefined : linkedProjectFolder(executionState().groupId!));
+  const managedRuns = new WeakSet<AbortController>();
+  const approvedUpload = Symbol('Kudium attachment');
+  const managedTools = () => {
+    const state = executionState();
+    if (state.run && managedRuns.has(state.run)) return true;
+    const folder = scopeFolder();
+    return !folder || isManagedFolder(folder);
+  };
+  const scopeFolder = () => (privateMode || executionState().groupId === null || parseCollectionReference(executionState().groupId!) ? undefined : linkedProjectFolder(executionState().groupId!));
   const scopeManifest = () => {
     const folder = scopeFolder();
     return folder ? cachedWorkspaceManifest(folder) : undefined;
@@ -2875,14 +2887,14 @@ return function registerScopedAI(
       const revision = executionState().authorityRevision;
       const mode = effectiveAccessMode();
       const url = new URL(value).href;
-      const allowed = () => mode === 'full' || tabs.some(item => sameLocalDocument(item.url, url) || sameLocalDocument(access.contents(item.id)?.getURL() || '', url)) || Boolean(tab && projectFileNavigation(url, tab));
-      if (!allowed()) throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
+      const allowed = () => (!managedTools() && mode === 'full') || tabs.some(item => sameLocalDocument(item.url, url) || sameLocalDocument(access.contents(item.id)?.getURL() || '', url)) || Boolean(!managedTools() && tab && projectFileNavigation(url, tab));
+      if (!allowed()) throw new Error('Local file is outside the linked project and current tabs. Ask the user to open it in an accessible group.');
       await localDocumentURL(fileURLToPath(url));
       signal.throwIfAborted();
       if (revision !== executionState().authorityRevision || mode !== (effectiveAccessMode()))
         throw new Error('AI file access changed. Retry with the current scope.');
       if (!allowed())
-        throw new Error('Local file is outside the linked project and current tabs. Use Full access or ask the user to open it in an accessible group.');
+        throw new Error('Local file is outside the linked project and current tabs. Ask the user to open it in an accessible group.');
       return url;
     };
     if (tab && !['list_tabs', 'list_groups', 'find_tabs'].includes(name)) {
@@ -2932,6 +2944,8 @@ return function registerScopedAI(
       ));
     }
     if ((AI_WORKSPACE_TOOLS as readonly string[]).includes(name)) {
+      if (name === 'setup_project' && executionState().run && managedTools())
+        throw new Error('Link a project folder in group settings before starting a project chat.');
       const workspaceName = name as AIWorkspaceTool;
       const withApproval = async <T,>(run: () => Promise<T>) => {
         executionState().workspaceApproval += 1;
@@ -2984,15 +2998,57 @@ return function registerScopedAI(
       return outcome;
     }
     if ((AI_PROJECT_TOOLS as readonly string[]).includes(name)) {
-      if (!tab) throw new Error('Choose a group tab with a linked project.');
+      const scope = executionState().groupId;
+      const requested = (args.fileRequest as {workspace?:unknown} | undefined)?.workspace;
+      if (requested !== undefined && requested !== 'current' && requested !== 'group' && requested !== 'shared' && requested !== 'temporary')
+        throw new Error('Choose current, group, shared or temporary workspace files.');
+      const selectedGroup = tab && aiGroupId(tab);
+      if (tab && isGroupLocked(tab)) throw new Error('Unlock the group before accessing its files.');
+      const foreign = scope === null || !!parseCollectionReference(scope);
+      if (requested === 'group' && (!selectedGroup || (foreign && !args.tabId)))
+        throw new Error('Choose a group tab with tabId.');
+      const linked = !privateMode && selectedGroup && (!foreign || args.tabId)
+        ? linkedProjectFolder(selectedGroup) : undefined;
+      const managed = !linked || isManagedFolder(linked);
+      const useWorkspace = name === 'project_files' && (requested !== undefined || managed);
+      const groupFiles = requested === 'group' || (requested === undefined && !!linked);
+      const confined = managedTools();
+      if (confined && name !== 'get_project' && name !== 'project_files')
+        throw new Error('Managed chats cannot run project commands.');
+      const crossGroup = (foreign && groupFiles) || (confined && !managed && (!useWorkspace || groupFiles));
+      const shared = requested === 'shared';
+      const checkScope = () => {
+        if (scope !== executionState().groupId || (tab && isGroupLocked(tab)))
+          throw new Error('Workspace access changed.');
+        if (crossGroup && workspaceOptions().groupAccess === 'off')
+          throw new Error('Select the group first. Browser-wide group file access is off.');
+      };
+      checkScope();
+      if (name === 'get_project' && managed) {
+        return {linked:!!linked, managed:true, name:'Kudium Workspace', capabilities:['project_files'],
+          next:'Use project_files with fileRequest.workspace=current for Files, shared for Shared, or group with a group tabId for group Files.'};
+      }
+      if (managed && !useWorkspace)
+        throw new Error('Managed workspaces support file tools only. Link a separate project for terminal commands.');
+      if (!tab && (!useWorkspace || scope !== null)) throw new Error('Choose an available group tab.');
+      const workspaceScope = groupFiles ? selectedGroup! : scope;
+      const files = () => requested === 'temporary'
+        ? processingFolder(executionState().run,scope)
+        : shared ? sharedFolder(dataRoot) : workspaceFolder(workspaceScope,'Files',dataRoot);
       return bindAction(tab, signal, async (check) => {
         const result = await aiProjectTool({
           host,
-          sourceId: tab.id,
+          sourceId: tab?.id || '',
+          managedFolder: useWorkspace ? files() : undefined,
+          reviewMetadata: crossGroup,
+          groupLabel: crossGroup && tab ? tab.sessionName || tab.name : undefined,
           name: name as AIProjectTool,
           args,
           signal,
-          check,
+          check: () => {
+            check();
+            checkScope();
+          },
           owner: controllers.current()?.id || 'builtin',
           review: async (message, detail, execution, read, technicalDetail, forceReview) => {
             const mode = effectiveAccessMode();
@@ -3006,7 +3062,7 @@ return function registerScopedAI(
                 manifestScripts: manifestScriptIds(),
               });
             if (
-              !forceReview && !taintedAction &&
+              !crossGroup && !shared && !forceReview && !taintedAction &&
               (!requiresAIProjectApproval(mode, execution, read) ||
                 (execution && trustedGroup()) ||
                 (execution &&
@@ -3049,6 +3105,7 @@ return function registerScopedAI(
           (args.fileRequest as { action?: string } | undefined)?.action ===
             'open-tab')
         ) {
+          if (!tab) throw new Error('Choose a tab for the file preview.');
           const file = result as { url?: string; path: string };
           if (!file.url || !access.createTab)
             throw new Error(
@@ -4289,7 +4346,7 @@ return function registerScopedAI(
               elementId: args.elementId,
               snapshotId: args.snapshotId,
               frameId: args.frameId,
-              paths: [filename],
+              paths: [filename], [approvedUpload]: true,
             },
             signal
           )
@@ -4358,7 +4415,7 @@ return function registerScopedAI(
                     tabId: id,
                     elementId: args.elementId,
                     snapshotId: args.snapshotId,
-                    paths: [filename],
+                    paths: [filename], [approvedUpload]: true,
                   },
                   signal,
                   {
@@ -4436,7 +4493,7 @@ return function registerScopedAI(
         check(); signal.throwIfAborted();
         const identity = actionFingerprint(tab);
         const authority = executionState(); const revision = authority.authorityRevision;
-        authorizeAIDownloadURL(contents, url, controllers.current()?.id || 'builtin', signal, () => authority.authorityRevision === revision && !host.isDestroyed() && access.contents(tab.id) === contents && access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity));
+        authorizeAIDownloadURL(contents, url, controllers.current()?.id || 'builtin', signal, () => authority.authorityRevision === revision && !host.isDestroyed() && access.contents(tab.id) === contents && access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity), authority.groupId);
         const before = new Set(access.downloads!(contents).map(record => record.id));
         const record = await new Promise<DownloadRecord>((resolve,reject) => {
           const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort',abort); contents.session.removeListener('will-download',started); };
@@ -5250,10 +5307,37 @@ return function registerScopedAI(
     const wheel = name === 'wheel' ? aiWheel(args) : undefined;
     if (wheel && typeof args.snapshotId !== 'string')
       throw new Error('Wheel requires snapshotId.');
-    const filePaths = name === 'upload_files'
-      ? args.uploadIds !== undefined
-        ? (() => { if (args.paths !== undefined) throw new Error('Choose paths or uploadIds, not both.'); return uploadData.paths(controllers.current()?.id || 'builtin', args.uploadIds); })()
-        : args.paths : undefined;
+    let filePaths: unknown;
+    let checkDownload: (() => Promise<void>) | undefined;
+    if (name === 'upload_files') {
+      if ([args.paths, args.uploadIds, args.downloadId].filter(v => v !== undefined).length !== 1)
+        throw new Error('Choose one of downloadId, uploadIds or paths.');
+      if (args.downloadId !== undefined) {
+        const sourceId = args.downloadTabId ?? tab.id;
+        const resolveDownload = async () => {
+          const source = scopedAITabs(access.tabs(), executionState().groupId).find(item => item.id === sourceId);
+          const owner = source && access.contents(source.id);
+          if (!source || source.archived || isGroupLocked(source) || aiGroupId(source) !== aiGroupId(tab) ||
+              !owner || owner.isDestroyed() || owner.session !== contents.session)
+            throw new Error('Choose a download from this group and browsing session.');
+          const record = access.downloads?.(owner).find(item => item.id === args.downloadId);
+          if (!record) throw new Error('Download not found for this tab.');
+          return aiDownloadForUpload(record, isPrivateSession(owner.session));
+        };
+        const downloadPath = await resolveDownload();
+        filePaths = [downloadPath];
+        checkDownload = async () => {
+          if (await resolveDownload() !== downloadPath) throw new Error('Download changed.');
+        };
+        signal.throwIfAborted();
+      } else if (args.uploadIds !== undefined) {
+        filePaths = uploadData.paths(controllers.current()?.id || 'builtin', args.uploadIds);
+      } else {
+        if (managedTools() && !(approvedUpload in args))
+          throw new Error('Use a completed AI downloadId, staged upload IDs or a chat attachment.');
+        filePaths = args.paths;
+      }
+    }
     if (
       name === 'upload_files' &&
       (typeof args.snapshotId !== 'string' ||
@@ -5283,6 +5367,14 @@ return function registerScopedAI(
     signal.throwIfAborted();
     if (name === 'upload_files' && Array.isArray(filePaths)) {
       const upload = await prepareAIUpload(filePaths as string[], signal);
+      if (checkDownload) {
+        const check = checkDownload;
+        const validate = upload.validate;
+        if (upload.directory || upload.paths[0] !== await fs.promises.realpath(filePaths[0] as string))
+          throw new Error('Download changed.');
+        upload.validate = async () => { await check(); await validate(); };
+        await upload.validate();
+      }
       privateBinding?.check();
       const { files } = upload;
       const permissionFolder = uploadPermissionFolder(files.map(file => file.path), upload.directory ? upload.paths[0] : undefined);
@@ -5688,7 +5780,7 @@ return function registerScopedAI(
             const authority = executionState(); const revision = authority.authorityRevision;
             const owner = controllers.current()?.id || 'builtin';
             authorizeAIDownloadURL(contents, observed.downloadURL, owner, signal, () => authority.authorityRevision === revision && !host.isDestroyed() && access.contents(tab.id) === contents &&
-              access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity));
+              access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity), authority.groupId);
           }
           const actionPageProgram = (code: string) =>
             pageProgram(code, actionSignal);
@@ -6119,6 +6211,7 @@ return function registerScopedAI(
     attachedContent: any[] = []
   ): Promise<AITaskOutcome> => {
     const { signal } = controller;
+    if (managedTools()) managedRuns.add(controller);
     executionState().disclosureContext = taskId
       ? `task:${taskId}`
       : `chat:${currentConversation().id}`;
@@ -6153,7 +6246,7 @@ return function registerScopedAI(
     // Only the selected, authorized Developer folder contributes reference data.
     // Resumed requests already carry their original context.
     let projectMessages: ReturnType<typeof projectKnowledgeMessage> = [];
-    if (!recovery && executionState().groupId !== null && !parseCollectionReference(executionState().groupId!)) {
+    if (!privateMode && !recovery && executionState().groupId !== null && !parseCollectionReference(executionState().groupId!)) {
       try {
         const source = scopeTab();
         if (source) {
@@ -6177,21 +6270,39 @@ return function registerScopedAI(
       try {
         if (!harnessModel) throw new Error(`Choose a ${harnessName} model first.`);
         const groupId = executionState().groupId;
-        if (groupId === null) throw new Error(`Choose a group and link a project folder to use ${harnessName}.`);
         const sourceId = scopeTab();
-        if (!sourceId) throw new Error('Choose an available group and link a project folder.');
-        const projectAccess = aiDeveloperProjectAccess(host, sourceId);
-        if (projectAccess.group !== groupId) throw new Error('Project group changed. Choose it again.');
-        const root = await fs.promises.realpath(projectAccess.folder);
-        if (!(await fs.promises.stat(root)).isDirectory()) throw new Error('The linked project folder is unavailable. Link its new location.');
-        signal.throwIfAborted(); projectAccess.check();
-        const project = bindAIEngineProject(currentChat.engineProject, {groupId,root,name:path.basename(root)});
-        currentChat.engineProject = project; conversationStore!.save();
-        const checkProject = () => {
-          signal.throwIfAborted(); projectAccess.check();
-          if (executionState().groupId !== groupId || fs.realpathSync(projectAccess.folder) !== root)
+        const collection = groupId && parseCollectionReference(groupId);
+        const validateScope = () => {
+          signal.throwIfAborted();
+          if (executionState().groupId !== groupId ||
+              (groupId !== null && !scopedAITabs(access.tabs(), groupId).some(tab => tab.id === sourceId && !isGroupLocked(tab))))
             throw new Error('Project or group access changed.');
         };
+        validateScope();
+        const linked = !privateMode && groupId && !collection ? linkedProjectFolder(groupId) : undefined;
+        const projectAccess = linked && sourceId ? aiDeveloperProjectAccess(host, sourceId) : undefined;
+        if (projectAccess && projectAccess.group !== groupId) throw new Error('Project group changed. Choose it again.');
+        // Keep provider configuration separate from downloaded and generated files.
+        const managed = !projectAccess || isManagedFolder(projectAccess.folder);
+        const folder = managed ? chatFolder(groupId,currentChat.id,dataRoot) : projectAccess.folder;
+        const root = await fs.promises.realpath(folder);
+        if (managed && root !== folder) throw new Error('Managed workspace changed.');
+        if (!(await fs.promises.stat(root)).isDirectory()) throw new Error('The linked project folder is unavailable. Link its new location.');
+        if (!managed && isManagedFolder(root)) throw new Error('Choose the managed workspace for this group.');
+        const checkProject = () => {
+          validateScope();
+          projectAccess?.check();
+          if ((!privateMode && groupId && !collection && linkedProjectFolder(groupId) !== linked) ||
+              fs.realpathSync(folder) !== root)
+            throw new Error('Project or group access changed.');
+        };
+        checkProject();
+        const project = bindAIEngineProject(currentChat.engineProject, {
+          groupId: groupId ?? browserWorkspaceId, root,
+          name: managed ? 'Kudium Workspace' : path.basename(root),
+          managed,
+        });
+        currentChat.engineProject = project; conversationStore!.save();
         stopProjectWatch = onProjectChanged(key => {
           if (key !== groupId) return;
           try { checkProject(); } catch (error) { controller.abort(error); }
@@ -6205,14 +6316,15 @@ return function registerScopedAI(
         connection = mcp.managedConnection(owner);
         const revoke = () => {connection?.dispose(); controllers.release(owner);};
         signal.addEventListener('abort', revoke, {once:true});
-        const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,
+        const fullAccess = effectiveAccessMode() === 'full';
+        const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,fullAccess,
           prompt:[...projectMessages.map(message => message.content), prompt || 'Continue the current task.'].join('\n\n'), attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
-          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only Kudium MCP tools for browser, files and terminals. ${harness === 'opencode' ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.${followUpContext() ? `\n${followUpContext()}` : ''}`,
+          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only the current chat’s Kudium MCP tools for browser actions. ${!fullAccess ? 'Use Kudium tools for files and terminals.' : ''} ${managed ? 'Use project_files with fileRequest.workspace set to current for durable workspace files. The chat directory is working space only.' : ''} ${harness === 'opencode' && !fullAccess ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.${followUpContext() ? `\n${followUpContext()}` : ''}`,
           onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
         };
         let summary:string;
         try {
-          summary = harness === 't3' ? await t3.run({...runInput,mode:executionState().taskAccessMode || 'standard',onRequest:async request => {
+          summary = harness === 't3' ? await t3.run({...runInput,mode:effectiveAccessMode(),onRequest:async request => {
             if (request.type === 'question') {
               const answers:Record<string,unknown> = {};
               for (const question of request.questions || []) {
@@ -6224,11 +6336,11 @@ return function registerScopedAI(
             }
             const options = request.options || [];
             // Kudium's own tools already pass Kudium's approvals; Full access answers the rest.
-            const automatic = automaticT3Decision(request, executionState().taskAccessMode === 'full');
+            const automatic = automaticT3Decision(request, effectiveAccessMode() === 'full');
             if (automatic) return {decision:automatic};
             if (!options.length || options.length>5) throw new Error('Answer this provider request in T3 Code.');
             const allow = t3SessionAllow(options);
-            const offerFull = request.type === 'approval' && !!allow && options.length < 5 && effectiveAccessMode() !== 'full';
+            const offerFull = !managed && request.type === 'approval' && !!allow && options.length < 5 && effectiveAccessMode() !== 'full';
             const result = await tool('request_user_feedback', {title:'T3 Code needs a decision',reason:(request.prompt || 'Choose how to continue this provider operation.').slice(0,300),suggestions:[...options.map(option=>option.label.slice(0,200)), ...(offerFull ? [T3_FULL_ACCESS_CHOICE] : [])]},signal) as {answer:string};
             if (offerFull && result.answer === T3_FULL_ACCESS_CHOICE) {
               // Same task-only grant as asking for full access in the prompt; it ends with this task.
@@ -6250,6 +6362,7 @@ return function registerScopedAI(
         return {state:signal.aborted?'stopped':'failed',summary};
       } finally {
         stopProjectWatch?.(); connection?.dispose(); controllers.release(owner);
+        await finishProcessing(controller);
         await executionState().viewports.resetAll().catch(() => {});
         await executionState().dialogs.stop();
         if (executionState().run === controller) executionState().run = undefined;
@@ -6762,6 +6875,7 @@ return function registerScopedAI(
         summary: signal.aborted ? cancelledText : (error as Error).message,
       };
     } finally {
+      await finishProcessing(controller);
       if (executionState().activeCheckpoint) {
         executionState().activeCheckpoint!.groupId = executionState().groupId;
         executionState().activeCheckpoint!.accessMode = effectiveAccessMode();
@@ -6948,6 +7062,7 @@ return function registerScopedAI(
   });
   // Replace configuration bindings when a new browsing window is attached.
   ipcMain.removeHandler('ai-settings');
+  ipcMain.removeHandler('ai-dictate');
   ipcMain.removeHandler('ai-local-models');
   ipcMain.removeHandler('ai-recover-storage');
   let storageRecoveryBusy = false;
@@ -7246,14 +7361,19 @@ return function registerScopedAI(
       });
     },
   });
+  ipcMain.handle('ai-dictate', (event, action, audio) => {
+    trusted(event, true);
+    return dictate(action, audio);
+  });
   ipcMain.handle('ai-local-models', (event, request) => {
     trusted(event, true);
     return localModels.handle(request);
   });
   ipcMain.handle('ai-models', async (event, config) => {
     trusted(event, true);
-    if (aiEngine(config?.engine ?? settings.engine) === 'opencode') return openCode.models();
-    if (aiEngine(config?.engine ?? settings.engine) === 't3') return t3.models();
+    const engine = aiEngine(config?.engine ?? settings.engine);
+    if (engine === 'opencode') return effectiveAccessMode() !== 'full' && managedTools() ? openCode.managedModels() : openCode.models();
+    if (engine === 't3') return t3.models(effectiveAccessMode() !== 'full' && managedTools());
     const endpoint = config?.endpoint
       ? aiProviderURL(config.endpoint).replace(/\/$/, '')
       : settings.endpoint;
@@ -7313,6 +7433,7 @@ return function registerScopedAI(
         ![
           'list',
           'create',
+          'workspace',
           'select',
           'delete',
           'undo-delete',
@@ -7380,6 +7501,14 @@ return function registerScopedAI(
         store.save();
         return chatSnapshot();
       }
+      if (request.action === 'workspace') {
+        const state = executionState();
+        if (request.id !== store.current().id || request.groupId !== state.groupId ||
+            state.run || state.externalRun || taskDraftRun || state.dialogs.busy() ||
+            state.composerQueue?.hasPending || aiEngine(settings.engine) === 'direct')
+          throw new Error('Chat or scope changed. Try again.');
+        scopedAITabs(access.tabs(), state.groupId);
+      }
       if ('draft' in request && request.draft !== undefined)
         store.current().draft = request.draft;
       store.current().groupId = executionState().groupId;
@@ -7388,6 +7517,13 @@ return function registerScopedAI(
       const target = 'id' in request ? store.find(request.id) : undefined;
       if ('id' in request && !target && request.action !== 'undo-delete')
         throw new Error('Chat is no longer available.');
+      if (request.action === 'workspace') {
+        const previous = store.current();
+        store.openWorkspace(request.groupId);
+        // The scope picker already invalidated the old permissions. Leave its
+        // inactive controller on the original scope when revisiting history.
+        if (previous !== store.current()) executionState().groupId = previous.groupId ?? null;
+      }
       if (request.action === 'select') store.select(request.id);
       if (request.action === 'create') store.create(executionState().groupId);
       if (request.action === 'delete') {
@@ -7398,6 +7534,8 @@ return function registerScopedAI(
           if (target?.checkpoint?.taskId)
             tasks?.finishPaused(target.checkpoint.taskId, 'Chat deleted.');
           target?.attachmentIds.forEach((id) => composerAttachments.remove(id));
+          const bound = target?.engineProject;
+          if (bound?.managed) retireEmptyChat(bound.groupId === browserWorkspaceId ? null : bound.groupId, request.id, dataRoot);
         });
         executionState().composerRevision += 1;
       }

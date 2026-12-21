@@ -215,10 +215,10 @@ export function DeveloperProjectSection({
       );
       if (request === revision.current) {
         developerProjectStore.set(sourceId, value);
-        if (action === 'link' || action === 'get')
+        if (action === 'link' || action === 'workspace' || action === 'get')
           setFileRefreshToken((token) => token + 1);
         if (
-          action === 'link' &&
+          (action === 'link' || action === 'workspace') &&
           value?.available &&
           value.path !== project?.path
         ) {
@@ -431,6 +431,12 @@ export function DeveloperProjectSection({
           </IconButton>
         </DropdownMenu.Trigger>
         <PanelDropdownContent size="1">
+          {settingsOnly && <>
+            {!project.managed && <DropdownMenu.Item disabled={busy} onSelect={() => perform('workspace')}>Use Kudium Workspace</DropdownMenu.Item>}
+            <DropdownMenu.Item disabled={busy} onSelect={() => perform('link')}>Change folder…</DropdownMenu.Item>
+            <DropdownMenu.Item disabled={busy} onSelect={() => perform('unlink')}>Unlink project</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+          </>}
           <DropdownMenu.Item
             disabled={busy || !project.available}
             onSelect={() => perform('terminal')}
@@ -475,7 +481,7 @@ export function DeveloperProjectSection({
             title={project.path}
           >
             {(
-              project.breadcrumbs || [
+              project.managed ? [{name:'Files',path:project.path}] : project.breadcrumbs || [
                 { name: project.path, path: project.path },
               ]
             ).map((crumb, index) => (
@@ -766,6 +772,11 @@ export function DeveloperProjectSection({
                         disabled: busy,
                         run: () => perform('link'),
                       },
+                      ...(!project.managed ? [{
+                        label: 'Use Kudium Workspace',
+                        disabled: busy,
+                        run: () => perform('workspace'),
+                      }] : []),
                       { separator: true },
                       {
                         label: 'Unlink project',
@@ -792,21 +803,25 @@ export function DeveloperProjectSection({
           <div>
             {!settingsOnly && <strong>Project folder</strong>}
             <p>
-              Connect a local project folder to work with AI and browser tools.
+              Use a folder managed by Kudium or link an existing project.
             </p>
           </div>
+          <div className="workspace-link-actions">
+          <Button type="button" variant="soft" disabled={busy} onClick={() => perform('workspace')}>
+            Use Kudium Workspace
+          </Button>
           <Button
             type="button"
             size="2"
             color="gray"
             variant="soft"
-            className="developer-project-link-button"
             disabled={busy}
             onClick={() => perform('link')}
           >
             <FolderPlus size={17} aria-hidden="true" />
             {busy ? 'Linking…' : 'Link Folder'}
           </Button>
+          </div>
         </div>
       )}
       {error && (

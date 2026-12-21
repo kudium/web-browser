@@ -22,7 +22,7 @@ export function t3SessionAllow(options: readonly T3Option[]) {
  * again in T3 only repeats the question.
  */
 export function isKudiumToolApproval(prompt: string | undefined) {
-  const match = /\bthe (kudium-?browser|kudiumbrowser) MCP server to run tool "([a-z_]+)"/i.exec(prompt || '');
+  const match = /\bthe (kudium-?browser|kudium-chat) MCP server to run tool "([a-z_]+)"/i.exec(prompt || '');
   return !!match && (AI_TOOLS as readonly string[]).includes(match[2]);
 }
 

@@ -1,7 +1,8 @@
 import { localDocumentURL } from './localDocuments';
 import { profilePartition } from '../utils/groups';
 import fs from 'fs';
-import { aiDownloadPath, deleteAIDownloadFile, forgetAIDownloadText } from './aiDownloadFiles';
+import { workspaceOptions } from './kudiumWorkspace';
+import { aiDownloadPath, keepAIDownload, deleteAIDownloadFile, forgetAIDownloadText } from './aiDownloadFiles';
 import { reportStorageFailure, requestStorageCheck } from './storagePressureEvents';
 import { isPrivateSession } from './privateSessions';
 import path from 'path';
@@ -44,15 +45,15 @@ const sessions = new WeakSet<Session>();
 const items = new Map<string, DownloadItem>();
 const owners = new WeakMap<DownloadItem, Session>();
 const savePickers = new WeakSet<DownloadItem>();
-interface AIDownloadLease {owner:string; signal:AbortSignal; current:()=>boolean; cancelled?:boolean}
+interface AIDownloadLease {scope?:string | null; owner:string; signal:AbortSignal; current:()=>boolean; cancelled?:boolean}
 const aiDownloadOwners = new Map<WebContents, AIDownloadLease>();
 const pendingAIDownloads = new Map<WebContents, Map<string, AIDownloadLease & {timer:ReturnType<typeof setTimeout>}>>();
 /** Only an approved action on an owned page can redirect its download. */
-export function authorizeAIDownloads(contents: WebContents, owner: string, signal: AbortSignal, current: () => boolean) {
-  aiDownloadOwners.set(contents, {owner,signal,current});
+export function authorizeAIDownloads(contents: WebContents, owner: string, signal: AbortSignal, current: () => boolean, scope: string | null = null) {
+  aiDownloadOwners.set(contents, {owner,signal,current,scope});
 }
 /** An observed link keeps one exact URL authorized while its response arrives. */
-export function authorizeAIDownloadURL(contents: WebContents, url: string, owner: string, signal: AbortSignal, current: () => boolean) {
+export function authorizeAIDownloadURL(contents: WebContents, url: string, owner: string, signal: AbortSignal, current: () => boolean, scope: string | null = null) {
   let pending = pendingAIDownloads.get(contents);
   if (!pending) {
     pending = new Map(); pendingAIDownloads.set(contents,pending);
@@ -61,7 +62,7 @@ export function authorizeAIDownloadURL(contents: WebContents, url: string, owner
   if (pending.size >= 8 && !pending.has(url)) throw new Error('Wait for pending file responses before downloading more.');
   clearTimeout(pending.get(url)?.timer);
   const timer = setTimeout(() => { pending!.delete(url); },30000); timer.unref?.();
-  pending.set(url,{owner,signal,current,timer});
+  pending.set(url,{owner,signal,current,timer,scope});
 }
 export function releaseAIDownloads(owner: string, cancelPending = false) {
   for (const [contents, lease] of aiDownloadOwners) if (lease.owner === owner) aiDownloadOwners.delete(contents);
@@ -210,6 +211,7 @@ export const getDownloadHistory = (target?: Session) =>
   recordsFor(target)
     .map(({ retrySource, ...record }) => ({
       ...record,
+      ...(record.aiManaged && record.state === 'completed' && !target && {canKeep:true}),
       active: items.has(record.id),
       awaitingSaveLocation: Boolean(
         items.get(record.id) &&
@@ -290,6 +292,50 @@ function commitRecords(next: DownloadRecord[], target?: Session) {
   });
   publish(target);
 }
+// Only remove records present when cleanup started. Downloads may finish or
+// start while file operations are pending.
+async function cleanDownloads(target?: Session, cutoff?: number) {
+  const current = recordsFor(target);
+  const privateMode = !!target && isPrivateSession(target);
+  if (!privateMode && recoveryBlocked)
+    throw new Error('Download history could not be preserved. Existing history was not changed.');
+  const idle = (record: DownloadRecord) =>
+    !items.has(record.id) && !pendingResumeIds.has(record.id);
+  const candidates = current.filter(record => idle(record) &&
+    (cutoff === undefined || (record.aiManaged && (record.endedAt ?? record.startedAt) <= cutoff)));
+  const removed = new Set<DownloadRecord>();
+  const signal = new AbortController().signal;
+  let failed = false;
+  for (const record of candidates) {
+    if (record.aiManaged) {
+      try {
+        await deleteAIDownloadFile(record, privateMode, signal, () => {
+          if (!idle(record) || !recordsFor(target).includes(record))
+            throw new Error('Download changed during cleanup.');
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          failed = true;
+          continue;
+        }
+        forgetAIDownloadText(record.id);
+      }
+    }
+    removed.add(record);
+  }
+  const latest = recordsFor(target);
+  const next = latest.filter(record => !removed.has(record) || !idle(record));
+  if (next.length !== latest.length || cutoff === undefined) commitRecords(next, target);
+  if (failed) throw new Error('Some AI files changed or are in use. They remain in Downloads. Try again later.');
+}
+
+export function clearWorkspaceDownloads() {
+  return cleanDownloads(undefined,Number.POSITIVE_INFINITY);
+}
+export function expireAIDownloads(now = Date.now()) {
+  return cleanDownloads(undefined, now - workspaceOptions().retentionDays * 24 * 60 * 60 * 1000);
+}
+
 export function pruneDownloadHistory(days: number, now = Date.now()) {
   const cutoff = retentionCutoff(days, now);
   if (cutoff === undefined) return 0;
@@ -297,7 +343,7 @@ export function pruneDownloadHistory(days: number, now = Date.now()) {
   if (recoveryBlocked) return 0;
   const next = current.filter(
     (record) =>
-      items.has(record.id) ||
+      record.aiManaged || pendingResumeIds.has(record.id) || items.has(record.id) ||
       !expiredRecord(record.endedAt ?? record.startedAt, cutoff),
   );
   if (next.length === current.length) return 0;
@@ -396,7 +442,7 @@ export function trackDownloads(browserSession: Session) {
     const aiLease = expected || (contents && aiDownloadOwners.get(contents));
     const aiManaged = !!aiLease && !aiLease.signal.aborted && aiLease.current();
     let destination: string;
-    try { destination = resuming?.record.path || (aiManaged ? aiDownloadPath(name, privateMode) : path.join(directory, name)); }
+    try { destination = resuming?.record.path || (aiManaged ? aiDownloadPath(name, privateMode, aiLease?.scope) : path.join(directory, name)); }
     catch { item.cancel(); extensionRequest?.reject(new Error('Download folder is unavailable.')); requestStorageCheck(app.getPath(privateMode ? 'temp' : 'userData')); return; }
     let suffix = 1;
     const activePaths = new Set(
@@ -562,6 +608,7 @@ export async function performDownloadAction(
       'resume',
       'retry',
       'cancel',
+      'keep',
       'remove',
       'clear',
       'reveal-recovery',
@@ -585,20 +632,27 @@ export async function performDownloadAction(
     return getDownloadHistory(target);
   }
   if (action === 'clear') {
-    commitRecords(
-      recordsFor(target).filter(
-        (record) => items.has(record.id) || pendingResumeIds.has(record.id),
-      ),
-      target,
-    );
-    if (!target) thumbnails.clear();
+    await cleanDownloads(target);
     if (!target) recoveryCleared = true;
     return getDownloadHistory(target);
   }
   const record = recordsFor(target).find((entry) => entry.id === id);
   if (!record) throw new Error('Download is no longer in history');
   const item = items.get(record.id);
-  if (action === 'remove') {
+  if (action === 'keep') {
+    if (target || !record.aiManaged || item || pendingResumeIds.has(record.id))
+      throw new Error('Choose a completed AI download in a regular window.');
+    await keepAIDownload(record, file => {
+      if (!history().includes(record) || items.has(record.id))
+        throw new Error('Download changed while saving.');
+      const kept = {...record, name:path.basename(file), path:file, aiManaged:false, retrySource:undefined};
+      commitRecords(history().map(entry => entry === record ? kept : entry));
+    });
+    await deleteAIDownloadFile(record,false,new AbortController().signal).catch(() => {
+      forgetAIDownloadText(record.id);
+      throw new Error('Saved in Files, but the temporary original could not be removed.');
+    });
+  } else if (action === 'remove') {
     if (item || pendingResumeIds.has(record.id))
       throw new Error('Finish or cancel this download before removing it');
     commitRecords(
@@ -723,7 +777,7 @@ export function registerDownloadLibrary(
   };
   ipcMain.handle(
     'browser-downloads',
-    async (event, action: DownloadAction, id?: string) => {
+    async (event, action: DownloadAction, id?: string): Promise<DownloadRecord[]> => {
       check(event);
       const target = isPrivateSession(event.sender.session)
         ? event.sender.session
@@ -779,17 +833,18 @@ export function registerDownloadLibrary(
         );
         return getDownloadHistory(target);
       }
-      if (action === 'open-browser') {
-        return performDownloadAction(action, id, target).then(result => {
-          check(event);
-          if (!result || Array.isArray(result) || !('url' in result)) throw new Error('Document unavailable.');
-          if (target) event.sender.send('browser-tab-request', {action:'open-external',url:result.url});
-          else if (openDocument) openDocument(result.url as string);
-          else throw new Error('Browser window unavailable.');
-          return result;
+      const result = await performDownloadAction(action, id, target);
+      if (Array.isArray(result)) return result;
+
+      check(event);
+      if (target) {
+        event.sender.send('browser-tab-request', {
+          action: 'open-external',
+          url: result.url,
         });
-      }
-      return performDownloadAction(action, id, target);
+      } else if (openDocument) openDocument(result.url);
+      else throw new Error('Browser window unavailable.');
+      return getDownloadHistory(target);
     },
   );
   ipcMain.handle('browser-download-recovery', (event) => {

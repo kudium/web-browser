@@ -8,20 +8,37 @@ the emulation. A debugger opened outside this AI connection remains protected.
 Regression coverage is in `aiViewportDiff.test.ts`, `aiProtocol.test.ts` and the
 local Electron fixture `.erb/scripts/ai-page-color-scheme-smoke.cjs`.
 
-OpenCode and T3 Code use the selected group’s linked Developer folder. Every
-engine, including Direct API, shows a small folder breadcrumb just above the composer, with no badge or
-project row inside the typing area. Clicking it opens the existing scope
-dropdown, which contains the project link/change controls. **Link project folder**
-opens the existing folder picker. In **All groups**, the same action first opens
-the existing group picker, then continues to linking after selection. For OpenCode
-and T3, Send stays disabled while the folder is missing, unavailable or loading.
-Linking a folder is optional for Direct API.
+## Kudium Workspace
 
-The main process resolves and authorizes the directory, not the renderer. Each
+All groups and groups without a linked project can start OpenCode and T3 Code
+immediately. Kudium creates a working directory per chat under the browser
+profile's `Kudium Workspace/Browser/Chats` or `Kudium Workspace/Groups/<id>/Chats`.
+Group directory names are derived from stable group and space IDs. Renaming a
+group keeps its files in place. In private browsing the workspace lives in
+temporary storage. Provider-side history follows the provider's own policies.
+
+Use **Use Kudium Workspace** in group settings or Developer to link the group's
+managed Files folder. **Link Folder** still opens the native folder picker.
+An unavailable external project requires reconnection. Hover over the folder above the composer to see its full path. Click to open
+the linked folder or Kudium Workspace in Finder. The scope picker
+still switches groups. Choosing a group alone never opens a folder dialog.
+
+Use **Settings → Storage → Kudium Workspace** to open the folder in Finder,
+measure local storage, change download retention, clear inactive AI downloads
+or disable browser-wide access to group files. Reading or writing group files
+from All groups requires a review for each request. Shared file operations also
+require review. Use the group's normal scope to work within a linked project.
+
+The main process resolves and authorizes the directory. Each
 chat stays bound to its original group and canonical folder across engine changes.
 Changing groups or relinking another folder cannot silently move that chat.
-Select its original project or start a new chat for a different one. Unlinking or
-revoking access stops active engine work through the existing project authority.
+When you change scope in a project chat, Kudium opens a separate conversation
+for that scope. **All groups** uses the browser-wide Kudium Workspace. Returning
+to the original group restores its conversation and draft. Messages, files,
+attachments and drafts stay in their original conversation. Changing the scope
+does not send a message. Restore a missing folder before resuming a linked chat.
+Full access applies within the chosen scope. Unlinking or revoking access stops
+active engine work through the existing project authority.
 
 Open the model picker in the chat footer. Select **OpenCode** under Engine,
 then choose a connected Provider and Model. Provider and model choices reuse
@@ -38,18 +55,19 @@ provider's Thinking and Context window controls are omitted for this engine.
 Rich responses and Group context continue to use Kudium's settings.
 
 Kudium starts a password-protected loopback OpenCode server in a disposable
-working directory. Session, MCP and event requests explicitly target the linked
-project directory. Each chat uses its own OpenCode session and a short-lived
+working directory. Session, MCP and event requests target the working directory for that chat. Each chat uses its own OpenCode session and a short-lived
 MCP credential bound by the main process to the existing chat controller.
 Browser and project actions run through the same Kudium tool, permission,
-activity, group scope and ownership path as Direct API. Native OpenCode tools
-are denied. Managed chats are not registered as external AI sessions.
+activity, group scope and ownership path as Direct API. Native OpenCode tools are disabled unless Full access is active. Managed chats are not registered as external AI sessions.
 Model discovery accepts catalogs up to 32 MiB. Other HTTP responses remain
 bounded to 8 MiB; only connected model IDs reach the renderer. The installed
 catalog was about 8 MiB, which could exceed the previous discovery limit.
 
 Stop aborts both the chat run and the OpenCode session; completion or Stop
-revokes the MCP credential and releases tab ownership. The server shuts down
+revokes the MCP credential and releases tab ownership. Kudium keeps at most one idle managed server per browser host for two minutes.
+Reuse requires the same chat, group, folder, provider, MCP origin and sign-in
+file revision. Each turn reconnects MCP with a fresh grant. Stop, failed turns
+and disposal discard the affected server. The linked-project server stops
 when the browser AI host is disposed. OpenCode retains its own chat history.
 
 Do not pass per-message `tools` overrides to OpenCode: the compatibility API
@@ -94,7 +112,7 @@ in T3 Code. `T3CODE_HOME` selects another local T3 home;
 `KUDIUM_T3_BINARY` can override the executable location.
 
 Current T3 builds do not expose central external MCP settings. Kudium registers
-or reuses the linked folder as a T3 project and gives each run a private provider
+or reuses the chat working folder as a T3 project and gives each run a private provider
 launcher for Codex, Claude or local OpenCode. The launcher inherits the selected
 provider’s installed executable, configuration and sign-in home. It supplies the
 scoped browser connection without editing `.mcp.json`, `.codex/config.toml`,
@@ -106,11 +124,58 @@ credentials cannot reuse a previous provider’s MCP catalog. The instance is
 removed after the provider session detaches. T3’s own browser and device tools
 are temporarily disabled for the registered project and restored afterwards;
 concurrent Kudium chats retain that guard until the last one finishes. Other
-project settings remain intact. Full Access maps to T3’s full-access runtime,
-and Standard maps to approval-required. Native provider requests use Kudium’s
-existing reply UI; native filesystem and shell work still follow T3’s runtime policy.
+project settings remain intact. The private browser connection uses the name `kudium-chat`
+to avoid collisions with existing `kudium-browser` connections.
 
-Older scratch-project bindings migrate to the linked folder automatically on
+**Full access** uses normal provider sign-in and native tools for both T3 Code
+and OpenCode. The chat directory is a working folder. The provider process
+can access other locations allowed by the Mac account. T3 receives full-access
+mode. A change of access mode prevents OpenCode server reuse across that boundary.
+
+**Standard and Ask first** keep the following restrictions for managed chats.
+T3 receives approval-required mode. For these chats Kudium requests read-only Codex operation with shell tools
+disabled, disables Claude built-in tools and limits OpenCode to Kudium MCP.
+For these macOS chats, Kudium launches the OpenCode chat server and T3
+provider binaries through the native Seatbelt sandbox. Missing sandbox support,
+unsupported executables and policy failures stop the launch. The sandbox-exec
+interface is deprecated and may disappear in a future macOS release.
+
+Each launch gets a fresh home and temporary storage. The provider can write
+to its chat directory and disposable runtime. It can read required system
+resources, its executable and applicable generated configuration. HTTPS and
+selected local connections remain available. No VM or project copy is needed.
+Managed launches recognize standard provider installations and custom
+installations on the browser’s PATH under the user home, /opt or /usr/local.
+For custom paths, directories and the resolved executable must be user or root
+owned and protected from group and other writes. Managed launches grant
+the matching provider permission to read and update its existing sign-in
+file in place. It can overwrite the contents, but cannot delete the original
+file or create files alongside it.
+A temporary link in the disposable home points to the original file. Kudium
+does not read its contents. The provider can read the whole account file,
+including other accounts saved in that same file. This is a path check,
+not publisher verification. Unrecognized executables, symlinked account files,
+Keychain-only accounts and refreshes requiring atomic file replacement may need
+the user to authenticate in the original provider. Other home files stay
+outside the grant.
+Managed model discovery runs OpenCode inside a disposable sandbox. Its
+30-second cache is invalidated when sign-in file metadata changes. T3
+checks provider readiness, approval mode, environment compatibility and
+native executable availability. Neither check sends a paid inference request
+or guarantees account entitlements.
+OpenCode receives the selected provider's inline configuration directly.
+Managed T3 launches use a clean environment without inherited provider
+instance variables. Kudium does not copy login files or proxy inference.
+
+This boundary covers launched providers. The independent T3 host, other MCP
+clients, linked external projects and Kudium itself remain
+outside it. Kudium brokers browser and workspace tools separately. Managed chats cannot run commands through the Kudium project tool. They can upload chat attachments, staged
+files or a completed AI-managed download with upload_files(downloadId).
+Use downloadTabId for another source tab in the same group and browser
+session. Existing destination review and file validation still apply.
+Providers and T3 may retain their own history.
+
+Older scratch-project bindings migrate to the selected workspace automatically on
 explicit Send. Kudium conversation history remains intact; migration creates a
 new T3 thread without deleting the old scratch project or its threads. A chat
 already bound to another linked folder requires its original project or a new chat.
@@ -161,11 +226,15 @@ picker, All groups routing, missing folders and stale picker completions.
 Engine tests cover project binding, old T3 binding migration, concurrent scope
 guards, preserved configuration and per-project OpenCode requests. The production
 composer fixture tests both engines at 368px and 640px in light/dark, including
-native clicking of Link project folder inside the All groups scope dropdown
-and the continued folder picker after selection, with no persistent project UI
-in the composer. Run with Electron and `ELECTRON_RUN_AS_NODE` unset.
+sending with no linked project and explicitly choosing a project folder.
+Run the background Electron fixtures from `apps/browser`.
 
-This changes OpenCode and T3 chats to require a linked folder. Existing browser
-MCP tools and Direct API remain available with their existing permissions.
-Stable 1.0.49 includes this linked-folder workflow and automatic migration of
-older T3 scratch bindings on the next explicit Send.
+```sh
+node .erb/scripts/background-electron.cjs ai-reply-layout-smoke.cjs
+node .erb/scripts/background-electron.cjs ai-opencode-chat-smoke.cjs --browser-wide
+node .erb/scripts/background-electron.cjs ai-t3-chat-smoke.cjs --browser-wide
+node .erb/scripts/background-electron.cjs ai-t3-chat-smoke.cjs --managed-group
+```
+
+Both chat fixtures also accept `--unlinked-group`. Without flags they check
+external project links. Stable 1.0.49 required a linked folder for both engines.

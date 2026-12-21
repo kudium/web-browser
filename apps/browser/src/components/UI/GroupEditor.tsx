@@ -109,6 +109,7 @@ function GroupEditorContent({
   const [projectFolder, setProjectFolder] = useState(
     droppedProject?.folder || ''
   );
+  const [managed, setManaged] = useState(false);
   const [linking, setLinking] = useState(false);
   // Keyed by login, so choosing another session shows that session's settings.
   const [connections, setConnections] = useState<
@@ -338,13 +339,13 @@ function GroupEditorContent({
           setPendingTabAddress('');
           if (creating) {
             const created = updated.find((tab) => tab.id === source.id)!;
-            if (projectFolder && projectFolder !== droppedProject?.folder) {
+            if (managed || (projectFolder && projectFolder !== droppedProject?.folder)) {
               try {
                 await window.electron.siteDeveloper.project(
                   created.id,
-                  'link',
+                  managed ? 'workspace' : 'link',
                   undefined,
-                  projectFolder
+                  managed ? undefined : projectFolder
                 );
               } catch (reason) {
                 AppManager.set(
@@ -664,11 +665,15 @@ function GroupEditorContent({
             <div className="group-project-folder-header">
               <strong>Project folder</strong>
             </div>
-            {projectFolder && (
+            {!managed && projectFolder && (
               <Text as="div" size="2" style={{ overflowWrap: 'anywhere' }}>
                 {projectFolder}
               </Text>
             )}
+            <div className="workspace-link-actions">
+            {!droppedProject && <Button type="button" variant={managed ? 'solid' : 'soft'} aria-pressed={managed} disabled={linking} onClick={() => setManaged(!managed)}>
+              Use Kudium Workspace
+            </Button>}
             <Button
               type="button"
               variant="soft"
@@ -682,7 +687,7 @@ function GroupEditorContent({
                     item.id,
                     'choose-folder'
                   );
-                  if (folder) setProjectFolder(folder.path);
+                  if (folder) { setManaged(false); setProjectFolder(folder.path); }
                 } catch (reason) {
                   setError(String(reason));
                 } finally {
@@ -691,8 +696,9 @@ function GroupEditorContent({
               }}
             >
               <FolderPlus size={16} />
-              {projectFolder ? 'Change folder…' : 'Link folder…'}
+              {projectFolder && !managed ? 'Change folder…' : 'Link folder…'}
             </Button>
+            </div>
           </section>
         )}
         {!creating && (

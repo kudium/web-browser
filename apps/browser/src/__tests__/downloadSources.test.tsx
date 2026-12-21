@@ -76,7 +76,8 @@ it('uses the existing file actions for AI downloads', async () => {
       <Downloads embedded />
     </Theme>,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'agent.jpg' }));
+  const agent = await screen.findByRole('button', { name: 'agent.jpg' });
+  await act(async () => { fireEvent.click(agent); });
   expect(browser.downloads).toHaveBeenLastCalledWith('open-file', 'agent');
 });
 
@@ -131,4 +132,23 @@ it('bounds thumbnail requests and stops queued work when filtering the list', as
   await act(async () => resolve.slice(1).forEach((done) => done(null)));
   expect(browser.downloadThumbnail).toHaveBeenCalledTimes(5);
   jest.mocked(browser.downloadThumbnail).mockResolvedValue(null);
+});
+
+it.each([true, false])('confirms deletion across filters and allows cancellation (embedded=%s)', async embedded => {
+  const downloads = jest.mocked(browser.downloads);
+  downloads.mockClear().mockResolvedValue([record('user'), record('agent', true)]);
+  render(<Theme><Downloads embedded={embedded} /></Theme>);
+  await screen.findByRole('button', { name: 'user.jpg' });
+  fireEvent.change(screen.getByLabelText('Download source'), { target: { value: 'User' } });
+  const open = screen.getByRole('button', { name: 'Clear downloads' });
+  fireEvent.click(open);
+  expect(await screen.findByText(/deletes AI downloads/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(downloads).toHaveBeenCalledTimes(1);
+  fireEvent.click(open);
+  const confirm = screen.getAllByRole('button', { name: 'Clear downloads' }).at(-1)!;
+  downloads.mockRejectedValueOnce(new Error('Some AI files are in use.'));
+  fireEvent.click(confirm);
+  expect(await screen.findByText('Some AI files are in use.')).toBeVisible();
+  expect(downloads).toHaveBeenLastCalledWith('clear', undefined);
 });

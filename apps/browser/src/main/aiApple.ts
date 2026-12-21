@@ -10,7 +10,7 @@ import { APPLE_AI_ENDPOINT } from '../browser/aiProviders';
 
 class AppleAIContextError extends Error {}
 
-function helperPath() {
+export function helperPath() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
     throw new Error(
       'Apple local AI requires an Apple Silicon Mac with macOS 26 or later.'

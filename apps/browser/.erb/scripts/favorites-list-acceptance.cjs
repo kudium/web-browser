@@ -45,9 +45,18 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu, runtimeDir }) =>
       await run(`(()=>{const target=document.querySelector('[data-favorite-key="'+${JSON.stringify(targetKey)}+'"]');const over=new MouseEvent('dragover',{bubbles:true,cancelable:true,clientX:${point.x},clientY:${point.y}});Object.defineProperty(over,'dataTransfer',{value:window.favoriteTransfer});target.dispatchEvent(over);})()`);
       await wait(150);
       assert.equal(await run(`document.querySelector('[data-favorite-key="'+${JSON.stringify(targetKey)}+'"]')?.dataset.favoritePlacement`),after?'after':'before','Visible insertion target');
-      assert(await run("!document.querySelector('.split-drop-targets')&&!document.querySelector('.session-drop-zone')"),'Reordering shows only the insertion line');
-      const indicator=await run(`getComputedStyle(document.querySelector('[data-favorite-key="'+${JSON.stringify(targetKey)}+'"]'),'::after').getPropertyValue('height')`);
-      if(await run("document.querySelector('.favorites-space-layout').dataset.layout==='list'"))assert.equal(indicator,'2px','List insertion line is horizontal');
+      assert(await run("!document.querySelector('.split-drop-targets')&&!document.querySelector('.session-drop-zone')"),'Reordering shows only the insertion target');
+      if (await run("document.querySelector('.favorites-space-layout').dataset.layout==='list'")) {
+        assert(await run(`(() => {
+          const slot = document.querySelector('.favorites-grid [data-reorder-slot]');
+          const source = document.querySelector('[data-favorite-key="'+${JSON.stringify(sourceKey)}+'"] button,button[data-favorite-key="'+${JSON.stringify(sourceKey)}+'"]');
+          const height = source.getBoundingClientRect().height;
+          const rect = slot.getBoundingClientRect();
+          const y = slot.dataset.reorderSlot === 'before' ? rect.top - 4 - height/2 : rect.bottom + 4 + height/2;
+          return parseFloat(getComputedStyle(slot, '::after').height) === height &&
+            document.elementFromPoint(rect.left + 20, y) === slot;
+        })()`), 'A list drop slot matches the source and receives pointer events');
+      }
       await shot(`favorites-reorder-${width}-${appearance}-${await run("document.querySelector('.favorites-space-layout').dataset.layout")}`);
       await run(`(()=>{const drop=new MouseEvent('drop',{bubbles:true,cancelable:true,clientX:${point.x},clientY:${point.y}});Object.defineProperty(drop,'dataTransfer',{value:window.favoriteTransfer});document.querySelector('[data-favorite-key="'+${JSON.stringify(targetKey)}+'"]')?.dispatchEvent(drop);})()`);
       await wait(100);

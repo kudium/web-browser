@@ -16,14 +16,36 @@ import {developerProjectStore} from '${project}/src/browser/developerProjectStor
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';import {AISidebar} from '${project}/src/components/UI/AISidebar';
 let configuration={endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,richResponses:true,providers:[{endpoint:'http://localhost:11434/v1',model:'qwen35-fast:latest',hasKey:false,remembered:false},{endpoint:'https://api.openai.com/v1',model:'gpt-fixture',hasKey:true,remembered:true}]};window.sent=[];window.replies=[];window.preferenceOpens=0;
-window.electron={ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
+window.workspaceOpens=0;
+window.electron={browser:{managedWorkspace:async action=>{if(action==='open')window.workspaceOpens++;return {path:'/profile/Kudium Workspace'}}},ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}},ai:{
  openPreferences:async()=>{window.preferenceOpens++;},settings:async patch=>{configuration={...configuration,...patch,hasKey:patch?.endpoint?configuration.providers.find(p=>p.endpoint===patch.endpoint)?.hasKey||false:configuration.hasKey};window.configuration=configuration;return configuration;},onSettings:()=>()=>{},models:async config=>config?.engine==='t3'||(!config&&configuration.engine==='t3')?['codex/model-one','claudeAgent/model-two']:config?.engine==='opencode'||(!config&&configuration.engine==='opencode')?['fixture/model-one','fixture/model-two','second/model-three']:configuration.endpoint.startsWith('http://localhost')?['qwen35-fast:latest']:['gpt-fixture','gpt-other',...Array.from({length:1200},(_,i)=>'catalog-model-'+i)],
  permissions:async()=>({effectiveMode:'standard',mode:'standard'}),onPermissions:()=>()=>{},
  taskStatus:async()=>({busy:false,resumable:false}),mcpStatus:async()=>({running:false}),onMCP:()=>()=>{},
  onEvent:f=>{window.emit=f;return()=>{};},groups:async next=>({groups:[{id:'atlas',name:'Atlas Studio',slug:'atlas',tabs:[{id:'atlas-tab',name:'Preview',url:'https://example.test'}]}],groupId:next===undefined?'atlas':next}),onScope:()=>()=>{},
  queue:async()=>({messages:[],paused:false}),onQueue:()=>()=>{},run:async prompt=>{window.sent.push(prompt);return true;},
  feedback:async(id,answer)=>{window.replies.push({id,answer});window.emit({type:'feedback',text:''});},
- stop:async()=>{},activityLog:async()=>[],activityDebug:async value=>{if(value!==undefined){window.debugCapture=value;window.debugChanged?.(value);}return !!window.debugCapture;},onActivityDebug:f=>{window.debugChanged=f;return()=>{window.debugChanged=undefined;};},onActivityLog:f=>{window.logUpdate=f;return()=>{window.logUpdate=undefined;};},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
+ stop:async()=>{},activityLog:async()=>[],activityDebug:async value=>{if(value!==undefined){window.debugCapture=value;window.debugChanged?.(value);}return !!window.debugCapture;},onActivityDebug:f=>{window.debugChanged=f;return()=>{window.debugChanged=undefined;};},onActivityLog:f=>{window.logUpdate=f;return()=>{window.logUpdate=undefined;};},savedAttachments:async()=>[],skills:async()=>[]},siteDeveloper:{project:async(id,action)=>{if(action==='folder'){window.folderOpens=(window.folderOpens||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}if(action==='link'){window.linkCalls=(window.linkCalls||0)+1;return {name:'Atlas Studio',path:'/atlas',available:true};}return null;},onPagesChanged:()=>()=>{}}} as any;window.setProject=p=>developerProjectStore.set('atlas-tab',p);
+if(${process.argv.includes('--engine-send-only')}){
+  window.currentChat={selectedId:'first',history:[],draft:'',conversations:[]};
+  window.engineScopeChanges=[];
+  const groups=window.electron.ai.groups;
+  window.electron.ai.groups=async next=>{
+    if(next!==undefined)window.engineScopeChanges.push(next);
+    return groups(next);
+  };
+  window.electron.ai.attachContext=async ({id})=>({kind:'tab',id,name:'Preview',groupId:'atlas',icon:'',tabCount:1});
+  window.electron.ai.conversations=async request=>{
+    if(request.action==='workspace'){
+      window.currentChat=request.groupId===null
+        ? {selectedId:'browser',workspaceScope:'kudium:browser',history:[],draft:'',conversations:[]}
+        : window.originalChat;
+    }
+    return window.currentChat;
+  };
+  window.electron.ai.onConversations=fn=>{window.updateChat=fn;return()=>{};};
+  window.electron.ai.savedAttachments=async()=>{throw Error("No handler registered for 'ai-saved-attachments'")};
+  window.refreshWorkspace=()=>developerProjectStore.refresh('atlas-tab');
+}
 if(${process.argv.includes('--reactions-only')}){
 window.reactionHistory=[];window.reactionRequests=[];
 window.electron.ai.run=async task=>{window.sent.push(task);setTimeout(()=>window.emit({type:'done',text:'',conversationId:'fixture-chat'}),20);return !window.queueReaction;};
@@ -37,7 +59,7 @@ window.electron.ai.conversations=async request=>{
  return {selectedId:'fixture-chat',history:window.reactionHistory.map(e=>({...e})),draft:'',conversations:[{id:'fixture-chat',title:'Feedback fixture',updatedAt:1,paused:false}]};
 };window.electron.ai.onConversations=()=>()=>{};
 }
-function Fixture(){const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar workingTabs={workingTabs}/></Theme>;}
+function Fixture(){const [activeTabId,setActiveTab]=React.useState(undefined);window.setFixtureTab=setActiveTab;const [workingTabs,setWorkingTabs]=React.useState([]);window.setWorkingTabs=setWorkingTabs;return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><AISidebar activeTabId={activeTabId} workingTabs={workingTabs}/></Theme>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `
 );
@@ -110,6 +132,11 @@ app.whenReady().then(async () => {
         const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const evidence=process.env.KUDIUM_REPLY_LAYOUT_EVIDENCE;
         const capture=async name=>{if(evidence){if(process.argv.includes('--reactions-only'))await pause(100);fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`${width}-${theme}-${name}.png`),(await win.webContents.capturePage()).toPNG());}};
+        if(process.argv.includes('--engine-send-only')){
+          await require('./ai-engine-send-acceptance.cjs')({win,run,pause,capture,assert});
+          win.destroy();
+          continue;
+        }
         if(process.argv.includes('--reactions-only')){
           const until=async code=>{for(let n=0;n<100;n++){if(await run(code))return;await pause(20);}throw Error('Reaction fixture timed out: '+code);};
           await run("const message={type:'message',text:'Here is a clear answer with one useful next step.',messageId:'reply',conversationId:'fixture-chat'};window.reactionHistory.push(message);window.emit(message);undefined");
@@ -163,7 +190,7 @@ app.whenReady().then(async () => {
         }
         if(!await run(`!!document.querySelector('[aria-label="AI model"]')`)) console.log(await run('document.body.innerText'));
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Model picker missing');
-        assert(await run(`document.querySelector('.ai-project-breadcrumb button').textContent.includes('Link folder')`),'Direct API shows the existing project breadcrumb before linking');
+        assert(await run(`document.querySelector('.ai-project-breadcrumb button').textContent.includes('Kudium Workspace')`),'Direct API shows the managed workspace before linking');
         assert(await run(`!!document.querySelector('.ai-composer-controls [aria-label="AI permissions"]')`),'Permissions have their own footer control');
         assert(await run(`(()=>{const p=document.querySelector('[aria-label="AI permissions"]'),g=document.querySelector('[aria-label="AI scope"]'),m=document.querySelector('[aria-label="AI model"]');const bounds=[p,g,m].map(e=>e.getBoundingClientRect());return Math.max(...bounds.map(r=>r.top))-Math.min(...bounds.map(r=>r.top))<2&&bounds.every(r=>r.left>=0&&r.right<=innerWidth);})()`),'Permission, group and model controls fit the same footer row');
         await run(`document.querySelector('[aria-label="AI permissions"]').click()`);await pause(80);
@@ -284,7 +311,13 @@ app.whenReady().then(async () => {
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
         assert(await run(`!document.querySelector('.ai-composer .ai-engine-project')`),'Project details occupy no composer row or badge');
         await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);
-        assert(await run(`!!document.querySelector('.ai-engine-project [aria-label="Link project folder"]')&&document.querySelector('.ai-send-button').disabled`),'Scope dropdown exposes link and blocks Send when missing');
+        const typePrompt = async text => {
+          await run(`(()=>{const input=document.querySelector('.ai-composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+          await pause(100);
+        };
+        await typePrompt('Summarize my tabs');
+        assert(await run(`!!document.querySelector('.ai-engine-project [aria-label="Link project folder"]')&&!document.querySelector('.ai-send-button').disabled`),'OpenCode accepts a prompt without a linked folder');
+        await typePrompt('');
         await run(`document.querySelector('.ai-engine-project button').click()`);await pause(120);
         assert.equal(await run('window.linkCalls'),1);assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'Linked folder appears only in scope dropdown');await capture('project-linked');
         await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(80);
@@ -304,9 +337,14 @@ app.whenReady().then(async () => {
         await run(`[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.trim()==='All groups').click()`);await pause(80);
         await run(`window.setProject(null)`);await pause(80);
         const linkPoint=await run(`(()=>{const r=document.querySelector('.ai-project-breadcrumb button').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
-        win.focus();win.webContents.sendInputEvent({type:'mouseMove',...linkPoint});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...linkPoint});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...linkPoint});await pause(80);await capture('project-choose-group');
+        win.focus();win.webContents.sendInputEvent({type:'mouseMove',...linkPoint});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...linkPoint});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...linkPoint});await pause(80);assert.equal(await run('window.workspaceOpens'),1);
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(100);await capture('project-choose-group');
         await run(`[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('Atlas Studio')).click()`);await pause(160);
-        assert.equal(await run('window.linkCalls'),3,'Native click on Link in All groups continues into folder picker after selection');
+        assert.equal(await run('window.linkCalls'),2,'Choosing a workspace never forces a folder picker');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(100);
+        await run(`document.querySelector('.ai-engine-project button').click()`);await pause(100);
+        assert.equal(await run('window.linkCalls'),3,'Explicit linking still opens the folder picker');
+        await run(`document.querySelector('[aria-label="AI scope"]').click()`);await pause(120);
         assert(await run(`!document.querySelector('.ai-composer .ai-engine-project')`));await capture('project-clear-composer');
         await run(`document.querySelector('[aria-label="AI model"]').click()`);await pause(80);
 
@@ -320,8 +358,8 @@ app.whenReady().then(async () => {
         assert(await run(`document.querySelectorAll('.ai-reply-choices button').length===5`));
         assert(await run(`document.querySelector('.ai-project-breadcrumb').textContent.includes('Atlas Studio')`),'Project breadcrumb remains visible while replying to a question');
         await run(`document.querySelector('.ai-project-breadcrumb button').click()`);await pause(100);
-        assert(await run(`document.querySelector('.ai-engine-project').textContent.includes('Atlas Studio')`),'Question reply opens the same project controls');
-        await run(`document.querySelector('[aria-label="AI scope"]').click()`);
+        assert.equal(await run('window.folderOpens'),1,'Question reply opens the linked project in Finder');
+        assert(!await run("!!document.querySelector('.ai-engine-project')"));
         for(let attempt=0;attempt<40&&await run(`!!document.querySelector('.ai-engine-project')`);attempt++)await pause(25);
         assert(await run(`!document.querySelector('.ai-feedback-attention')`),'Repeated alert removed');
         assert(await run(`!document.querySelector('[aria-label="AI model"]')`),'Inactive controls hidden while replying');
@@ -344,7 +382,7 @@ app.whenReady().then(async () => {
         assert(await run(`!!document.querySelector('[aria-label="AI model"]')`),'Normal controls restored');
         win.destroy();
       }
-    console.log(process.argv.includes('--reactions-only')?'PASS 4 reaction layouts: immediate feedback, explicit pending decisions, saved/cleared choice, pending/error/retry, hover/focus, stable text width and both themes':process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'?'PASS 4 model preferences shortcuts: visible compact control, bounded layout, focus, existing preferences route, popup dismissal and no send':process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'?'PASS 4 native message action layouts: text alignment, stable footer spacing, icon controls, hover, focus, draft reuse and explicit Send':'PASS 4 native composer layouts: engine/provider/model switching, bounded dropdowns, aligned controls, aurora activity, compact replies and keyboard selection');
+    console.log(process.argv.includes('--engine-send-only')?'PASS T3 and OpenCode Send, optional service failure, automatic All groups routing and draft recovery in four layouts':process.argv.includes('--reactions-only')?'PASS 4 reaction layouts: immediate feedback, explicit pending decisions, saved/cleared choice, pending/error/retry, hover/focus, stable text width and both themes':process.env.KUDIUM_MODEL_SHORTCUT_ONLY==='1'?'PASS 4 model preferences shortcuts: visible compact control, bounded layout, focus, existing preferences route, popup dismissal and no send':process.env.KUDIUM_MESSAGE_ACTIONS_ONLY==='1'?'PASS 4 native message action layouts: text alignment, stable footer spacing, icon controls, hover, focus, draft reuse and explicit Send':'PASS 4 native composer layouts: engine/provider/model switching, bounded dropdowns, aligned controls, aurora activity, compact replies and keyboard selection');
     app.quit();
   } catch (error) {
     console.error(error);

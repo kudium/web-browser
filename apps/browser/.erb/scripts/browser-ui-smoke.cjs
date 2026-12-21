@@ -548,9 +548,9 @@ app
         assert(await evaluate(library, "Array.from(document.querySelectorAll('.download-library-actions button')).every(button => button.getBoundingClientRect().right <= innerWidth)"));
         fs.writeFileSync(path.join(out, 'downloads-' + width + '.png'), (await library.capturePage()).toPNG());
       }
-      await evaluate(library, "Array.from(document.querySelectorAll('button')).find(button => button.textContent.includes('Clear history')).click();undefined");
+      await evaluate(library, "Array.from(document.querySelectorAll('button')).find(button => button.textContent.includes('Clear downloads')).click();undefined");
       await wait(100);
-      await evaluate(library, "Array.from(document.querySelectorAll('[role=dialog] button')).find(button => button.textContent.includes('Clear history')).click();undefined");
+      await evaluate(library, "Array.from(document.querySelectorAll('[role=dialog] button')).find(button => button.textContent.includes('Clear downloads')).click();undefined");
       await wait(300);
       assert.equal(downloads.getDownloadHistory().length, 0);
       assert(fs.existsSync(path.join(runtimeDir, 'kudiumbrowser-download-test.txt')));
@@ -650,6 +650,10 @@ app
     }
     if (process.argv.includes('--single-tab-favorites-only')) {
       await require('./single-tab-favorites-acceptance.cjs')({main,evaluate,out,url,runtimeDir,nativeMenu:()=>nativeContextMenu});
+      Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
+    }
+    if (process.argv.includes('--tab-reorder-only')) {
+      await require('./tab-reorder-acceptance.cjs')({main,evaluate,out,url});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--favorite-tab-drag-only')) {
@@ -3105,16 +3109,16 @@ app
       assert(await evaluate(main, "!document.querySelector('.download-sidebar-panel') && !!document.querySelector('.sidebar-apps')"));
       main.webContents.send('browser-shortcut','downloads'); await wait(100);
       assert(await evaluate(main, "!!document.querySelector('.download-sidebar-panel')"));
-      await evaluate(main, `Array.from(document.querySelectorAll('.download-sidebar-panel button')).find(button => button.textContent.includes('Clear history')).click();undefined`); await wait(100);
+      await evaluate(main, `Array.from(document.querySelectorAll('.download-sidebar-panel button')).find(button => button.textContent.includes('Clear downloads')).click();undefined`); await wait(100);
       const beforeClear=downloads.getDownloadHistory();const renameDownloads=fs.renameSync;
       fs.renameSync=(source,target)=>{if(String(target).endsWith('download-history.json'))throw new Error('Disk unavailable');return renameDownloads(source,target);};
       try {
-        await evaluate(main, `Array.from(document.querySelectorAll('.download-inline-confirm button')).find(button=>button.textContent==='Clear').click();undefined`);await wait(100);
+        await evaluate(main, `Array.from(document.querySelectorAll('.download-inline-confirm button')).find(button=>button.textContent==='Clear downloads').click();undefined`);await wait(100);
         assert.deepEqual(downloads.getDownloadHistory(),beforeClear);
         assert(await evaluate(main, "document.querySelector('.download-sidebar-panel [role=alert]')?.textContent.includes('Disk unavailable')"));
       } finally {fs.renameSync=renameDownloads;}
       assert(await evaluate(main, "!!document.querySelector('.download-inline-confirm') && !document.querySelector('[role=dialog]')"));
-      await evaluate(main, `Array.from(document.querySelectorAll('.download-inline-confirm button')).find(button => button.textContent === 'Clear').click();undefined`); await wait(150);
+      await evaluate(main, `Array.from(document.querySelectorAll('.download-inline-confirm button')).find(button => button.textContent === 'Clear downloads').click();undefined`); await wait(150);
       assert.equal(downloads.getDownloadHistory().length, 0);
       assert.equal(await evaluate(main,`window.electron.browser.downloadThumbnail(${JSON.stringify(thumbnailId)})`),null,'Cleared record retained a usable thumbnail');
       assert(fs.existsSync(path.join(runtimeDir, 'kudiumbrowser-download-test.txt')));

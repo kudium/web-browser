@@ -8,6 +8,8 @@ const fs = require('node:fs'),
   assert = require('node:assert/strict');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-opencode-chat-'));
 app.setPath('userData', root);
+const browserWide = process.argv.includes('--browser-wide');
+const unlinked = browserWide || process.argv.includes('--unlinked-group');
 let host, view, dispose, modelServer;
 (async () => {
   await app.whenReady();
@@ -25,6 +27,7 @@ let host, view, dispose, modelServer;
   modelServer = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
+    assert(req.headers.authorization === 'Bearer synthetic-test-only', 'Expected configured model authorization');
     const body = JSON.parse(raw || '{}');
     requests.push(body);
     if (slow) {
@@ -63,6 +66,11 @@ let host, view, dispose, modelServer;
     res.end('data: [DONE]\n\n');
   });
   await new Promise((r) => modelServer.listen(0, '127.0.0.1', r));
+  process.env.XDG_DATA_HOME = fs.realpathSync(root);
+  const account = path.join(process.env.XDG_DATA_HOME, 'opencode', 'auth.json');
+  fs.mkdirSync(path.dirname(account), { recursive: true });
+  const fixture = JSON.stringify({ 'kudium-fixture': {type:'api',key:'synthetic-test-only'} });
+  fs.writeFileSync(account, fixture, {mode:0o600});
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
     provider: {
       'kudium-fixture': {
@@ -70,7 +78,6 @@ let host, view, dispose, modelServer;
         name: 'Fixture',
         options: {
           baseURL: `http://127.0.0.1:${modelServer.address().port}/v1`,
-          apiKey: 'synthetic-test-only',
         },
         models: {
           fixture: {
@@ -95,7 +102,7 @@ let host, view, dispose, modelServer;
   });
   fs.writeFileSync(
     path.join(root, 'preload.cjs'),
-    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{groups:p=>ipcRenderer.invoke('ai-groups',p),settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
+    `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{chats:p=>ipcRenderer.invoke('ai-conversations',p),groups:p=>ipcRenderer.invoke('ai-groups',p),settings:p=>ipcRenderer.invoke('ai-settings',p),models:p=>ipcRenderer.invoke('ai-models',p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),run:p=>ipcRenderer.invoke('ai-run',p),stop:()=>ipcRenderer.invoke('ai-stop'),status:()=>ipcRenderer.invoke('ai-task-status'),sessions:()=>ipcRenderer.invoke('ai-external-sessions'),events:()=>events});`,
   );
   host = new BrowserWindow({
     show: false,
@@ -126,7 +133,7 @@ let host, view, dispose, modelServer;
     () => [tab],
     (id) => (id === tab.id ? view.webContents : undefined),
   );
-  main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
+  if (!unlinked) main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
     name: 'Work',
     slug: 'work',
   });
@@ -155,8 +162,18 @@ let host, view, dispose, modelServer;
   );
   await evaluate(`test.permissions('full')`);
   await evaluate(
-    `test.groups(${JSON.stringify(JSON.stringify(['work', 'default']))})`,
+    `test.groups(${browserWide ? 'null' : JSON.stringify(JSON.stringify(['work', 'default']))})`,
   );
+  const processes = require('node:child_process');
+  const originalSpawn = processes.spawn;
+  let launches = 0;
+  processes.spawn = function(command, args, ...rest) {
+    if (args.includes('serve')) {
+      assert.notEqual(command, '/usr/bin/sandbox-exec', 'Full access should use the installed provider directly');
+      launches++;
+    }
+    return originalSpawn.call(this,command,args,...rest);
+  };
   await evaluate(
     `test.run('List browser tabs using list_tabs, then say Browser tabs verified.')`,
   );
@@ -174,6 +191,11 @@ let host, view, dispose, modelServer;
       throw new Error(JSON.stringify(e.filter((e) => e.type === 'error')));
     return e.some((e) => e.type === 'done');
   });
+  if (unlinked) {
+    const base = path.join(root,'Kudium Workspace',browserWide ? 'Browser' : 'Groups');
+    const scope = browserWide ? base : path.join(base,fs.readdirSync(base)[0]);
+    assert.equal(fs.readdirSync(path.join(scope,'Chats')).length,1);
+  }
   const events = await evaluate('test.events()');
   assert(
     events.some(
@@ -203,19 +225,45 @@ let host, view, dispose, modelServer;
   });
   await evaluate(`test.run('Keep working until I stop.')`);
   await ready;
+  processes.spawn = originalSpawn;
+  assert.equal(launches,1,'Both turns should use the same signed-in server');
   await evaluate('test.stop()');
   await wait(async () => !(await evaluate('test.status()')).busy);
   assert.equal((await evaluate('test.status()')).workingTabIds.length, 0);
   assert.equal((await evaluate('test.sessions()')).sessions.length, 0);
+  if (!unlinked) {
+    const original = await evaluate("test.chats({action:'list'})");
+    const switchTo = async (id,groupId,draft) => {
+      await evaluate(`test.groups(${JSON.stringify(groupId)})`);
+      return evaluate(`test.chats(${JSON.stringify({action:'workspace',id,groupId,draft})})`);
+    };
+    const wide = await switchTo(original.selectedId,null,'Private project draft');
+    assert.notEqual(wide.selectedId,original.selectedId);
+    assert.equal(wide.draft,'');
+    assert.equal(wide.history.length,0);
+    slow=false;
+    await evaluate("test.run('List browser tabs using list_tabs, then say Browser tabs verified.')");
+    await wait(async()=> (await evaluate('test.events()')).filter(e=>e.type==='message' && e.text==='Browser tabs verified.').length===2);
+    await wait(async()=> !(await evaluate('test.status()')).busy);
+    const browserChat=await evaluate("test.chats({action:'list'})");
+    assert.equal(browserChat.engineProject.groupId,'kudium:browser');
+    assert(browserChat.engineProject.root.includes('/Kudium Workspace/Browser/Chats/'));
+    const back=await switchTo(wide.selectedId,original.engineProject.groupId,'Browser draft');
+    assert.equal(back.selectedId,original.selectedId);
+    assert.equal(back.draft,'Private project draft');
+    assert.deepEqual(back.engineProject,original.engineProject);
+    assert.equal((await switchTo(back.selectedId,null,back.draft)).draft,'Browser draft');
+  }
   console.log(
     'PASS real OpenCode chat: shared tools, Full access without dialogs, streamed response, no external duplicates, Stop and released ownership.',
   );
   dispose();
   view.webContents.close();
   host.destroy();
+  assert.equal(fs.readFileSync(account,'utf8'), fixture);
   modelServer.closeAllConnections();
   await new Promise((r) => modelServer.close(r));
-  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   app.exit(0);
 })().catch((error) => {
   console.error(error);

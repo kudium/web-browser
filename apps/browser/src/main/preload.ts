@@ -188,6 +188,7 @@ const electronHandler = {
     },
   },
   platform: process.platform,
+  supportsDictation: process.platform === 'darwin' && process.arch === 'arm64' && Number(process.getSystemVersion().split('.')[0]) >= 26,
   browserMigration(
     action:
       | 'profiles'
@@ -283,6 +284,9 @@ const electronHandler = {
     return invokeWhenReady('password-manager', request);
   },
   ai: {
+    dictate(action: 'check' | 'install' | 'audio', audio?: Uint8Array): ReturnType<typeof import('./aiDictation').dictate> {
+      return ipcRenderer.invoke('ai-dictate', action, audio);
+    },
     skillsFromDrop(
       file: File
     ): Promise<import('../browser/aiSkills').AISkill[]> {
@@ -935,12 +939,15 @@ const electronHandler = {
         ipcRenderer.removeListener('preferences-section', listener);
       };
     },
-    history(action: HistoryAction, id?: string): Promise<HistoryRecord[]> {
-      return ipcRenderer.invoke('browser-history', action, id);
+    async history(action: HistoryAction, id?: string): Promise<HistoryRecord[]> {
+      const records = await ipcRenderer.invoke('browser-history', action, id);
+      if (!Array.isArray(records)) throw new Error('Invalid history response.');
+      return records;
     },
     onHistory(callback: (records: HistoryRecord[]) => void) {
-      const listener = (_event: IpcRendererEvent, records: HistoryRecord[]) =>
-        callback(records);
+      const listener = (_event: IpcRendererEvent, records: HistoryRecord[]) => {
+        if (Array.isArray(records)) callback(records);
+      };
       ipcRenderer.on('browser-history-changed', listener);
       return () =>
         ipcRenderer.removeListener('browser-history-changed', listener);
@@ -948,8 +955,13 @@ const electronHandler = {
     searchSuggestions(query: string, engineId?: string): Promise<string[]> {
       return ipcRenderer.invoke('browser-search-suggestions', query, engineId);
     },
-    downloads(action: DownloadAction, id?: string): Promise<DownloadRecord[]> {
-      return ipcRenderer.invoke('browser-downloads', action, id);
+    async downloads(action: DownloadAction, id?: string): Promise<DownloadRecord[]> {
+      const records = await ipcRenderer.invoke('browser-downloads', action, id);
+      if (!Array.isArray(records)) throw new Error('Invalid downloads response.');
+      return records;
+    },
+    managedWorkspace(action: import('../browser/kudiumWorkspace').WorkspaceAction): Promise<import('../browser/kudiumWorkspace').WorkspaceInfo> {
+      return ipcRenderer.invoke('managed-workspace', action);
     },
     downloadRecovery(): Promise<DownloadRecoveryInfo> {
       return ipcRenderer.invoke('browser-download-recovery');
@@ -958,8 +970,9 @@ const electronHandler = {
       return ipcRenderer.invoke('browser-download-thumbnail', id);
     },
     onDownloads(callback: (records: DownloadRecord[]) => void) {
-      const listener = (_event: IpcRendererEvent, records: DownloadRecord[]) =>
-        callback(records);
+      const listener = (_event: IpcRendererEvent, records: DownloadRecord[]) => {
+        if (Array.isArray(records)) callback(records);
+      };
       ipcRenderer.on('browser-downloads-changed', listener);
       return () =>
         ipcRenderer.removeListener('browser-downloads-changed', listener);
@@ -994,6 +1007,14 @@ const electronHandler = {
       };
       ipcRenderer.on('browser-ai-fill-form', listener);
       return () => ipcRenderer.removeListener('browser-ai-fill-form', listener);
+    },
+    onReadAloud(callback: (value: import('../browser/readAloud').ReadEvent) => void) {
+      const listener = (_event: IpcRendererEvent, value: import('../browser/readAloud').ReadEvent) => callback(value);
+      ipcRenderer.on('reader-state', listener);
+      return () => { ipcRenderer.removeListener('reader-state', listener); };
+    },
+    readerSpeech(token: string, request: {action: 'status'|'install'|'synthesize'|'stop'; text?:string; voice?:string; speed?:number}): ReturnType<typeof import('./naturalVoice').naturalVoice> {
+      return ipcRenderer.invoke('reader-speech', token, request);
     },
     onAISelection(callback: (text: string) => void) {
       const listener = (_event: IpcRendererEvent, text: unknown) => {

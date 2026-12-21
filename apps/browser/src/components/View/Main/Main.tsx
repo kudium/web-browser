@@ -1,3 +1,4 @@
+import { useReorderPresentation } from '../../../utils/hooks/useReorderPresentation';
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
 import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
@@ -138,6 +139,7 @@ import {
 import { GroupAccessGate } from '../../UI/GroupAccessGate';
 import {
   personalDataScope,
+  compareGroupTabs,
   groupKey,
   loginProfileKey,
   tabGroups as getTabGroups,
@@ -198,7 +200,9 @@ import {
   ARCHIVE_PAGE,
   adjacentSidebarPage,
 } from '../../../utils/sidebarNavigation';
-import { SidebarMediaWidget } from '../../UI/SidebarMediaWidget';
+import { MediaSession } from '../../UI/SidebarMediaWidget';
+import { SidebarReader } from '../../UI/SidebarReader';
+import { SidebarWidgets, type WidgetColumns } from '../../UI/SidebarWidgets';
 import { SidebarPager } from '../../UI/SidebarPager';
 import {
   moveGroupToFolder,
@@ -609,9 +613,9 @@ export function Main() {
   );
   const [spaceBackground, setSpaceBackground] = useState(true);
   const [showSpaceSuggestions, setShowSpaceSuggestions] = useState(true);
+  const [widgetColumns, setWidgetColumns] = useState<WidgetColumns|null>(null);
   const [favoritesLayout, setFavoritesLayout] = useState(defaultPreferences.favoritesLayout);
   const spaceDrag = useRef<string | undefined>(undefined);
-  const [spaceDrop, setSpaceDrop] = useState<string>();
   const [translucentChrome, setTranslucentChrome] = useState(true);
   const [translucentAI, setTranslucentAI] = useState(false);
   const [showExtensionIcons, setShowExtensionIcons] = useState(true);
@@ -3069,6 +3073,7 @@ export function Main() {
       (id) => appList.some((tab) => tab.id === id && !tab.archived)
     ));
   }, [appList, selected?.id, split]);
+  const reorderPreview = useReorderPresentation();
   const dragPreview = useRef<HTMLElement | undefined>(undefined);
   const previousTabBounds = useRef(new Map<string, DOMRect>());
   const tabMotion = useRef(new Map<string, Animation>());
@@ -3157,12 +3162,18 @@ export function Main() {
         : item.customName || states[item.id]?.title || item.name;
     document.body.appendChild(dragImage);
     dragPreview.current = dragImage;
-    event.dataTransfer.setDragImage(dragImage, 20, 18);
+    const handle = event.currentTarget as HTMLElement;
+    const row = axis === 'vertical' && !favoriteDrag.current
+      ? handle.closest<HTMLElement>('.sidebar-group') ?? handle
+      : handle;
+    if (row.offsetWidth && row.offsetHeight) reorderPreview.begin(event, row);
+    else event.dataTransfer.setDragImage?.(dragImage, 20, 18);
     dragMotionPending.current = true;
     setDragged({ id: item.id, axis });
     setMoveMessage('');
   };
   const finishDrag = () => {
+    reorderPreview.end();
     favoriteDrag.current = undefined;
     if (windowDrag.current) windowDrag.current.handled = true;
     dragPreview.current?.remove();
@@ -3364,11 +3375,13 @@ export function Main() {
   const reorderingFavorites = !!favoriteDrag.current &&
     (dropTarget === 'section-favorites' || !!dropTarget?.startsWith('favorite-'));
   const favoriteDestination = (event: DragEvent) => {
-    const row = (event.target as Element).closest<HTMLElement>('[data-favorite-key]');
+    const element = event.target as Element;
+    const row = element.closest<HTMLElement>('[data-favorite-key]') ??
+      element.closest('.favorite-row')?.querySelector<HTMLElement>('[data-favorite-key]');
     if (!row) return { key: favoriteItems.at(-1)?.key, after: true };
     const bounds = row.getBoundingClientRect();
     const vertical = row.closest('.favorites-space-layout')?.getAttribute('data-layout') === 'list';
-    return { key: row.dataset.favoriteKey, after: vertical
+    return { row, key: row.dataset.favoriteKey, after: vertical
       ? event.clientY >= bounds.top + bounds.height / 2
       : event.clientX >= bounds.left + bounds.width / 2 };
   };
@@ -3379,6 +3392,10 @@ export function Main() {
       }
       event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move';
       const target = favoriteDestination(event);
+      const tile = target.row;
+      if (tile && tile.closest('.favorites-space-layout')?.getAttribute('data-layout') === 'list')
+        reorderPreview.place(tile.closest<HTMLElement>('.favorite-row') || tile, target.after ? 'after' : 'before');
+      else reorderPreview.clear();
       setDropTarget(target.key && target.key !== favoriteDrag.current
         ? `favorite-${target.after ? 'after' : 'before'}:${target.key}` : 'section-favorites');
     },
@@ -3422,6 +3439,7 @@ export function Main() {
     target?: IApp,
     axis: 'vertical' | 'horizontal' = 'vertical',
     parentId?: string | null,
+    slot = (event.currentTarget as HTMLElement).dataset.reorderSlot,
   ) => {
     event.preventDefault();
     event.stopPropagation();
@@ -3461,7 +3479,8 @@ export function Main() {
           destination = setTabParent(apps, source.id, parentId);
         }
         AppManager.set(
-          reorderTabs(destination, source.id, target.id, movingGroup)
+          reorderTabs(destination, source.id, target.id, movingGroup,
+            slot === 'right' || slot === 'after' ? 'after' : 'before')
         );
       } else if (dragged.axis === 'horizontal' || target) {
         finishDrag();
@@ -3981,8 +4000,9 @@ export function Main() {
                       data-focus-color={!!itemFocusColor(tab, 'tab') || undefined}
                       data-shown={shownBeside.has(tab.id) || undefined}
                       draggable={!renameTarget}
-                      data-dragging={dragged?.id === tab.id || undefined}
+                      data-dragging={dragged?.axis === 'horizontal' && dragged.id === tab.id || undefined}
                       data-drop-target={dropTarget === tab.id || undefined}
+                      data-nest-target={dropTarget === 'nest:' + tab.id || undefined}
                       onDragStart={(event) => {
                         event.stopPropagation();
                         closePreview();
@@ -3996,15 +4016,30 @@ export function Main() {
                         ) {
                           event.preventDefault();
                           event.stopPropagation();
-                          setDropTarget(tab.id);
+                          const source = dragged?.axis === 'horizontal' &&
+                            groupPreviewTabs.find(candidate => candidate.id === dragged.id);
+                          if (source && source.id !== tab.id && parentId !== source.id) {
+                            const row = event.currentTarget;
+                            const bounds = row.getBoundingClientRect();
+                            const position = (event.clientY - bounds.top) / bounds.height;
+                            const nest = nestedLinkTabs && !parentId && position > .25 && position < .75;
+                            const block = branch.children.length
+                              ? row.closest<HTMLElement>('.folder-tab-branch') ?? row
+                              : row;
+                            if (nest || compareGroupTabs(source, tab)) reorderPreview.clear();
+                            else reorderPreview.place(block, position > .5 ? 'after' : 'before');
+                            setDropTarget(nest ? 'nest:' + tab.id : undefined);
+                          } else setDropTarget(tab.id);
                         }
                       }}
                       onDrop={(event) => {
                         const bounds = event.currentTarget.getBoundingClientRect();
                         const middle = event.clientY > bounds.top + bounds.height * .25 && event.clientY < bounds.bottom - bounds.height * .25;
-                        const destination = parentId || (branch.children.length || middle ? tab.id : null);
+                        const slot = event.currentTarget.dataset.reorderSlot ??
+                          (branch.children.length ? event.currentTarget.closest<HTMLElement>('.folder-tab-branch')?.dataset.reorderSlot : undefined);
+                        const destination = parentId || (!slot && (branch.children.length || middle) ? tab.id : null);
                         if (destination === dragged?.id) { event.preventDefault(); event.stopPropagation(); finishDrag(); return; }
-                        dropTab(event, tab, 'horizontal', nestedLinkTabs ? destination : undefined);
+                        dropTab(event, tab, 'horizontal', nestedLinkTabs ? destination : undefined, slot);
                       }}
                       onContextMenu={(event) => {
                         event.preventDefault();
@@ -4097,6 +4132,26 @@ export function Main() {
       <ContextMenu.Root key={item.id} menu={() => renderGroupMenu(item)} onOpenChange={setMenuOpen}>
         <div
           className="sidebar-group"
+          data-dragging={dragged?.axis === 'vertical' && dragged.id === item.id || undefined}
+          onDragOverCapture={event => {
+            if (dragged?.axis !== 'vertical' || item.favorite) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const block = event.currentTarget;
+            const header = block.querySelector('.sidebar-app-row')!.getBoundingClientRect();
+            reorderPreview.place(block, event.clientY > header.top + header.height / 2 ? 'after' : 'before');
+            setDropTarget(undefined);
+          }}
+          onDropCapture={event => {
+            if (dragged?.axis !== 'vertical' || item.favorite) return;
+            if (dragged.id === item.id) {
+              event.preventDefault();
+              event.stopPropagation();
+              finishDrag();
+              return;
+            }
+            dropTab(event, item);
+          }}
           onPointerEnter={() => groupExpansion.interact(item, true)}
           onPointerLeave={event => { if (!event.currentTarget.contains(document.activeElement)) groupExpansion.interact(item, false); }}
           onFocusCapture={() => groupExpansion.interact(item, true)}
@@ -4112,7 +4167,6 @@ export function Main() {
             <div
               className={item.favorite ? 'favorite-row' : 'sidebar-app-row'}
               data-tab-motion={`sidebar-${item.id}`}
-              data-dragging={dragged?.id === item.id || undefined}
               onMouseEnter={(event) => {
                 if (hasPreview && !(folderView && expanded) && !(hoverTabPreviews && singlePreviewTab) && !renaming && !dragged && !menuOpen && !quickAccessOpen)
                   preview.open({
@@ -4347,7 +4401,8 @@ export function Main() {
                         if (current && !current.archived) AppManager.update('id', id, { ...current, tabLinksCollapsed: collapsed });
                       }}
                       onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
-                      onDrop={event => dropTab(event, branch.tab, 'horizontal', branch.tab.id)}
+                      onDrop={event => dropTab(event, branch.tab, 'horizontal',
+                        event.currentTarget.dataset.reorderSlot ? null : branch.tab.id)}
                     />
                   ))}
                   <button
@@ -5251,7 +5306,7 @@ export function Main() {
                     }
                     data-shown={(split && shownTabs.has(item.id)) || undefined}
                     data-tab-motion={`horizontal-${item.id}`}
-                    data-dragging={dragged?.id === item.id || undefined}
+                    data-dragging={dragged?.axis === 'horizontal' && dragged.id === item.id || undefined}
                     draggable={!renaming}
                     onDragStart={(event) =>
                       startDrag(event, item, 'horizontal')
@@ -5264,7 +5319,14 @@ export function Main() {
                       ) {
                         event.preventDefault();
                         event.stopPropagation();
-                        setDropTarget(item.id);
+                        const source = dragged?.axis === 'horizontal' &&
+                          paneTabs.find(tab => tab.id === dragged.id);
+                        if (source && source.id !== item.id && !compareGroupTabs(source, item)) {
+                          const bounds = event.currentTarget.getBoundingClientRect();
+                          const right = event.clientX > bounds.left + bounds.width / 2;
+                          reorderPreview.place(event.currentTarget, right ? 'right' : 'left');
+                        }
+                        setDropTarget(source ? undefined : item.id);
                       }
                     }}
                     onDrop={(event) => dropTab(event, item, 'horizontal')}
@@ -5521,6 +5583,7 @@ export function Main() {
       </ContextMenu.Trigger>
     </ContextMenu.Root>
   );
+  const widgetTabs = appList.filter((tab) => !tab.archived && !lockedGroup(tab));
   return (
     <div
       onKeyDownCapture={(event) => {
@@ -5787,7 +5850,7 @@ export function Main() {
             <>
               {addressBarPlacement === 'sidebar' && renderAddressBar()}
               {titleLine && spaceSearchModes}
-              <FavoritesLayout enabled={!scopeActive && !compact} layout={favoritesLayout}
+              <FavoritesLayout onWidgetColumns={setWidgetColumns} enabled={!scopeActive && !compact} layout={favoritesLayout}
                 onChange={async layout => { await browser.preferences('update', { favoritesLayout: layout }); }}
                 onAutoSwitch={shown => {
                   if (favorites.length || favoriteTabs.length) void browser.favoritesLayoutSwitched(shown).catch(() => {});
@@ -5942,6 +6005,7 @@ export function Main() {
                               if (collectionDrag.id === folder.id) { setCollectionDrop(undefined); return; }
                               const bounds = event.currentTarget.querySelector('.folder-header')!.getBoundingClientRect();
                               const after = event.clientY > bounds.top + bounds.height / 2;
+                              reorderPreview.place(event.currentTarget, after ? 'after' : 'before');
                               setCollectionDrop(previous => previous?.id === folder.id && previous.after === after ? previous : { id: folder.id, after });
                               return;
                             }
@@ -5964,7 +6028,7 @@ export function Main() {
                                 const folders = reorderCollections(current.folders, collectionDrag.id, folder.id, event.clientY > bounds.top + bounds.height / 2);
                                 if (folders !== current.folders) SpaceManager.update(active.id, { folders });
                               }
-                              setCollectionDrag(undefined); setCollectionDrop(undefined);
+                              reorderPreview.end(); setCollectionDrag(undefined); setCollectionDrop(undefined);
                               return;
                             }
                             const apps = AppManager.getAll();
@@ -6105,10 +6169,11 @@ export function Main() {
                                   event.stopPropagation(); preview.close();
                                   event.dataTransfer.effectAllowed = 'move';
                                   event.dataTransfer.setData(COLLECTION_DRAG_MIME, `${active.id}:${folder.id}`);
+                                  reorderPreview.begin(event, event.currentTarget);
                                   setCollectionDrag({ id: folder.id, spaceId: active.id });
                                   setCollectionDrop(undefined);
                                 }}
-                                onDragEnd={() => { setCollectionDrag(undefined); setCollectionDrop(undefined); }}
+                                onDragEnd={() => { reorderPreview.end(); setCollectionDrag(undefined); setCollectionDrop(undefined); }}
                                 style={focusColorStyle(folder.focusColor)}
                                 data-background-color={!!focusColorStyle(folder.focusColor) || undefined}
                                 data-focused={!filteringGroups && focusedCollectionId === folder.id || undefined}
@@ -6414,15 +6479,15 @@ export function Main() {
           )}
         </SidebarPager>
         <AccountSyncPublisher tabs={appList} states={states} />
-        <AppUpdateBanner compact={compact && !sidebarOverlay.open} onWhatsNew={openDiscoveryLink} />
-        <SidebarMediaWidget
-          selectedId={selected?.id}
-          tabs={appList.filter((tab) => !tab.archived && !lockedGroup(tab))}
-          states={states}
-          onCommand={(request) => browser.command(request)}
-          onSelect={select}
-        />
-        {!windowWorkspace.state()?.private && <SuggestionsWidget expanded={showSpaceSuggestions} onHide={() => { void browser.preferences('update',{showSpaceSuggestions:false}).catch(error => setMoveMessage(String(error))); }}><ActionSuggestions scope={selected ? personalDataScope(selected) : undefined} groupId={selected ? groupKey(selected) : undefined} onMarketplace={() => openDiscoveryLink('https://browser.kudium.com/hooks')} /></SuggestionsWidget>}
+        <SidebarWidgets space={active.id} columns={widgetColumns} onError={setMoveMessage} items={{
+          updates: <AppUpdateBanner compact={compact && !sidebarOverlay.open} onWhatsNew={openDiscoveryLink} />,
+          reader: <SidebarReader tabs={widgetTabs} states={states} onSelect={select} />,
+          media: <MediaSession tabs={widgetTabs} selectedId={selected?.id} states={states}
+            onCommand={(request) => browser.command(request)} onSelect={select} />,
+          suggestions: !windowWorkspace.state()?.private && <SuggestionsWidget expanded={showSpaceSuggestions} onHide={() => {
+            void browser.preferences('update',{showSpaceSuggestions:false}).catch(error => setMoveMessage(String(error)));
+          }}><ActionSuggestions scope={selected ? personalDataScope(selected) : undefined} groupId={selected ? groupKey(selected) : undefined} onMarketplace={() => openDiscoveryLink('https://browser.kudium.com/hooks')} /></SuggestionsWidget>,
+        }} />
         <div
           className="sidebar-bottom"
           onContextMenu={(event) => {
@@ -6474,7 +6539,7 @@ export function Main() {
             role="group"
             aria-label="Custom spaces"
           >
-            {spaces.map((space) => (
+            {spaces.map((space, index) => (
               <Tooltip
                 collisionBoundary={sidebarBoundary}
                 collisionPadding={8}
@@ -6493,16 +6558,38 @@ export function Main() {
                       : undefined
                   }
                   draggable
-                  data-space-drop={spaceDrop === space.id || undefined}
-                  onDragStart={event => { event.stopPropagation(); spaceDrag.current = space.id; event.dataTransfer.setData('application/x-kudium-space', space.id); event.dataTransfer.effectAllowed = 'move'; }}
-                  onDragOver={event => { if (!spaceDrag.current || spaceDrag.current === space.id) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; setSpaceDrop(space.id); }}
+                  onDragStart={event => {
+                    event.stopPropagation();
+                    spaceDrag.current = space.id;
+                    event.dataTransfer.setData('application/x-kudium-space', space.id);
+                    event.dataTransfer.effectAllowed = 'move';
+                    reorderPreview.begin(event, event.currentTarget);
+                  }}
+                  onDragOver={event => {
+                    if (!spaceDrag.current || spaceDrag.current === space.id) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.dataTransfer.dropEffect = 'move';
+                    const from = spaces.findIndex(item => item.id === spaceDrag.current);
+                    const vertical = event.currentTarget.closest('.compact-sidebar');
+                    const forward = from < index;
+                    reorderPreview.place(
+                      event.currentTarget,
+                      vertical ? (forward ? 'after' : 'before') : (forward ? 'right' : 'left')
+                    );
+                  }}
                   onDrop={event => {
                     if (!spaceDrag.current) return;
-                    event.preventDefault(); event.stopPropagation();
+                    event.preventDefault();
+                    event.stopPropagation();
+                    reorderPreview.end();
                     SpaceManager.reorder(spaceDrag.current, space.id);
-                    spaceDrag.current = undefined; setSpaceDrop(undefined);
+                    spaceDrag.current = undefined;
                   }}
-                  onDragEnd={() => { spaceDrag.current = undefined; setSpaceDrop(undefined); }}
+                  onDragEnd={() => {
+                    reorderPreview.end();
+                    spaceDrag.current = undefined;
+                  }}
                   onKeyDown={event => {
                     if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
                     event.preventDefault();

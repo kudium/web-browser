@@ -445,7 +445,7 @@ export class AIScriptAPI {
           parseScriptSelector(args.target).kind !== 'ref'
             ? { selector: args.target }
             : await this.target(this.tab(args), args.target, args.frameId)),
-          ...(args.uploadIds !== undefined ? {uploadIds: args.uploadIds} : {paths: args.paths}),
+          ...(args.downloadId !== undefined ? {downloadId: args.downloadId, downloadTabId: args.downloadTabId} : args.uploadIds !== undefined ? {uploadIds: args.uploadIds} : {paths: args.paths}),
         });
       case 'handOff':
         return call('hand_off', {

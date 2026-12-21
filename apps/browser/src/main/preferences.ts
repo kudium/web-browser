@@ -1,3 +1,5 @@
+import { workspaceInfo, workspaceFolder, sharedFolder, changeWorkspaceOptions } from './kudiumWorkspace';
+import { isPrivateSession } from './privateSessions';
 import { validAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
 import { validateWorkspaceAppearance } from '../browser/workspaceAppearance';
 import { reportStorageFailure } from './storagePressureEvents';
@@ -433,6 +435,27 @@ export function registerPreferences(
       throw new Error('Untrusted request.');
     return owner;
   };
+  ipcMain.handle('managed-workspace', async (event, action: import('../browser/kudiumWorkspace').WorkspaceAction) => {
+    ownerOf(event);
+    if (isPrivateSession(event.sender.session)) throw new Error('Open Storage in a regular window.');
+    if (action === 'open') {
+      workspaceFolder(null,'Files');
+      sharedFolder();
+      const error = await shell.openPath((await workspaceInfo()).path);
+      if (error) throw new Error(error);
+    } else if (action === 'clear') {
+      const { clearWorkspaceDownloads } = await import('./downloads');
+      ownerOf(event);
+      await clearWorkspaceDownloads();
+    } else if (typeof action === 'object') changeWorkspaceOptions(action);
+    else if (action !== 'get' && action !== 'measure') throw new Error('Invalid workspace action.');
+    if (action === 'measure') {
+      const { workspaceGroupNames } = await import('./siteDeveloperLibrary');
+      ownerOf(event);
+      return workspaceInfo(true, workspaceGroupNames());
+    }
+    return workspaceInfo();
+  });
   ipcMain.handle('ai-open-preferences', (event) => {
     ownerOf(event);
     openPage?.('ai');

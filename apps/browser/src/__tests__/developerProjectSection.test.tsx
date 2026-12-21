@@ -456,3 +456,14 @@ it('opens knowledge in the existing file editor and repository URLs only after s
     rendered.unmount();
   } finally { files.mockRestore(); }
 });
+
+it('uses the existing project action for a managed folder without opening a picker',async()=>{
+  project.mockResolvedValue(null);
+  render(<Theme><DeveloperProjectSection sourceId="managed" active settingsOnly /></Theme>);
+  const workspace = await screen.findByRole('button',{name:'Use Kudium Workspace'});
+  project.mockResolvedValue({...linked,managed:true,name:'Kudium Workspace'});
+  fireEvent.click(workspace);
+  await screen.findByText('Kudium Workspace');
+  expect(project).toHaveBeenCalledWith('managed','workspace',undefined);
+  expect(project).not.toHaveBeenCalledWith('managed','link',undefined);
+});

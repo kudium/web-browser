@@ -88,3 +88,22 @@ test('two chats using one linked folder have separate credentials and cleanup', 
     b.dispose();
   }
 });
+
+(process.platform === 'darwin' ? test : test.skip)(
+  'managed T3 launcher enforces the chat boundary on forwarded file arguments',
+  () => {
+    const chat = path.join(root, 'chat');
+    fs.mkdirSync(chat);
+    fs.writeFileSync(path.join(chat, 'own'), 'ok');
+    fs.writeFileSync(path.join(root, 'other'), 'outside');
+    const launcher = t3ProjectMcp(chat, 'opencode', connection, '/bin/cat', true);
+    try {
+      expect(execFileSync(launcher.binary, ['own'], { encoding: 'utf8' })).toBe('ok');
+      expect(() => execFileSync(launcher.binary, ['../other'], { stdio: 'pipe' }))
+        .toThrow(/not permitted|denied/i);
+    } finally {
+      launcher.dispose();
+    }
+    expect(fs.existsSync(launcher.binary)).toBe(false);
+  },
+);

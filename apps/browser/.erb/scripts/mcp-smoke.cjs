@@ -218,7 +218,7 @@ const views = new Map();
     console.log('PASS: native MCP upload, remembered consent, Ask-first review, Full access direct and button-opened uploads without approval.');app.exit(0);return;
   }
   if(process.argv.includes('--ai-downloads-only')) {
-    await require('./ai-download-acceptance.cjs')({client,host,first,url,root,content,downloadManager});
+    await require('./ai-download-acceptance.cjs')({client,host,first,url,root,content,downloadManager,tabs,views});
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
   }

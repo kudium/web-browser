@@ -61,7 +61,7 @@ import { StorageSettings } from './StorageSettings';
 
 // Add a navigation entry here and preference controls in browser/preferences.ts.
 const sections = [
-  { id: 'storage', title: 'Storage', icon: Database, description: 'Measure website storage, review shared browser profiles, and clear cached files or site data.' },
+  { id: 'storage', title: 'Storage', icon: Database, description: 'Manage Kudium Workspace, AI downloads, browser profiles and website storage.' },
   {id: 'routing', title: 'Link routing', icon: Globe, description: 'Open links from other apps in a chosen Space or group login.'},
   {
     id: 'updates',

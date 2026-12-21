@@ -512,3 +512,19 @@ test('long selections remain available for Today and current editors offer conte
     ).submenu[2].label,
   ).toBe('Append to current to-do list');
 });
+
+test('reading stays lazy, respects the selected passage and skips editable fields', () => {
+  const readAloud = jest.fn();
+  const read = (params: Partial<ContextMenuParams>) =>
+    menu(params, [], undefined, undefined, { readAloud })
+      .find((entry: MenuItem) => /^Read (page|selection)$/.test(entry.label));
+  const page = read({});
+  const selection = read({ selectionText: '  just this sentence  ', linkURL:'https://example.org' });
+  expect(readAloud).not.toHaveBeenCalled();
+  expect(page.label).toBe('Read page');
+  expect(selection.label).toBe('Read selection');
+  page.click();
+  selection.click();
+  expect(readAloud.mock.calls).toEqual([[''], ['just this sentence']]);
+  expect(read({ isEditable:true, editFlags:{} as ContextMenuParams['editFlags'], selectionText:'private draft' })).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { naturalVoice } from './naturalVoice';
 import { runtimePreload } from './runtimePreloads';
 import {hookPanelVisualStyle,onHookVisualsChanged} from './hookVisuals';
 import {
@@ -86,6 +87,12 @@ function initialize() {
         'This hook panel is no longer available in the selected group.',
       );
     panelJSON(request);
+    if (request?.kind === 'speech') {
+      const active = () => views.get(event.sender) === e && available(e) &&
+        !e.refreshing && !!e.view?.getVisible();
+      if (!active()) throw new Error('Open the hook panel to use natural speech.');
+      return naturalVoice(e.binding.owner, request, active);
+    }
     if (request?.kind === 'link') {
       if (typeof request.url !== 'string' || !/^https?:\/\//i.test(request.url))
         throw new Error('Only website links may open from a hook panel.');

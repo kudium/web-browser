@@ -1,3 +1,4 @@
+import { useReorderPresentation } from '../../utils/hooks/useReorderPresentation';
 import { useState } from 'react';
 import { TextField } from '@radix-ui/themes';
 import {
@@ -51,6 +52,7 @@ export function NotesHistoryList({
   const [editing, setEditing] = useState<string>();
   const todayShortcut = shortcutPresentation(useShortcutBinding('today-todos'));
   const [name, setName] = useState('');
+  const reorderPreview = useReorderPresentation();
   const [dragging, setDragging] = useState<string>();
   const rename = (note: VaultSummary) => {
     setName(note.title);
@@ -166,6 +168,7 @@ export function NotesHistoryList({
               }`}
               draggable={!busy && !searching && editing !== note.id}
               onDragStart={(event) => {
+                reorderPreview.begin(event, event.currentTarget);
                 setDragging(note.id);
                 event.dataTransfer.setData(
                   'application/x-kudiumbrowser-note',
@@ -174,12 +177,17 @@ export function NotesHistoryList({
                 event.dataTransfer.effectAllowed = 'move';
                 event.stopPropagation();
               }}
-              onDragEnd={() => setDragging(undefined)}
+              onDragEnd={() => { reorderPreview.end(); setDragging(undefined); }}
               onDragOver={(event) => {
                 if (dragging && !busy && !searching) {
                   event.preventDefault();
                   event.stopPropagation();
                   event.dataTransfer.dropEffect = 'move';
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  reorderPreview.place(
+                    event.currentTarget,
+                    event.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+                  );
                 }
               }}
               onDrop={(event) => {
@@ -188,6 +196,7 @@ export function NotesHistoryList({
                 event.preventDefault();
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
+                reorderPreview.end();
                 const remaining = notes.filter((item) => item.id !== dragging);
                 const target = remaining.findIndex(
                   (item) => item.id === note.id,

@@ -1,4 +1,5 @@
 import { developerProjectStore } from '../../browser/developerProjectStore';
+import { browserWorkspaceId, engineWorkspaceMismatch } from '../../browser/aiEngines';
 import { AIEngineProjectNotice, useAIEngineProject } from './AIEngineProjectNotice';
 import { type PanelDockPosition } from '../../utils/panelDock';
 import { AIActivityLog } from './AIActivityLog';
@@ -42,6 +43,7 @@ import type { AIContextWindow } from '../../browser/aiContextWindow';
 import { SidebarPanelHost } from './SidebarPanelHost';
 import type { RecentTabsSource } from './RecentTabsPanel';
 import { AssistantPageHeader } from './AssistantPageHeader';
+import { ChatDictation } from './ChatDictation';
 import { AIComposerSuggestions } from './AIComposerSuggestions';
 import { useProjectFileSuggestions } from '../../utils/hooks/useProjectFileSuggestions';
 import { AISkill, skillCommands } from '../../browser/aiSkills';
@@ -233,6 +235,7 @@ export function AISidebar({
   });
   const [storedGroups, setGroups] = useState<AIGroup[]>([]);
   const [groupId, setGroupId] = useState<string | null>(null);
+  const [scopeReady, setScopeReady] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [cursor, setCursor] = useState(0);
@@ -379,10 +382,9 @@ export function AISidebar({
   const [connecting, setConnecting] = useState(true);
   const taskInput = useRef<HTMLTextAreaElement>(null);
   const showError = useCallback((reason: Error) => {
-    const missing = /No handler registered|Cannot read properties/.test(
-      reason.message
-    );
-    setUnavailable(missing);
+    const missing = /No handler registered for ['"]ai-(settings|run)['"]/.test(reason.message);
+    // A missing optional IPC handler does not mean the chat service is down.
+    if (missing) setUnavailable(true);
     setError(
       missing
         ? 'Restart Kudium Browser to connect the AI service.'
@@ -419,6 +421,7 @@ export function AISidebar({
           if (mounted) {
             setGroups(value.groups);
             setGroupId(value.groupId);
+            setScopeReady(true);
           }
           return undefined;
         })
@@ -439,22 +442,6 @@ export function AISidebar({
       scopeOff?.();
     };
   }, [showError]);
-  useEffect(() => {
-    let mounted = true;
-    setModels([]);
-    if (aiConnected && window.electron.ai.models) {
-      window.electron.ai
-        .models(engine !== 'direct' ? {engine} : undefined)
-        .then((value) => {
-          if (mounted) setModels(value);
-          return undefined;
-        })
-        .catch(() => {});
-    }
-    return () => {
-      mounted = false;
-    };
-  }, [settings.endpoint, engine, aiConnected]);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const slash = slashDismissed
     ? null
@@ -473,7 +460,36 @@ export function AISidebar({
     projectGroup?.tabs.find((tab) => tab.id === (focusedTabId || activeTabId))
       ?.id || projectGroup?.tabs[0]?.id;
   const engineProject = useAIEngineProject(groupId === null ? undefined : projectSourceId, pageOpen('assistant'));
-  const engineProjectBlocked = engine !== 'direct' && (groupId === null || engineProject.loading || !engineProject.project?.available || !!chatState?.engineProject && (chatState.engineProject.groupId !== groupId || chatState.engineProject.root !== engineProject.project.path));
+  const modelScope = engine === 'direct' ? undefined : engineProject.project?.path || groupId;
+  useEffect(() => {
+    let mounted = true;
+    setModels([]);
+    if (aiConnected && window.electron.ai.models) {
+      window.electron.ai
+        .models(engine !== 'direct' ? {engine} : undefined)
+        .then((value) => {
+          if (mounted) setModels(value);
+          return undefined;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [settings.endpoint, engine, aiConnected, modelScope, permissions.effectiveMode]);
+  const boundProject = chatState?.engineProject;
+  // The group is known even while Developer loads the folder metadata.
+  // Main validates the actual folder and binding for every submission.
+  const chatScope = boundProject?.groupId ?? chatState?.workspaceScope;
+  const switchWorkspace = engine !== 'direct' && !!chatScope &&
+    chatScope !== (groupId ?? browserWorkspaceId);
+  const folderMismatch = !engineProject.loading && !engineProject.error &&
+    engineWorkspaceMismatch(boundProject, groupId, engineProject.project);
+  const engineProjectBlocked = engine !== 'direct' &&
+    (switchWorkspace || folderMismatch || engineProject.project?.available === false);
+  const workspaceReason = switchWorkspace
+    ? 'Opening workspace…'
+    : 'Restore the linked folder to continue this chat.';
   let projectQuery = slash?.[1];
   try {
     if (projectQuery !== undefined) projectQuery = decodeURI(projectQuery);
@@ -809,6 +825,20 @@ export function AISidebar({
       setChangingChat(false);
     }
   };
+  const openingWorkspace = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!switchWorkspace) {
+      openingWorkspace.current = undefined;
+      return;
+    }
+    if (!scopeReady || !chatState || changingChat || busy || attaching ||
+        queue.messages.length || feedbackId || !pageOpen('assistant')) return;
+    const key = JSON.stringify([chatState.selectedId, groupId]);
+    if (openingWorkspace.current === key) return;
+    openingWorkspace.current = key;
+    void changeChat({ action: 'workspace', id: chatState.selectedId, groupId });
+  }, [switchWorkspace, scopeReady, chatState?.selectedId, groupId, changingChat,
+    busy, attaching, queue.messages.length, feedbackId, pane]);
   const handledFocusChat = useRef<number | undefined>(undefined);
   useEffect(() => {
     const id = menuPaneRequest?.conversationId;
@@ -1251,6 +1281,8 @@ export function AISidebar({
   );
   const activeContextGroupId = activeContextGroup?.id;
   const activeChatId = chatState?.selectedId;
+  // A tab can provide context without changing the engine's working directory.
+  const engineScope = engine === 'direct' ? undefined : groupId;
   const autoContext = useRef<{ chatId: string; tabId: string } | undefined>(undefined);
   const freshChat =
     !!chatState &&
@@ -1261,6 +1293,8 @@ export function AISidebar({
     !changingChat;
   useEffect(() => {
     if (
+      connecting ||
+      !scopeReady ||
       !freshChat ||
       !activeChatId ||
       !activeContextGroupId ||
@@ -1270,6 +1304,16 @@ export function AISidebar({
       return undefined;
     const chatId = activeChatId;
     const tabId = activeContextTabId;
+    if (engineScope && engineScope !== activeContextGroupId) {
+      const previous = autoContext.current;
+      if (previous?.chatId === chatId) {
+        autoContext.current = undefined;
+        setContexts(current => current.filter(ref =>
+          ref.kind !== 'tab' || ref.id !== previous.tabId || ref.groupId === engineScope
+        ));
+      }
+      return undefined;
+    }
     if (
       autoContext.current?.chatId === chatId &&
       autoContext.current.tabId === tabId
@@ -1279,10 +1323,12 @@ export function AISidebar({
     const previous = autoContext.current;
     const assign = async () => {
       try {
-        const value = await window.electron.ai.groups(activeContextGroupId);
-        if (cancelled) return;
-        setGroupId(value.groupId);
-        setGroups(value.groups);
+        if (engineScope === undefined) {
+          const value = await window.electron.ai.groups(activeContextGroupId);
+          if (cancelled) return;
+          setGroupId(value.groupId);
+          setGroups(value.groups);
+        }
         const tab = await window.electron.ai.attachContext({
           kind: 'tab',
           id: tabId,
@@ -1311,6 +1357,9 @@ export function AISidebar({
       cancelled = true;
     };
   }, [
+    connecting,
+    scopeReady,
+    engineScope,
     freshChat,
     activeChatId,
     activeContextGroupId,
@@ -1399,7 +1448,7 @@ export function AISidebar({
       ? contexts[0].groupId
       : 'all';
   const submit = async () => {
-    if (submitting.current) return;
+    if (submitting.current || taskInput.current?.form?.querySelector('.chat-dictation[data-active]')) return;
     if (feedbackId) {
       if (!prompt.trim() || changingChat) return;
       const answer = prompt.trim();
@@ -2075,11 +2124,16 @@ export function AISidebar({
                 {notice}
               </p>
             )}
-            {error && !unavailable && (
+            {error && (
               <div className="ai-error" role="alert">
                 <span>{error}</span>
                 <StorageRecoveryAction message={error} />
-                {resumable && (
+                {unavailable && (
+                  <button type="button" className="ai-error-retry" onClick={() => void connect()}>
+                    Reconnect
+                  </button>
+                )}
+                {!unavailable && resumable && (
                   <button
                     type="button"
                     className="ai-error-retry"
@@ -2168,7 +2222,7 @@ export function AISidebar({
               </details>
             </div>
           )}
-          {<AIEngineProjectNotice breadcrumb sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
+          {<AIEngineProjectNotice breadcrumb onOpenError={showError} sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
           <form
             className={`ai-composer${!feedbackId && engine !== 'direct' ? ' ai-composer-project' : ''}${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
             onSubmit={(event) => {
@@ -2195,6 +2249,9 @@ export function AISidebar({
                     requestAnimationFrame(() => taskInput.current?.focus());
                   }} />}
               </div>
+            )}
+            {!feedbackId && engineProjectBlocked && !switchWorkspace && (
+              <div className="ai-scope-notice" role="status">{workspaceReason}</div>
             )}
             {(blockedMention || blockedContext) && (
               <div className="ai-scope-notice">
@@ -2372,7 +2429,6 @@ export function AISidebar({
               placeholder={
                 (feedbackId && 'Reply to the question…') ||
                 (busy && 'Write a message to queue…') ||
-                (engineProjectBlocked && 'Choose a group and link its project folder…') ||
                 'Ask anything, / for skills or files, @ for tabs…'
               }
               value={prompt}
@@ -2645,9 +2701,11 @@ export function AISidebar({
                     detail: {
                       ask: 'Review every action',
                       standard: 'Read freely, review interactions',
-                      full: 'Approve supported actions in scope',
+                      full: engine === 'direct' ? 'Approve supported actions in scope' : 'Allow tools outside the workspace',
                     }[mode.id],
-                    hint: mode.detail,
+                    hint: mode.id === 'full' && engine !== 'direct'
+                      ? 'Use the engine’s sign-in and allow its tools to access files and run commands with your Mac permissions.'
+                      : mode.detail,
                   }))}
                   value={permissions.effectiveMode}
                   onChange={changePermissions}
@@ -2723,6 +2781,12 @@ export function AISidebar({
                   </>}
                 />
               )}
+            {window.electron.supportsDictation && !changingChat &&
+              (isAssistantPanelFloating('assistant') || (visible && pageOpen('assistant'))) &&
+              <ChatDictation key={JSON.stringify([activeChatId, feedbackId, engine, groupId])} fail={setError} append={text => {
+                setPrompt(previous => [previous, text].filter(Boolean).join(' ').slice(0,12000));
+                taskInput.current?.focus();
+              }} />}
               <span className="ai-composer-state" role="status">
                 {attaching && 'Adding…'}
                 {!attaching &&
@@ -2750,6 +2814,8 @@ export function AISidebar({
                 title={
                   feedbackId
                     ? 'Send reply'
+                    : engineProjectBlocked
+                    ? workspaceReason
                     : busy
                     ? 'Queue message'
                     : 'Send task'

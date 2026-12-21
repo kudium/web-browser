@@ -115,6 +115,17 @@ picker. This uses the selected tab's login session, existing action reviews and
 a dedicated file workspace. See [AI-managed downloads](specs/download-library.md#ai-managed-downloads)
 for supported formats and boundaries.
 
+## Managed workspace files
+
+Use `project_files` with a relative path and `fileRequest.workspace` set to
+`current` for the active scope's Files folder, `group` with a specific tab ID for
+that group's Files folder, or `shared` for Shared. Use `temporary` only within a
+running built-in task for intermediate files. These expire on completion or Stop.
+Omitting workspace retains the linked project route for an explicitly selected
+project. Scope, group locks, relay permissions and file review still apply.
+Managed folders expose file operations only. Terminal and script operations
+require an externally linked project.
+
 ## Concurrent agents and page activity
 
 Internal conversations and distinct authenticated MCP sessions can work on

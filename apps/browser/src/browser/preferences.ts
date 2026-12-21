@@ -195,7 +195,7 @@ export const preferenceControls: PreferenceControl[] = [
     section: 'privacy',
     title: 'Keep system space records',
     description:
-      'Automatically remove older Downloads, History, and Archive entries. Downloaded files, active downloads, protected groups, and website logins are kept.',
+      'Automatically remove older Downloads, History, and Archive entries. Your files, active downloads, protected groups, and website logins are kept. AI downloads expire separately under Storage.',
     kind: 'select',
     options: [
       { label: '14 days', value: 14 },

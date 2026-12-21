@@ -65,6 +65,16 @@ it('persists completed history and clears records without deleting files or acti
         fs.readFileSync(path.join(directory, 'download-history.json'), 'utf8'),
       ),
     ).toHaveLength(2);
+    const openDocument = jest.fn();
+    const trusted = jest.fn(() => true);
+    registerDownloadLibrary(jest.fn(), trusted, openDocument);
+    const handler = (ipcMain.handle as jest.Mock).mock.calls.find(
+      ([channel]) => channel === 'browser-downloads',
+    )[1];
+    const frame = {};
+    const event = { sender: { mainFrame: frame, session }, senderFrame: frame };
+    await expect(handler(event, 'open-browser', record.id)).resolves.toEqual(history);
+    expect(openDocument).toHaveBeenCalledWith(new URL('file://' + record.path).href);
     await performDownloadAction('open-file', record.id);
     expect(shell.openPath).toHaveBeenCalledWith(record.path);
     expect(await performDownloadAction('open-browser', record.id)).toEqual({url: new URL('file://' + record.path).href});
@@ -112,10 +122,8 @@ it('persists completed history and clears records without deleting files or acti
     await performDownloadAction('clear');
     expect(getDownloadHistory()).toHaveLength(1);
     expect(fs.readFileSync(record.path, 'utf8')).toBe('download');
-    registerDownloadLibrary(jest.fn(), () => false);
-    const handler = (ipcMain.handle as jest.Mock).mock.calls.find(
-      ([channel]) => channel === 'browser-downloads',
-    )[1];
+    trusted.mockReturnValue(false);
+    await expect(handler(event, 'clear')).rejects.toThrow('Untrusted');
     await expect(
       handler({ sender: { mainFrame: {} }, senderFrame: {} }, 'clear'),
     ).rejects.toThrow('Untrusted');
@@ -595,6 +603,46 @@ it('offers byte-range resume only for an unchanged partial file and refuses a re
       isolated.getDownloadHistory().find((entry) => entry.id === record.id)!
         .resumable,
     ).toBe(false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('expires only old AI outputs and clears remaining AI files without deleting user files', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-cleanup-'));
+  (app.getPath as jest.Mock).mockReturnValue(directory);
+  try {
+    const now = Date.now();
+    const cutoff = now - 7 * 86400000;
+    const rows = ['old', 'recent', 'user', 'missing', 'changed'].map(id => {
+      const folder = id === 'user' ? directory :
+        path.join(directory, 'ai-downloads', 'item-' + id);
+      fs.mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, id + '.txt');
+      if (id !== 'missing') {
+        fs.writeFileSync(file, 'data');
+        const modified = new Date(id === 'changed' ? now + 10000 : cutoff);
+        fs.utimesSync(file, modified, modified);
+      }
+      return {
+        id, name: path.basename(file), path: file, mime: 'text/plain',
+        startedAt: cutoff - 1000, endedAt: id === 'recent' || id === 'changed' ? now : cutoff,
+        receivedBytes: 4, totalBytes: 4, state: 'completed', aiManaged: id !== 'user',
+      };
+    });
+    fs.writeFileSync(path.join(directory, 'download-history.json'), JSON.stringify(rows));
+    let library!: typeof import('../main/downloads');
+    jest.isolateModules(() => { library = require('../main/downloads'); });
+    await library.expireAIDownloads(now);
+    expect(fs.existsSync(path.dirname(rows[0].path))).toBe(false);
+    expect(library.getDownloadHistory().map(row => row.id)).toEqual(['recent', 'user', 'changed']);
+    await expect(library.performDownloadAction('clear')).rejects.toThrow('Some AI files');
+    expect(fs.existsSync(path.dirname(rows[1].path))).toBe(false);
+    expect(fs.readFileSync(rows[2].path, 'utf8')).toBe('data');
+    expect(fs.readFileSync(rows[4].path, 'utf8')).toBe('data');
+    expect(library.getDownloadHistory().map(row => row.id)).toEqual(['changed']);
+    fs.unlinkSync(rows[4].path);
+    await expect(library.performDownloadAction('clear')).resolves.toEqual([]);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

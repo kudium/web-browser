@@ -9,7 +9,7 @@ import { Folder } from 'lucide-react';
 import { developerProjectStore } from '../../browser/developerProjectStore';
 import { projectErrorMessage } from '../../browser/developerProject';
 import {
-  sameAIEngineProject,
+  engineWorkspaceMismatch,
   type AIEngineProject,
 } from '../../browser/aiEngines';
 
@@ -37,6 +37,7 @@ export function AIEngineProjectNotice({
   binding,
   disabled,
   onChooseGroup,
+  onOpenError,
   breadcrumb = false,
 }: {
   sourceId?: string;
@@ -46,6 +47,7 @@ export function AIEngineProjectNotice({
   binding?: AIEngineProject;
   disabled: boolean;
   onChooseGroup?: (link: boolean) => void;
+  onOpenError?: (error: Error) => void;
   breadcrumb?: boolean;
 }) {
   const [busy, setBusy] = useState(false),
@@ -58,43 +60,61 @@ export function AIEngineProjectNotice({
     return () => {
       revision.current++;
     };
-  }, [sourceId]);
+  }, [sourceId, groupId, snapshot.project?.path]);
   const project = snapshot.project;
-  const mismatch =
-    project &&
-    binding &&
-    !sameAIEngineProject(binding, {
-      groupId: groupId || '',
-      root: project.path,
-      name: project.name,
-    });
-  const link = async () => {
-    if (!sourceId || busy) return;
+  const mismatch = engineWorkspaceMismatch(binding, groupId, project);
+  const workspace = breadcrumb && !mismatch && (groupId === null || (!project && !snapshot.loading && !snapshot.error));
+  const [workspacePath, setWorkspacePath] = useState('');
+  useEffect(() => {
+    if (!workspace || !window.electron.browser?.managedWorkspace) return;
+    let current = true;
+    window.electron.browser.managedWorkspace('get').then(info => {
+      if (current) setWorkspacePath(info.path);
+    }).catch(() => { if (current) setWorkspacePath(''); });
+    return () => { current = false; };
+  }, [workspace]);
+  const perform = async (action: 'link' | 'folder' | 'workspace') => {
+    if (busy) return;
     const version = revision.current;
     setBusy(true);
     setError('');
     try {
+      if (action === 'workspace') {
+        await window.electron.browser.managedWorkspace('open');
+        return;
+      }
+      if (!sourceId) return;
       const result = await window.electron.siteDeveloper.project(
         sourceId,
-        'link',
+        action,
       );
-      if (version === revision.current && result)
-        developerProjectStore.set(sourceId, result);
+      if (version !== revision.current) return;
+      if (action === 'link' && result) developerProjectStore.set(sourceId, result);
+      if (action === 'folder' && !result)
+        throw new Error('This project folder is no longer linked.');
     } catch (reason) {
-      if (version === revision.current) setError(projectErrorMessage(reason));
+      if (version !== revision.current) return;
+      const message = projectErrorMessage(reason);
+      if (action !== 'link') onOpenError?.(new Error(message));
+      else setError(message);
     } finally {
       if (version === revision.current) setBusy(false);
     }
   };
   if (breadcrumb) {
+    const linked = groupId !== null && sourceId && project?.available && !mismatch;
     const parts =
       project?.breadcrumbs?.slice(-2).map((part) => part.name) || [];
     const label =
       project?.available && groupId !== null
-        ? parts.length
-          ? parts.join(' / ')
-          : project.name
-        : 'Link folder';
+        ? project.managed
+          ? 'Kudium Workspace'
+          : parts.length
+            ? parts.join(' / ')
+            : project.name
+        : project
+          ? 'Folder unavailable'
+          : 'Kudium Workspace';
     return (
       <div
         className="ai-project-breadcrumb"
@@ -102,11 +122,10 @@ export function AIEngineProjectNotice({
       >
         <button
           type="button"
-          disabled={disabled}
-          title={project?.path || 'Choose a group and link a project folder'}
-          onClick={() =>
-            onChooseGroup?.(!project?.available || groupId === null)
-          }
+          disabled={busy || (!linked && !workspace && disabled)}
+          aria-label={linked || workspace ? `Open ${label} in Finder` : undefined}
+          title={linked ? project.path : workspace ? workspacePath || 'Open Kudium Workspace in Finder' : 'Choose a group or link a folder'}
+          onClick={() => linked ? perform('folder') : workspace ? perform('workspace') : onChooseGroup?.(false)}
         >
           <Folder size={12} />
           <span>{mismatch ? `Chat uses ${binding!.name}` : label}</span>
@@ -126,7 +145,7 @@ export function AIEngineProjectNotice({
           title={
             mismatch
               ? 'Select the original group and folder, or start a new chat.'
-              : project?.path || `Link a project folder to use ${engineName}.`
+              : project?.path || 'Kudium manages this folder automatically.'
           }
         >
           {snapshot.loading && groupId !== null
@@ -137,9 +156,7 @@ export function AIEngineProjectNotice({
                 ? project.name
                 : project && groupId !== null
                   ? 'Folder unavailable'
-                  : groupId === null
-                    ? 'Choose a group'
-                    : 'Project required'}
+                  : 'Kudium Workspace'}
         </span>
         {!!(error || snapshot.error) && (
           <small role="alert">
@@ -166,7 +183,7 @@ export function AIEngineProjectNotice({
           onClick={() =>
             groupId === null || mismatch
               ? onChooseGroup?.(groupId === null)
-              : link()
+              : perform('link')
           }
         >
           {busy

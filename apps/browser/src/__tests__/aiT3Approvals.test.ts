@@ -20,7 +20,7 @@ test('chooses the session-only allow, never the permanent one', () => {
 });
 
 test("Kudium's own tools are answered without a second prompt", () => {
-  for (const server of ['kudium-browser', 'kudiumbrowser'])
+  for (const server of ['kudium-browser', 'kudiumbrowser', 'kudium-chat'])
     expect(automaticT3Decision(approval(`Allow the ${server} MCP server to run tool "close_tab"?`), false)).toBe('acceptForSession');
   expect(isKudiumToolApproval('Allow the kudium-browser MCP server to run tool "not_a_kudium_tool"?')).toBe(false);
   expect(automaticT3Decision(approval('Allow the github MCP server to run tool "close_tab"?'), false)).toBeUndefined();

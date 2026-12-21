@@ -8,6 +8,9 @@ const fs = require('node:fs'),
   assert = require('node:assert/strict');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-t3-chat-'));
 app.setPath('userData', root);
+const browserWide = process.argv.includes('--browser-wide');
+const managedGroup = process.argv.includes('--managed-group');
+const managed = browserWide || managedGroup || process.argv.includes('--unlinked-group');
 let host, view, dispose, modelServer;
 (async () => {
   await app.whenReady();
@@ -81,13 +84,23 @@ let host, view, dispose, modelServer;
           requestId: f.id,
           exit: { _tag: 'Success', value },
         });
+      if (f.tag === 'projects.mutate') {
+        assert(managed);
+        assert.equal(p.type, 'project.create');
+        assert(p.workspaceRoot.includes(path.join('Kudium Workspace',browserWide ? 'Browser' : 'Groups')));
+        reply({});
+        return;
+      }
+      if (f.tag === 'orchestration.launchThread' && managed)
+        assert.equal(p.runtimeMode, 'full-access');
       if (f.tag === 'server.getConfig') {
         reply({
           settings: {
             providerInstances: {
               fixture: {
                 driver: 'codex',
-                config: { binaryPath: fakeProvider },
+                environment: managed ? [{ name: 'OPENAI_API_KEY', value: 'synthetic-test-only' }] : [],
+                config: { binaryPath: managed ? '/bin/echo' : fakeProvider },
               },
             },
           },
@@ -115,16 +128,23 @@ let host, view, dispose, modelServer;
             .execFileSync(mutation.instance.config.binaryPath, ['--fixture'], {
               encoding: 'utf8',
             })
-            .split('\n');
+            .trim().split(managed ? / -c | --fixture/ : '\n');
+          if (managed) {
+            assert.equal(mutation.instance.environment[0].name, 'OPENAI_API_KEY');
+            assert(!argv.some(arg => arg.includes('model_providers.kudium=')));
+            assert(!argv.join(' ').includes('synthetic-test-only'));
+            assert(!argv.some(arg => arg.endsWith('sandbox_mode="read-only"')));
+            assert(argv.some(arg => arg.includes('trust_level="trusted"')));
+          }
           const url = JSON.parse(
             argv
-              .find((x) => x.startsWith('mcp_servers.kudium-browser.url='))
+              .find((x) => x.startsWith('mcp_servers.kudium-chat.url='))
               .split('=')
               .slice(1)
               .join('='),
           );
           const header = argv.find((x) =>
-            x.startsWith('mcp_servers.kudium-browser.http_headers='),
+            x.startsWith('mcp_servers.kudium-chat.http_headers='),
           );
           const authorization = JSON.parse(
             header.match(/"Authorization"=("[^"\n]*")/)[1],
@@ -212,6 +232,46 @@ let host, view, dispose, modelServer;
               arguments: {},
             });
             assert(JSON.stringify(tabs).includes('fixture-tab'));
+            if (managed) {
+              const files = await client.callTool({
+                name: 'project_files',
+                arguments: {fileRequest:{workspace:'current',action:'list',path:''}},
+              });
+              assert(!files.isError, JSON.stringify(files));
+              if (browserWide && !slow) {
+                const groupRequest = {name:'project_files',arguments:{tabId:'fixture-tab',fileRequest:{workspace:'group',action:'list',path:''}}};
+                main.changeWorkspaceOptions({groupAccess:'off'});
+                const denied = await client.callTool(groupRequest);
+                assert(denied.isError && JSON.stringify(denied).includes('group file access is off'),JSON.stringify(denied));
+                main.changeWorkspaceOptions({groupAccess:'ask'});
+                app.once('browser-window-created', (_, modal) => {
+                  assert.equal(modal.getParentWindow(), host);
+                  modal.webContents.once('did-finish-load', async () => {
+                    const confirmed = await modal.webContents.executeJavaScript(`
+                      (() => {
+                        const button = document.querySelector('button[data-response="1"]');
+                        if (!button || button.textContent.trim() !== 'Allow' || !document.body.innerText.includes('Read project folder')) return false;
+                        button.click();
+                        return true;
+                      })()`);
+                    assert(confirmed);
+                    reviews++;
+                  });
+                });
+                const approved = await client.callTool(groupRequest);
+                assert(!approved.isError,JSON.stringify(approved));
+              }
+              const temp = await client.callTool({
+                name:'project_files',
+                arguments:{fileRequest:{workspace:'temporary',action:'list',path:''}},
+              });
+              assert(!temp.isError,JSON.stringify(temp));
+              const outside = await client.callTool({
+                name: 'project_files',
+                arguments: {fileRequest:{workspace:'current',action:'list',path:'..'}},
+              });
+              assert(outside.isError);
+            }
             const page = await client.callTool({
               name: 'read_page',
               arguments: { tabId: 'fixture-tab' },
@@ -255,7 +315,7 @@ let host, view, dispose, modelServer;
   await require('esbuild').build({
     stdin: {
       contents:
-        "export * from './src/main/ai';export {registerSiteDeveloperLibrary} from './src/main/siteDeveloperLibrary';export {linkProjectFolder} from './src/main/developerProject';",
+        "export {changeWorkspaceOptions} from './src/main/kudiumWorkspace';export * from './src/main/ai';export {registerSiteDeveloperLibrary} from './src/main/siteDeveloperLibrary';export {linkProjectFolder} from './src/main/developerProject';",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -318,7 +378,13 @@ let host, view, dispose, modelServer;
     () => [tab],
     (id) => (id === tab.id ? view.webContents : undefined),
   );
-  main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
+  if (managedGroup) {
+    const invoke = require('electron').ipcMain._invokeHandlers.get('site-developer-project');
+    const result = await invoke({sender:host.webContents,senderFrame:host.webContents.mainFrame},tab.id,'workspace');
+    assert(result.managed && result.available);
+    assert.equal(path.basename(result.path),'Files');
+  }
+  if (!managed) main.linkProjectFolder(JSON.stringify(['work', 'default']), linkedFolder, {
     name: 'Work',
     slug: 'work',
   });
@@ -337,6 +403,14 @@ let host, view, dispose, modelServer;
     return { response: 1, checkboxChecked: false };
   };
   const evaluate = (code) => host.webContents.executeJavaScript(code);
+  if (!managed) {
+    await evaluate('test.groups(null)');
+    assert(!(await evaluate(`test.models({engine:'t3'})`)).includes('fixture/model'),
+      'A script launcher should be hidden in the native sandbox');
+  }
+  await evaluate(
+    `test.groups(${browserWide ? 'null' : JSON.stringify(JSON.stringify(['work', 'default']))})`,
+  );
   assert(
     (await evaluate(`test.models({engine:'t3'})`)).includes('fixture/model'),
   );
@@ -344,9 +418,6 @@ let host, view, dispose, modelServer;
     `test.settings({endpoint:'http://localhost:11434/v1',model:'synthetic-local',engine:'t3',t3Model:'fixture/model',groupContextPolicy:'always-allow'})`,
   );
   await evaluate(`test.permissions('full')`);
-  await evaluate(
-    `test.groups(${JSON.stringify(JSON.stringify(['work', 'default']))})`,
-  );
   await evaluate(
     `test.run('List browser tabs using list_tabs, then say Browser tabs verified.')`,
   );
@@ -364,6 +435,11 @@ let host, view, dispose, modelServer;
       throw new Error(JSON.stringify(e.filter((e) => e.type === 'error')));
     return e.some((e) => e.type === 'done');
   });
+  if (managed) {
+    const base = path.join(root,'Kudium Workspace',browserWide ? 'Browser' : 'Groups');
+    const scope = browserWide ? base : path.join(base,fs.readdirSync(base)[0]);
+    assert.equal(fs.readdirSync(path.join(scope,'Chats')).length,1);
+  }
   const events = await evaluate('test.events()');
   assert(
     events.some(
@@ -372,8 +448,8 @@ let host, view, dispose, modelServer;
   );
   assert.equal(
     reviews,
-    0,
-    'Full access must use the shared policy without extra prompts',
+    browserWide ? 1 : 0,
+    'Browser-wide access to group files requires explicit review even with full access',
   );
   assert.equal(
     (await evaluate('test.sessions()')).sessions.length,

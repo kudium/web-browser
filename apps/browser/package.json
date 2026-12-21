@@ -304,11 +304,16 @@
     "asarUnpack": [
       "**\\*.{node,dll}",
       "node_modules/node-pty/**",
+      "node_modules/onnxruntime-node/bin/**",
       "dist/main/translation-engine/**"
     ],
     "files": [
       "dist",
       "node_modules",
+      "!node_modules/onnxruntime-web/dist/*.wasm",
+      "!node_modules/@huggingface/transformers/dist/*.wasm",
+      "!node_modules/@huggingface/transformers/dist/*.map",
+      "!node_modules/kokoro-js/voices/!(af_heart|am_michael|bf_emma|bm_george).bin",
       "package.json"
     ],
     "afterPack": ".erb/scripts/check-packaged-dependencies.cjs",
@@ -325,7 +330,7 @@
       "hardenedRuntime": true,
       "extendInfo": {
         "NSCameraUsageDescription": "Kudium lets websites use your camera only after you allow access.",
-        "NSMicrophoneUsageDescription": "Kudium lets websites use your microphone only after you allow access.",
+        "NSMicrophoneUsageDescription": "Kudium uses your microphone for Chat dictation and for websites you allow.",
         "NSBluetoothAlwaysUsageDescription": "Kudium uses Bluetooth to check that your phone is nearby when you use its passkey."
       },
       "entitlements": "assets/entitlements.mac.plist",

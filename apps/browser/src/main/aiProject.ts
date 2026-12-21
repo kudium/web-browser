@@ -13,7 +13,7 @@ import {
 import type { AIProjectTool } from '../browser/ai';
 import type { AIAccessMode } from '../browser/aiPermissions';
 import fs from 'fs/promises';
-import { realpathSync } from 'fs';
+import { realpathSync, statSync } from 'fs';
 import path from 'path';
 import { aiProjectCommands, projectPreviewURL } from './aiProjectCommands';
 
@@ -34,6 +34,9 @@ export function requiresAIProjectApproval(
 export async function aiProjectTool(options: {
   host: BrowserWindow;
   sourceId: string;
+  managedFolder?: string;
+  reviewMetadata?: boolean;
+  groupLabel?: string;
   name: AIProjectTool;
   args: Record<string, unknown>;
   signal: AbortSignal;
@@ -51,6 +54,10 @@ export async function aiProjectTool(options: {
   const { host, sourceId, name, args, signal, review } = options;
   options.check();
   if (name === 'get_project') {
+    if (options.reviewMetadata) {
+      await review('Inspect this group’s linked project?', 'Read project details, scripts and terminal names.',false,true,undefined,true);
+      options.check();
+    }
     const project = await aiDeveloperProjectInfo(host, sourceId);
     options.check();
     if (!project)
@@ -92,25 +99,15 @@ export async function aiProjectTool(options: {
       terminalSandboxed: false,
     };
   }
-  const access = aiDeveloperProjectAccess(host, sourceId);
+  const access = options.managedFolder ? undefined : aiDeveloperProjectAccess(host, sourceId);
   const check = () => {
     signal.throwIfAborted();
     options.check();
-    access.check();
-  };
-  const stopOnAbort = (tab: string) => {
-    const stop = () => {
-      try {
-        access.terminals.request(access.group, { action: 'close', tab });
-      } catch {
-        /* Group revocation/unlink also stops its terminals. */
-      }
-    };
-    signal.addEventListener('abort', stop, { once: true });
-    if (signal.aborted) stop();
+    access?.check();
   };
   check();
   if (name === 'project_files') {
+    const folder = options.managedFolder ?? access!.folder;
     const request = args.fileRequest;
     if (
       !validFilesRequest(request) ||
@@ -128,7 +125,8 @@ export async function aiProjectTool(options: {
     )
       throw new Error('Choose a supported project file operation.');
     const read = ['list', 'preview'].includes(request.action);
-    const root = await fs.realpath(access.folder);
+    const root = await fs.realpath(folder);
+    if (options.managedFolder && root !== folder) throw new Error('Workspace folder changed.');
     const candidate = path.resolve(root, request.path);
     const relative = path.relative(root, candidate);
     if (
@@ -138,6 +136,13 @@ export async function aiProjectTool(options: {
     )
       throw new Error('Use a project-relative path inside the linked project.');
     const resolved = await fs.realpath(candidate).catch(() => candidate);
+    const checkLinks = () => {
+      if (!options.managedFolder) return;
+      const stat = statSync(candidate, { throwIfNoEntry: false });
+      if (stat?.isFile() && stat.nlink > 1)
+        throw new Error('Managed files cannot have multiple hard links.');
+    };
+    checkLinks();
     const sensitive =
       /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|\.azure|credentials(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|ed25519)|[^\\/]+\.(?:pem|key|p12|pfx))$/i.test(
         request.path,
@@ -153,7 +158,7 @@ export async function aiProjectTool(options: {
       `${read ? 'Read' : 'Update'} project ${
         request.action === 'list' ? 'folder' : 'file'
       }?`,
-      `${access.folder}\n${request.path || '.'}\nAction: ${request.action}${
+      `${options.groupLabel ? 'Group: '+options.groupLabel+'\n' : ''}${folder}\n${request.path || '.'}\nAction: ${request.action}${
         'name' in request ? `\nName: ${request.name}` : ''
       }${
         request.action === 'save'
@@ -167,7 +172,10 @@ export async function aiProjectTool(options: {
     );
     check();
     const fileCheck = () => {
+      checkLinks();
       check();
+      if (options.managedFolder && realpathSync(folder) !== root)
+        throw new Error('Workspace folder changed.');
       try {
         if (realpathSync(candidate) !== resolved)
           throw new Error('Project file target changed during access. Read it again before continuing.');
@@ -176,7 +184,7 @@ export async function aiProjectTool(options: {
         // Creating, renaming and trashing can legitimately remove the original path.
       }
     };
-    const result = await projectFiles(access.folder, request, fileCheck);
+    const result = await projectFiles(folder, request, fileCheck);
     check();
     if (result.entries && !request.includeGenerated)
       result.entries = result.entries.filter(
@@ -195,6 +203,19 @@ export async function aiProjectTool(options: {
       );
     return result;
   }
+  if (!access) throw new Error('Choose a linked project.');
+  const stopOnAbort = (tab: string) => {
+    const stop = () => {
+      try {
+        access.terminals.request(access.group, { action: 'close', tab });
+      } catch {
+        /* Group revocation/unlink also stops its terminals. */
+      }
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+  };
+  check();
   if (name === 'project_scripts') {
     const request = args.scriptRequest;
     if (

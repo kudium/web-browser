@@ -20,6 +20,7 @@ import { showAppToast, dismissAppToast, showCopyForAIToast } from './appToast';
 import { registerStoragePressure } from './storagePressure';
 import { registerEnergySaver } from './energySaver';
 import { NativeTooltip } from './nativeTooltip';
+import { readAloud } from './readAloud';
 import { createSidebarMediaSession } from './sidebarMediaSession';
 import { extractWebsitePrimaryColor } from '../utils/websiteTheme';
 import { createWebsitePrimaryColorCache } from '../utils/websitePrimaryColorCache';
@@ -1460,7 +1461,15 @@ export function registerElectronBrowser(
               }
             },
             appendTarget?.kind,
-            { copyReference: !privateMode && !isGroupLocked(configurations.get(item.id) || item) ? () => {
+            { readAloud: /^https?:/i.test(menuURL) ? (selection) => {
+              const valid = () => {
+                const current = configurations.get(item.id);
+                return !!current && !isGroupLocked(current) && !contents.isDestroyed() &&
+                  contents.getURL() === menuURL && hostFor(item.id) === window && !window.isDestroyed();
+              };
+              if (revision === contextMenuRevision && visible.has(item.id) && !suspended && valid())
+                void readAloud(window, contents, item.id, selection, valid);
+            } : undefined, copyReference: !privateMode && !isGroupLocked(configurations.get(item.id) || item) ? () => {
               const current = configurations.get(item.id);
               if (!current || revision !== contextMenuRevision || isGroupLocked(current) ||
                 !visible.has(item.id) || suspended || contents.isDestroyed() ||
@@ -1665,6 +1674,7 @@ export function registerElectronBrowser(
             });
         };
         contents.on('did-start-navigation', (_, _url, inPlace, mainFrame) => {
+          if (mainFrame) contextMenuRevision++;
           if (mainFrame && !inPlace) declaredFavicons = [];
         });
         contents.on('page-favicon-updated', (_, urls: string[]) => {

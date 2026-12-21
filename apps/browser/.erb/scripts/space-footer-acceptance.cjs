@@ -25,6 +25,35 @@ module.exports = async ({ main, evaluate, out }) => {
     throw new Error('Space footer timed out: ' + expression);
   };
   await until(`document.querySelectorAll('.space-switch').length===12`);
+  // SpaceManager inserts at the target index, which switches sides by direction.
+  async function checkSpaceDrag(side) {
+    assert(
+      await evaluate(
+        main,
+        `(() => {
+      const [a,b] = document.querySelectorAll('.space-switch');
+      const vertical = ['before','after'].includes('${side}');
+      const forward = ['after','right'].includes('${side}');
+      const [source,target] = forward ? [a,b] : [b,a];
+      const dataTransfer = new DataTransfer();
+      const fire = (node,type) => node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+      fire(source,'dragstart');
+      fire(target,'dragover');
+      const r = target.getBoundingClientRect();
+      const size = vertical ? source.offsetHeight : source.offsetWidth;
+      const center = (forward ? (vertical ? r.bottom : r.right) : (vertical ? r.top : r.left)) + (forward ? 1 : -1)*(4+size/2);
+      const hit = vertical ? document.elementFromPoint(r.left+r.width/2,center) : document.elementFromPoint(center,r.top+r.height/2);
+      const valid = hit === target && target.dataset.reorderSlot === '${side}' &&
+        parseFloat(getComputedStyle(target,'::after')[vertical?'height':'width']) === size;
+      fire(source,'dragend');
+      return valid && !document.querySelector('[data-reorder-slot]');
+    })()`,
+      ),
+      'Space opens on the ' + side + ' and clears on cancellation',
+    );
+  }
+  await checkSpaceDrag('right');
+  await checkSpaceDrag('left');
   main.webContents.send('browser-downloads-changed', [
     {
       id: 'fixture-download',
@@ -60,7 +89,10 @@ module.exports = async ({ main, evaluate, out }) => {
     );
     assert(
       layout.visible >= (width === 240 ? 5 : width === 300 ? 7 : 12),
-      'Compact footer must fit expected space buttons at ' + width + ': ' + JSON.stringify(layout),
+      'Compact footer must fit expected space buttons at ' +
+        width +
+        ': ' +
+        JSON.stringify(layout),
     );
     assert(
       layout.create.right <= layout.footerRight + 1,
@@ -81,13 +113,24 @@ module.exports = async ({ main, evaluate, out }) => {
     `document.querySelector('.workspace').classList.add('compact-sidebar');document.querySelector('.workspace-sidebar').style.width='76px';undefined`,
   );
   await wait(350);
-  await evaluate(main, `document.querySelector('[data-footer-space="space-12"]').focus();undefined`);
+  await checkSpaceDrag('after');
+  await checkSpaceDrag('before');
+  await evaluate(
+    main,
+    `document.querySelector('[data-footer-space="space-12"]').focus();undefined`,
+  );
   await wait(80);
   assert(
-    await evaluate(main, `(()=>{const strip=document.querySelector('.space-switcher'),s=strip.getBoundingClientRect(),b=document.querySelector('[data-footer-space="space-12"]').getBoundingClientRect();return strip.scrollTop>0&&b.top>=s.top-1&&b.bottom<=s.bottom+1})()`),
+    await evaluate(
+      main,
+      `(()=>{const strip=document.querySelector('.space-switcher'),s=strip.getBoundingClientRect(),b=document.querySelector('[data-footer-space="space-12"]').getBoundingClientRect();return strip.scrollTop>0&&b.top>=s.top-1&&b.bottom<=s.bottom+1})()`,
+    ),
     'Collapsed sidebar must keep overflowed spaces reachable',
   );
-  await evaluate(main, `document.querySelector('.workspace').classList.remove('compact-sidebar');document.querySelector('.space-switcher').scrollTop=0;undefined`);
+  await evaluate(
+    main,
+    `document.querySelector('.workspace').classList.remove('compact-sidebar');document.querySelector('.space-switcher').scrollTop=0;undefined`,
+  );
   await evaluate(
     main,
     `document.querySelector('.workspace-sidebar').style.width='240px';document.querySelector('.space-switcher').scrollLeft=0;undefined`,
@@ -130,7 +173,12 @@ module.exports = async ({ main, evaluate, out }) => {
   );
   await evaluate(
     main,
-    `document.querySelector('.footer-create-space').click();undefined`,
+    `document.querySelector('.footer-create-space').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));undefined`,
+  );
+  await until(`!!document.querySelector('.space-quick-access [role="menuitem"]')`);
+  await evaluate(
+    main,
+    `[...document.querySelectorAll('.space-quick-access [role="menuitem"]')].find(item=>item.textContent.includes('New Space')).click();undefined`,
   );
   await until(
     `!!document.querySelector('[role="dialog"] [aria-label="Space name"]')`,

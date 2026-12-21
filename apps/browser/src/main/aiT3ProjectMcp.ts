@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProviderSandbox } from './aiNativeSandbox';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -11,12 +12,16 @@ export function t3ProjectMcp(
   driver: string,
   connection: Connection,
   executable: string,
+  managed = false,
 ) {
   if (!path.isAbsolute(root) || !fs.statSync(root).isDirectory())
     throw new Error(
       'The linked project folder is unavailable. Link its new location.',
     );
-  root = fs.realpathSync(root);
+  const resolved = fs.realpathSync(root);
+  if (managed && root !== resolved)
+    throw new Error('Managed workspace changed.');
+  root = resolved;
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'kudium-t3-provider-'),
   );
@@ -26,12 +31,18 @@ export function t3ProjectMcp(
       args: string[] = [];
     if (driver === 'codex') {
       args = [
+        ...(managed
+          ? [
+              '-c',
+              'sandbox_mode="read-only"',
+              '-c',
+              'features.shell_tool=false',
+            ]
+          : ['-c', `projects.${JSON.stringify(root)}.trust_level="trusted"`]),
         '-c',
-        `projects.${JSON.stringify(root)}.trust_level="trusted"`,
+        `mcp_servers.kudium-chat.url=${JSON.stringify(connection.url)}`,
         '-c',
-        `mcp_servers.kudium-browser.url=${JSON.stringify(connection.url)}`,
-        '-c',
-        `mcp_servers.kudium-browser.http_headers={${Object.entries(
+        `mcp_servers.kudium-chat.http_headers={${Object.entries(
           connection.headers,
         )
           .map(
@@ -44,23 +55,56 @@ export function t3ProjectMcp(
       fs.writeFileSync(
         config,
         JSON.stringify({
-          mcpServers: { 'kudium-browser': { type: 'http', ...connection } },
+          mcpServers: { 'kudium-chat': { type: 'http', ...connection } },
         }),
         { mode: 0o600, flag: 'wx' },
       );
       args = [
+        ...(managed ? ['--strict-mcp-config', '--tools', ''] : []),
         '--mcp-config',
         config,
         '--allowedTools',
-        'mcp__kudium-browser__*',
+        'mcp__kudium-chat__*',
       ];
     } else if (driver === 'opencode') {
       // Inline overrides merge with the provider's normal global/project configuration.
-      prefix = `export OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify({ mcp: { 'kudium-browser': { type: 'remote', ...connection, enabled: true, oauth: false } }, permission: { '*': 'deny', 'kudium-browser_*': 'allow' } }))}\n`;
+      prefix = `export OPENCODE_CONFIG_CONTENT=${quote(JSON.stringify({ mcp: { 'kudium-chat': { type: 'remote', ...connection, enabled: true, oauth: false } }, permission: { '*': 'deny', 'kudium-chat_*': 'allow' } }))}\n`;
     } else
       throw new Error(
         'Choose Codex, Claude or local OpenCode for linked-project browser tools.',
       );
+    if (managed) {
+      const runtime = fs.mkdtempSync(path.join(directory, 'runtime-'));
+      const sandbox = nativeProviderSandbox({
+        driver,
+        command: executable,
+        chat: root,
+        runtime,
+        loopback: [connection.url],
+        config:
+          driver === 'claudeAgent'
+            ? path.join(directory, 'mcp.json')
+            : undefined,
+      });
+      if (driver === 'opencode')
+        prefix = 'export OPENCODE_DISABLE_PROJECT_CONFIG=true OPENCODE_DISABLE_EXTERNAL_PLUGINS=true\n'+prefix;
+      // Do not expose MCP configuration in env's command line.
+      const inner = path.join(directory, 'launch');
+      fs.writeFileSync(
+        inner,
+        `#!/bin/sh\ncd ${quote(root)} || exit 1\n${prefix}exec ${quote(sandbox.command)} ${[...sandbox.args, ...args].map(quote).join(' ')} "$@"\n`,
+        { mode: 0o700, flag: 'wx' },
+      );
+      executable = '/usr/bin/env';
+      args = [
+        '-i',
+        ...Object.entries(sandbox.env).map(
+          ([name, value]) => name + '=' + value,
+        ),
+        inner,
+      ];
+      prefix = '';
+    }
     const binary = path.join(directory, 'provider');
     fs.writeFileSync(
       binary,

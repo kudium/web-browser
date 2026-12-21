@@ -3,6 +3,8 @@ import path from 'path';
 
 export function copyExtensionPreloads(destination: string) {
   fs.mkdirSync(destination, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../../src/main/naturalVoiceWorker.cjs'),
+    path.join(destination, 'naturalVoiceWorker.cjs'));
   fs.copyFileSync(
     path.join(__dirname, 'legacy-storage-decrypt.cjs'),
     path.join(destination, 'legacy-storage-decrypt.cjs')

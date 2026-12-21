@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { browserWorkspaceId } from '../browser/aiEngines';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { storageRecoveryMessage } from '../browser/storageRecovery';
@@ -18,6 +19,9 @@ import type {
 } from '../browser/aiConversations';
 
 interface Conversation {
+  // Only conversations created by switching the scope of this particular
+  // chat share an ID. Never pick an unrelated chat just because its group fits.
+  workspace?: { family: string; scope: string };
   engineProject?: import('../browser/aiEngines').AIEngineProject;
   taskMemory?: AITaskMemory;
   id: string;
@@ -258,6 +262,29 @@ export class AIConversationStore {
     this.save();
   }
 
+  openWorkspace(groupId: string | null) {
+    const current = this.current();
+    const scope = groupId ?? browserWorkspaceId;
+    const original = current.engineProject?.groupId ?? current.workspace?.scope;
+    if (!original || original === scope) return;
+    const family = current.workspace?.family ?? current.id;
+    const existing = this.chats.find(chat =>
+      chat.workspace?.family === family &&
+      (chat.engineProject?.groupId ?? chat.workspace.scope) === scope
+    );
+    if (!existing && this.chats.length >= 30)
+      throw new Error('Delete an old chat before opening another workspace (30 chat limit).');
+    const next = existing ?? AIConversationStore.blank(groupId);
+    current.workspace = { family, scope: original };
+    current.groupId = original === browserWorkspaceId ? null : original;
+    if (!existing) {
+      next.workspace = { family, scope };
+      this.chats.push(next);
+    }
+    this.selectedId = next.id;
+    this.save();
+  }
+
   reorder(id: string, beforeId: string | null) {
     if (!this.find(id) || (beforeId !== null && !this.find(beforeId)))
       throw new Error('Chat is no longer available.');
@@ -365,6 +392,7 @@ export class AIConversationStore {
           : undefined,
       selectedId: chat.id,
       engineProject: chat.engineProject,
+      workspaceScope: chat.workspace?.scope,
       conversations: this.chats
         .map((item) => ({
           id: item.id,

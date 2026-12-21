@@ -1,3 +1,4 @@
+import { isManagedFolder } from './kudiumWorkspace';
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -365,6 +366,10 @@ export async function projectAction(
   const folder = read()[key];
   if (!folder) return null;
   const project = await describe(folder);
+  if (isManagedFolder(folder)) {
+    project.managed = true;
+    project.name = 'Kudium Workspace';
+  }
   ensureAccess();
   if (project.available && !project.folderAccessBlocked) {
     try { readWorkspaceManifest(folder); }

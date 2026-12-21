@@ -12,7 +12,13 @@ import type { BrowserCommand, BrowserState } from '../../browser/contracts';
 import type { IApp } from '../../types';
 import { AppIcon } from './AppIcon/AppIcon';
 
-export function SidebarMediaWidget({
+import { SidebarReader } from './SidebarReader';
+
+export function SidebarMediaWidget(props: Parameters<typeof MediaSession>[0]) {
+  return <><SidebarReader {...props} /><MediaSession {...props} /></>;
+}
+
+export function MediaSession({
   tabs,
   states,
   selectedId,

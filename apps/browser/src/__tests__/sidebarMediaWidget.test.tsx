@@ -171,3 +171,25 @@ test('ignores decorative playback and clears a remembered player when its sessio
   );
   expect(screen.queryByRole('group')).toBeNull();
 });
+
+test('reading stays available on the selected tab and stops when the source disappears', async () => {
+  let update!: (reading: import('../browser/readAloud').Reading) => void;
+  const readerSpeech=jest.fn().mockResolvedValue({installed:false,voices:[]});
+  const previous = window.electron;
+  Object.assign(window, {electron:{browser:{readerSpeech,onReadAloud:(fn:typeof update)=>{update=fn;return ()=>{};}}}});
+  try {
+    const props={selectedId:tab.id,tabs:[tab],states:{[tab.id]:state},onCommand:jest.fn(),onSelect:jest.fn()};
+    const view=render(<SidebarMediaWidget {...props}/>);
+    await act(async()=>update({token:'test',id:tab.id,title:'Article',text:'First line.\nSecond line.',selection:true,lang:'en'}));
+    fireEvent.click(screen.getByLabelText('Pause reading'));
+    fireEvent.click(screen.getByLabelText('Next passage'));
+    expect(screen.getByLabelText('Reading position').getAttribute('value')).toBe('1');
+    fireEvent.click(screen.getByLabelText('Resume reading'));
+    fireEvent.click(screen.getByLabelText('Open Article'));
+    expect(props.onSelect).toHaveBeenCalledWith(tab);
+    expect(props.onCommand).not.toHaveBeenCalled();
+    view.rerender(<SidebarMediaWidget {...props} tabs={[]}/>);
+    expect(readerSpeech).toHaveBeenCalledWith('test',{action:'stop'});
+    expect(screen.queryByLabelText('Read aloud')).toBeNull();
+  } finally {Object.assign(window,{electron:previous});}
+});

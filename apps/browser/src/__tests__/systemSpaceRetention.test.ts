@@ -5,7 +5,7 @@ import {
   onBrowserPreferencesChanged,
 } from '../main/preferences';
 import { pruneBrowsingHistory } from '../main/history';
-import { pruneDownloadHistory } from '../main/downloads';
+import { expireAIDownloads, pruneDownloadHistory } from '../main/downloads';
 import { registerSystemSpaceRetention } from '../main/systemSpaceRetention';
 
 jest.mock('electron', () => ({
@@ -20,7 +20,7 @@ jest.mock('../main/preferences', () => ({
 jest.mock('../main/history', () => ({
   pruneBrowsingHistory: jest.fn(async () => {}),
 }));
-jest.mock('../main/downloads', () => ({ pruneDownloadHistory: jest.fn() }));
+jest.mock('../main/downloads', () => ({ expireAIDownloads: jest.fn(), pruneDownloadHistory: jest.fn() }));
 const settle = async () => {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 };
@@ -43,6 +43,7 @@ it('cleans at startup, hourly and on setting changes, then stops at quit', async
   expect(pruneDownloadHistory).toHaveBeenLastCalledWith(7);
   jest.advanceTimersByTime(3600000);
   await settle();
+  expect(expireAIDownloads).toHaveBeenCalledTimes(2);
   expect(pruneBrowsingHistory).toHaveBeenCalledTimes(2);
   (getBrowserPreferences as jest.Mock).mockReturnValue({
     systemSpaceRetentionDays: 0,

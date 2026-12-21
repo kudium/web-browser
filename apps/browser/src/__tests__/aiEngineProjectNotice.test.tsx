@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AIEngineProjectNotice } from '../components/UI/AIEngineProjectNotice';
-import { bindAIEngineProject } from '../browser/aiEngines';
+import { bindAIEngineProject, engineWorkspaceMismatch, browserWorkspaceId } from '../browser/aiEngines';
 import { developerProjectStore } from '../browser/developerProjectStore';
 const project = { name: 'Atlas', path: '/atlas', available: true };
 const props = {
@@ -18,7 +18,7 @@ beforeEach(() => {
 test('links through the existing Developer picker and publishes the shared project state', async () => {
   const set = jest.spyOn(developerProjectStore, 'set');
   render(<AIEngineProjectNotice {...props} />);
-  expect(screen.getByText('Project required')).toBeTruthy();
+  expect(screen.getByText('Kudium Workspace')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Link project folder' }));
   await waitFor(() => expect(set).toHaveBeenCalledWith('source', project));
   expect(window.electron.siteDeveloper.project).toHaveBeenCalledWith(
@@ -105,7 +105,55 @@ test('existing chats keep their bound group and root', () => {
   expect(screen.getByText(/Chat uses Atlas/)).toBeTruthy();
 });
 
-test('breadcrumb shows the last folder segments and opens existing controls without running a folder action',()=>{
-  const choose=jest.fn();render(<AIEngineProjectNotice {...props} breadcrumb onChooseGroup={choose} snapshot={{...props.snapshot,project:{...project,breadcrumbs:[{name:'~',path:'/'},{name:'workspace',path:'/workspace'},{name:'Atlas',path:'/workspace/Atlas'}]}}}/>);
-  expect(screen.getByRole('button').textContent).toBe('workspace / Atlas');fireEvent.click(screen.getByRole('button'));expect(choose).toHaveBeenCalledWith(false);expect(window.electron.siteDeveloper.project).not.toHaveBeenCalled();
+test('the composer opens the linked folder and shows the absolute path on hover', async () => {
+  const choose = jest.fn();
+  const linked = {
+    ...project, path: '/Users/test/workspace/Atlas',
+    breadcrumbs: [{name:'workspace',path:'/Users/test/workspace'},{name:'Atlas',path:'/Users/test/workspace/Atlas'}],
+  };
+  render(<AIEngineProjectNotice {...props} breadcrumb onChooseGroup={choose}
+    snapshot={{...props.snapshot, project:linked}} />);
+  const button = screen.getByRole('button', {name: 'Open workspace / Atlas in Finder'});
+  expect(button.title).toBe(linked.path);
+  expect(button.textContent).toBe('workspace / Atlas');
+  fireEvent.click(button);
+  expect(window.electron.siteDeveloper.project).toHaveBeenCalledWith('source', 'folder');
+  expect(choose).not.toHaveBeenCalled();
+  await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+});
+
+test('an unavailable folder keeps the scope picker, and open failures are reported', async () => {
+  const choose = jest.fn();
+  const report = jest.fn();
+  const shared = {...props, breadcrumb:true, onChooseGroup:choose, onOpenError:report};
+  const {rerender} = render(<AIEngineProjectNotice {...shared} snapshot={{...props.snapshot, project:{...project,available:false}}} />);
+  fireEvent.click(screen.getByRole('button'));
+  expect(choose).toHaveBeenCalledWith(false);
+  rerender(<AIEngineProjectNotice {...shared} snapshot={{...props.snapshot,project}} />);
+  jest.mocked(window.electron.siteDeveloper.project).mockRejectedValueOnce(new Error('Folder missing'));
+  fireEvent.click(screen.getByRole('button'));
+  await waitFor(() => expect(report).toHaveBeenCalledWith(new Error('Folder missing')));
+});
+
+test('managed chats stay in their original scope across linking and engine changes', () => {
+  const binding = {groupId:browserWorkspaceId,root:'/browser/chats/one',name:'Kudium Workspace',managed:true};
+  expect(engineWorkspaceMismatch(binding,null,null)).toBe(false);
+  expect(engineWorkspaceMismatch(binding,'other',null)).toBe(true);
+  const group = {...binding,groupId:'group'};
+  expect(engineWorkspaceMismatch(group,'group',null)).toBe(false);
+  expect(engineWorkspaceMismatch(group,'group',{path:'/group/Files',managed:true})).toBe(false);
+  expect(engineWorkspaceMismatch(group,'group',project)).toBe(true);
+});
+
+test.each([null, 'unlinked'])('opens the managed folder for scope %s even during a turn', async groupId => {
+  const path = '/profile/Kudium Workspace';
+  const managedWorkspace = jest.fn().mockResolvedValue({path});
+  Object.assign(window.electron, {browser:{managedWorkspace}});
+  const choose = jest.fn();
+  render(<AIEngineProjectNotice {...props} groupId={groupId} breadcrumb disabled onChooseGroup={choose} />);
+  const button = await screen.findByTitle(path);
+  fireEvent.click(button);
+  await waitFor(() => expect(managedWorkspace).toHaveBeenCalledWith('open'));
+  expect(choose).not.toHaveBeenCalled();
+  expect(window.electron.siteDeveloper.project).not.toHaveBeenCalled();
 });

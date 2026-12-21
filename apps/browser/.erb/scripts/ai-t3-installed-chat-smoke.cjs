@@ -56,6 +56,7 @@ let engine, mcp, connection;
   const status = await mcp.update({ enabled: true, port });
   assert(status.running);
   const filename = path.join(root, 'bindings.json');
+  const managed = process.argv.includes('--managed');
   engine = new AIT3({
     filename,
     rpc: (access) => {
@@ -83,6 +84,7 @@ let engine, mcp, connection;
     fs.writeFileSync(path.join(root, '.mcp.json'), originalProjectConfig);
     const input = {
       project: {
+        managed,
         groupId: 'fixture-group',
         root: fs.realpathSync(root),
         name: 'Linked engine fixture',
@@ -90,9 +92,9 @@ let engine, mcp, connection;
       chatId: 'installed-fixture',
       model: process.env.KUDIUM_T3_TEST_MODEL || 'codex/gpt-6.1-sol',
       prompt:
-        'Call only the kudium-browser list_tabs MCP tool once, then reply with the tab title. Do not use any other tool.',
+        'Call only the kudium-chat list_tabs MCP tool once, then reply with the tab title. Do not use any other tool.',
       system:
-        'This is a synthetic engine integration check. The only task is to call the kudium-browser list_tabs MCP tool. Do not inspect files or use terminal tools.',
+        'This is a synthetic engine integration check. The only task is to call the kudium-chat list_tabs MCP tool. Do not inspect files or use terminal tools.',
       mode: 'full',
       connection: connection.connection,
       signal: AbortSignal.timeout(120000),

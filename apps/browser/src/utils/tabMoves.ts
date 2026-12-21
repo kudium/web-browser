@@ -32,7 +32,8 @@ export function reorderTabs(
   apps: IApp[],
   sourceId: string,
   targetId: string,
-  groups = false
+  groups = false,
+  placement: 'before' | 'after' = 'before'
 ): IApp[] {
   const source = apps.find((item) => item.id === sourceId);
   const target = apps.find((item) => item.id === targetId);
@@ -45,7 +46,15 @@ export function reorderTabs(
   );
   if (moving.includes(target)) return apps;
   const rest = apps.filter((item) => !moving.includes(item));
-  const index = rest.findIndex((item) => item.id === targetId);
+  let index = rest.findIndex((item) => item.id === targetId);
+  if (placement === 'after') {
+    index += 1;
+    // Keep adjacent members together without jumping over interleaved groups.
+    while (groups && index < rest.length &&
+      groupKey(rest[index]) === groupKey(target) &&
+      (rest[index].spaceId || 'default') === (target.spaceId || 'default'))
+      index += 1;
+  }
   rest.splice(index, 0, ...moving);
   return rest.map((item, position) => ({ ...item, position: position + 1 }));
 }

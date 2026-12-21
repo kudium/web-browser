@@ -17,7 +17,24 @@ export function openCodeModel(value: string, engine = 'OpenCode') {
 }
 
 /** Main-process resolved, authorized project. A renderer never supplies its path. */
-export type AIEngineProject = { groupId: string; root: string; name: string };
+export const browserWorkspaceId = 'kudium:browser';
+export type AIEngineProject = {
+  managed?: boolean;
+  groupId: string;
+  root: string;
+  name: string;
+};
+export function engineWorkspaceMismatch(
+  binding: AIEngineProject | undefined,
+  groupId: string | null,
+  project: { path: string; managed?: boolean } | null | undefined,
+) {
+  if (!binding) return false;
+  if (binding.groupId !== (groupId ?? browserWorkspaceId)) return true;
+  return binding.managed
+    ? !!project && !project.managed
+    : binding.root !== project?.path;
+}
 export function sameAIEngineProject(a: AIEngineProject, b: AIEngineProject) {
   return a.groupId === b.groupId && a.root === b.root;
 }

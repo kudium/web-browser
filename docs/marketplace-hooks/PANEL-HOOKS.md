@@ -92,3 +92,48 @@ HTML Video page. It verifies image loading, image/audio/video filters, previous
 and next page actions, and 280/368/640px layouts. The photo gallery screenshots
 show real output beside the actual source page. The gallery runs after page load
 and reveals its panel, preserving the original hook behavior.
+
+## Natural English voices in custom HTML panels
+
+The local Listen to this page package adds four optional Kokoro voices under
+**Voice & speed**. Heart and Michael use US English. Emma and George use
+British English. System voices stay available. The marketplace listing must be
+updated separately after a browser version with this API ships.
+
+Use `kudiumHookPanel.speech` inside the panel script. Older versions may lack
+this API. Call `status()` when opening voice settings. It returns
+`{ installed, voices }` with `id`, `name` and `lang` for each voice. Call
+`install()` directly from a click. Kudium asks for confirmation and downloads
+the pinned Kokoro-82M quantized ONNX model and tokenizer files from Hugging Face
+(92 MB total), verifies their SHA-256 hashes and caches them in the browser
+profile. Declining returns `installed: false`. Downloads never include article text.
+
+```js
+const speech = kudiumHookPanel.speech;
+download.hidden = !speech;
+download.onclick = async () => {
+  const { installed, voices } = await speech.install();
+  if (installed) populateVoicePicker(voices);
+};
+```
+
+For playback, create or resume an AudioContext from a user gesture. Supply
+1–300 characters, a returned voice ID, and an optional speed from 0.75 to 2.
+The engine processes one request at a time. Await each request and ignore stale
+results after stopping, changing articles or switching voices. A hidden or
+inactive panel may lose access. Handle rejections and offer a system voice.
+
+```js
+const audio = await speech.synthesize(text, voiceId, 1);
+if (!audio.installed) return;
+const buffer = context.createBuffer(1, audio.samples.length, audio.sampleRate);
+buffer.copyToChannel(new Float32Array(audio.samples), 0);
+const source = context.createBufferSource();
+source.buffer = buffer;
+source.connect(context.destination);
+source.start();
+```
+
+See `src/listen-article.panel.js` for playback cancellation, previews and
+one-passage lookahead. Rebuild with `node scripts/hooks/build-panel-packages.mjs`
+and validate with `node scripts/hooks/validate-panel-packages.mjs` at the repo root.

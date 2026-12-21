@@ -350,3 +350,31 @@ it('preserves budget-pause continuation within its chat after the short recovery
     clock.mockRestore();
   }
 });
+
+it('keeps project and browser-wide histories separate and resumes each after restart', () => {
+  const file = path.join(root, 'chats.bin');
+  const store = new AIConversationStore(file, storage);
+  const project = store.current();
+  project.engineProject = { groupId: 'atlas', root: '/atlas', name: 'Atlas' };
+  project.history.push({ type: 'user', text: 'Project request' });
+  project.draft = 'Project draft';
+  store.openWorkspace(null);
+  const wide = store.current();
+  expect(wide).toMatchObject({history: [], draft: '', groupId: null});
+  expect(wide.engineProject).toBeUndefined();
+  wide.draft = 'Browser draft';
+  store.openWorkspace('atlas');
+  expect(store.current()).toBe(project);
+  const restored = new AIConversationStore(file, storage);
+  expect(restored.current().draft).toBe('Project draft');
+  restored.openWorkspace(null);
+  expect(restored.current()).toMatchObject({id: wide.id, draft:'Browser draft',history:[]});
+  restored.openWorkspace('atlas');
+  expect(restored.current().engineProject).toEqual(project.engineProject);
+  expect(restored.snapshot().conversations).toHaveLength(2);
+  restored.create('atlas');
+  restored.current().engineProject = project.engineProject;
+  restored.openWorkspace(null);
+  expect(restored.current().id).not.toBe(wide.id);
+  expect(restored.current().draft).toBe('');
+});

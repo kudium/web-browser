@@ -8,7 +8,8 @@ import {
   portableMessages,
 } from '../main/aiTransport';
 import { AI_SYSTEM_PROMPT } from '../main/aiSystemPrompt';
-import { families, intentBundles } from '../browser/aiToolCapabilities';
+import { MCP_GUIDE } from '../browser/mcp';
+import { capabilityHint, families, intentBundles } from '../browser/aiToolCapabilities';
 import { AI_TOOLS } from '../browser/ai';
 import { aiToolProgress } from '../browser/aiProgress';
 
@@ -474,4 +475,45 @@ test('each tool remains reachable with context management enabled', () => {
     expect(found.function.parameters.required).toEqual(schema.function.parameters.required);
     expect(Object.keys(found.function.parameters.properties)).toEqual(Object.keys(schema.function.parameters.properties));
   });
+});
+
+test('shares a short capability hint with built-in and MCP clients', () => {
+  expect(capabilityHint.length).toBeLessThan(200);
+  expect(capabilityHint).toContain('download_file');
+  expect(AI_SYSTEM_PROMPT).toContain(capabilityHint);
+  expect(MCP_GUIDE).toContain(capabilityHint);
+});
+
+test.each([
+  ['Save this report in my workspace', 'project_files'],
+  ['Read this PDF', 'read_download'],
+  ['Pause the download', 'control_download'],
+  ['Attach my résumé', 'upload_files'],
+  ['Summarize the annual report.pdf', 'download_file'],
+  ['Export the results as CSV', 'get_download'],
+  ['Attach my resume', 'upload_files'],
+  ['Upload this file', 'stage_upload'],
+  ['Find the existing billing tab', 'find_tabs'],
+  ['Paste from the clipboard', 'read_clipboard'],
+  ['Copy this to the clipboard', 'write_clipboard'],
+  ['Extract the table rows', 'extract_rows'],
+  ['Autofill my address', 'list_autofill_data'],
+  ['Take notes', 'manage_note'],
+  ['Save this workflow', 'save_flow'],
+  ['Schedule a reminder', 'create_task'],
+  ['Wait for the verification email', 'wait_for_email'],
+  ['Check console errors', 'read_console'],
+  ['Test the mobile layout', 'set_viewport'],
+])('matches user intent and discovery queries for %s', (prompt, tool) => {
+  expect(new AIToolCatalog().preloadIntent(prompt)).toContain(tool);
+  expect(new AIToolCatalog().discover({ query: prompt }).loaded).toContain(tool);
+});
+
+test('keeps unrelated and excluded tools out of file discovery', () => {
+  const catalog = new AIToolCatalog([], ['download_file']);
+  expect(catalog.preloadIntent('Summarize this article')).toEqual([]);
+  expect(catalog.preloadIntent('Read this PDF')).not.toContain('download_file');
+  expect(catalog.discover({ query: 'read this PDF' }).loaded).not.toContain('download_file');
+  expect(catalog.has('upload_files')).toBe(false);
+  expect(catalog.discover({ query: 'read_download' }).loaded).toEqual(['read_download']);
 });

@@ -1,3 +1,4 @@
+import { useReorderPresentation } from '../../utils/hooks/useReorderPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { TextField } from '@radix-ui/themes';
 import { Trash2, Pencil, Check, X } from 'lucide-react';
@@ -31,6 +32,7 @@ export function AIChatSwitcher({
   const history = useRef<HTMLElement>(null);
   const dismissalGeneration = useRef(0);
   const dismissalTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reorderPreview = useReorderPresentation();
   const [dragging, setDragging] = useState<string | null>(null);
   useEffect(
     () => () => {
@@ -121,6 +123,7 @@ export function AIChatSwitcher({
               key={chat.id}
               draggable={!busy && !changing && editing !== chat.id && !query}
               onDragStart={(event) => {
+                reorderPreview.begin(event, event.currentTarget);
                 clearTimeout(dismissalTimer.current);
                 setDragging(chat.id);
                 event.dataTransfer.setData(
@@ -130,12 +133,17 @@ export function AIChatSwitcher({
                 event.dataTransfer.effectAllowed = 'move';
                 event.stopPropagation();
               }}
-              onDragEnd={() => setDragging(null)}
+              onDragEnd={() => { reorderPreview.end(); setDragging(null); }}
               onDragOver={(event) => {
                 if (dragging) {
                   event.preventDefault();
                   event.stopPropagation();
                   event.dataTransfer.dropEffect = 'move';
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  reorderPreview.place(
+                    event.currentTarget,
+                    event.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+                  );
                 }
               }}
               onDrop={(event) => {
@@ -143,6 +151,7 @@ export function AIChatSwitcher({
                 event.preventDefault();
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
+                reorderPreview.end();
                 const remaining = state.conversations.filter(
                   (item) => item.id !== dragging
                 );

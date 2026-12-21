@@ -1,3 +1,7 @@
+import {
+  nativeProviderSandbox,
+  openCodeAccountRevision,
+} from './aiNativeSandbox';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -98,6 +102,16 @@ export async function readOpenCodeEvents(
 
 /** A loopback-only harness. Provider authentication stays inside OpenCode. */
 export class AIOpenCode {
+  private sandbox?: { root: string; endpoint: string; provider: string };
+  private discovery = false;
+  private fullAccess = false;
+  private managedCatalog?: {
+    revision: string;
+    at: number;
+    result: Promise<string[]>;
+  };
+  private idle?: { key: string; engine: AIOpenCode; timer: NodeJS.Timeout };
+  private managedRuns = new Set<AIOpenCode>();
   private child?: ChildProcess;
   private directory?: string;
   private starting?: Promise<void>;
@@ -141,25 +155,70 @@ export class AIOpenCode {
         }) ||
         'opencode';
       this.password = randomBytes(32).toString('hex');
-      let inherited = {};
+      let inherited: Record<string, unknown> = {};
       try {
         inherited = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
       } catch {
         reject(new Error('OpenCode has invalid inline configuration.'));
         return;
       }
+      const configuration = { ...inherited, ...this.options.configuration };
+
+      const providers = configuration.provider as
+        Record<string, { options?: { baseURL?: string } }> | undefined;
+      const selected = this.sandbox && providers?.[this.sandbox.provider];
+      const address = selected?.options?.baseURL;
+      const isolation = this.discovery
+        ? nativeProviderSandbox({
+            driver: 'opencode',
+            command: executable,
+            chat: fs.realpathSync(this.directory),
+            runtime: this.directory,
+            server: true,
+            loopback: [],
+          })
+        : this.sandbox &&
+          nativeProviderSandbox({
+            driver: 'opencode',
+            command: executable,
+            chat: this.sandbox.root,
+            runtime: this.directory,
+            server: true,
+            loopback: [
+              this.sandbox.endpoint,
+              ...(typeof address === 'string' ? [address] : []),
+            ],
+          });
       const child = spawn(
-        executable,
-        ['serve', '--hostname', '127.0.0.1', '--port', '0'],
+        isolation?.command ?? executable,
+        [
+          ...(isolation?.args ?? []),
+          'serve',
+          '--hostname',
+          '127.0.0.1',
+          '--port',
+          '0',
+        ],
         {
           cwd: this.directory,
           env: {
-            ...process.env,
+            ...(isolation?.env ?? process.env),
+            ...(isolation && {
+              OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
+              OPENCODE_DISABLE_EXTERNAL_PLUGINS: 'true',
+            }),
             OPENCODE_SERVER_PASSWORD: this.password,
             OPENCODE_CONFIG_CONTENT: JSON.stringify({
-              ...inherited,
-              ...this.options.configuration,
-              permission: { '*': 'deny' },
+              ...(this.discovery
+                ? { provider: providers }
+                : this.sandbox
+                  ? {
+                      provider: selected
+                        ? { [this.sandbox.provider]: selected }
+                        : {},
+                    }
+                  : configuration),
+              permission: { '*': this.fullAccess ? 'allow' : 'deny' },
               autoupdate: false,
               share: 'disabled',
             }),
@@ -205,7 +264,13 @@ export class AIOpenCode {
           this.sessions.clear();
           this.catalog = undefined;
         }
-        reject(new Error('OpenCode stopped. Try connecting again.'));
+        reject(
+          new Error(
+            this.sandbox
+              ? 'Sandboxed OpenCode stopped. Check provider availability and macOS sandbox support.'
+              : 'OpenCode stopped. Try connecting again.',
+          ),
+        );
       });
     }).finally(() => {
       this.starting = undefined;
@@ -280,6 +345,36 @@ export class AIOpenCode {
     }
     return text ? JSON.parse(text) : undefined;
   }
+  async managedModels() {
+    if (this.disposed) throw new Error('OpenCode engine is closed.');
+    const revision = openCodeAccountRevision();
+    if (
+      this.managedCatalog?.revision === revision &&
+      Date.now() - this.managedCatalog.at < 30000
+    )
+      return [...(await this.managedCatalog.result)];
+    const probe = new AIOpenCode(this.options);
+    probe.discovery = true;
+    this.managedRuns.add(probe);
+    const result = probe.models().finally(() => {
+      this.managedRuns.delete(probe);
+      probe.dispose();
+    });
+    this.managedCatalog = { revision, at: Date.now(), result };
+    try {
+      return [...(await result)];
+    } catch (error) {
+      if (this.managedCatalog?.result === result)
+        this.managedCatalog = undefined;
+      throw error;
+    }
+  }
+  private clearIdle() {
+    if (!this.idle) return;
+    clearTimeout(this.idle.timer);
+    this.idle.engine.dispose();
+    this.idle = undefined;
+  }
   async models(signal?: AbortSignal) {
     if (this.catalog && Date.now() - this.catalog.at < 30000)
       return [...this.catalog.models];
@@ -289,6 +384,7 @@ export class AIOpenCode {
   }
   async run(input: {
     project: AIEngineProject;
+    fullAccess?: boolean;
     checkProject?: () => void;
     chatId: string;
     model: string;
@@ -309,6 +405,58 @@ export class AIOpenCode {
       input.project,
     );
     this.projects.set(input.chatId, project);
+    if (project.managed || input.project.managed || input.fullAccess) {
+      // A shared server would retain the other chats' directory permissions.
+      if (this.disposed) throw new Error('OpenCode engine is closed.');
+      const provider = openCodeModel(input.model).providerID;
+      const key = JSON.stringify([
+        input.chatId,
+        !!input.fullAccess,
+        project.groupId,
+        project.root,
+        provider,
+        new URL(input.connection.url).origin,
+        openCodeAccountRevision(),
+      ]);
+      const cached = this.idle;
+      this.idle = undefined;
+      if (cached) clearTimeout(cached.timer);
+      const reuse =
+        cached?.key === key && cached.engine.child?.exitCode === null;
+      if (!reuse) cached?.engine.dispose();
+      const child = reuse ? cached.engine : new AIOpenCode(this.options);
+      child.fullAccess = !!input.fullAccess;
+      child.sandbox = input.fullAccess ? undefined : {
+        root: project.root,
+        endpoint: input.connection.url,
+        provider,
+      };
+      this.managedRuns.add(child);
+      try {
+        const text = await child.runSession(input);
+        input.signal.throwIfAborted();
+        input.checkProject?.();
+        if (!this.disposed) {
+          this.clearIdle();
+          const timer = setTimeout(() => this.clearIdle(), 120000);
+          timer.unref();
+          this.idle = { key, engine: child, timer };
+        }
+        return text;
+      } catch (error) {
+        this.managedCatalog = undefined;
+        child.dispose();
+        throw error;
+      } finally {
+        this.managedRuns.delete(child);
+      }
+    }
+    return this.runSession(input);
+  }
+  private async runSession(
+    input: Parameters<AIOpenCode['run']>[0],
+  ): Promise<string> {
+    const project = input.project;
     const routeFor = (route: string) =>
       `${route}?directory=${encodeURIComponent(project.root)}`;
     const json: typeof this.json = (route, ...args) =>
@@ -354,7 +502,9 @@ export class AIOpenCode {
             method: 'POST',
             body: JSON.stringify({
               title: 'Kudium Browser chat',
-              permission: openCodePermissions(mcpName),
+              permission: this.fullAccess
+                ? [{ permission: '*', pattern: '*', action: 'allow' }]
+                : openCodePermissions(mcpName),
             }),
           },
           signal,
@@ -472,7 +622,12 @@ export class AIOpenCode {
     }
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
+    this.clearIdle();
+    this.managedCatalog = undefined;
+    for (const child of this.managedRuns) child.dispose();
+    this.managedRuns.clear();
     const child = this.child;
     this.child = undefined;
     if (child) {

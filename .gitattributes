@@ -14,3 +14,5 @@
 *.mp4   binary
 # Unified patches contain single-space context lines for blank source lines.
 apps/browser/patches/electron/*.patch whitespace=-blank-at-eol
+# Universal macOS helpers must retain their exact signed bytes.
+apps/browser/assets/native/kudiumbrowser-apple-ai binary

@@ -2,6 +2,7 @@ import { Tooltip } from '../../UI/Tooltip';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, IconButton, } from '@radix-ui/themes';
 import {
+  BookmarkPlus,
   ArrowDownToLine,
   ArrowLeft,
   File,
@@ -29,6 +30,8 @@ import {
   downloadDateGroup,
   downloadKind,
 } from '../../../browser/downloads';
+
+const clearMessage = 'This clears all download history, even when filtered, and deletes AI downloads. Your own files and active downloads stay.';
 
 export function Downloads({ embedded = false, recent = false }: { embedded?: boolean; recent?: boolean }) {
   const [recovery, setRecovery] = useState<DownloadRecoveryInfo>({
@@ -152,6 +155,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
         setRecovery({ status: 'none', canReveal: false });
       }
     } catch (reason) {
+      if (action === 'clear' && !embedded) setClearOpen(false);
       setError(
         (reason as Error).message ||
           'The download action could not be completed.',
@@ -200,6 +204,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
           <LibraryHeader
             count={records.length}
             noun="download"
+            clearLabel="Clear downloads"
             title={recent ? 'Recent downloads' : undefined}
             disabled={busy || !records.some((record) => !record.active)}
             onClear={() => setClearOpen(true)}
@@ -219,7 +224,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
               onClick={() => setClearOpen(true)}
             >
               <Trash2 size={15} />
-              Clear history
+              Clear downloads
             </Button>
           </header>
         )}
@@ -227,16 +232,16 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
           <div
             className="download-inline-confirm"
             role="group"
-            aria-label="Clear download history confirmation"
+            aria-label="Clear downloads confirmation"
           >
-            <p>Clear history? Files stay on your device.</p>
+            <p>{clearMessage}</p>
             <Button
               size="1"
               color="red"
               disabled={busy}
               onClick={() => act('clear')}
             >
-              Clear
+              {busy ? 'Clearing…' : 'Clear downloads'}
             </Button>
             <Button
               size="1"
@@ -502,6 +507,15 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                                 </IconButton>
                               </Tooltip>
                             )}
+                            {record.canKeep && (
+                              <Tooltip content="Keep in workspace Files">
+                                <IconButton className="workspace-row-action" variant="ghost"
+                                  aria-label={`Keep ${record.name} in workspace Files`}
+                                  disabled={busy} onClick={() => act('keep', record.id)}>
+                                  <BookmarkPlus size={16} />
+                                </IconButton>
+                              </Tooltip>
+                            )}
                             {browserDocumentPath(record.name) && <Tooltip content="Open in browser">
                               <IconButton className="workspace-row-action" variant="ghost" aria-label={`Open ${record.name} in browser`} disabled={record.state !== 'completed' || busy} onClick={() => act('open-browser', record.id)}>
                                 <Globe size={16} />
@@ -549,12 +563,11 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
         </div>
       </main>
       {!embedded && (
-        <Dialog.Root open={clearOpen} onOpenChange={setClearOpen}>
+        <Dialog.Root open={clearOpen} onOpenChange={open => { if (!busy) setClearOpen(open); }}>
           <Dialog.Content maxWidth="380px">
-            <Dialog.Title>Clear download history?</Dialog.Title>
+            <Dialog.Title>Clear downloads?</Dialog.Title>
             <Dialog.Description size="2">
-              Downloaded files stay on your device. Active downloads remain in
-              the list.
+              {clearMessage}
             </Dialog.Description>
             <div className="download-clear-actions">
               <Dialog.Close>
@@ -563,7 +576,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                 </Button>
               </Dialog.Close>
               <Button color="red" disabled={busy} onClick={() => act('clear')}>
-                Clear history
+                {busy ? 'Clearing…' : 'Clear downloads'}
               </Button>
             </div>
           </Dialog.Content>

@@ -1,3 +1,4 @@
+import { useReorderPresentation } from '../../utils/hooks/useReorderPresentation';
 import { renderAIMessage } from './AIMessage';
 import { browser } from '../../browser/client';
 import { TaskTextEditor } from './TaskTextEditor';
@@ -76,6 +77,7 @@ function TaskChecklist({
   const day = localDay();
   const isFuture = (task: TodoEntry) => todayView && !!task.today && task.today > day;
   const completedId = useId();
+  const reorderPreview = useReorderPresentation();
   const [dragging, setDragging] = useState<string>();
   const [drop, setDrop] = useState<{ key: string; after: boolean }>();
   const focusedTask = tasks.find((task) => task.id === focusTask);
@@ -123,6 +125,7 @@ function TaskChecklist({
                 event.dataTransfer.dropEffect = 'move';
                 const rect = event.currentTarget.getBoundingClientRect();
                 const after = event.clientY > rect.top + rect.height / 2;
+                reorderPreview.place(event.currentTarget, after ? 'after' : 'before');
                 if (drop?.key !== key || drop.after !== after)
                   setDrop({ key, after });
               }}
@@ -131,6 +134,7 @@ function TaskChecklist({
                 const source = tasks.find((item) => taskKey(item) === dragging);
                 if (source && drop?.key === key && !busy)
                   onMove(source, task, drop.after);
+                reorderPreview.end();
                 setDragging(undefined);
                 setDrop(undefined);
               }}
@@ -177,9 +181,11 @@ function TaskChecklist({
                   onDragStart={(event) => {
                     event.dataTransfer.setData('text/plain', key);
                     event.dataTransfer.effectAllowed = 'move';
+                    reorderPreview.begin(event, event.currentTarget.closest<HTMLElement>('.todo-row')!);
                     setDragging(key);
                   }}
                   onDragEnd={() => {
+                    reorderPreview.end();
                     setDragging(undefined);
                     setDrop(undefined);
                   }}

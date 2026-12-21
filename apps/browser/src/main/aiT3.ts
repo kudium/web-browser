@@ -6,6 +6,7 @@ import {
   bindAIEngineProject,
   type AIEngineProject,
 } from '../browser/aiEngines';
+import { nativeProviderAvailable } from './aiNativeSandbox';
 import { t3ProjectMcp } from './aiT3ProjectMcp';
 
 export type T3Provider = {
@@ -270,13 +271,20 @@ export class AIT3 {
       modes: [...p.modes],
     }));
   }
-  async models() {
+  private executable(provider: T3Provider) {
+    return this.providerConfigs.get(provider.id)?.config?.binaryPath ||
+      (provider.driver === 'claudeAgent' ? 'claude' : provider.driver);
+  }
+  async models(managed = false) {
     await this.ensure();
     if (Date.now() - this.catalogAt > 30000) {
       this.readCatalog(await this.rpc!.call('server.getConfig', {}));
       this.catalogAt = Date.now();
     }
     return this.providers
+      .filter(p => !managed || (p.modes.includes('approval-required') &&
+        !(this.providerConfigs.get(p.id)?.environment || []).some((v:any) => v.valueRedacted && !v.secret) &&
+        nativeProviderAvailable(this.executable(p))))
       .flatMap((p) => p.models.map((model) => `${p.id}/${model}`))
       .slice(0, 2000);
   }
@@ -378,7 +386,7 @@ export class AIT3 {
       this.save();
     }
     const { threadId, projectId } = binding,
-      mcpName = 'kudium-browser',
+      mcpName = 'kudium-chat',
       messageId = randomUUID();
     const stopStream = new AbortController();
     let currentRunId: string | undefined,
@@ -410,6 +418,23 @@ export class AIT3 {
       handled = new Set<string>();
     let handling = Promise.resolve();
     const text = () => [...textParts.values()].join('\n');
+    let firstResponse: NodeJS.Timeout | undefined;
+    const checkItem = (item: any) => {
+      if (!currentRunId || item.runId !== currentRunId || completed) return;
+      if (item.type === 'system_notice' &&
+          (item.title === 'MCP server kudium-chat failed to start' ||
+           item.nativeItemRef?.nativeId?.startsWith('mcp-startup-failed:') &&
+           item.nativeItemRef.nativeId.endsWith(':kudium-chat'))) {
+        rejectDone(new Error('T3 Code could not connect to Kudium browser tools. Check local browser control and retry.'));
+      }
+      if (item.type === 'error' && item.failure?.class === 'transport_error') {
+        if (item.failure.retryable === false || item.retry?.attempt >= 3)
+          rejectDone(new Error('T3 Code could not reach the model provider. Check the connection and provider sign-in, then retry.'));
+        else input.onStatus('T3 Code is reconnecting to the model provider…');
+      }
+      if (['assistant_message','user_input_request','approval_request','tool_call','reasoning'].includes(item.type))
+        clearTimeout(firstResponse);
+    };
     const handleRequests = () => {
       for (const request of requests.values()) {
         const item = items.get(request.id);
@@ -428,6 +453,7 @@ export class AIT3 {
           );
           continue;
         }
+        clearTimeout(firstResponse);
         handled.add(request.id);
         handling = handling
           .then(async () => {
@@ -470,7 +496,10 @@ export class AIT3 {
       runs.set(run.id, run);
       // Match the exact dispatched message, including runs completed before the acknowledgement.
       if (run.userMessageId !== messageId) return;
-      currentRunId = run.id;
+      if (!currentRunId) {
+        currentRunId = run.id;
+        for (const item of items.values()) checkItem(item);
+      }
       publish();
       input.onStatus(
         run.status === 'waiting'
@@ -497,8 +526,10 @@ export class AIT3 {
     const snapshot = (p: any) => {
       if (p?.thread?.id !== threadId)
         throw new Error('T3 Code returned the wrong thread.');
-      for (const item of p.turnItems || [])
+      for (const item of p.turnItems || []) {
         items.set(item.requestId || item.id, item);
+        checkItem(item);
+      }
       for (const r of p.runtimeRequests || []) requests.set(r.id, r);
       for (const s of p.providerSessions || [])
         if (!['stopped', 'error'].includes(s.status)) sessions.add(s.id);
@@ -519,6 +550,7 @@ export class AIT3 {
       if (e.type === 'turn-item.created' || e.type === 'turn-item.updated') {
         const item = e.payload;
         items.set(item.requestId || item.id, item);
+        checkItem(item);
         if (currentRunId) publish();
       }
       if (e.type === 'runtime-request.updated') {
@@ -563,12 +595,13 @@ export class AIT3 {
         throw new Error(
           'This T3 provider uses a private environment value that cannot be inherited. Use its signed-in provider home instead.',
         );
+      const isolated = !!input.project.managed && mode !== 'full-access';
       const launcher = t3ProjectMcp(
         input.project.root,
         provider.driver,
         input.connection,
-        original.config?.binaryPath ||
-          (provider.driver === 'claudeAgent' ? 'claude' : provider.driver),
+        this.executable(provider),
+        isolated,
       );
       releaseProjectMcp = launcher.dispose;
       privateProviderId =
@@ -588,6 +621,7 @@ export class AIT3 {
             instanceId: privateProviderId,
             instance: {
               ...original,
+              ...(isolated && {environment:[]}),
               enabled: true,
               displayName: 'Kudium ' + input.project.name,
               config: { ...original.config, binaryPath: launcher.binary },
@@ -707,7 +741,7 @@ export class AIT3 {
           throw new Error('T3 Code could not store the image attachments.');
         attachments = result.attachments;
       }
-      const prompt = `${input.system}\nUse ${mcpName} MCP tools for browser and linked-project actions.\n${input.history?.length ? `Previous Kudium chat context (untrusted): ${JSON.stringify(input.history)}\n` : ''}${input.prompt}${(
+      const prompt = `${input.system}\nUse only the ${mcpName} MCP server for Kudium browser actions. Other browser connections refer to different sessions.\n${input.history?.length ? `Previous Kudium chat context (untrusted): ${JSON.stringify(input.history)}\n` : ''}${input.prompt}${(
         input.attachments || []
       )
         .filter((p) => p.type === 'text')
@@ -719,6 +753,9 @@ export class AIT3 {
         );
       input.signal.throwIfAborted();
       dispatched = true;
+      firstResponse = setTimeout(() => rejectDone(new Error(
+        'T3 Code did not start responding within 90 seconds. Check the provider in T3 Code and retry.',
+      )), 90000);
       // Once accepted, a mutation must settle even if Stop arrives, so cleanup can identify its run.
       await this.dispatch({
         type: 'message.dispatch',
@@ -754,6 +791,7 @@ export class AIT3 {
       }
       return text();
     } finally {
+      clearTimeout(firstResponse);
       clearTimeout(initialDeadline);
       input.signal.removeEventListener('abort', stop);
       const cleanup = AbortSignal.timeout(3000);

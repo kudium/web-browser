@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.63', date: '2026-12-21', title: 'A workspace for every chat',
+    highlights: [
+      ['Use AI across the browser', 'Choose All groups to use T3 Code or OpenCode without linking a project. Your workspace stays selected when you switch tabs. Click the folder above the message box to open it in Finder.'],
+      ['Use your existing sign-in', 'Full access lets T3 Code and OpenCode use their normal sign-ins and run tools with your Mac permissions, including outside the workspace. Choose Standard or Ask first for a sandboxed Kudium Workspace.'],
+      ['Reuse AI downloads', 'AI can attach a completed download to a form in the same group. Manage temporary downloads and how long they stay on your Mac in Preferences › Storage.'],
+      ['Speak your message', 'Dictate a draft in chat, review it and send it when you’re ready.'],
+      ['Listen to articles', 'Read aloud from the sidebar and choose a voice for listening on your Mac.'],
+    ],
+  },
+  {
     version: '1.0.62', date: '2026-12-18', title: 'Terminals that remember',
     highlights: [
       ['Terminal tabs stay with their group', 'New terminal tabs and their folders are saved with the group. They come back after a restart and after you archive and reopen the group. Deleting a group still removes its terminal history.'],

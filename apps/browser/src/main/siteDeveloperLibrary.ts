@@ -1,3 +1,5 @@
+import { workspaceFolder } from './kudiumWorkspace';
+import { isPrivateSession } from './privateSessions';
 import { randomUUID } from 'crypto';
 import { gitOperation } from './projectGitOperation';
 import { restoreProjectWorkspace, WorkspaceMutation } from './projectWorkspaceRestore';
@@ -163,6 +165,17 @@ const projectHosts = new Map<
     tabs: () => IApp[];
   }
 >();
+// Resolve names only when measuring storage, from live, unlocked groups.
+export function workspaceGroupNames() {
+  const names = new Map<string,string>();
+  for (const {host,tabs} of projectHosts.values()) {
+    if (host.isDestroyed() || isPrivateSession(host.webContents.session)) continue;
+    for (const group of aiGroups(tabs().filter(tab => !tab.archived && !isGroupLocked(tab))))
+      names.set(group.id,group.name);
+  }
+  return [...names].map(([id,name])=>({id,name}));
+}
+
 export function registerSiteDeveloperLibrary(
   host: BrowserWindow,
   tabs: () => IApp[],
@@ -458,6 +471,7 @@ export function registerSiteDeveloperLibrary(
           id.length > 1024 ||
           typeof action !== 'string' ||
           ![
+            'workspace',
             'choose-folder',
             'folder-permissions',
             'get',
@@ -603,6 +617,17 @@ export function registerSiteDeveloperLibrary(
         throw new Error('This group is no longer available.');
       if (isGroupLocked(current)) throw new Error('Unlock this group to use its project.');
     };
+    if (action === 'workspace') {
+      check();
+      if (isPrivateSession(host.webContents.session))
+        throw new Error('Use the temporary workspace in private browsing.');
+      if (linking) throw new Error('Finish linking the current project first.');
+      const group = aiGroups(tabs()).find(item => item.id === key);
+      if (!group) throw new Error('This group is no longer available.');
+
+      folderPath = workspaceFolder(key, 'Files');
+      action = 'link';
+    }
     if (action === 'link' && linking) throw new Error('Finish linking the current project first.');
     const resume = action === 'link' || action === 'review-workspace' ? workspace?.sync.suspend(key) : undefined;
     if (action === 'link') linking = true;

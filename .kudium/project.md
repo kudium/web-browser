@@ -19,6 +19,14 @@ Kudium Browser brings website tabs, AI, linked project files and terminals into 
 
 ## Architecture and decisions
 
+- Custom HTML hook panels can use `kudiumHookPanel.speech` for on-device Kokoro synthesis. The optional verified model download requires native confirmation. The example and API are in `docs/marketplace-hooks/PANEL-HOOKS.md` and `docs/marketplace-hooks/src/listen-article.panel.js`.
+
+- Kudium Workspace provides per-chat working folders for OpenCode and T3 Code across All groups and unlinked groups. Managed group links reuse the Developer project workflow. Browser-wide access to group files requires review or can be disabled under Storage. Full access uses the engines’ own sign-ins and native tools with the Mac account’s permissions. The T3 chat connection is named kudium-chat to avoid existing browser server collisions. In Standard and Ask first on macOS, managed OpenCode chat servers and T3 provider launchers use Seatbelt with a separate temporary home and per-chat file access. This excludes independent hosts and linked external projects. Restricted OpenCode discovery uses a disposable sandbox. A single idle chat server can be reused for two minutes within the same chat and provider. Completed AI downloads can be uploaded by ID within the same group and browsing session using existing upload approvals. Recognized OpenCode, Codex and Claude installations can read and update their own file-based sign-in in place through a temporary link in the isolated home. Keychain and atomic file replacement are outside this grant. See `apps/browser/docs/ai-engines.md`. Switching a bound T3 Code or OpenCode chat to All groups opens its separate browser-wide conversation. Switching back restores the project conversation and draft.
+
+- The built-in AI prompt and MCP guide share a compact capability hint. Built-in prompt preloading and tool discovery use the same intent rules in `apps/browser/src/browser/aiToolCapabilities.ts`. Matching a request makes tools discoverable without executing them or changing approvals.
+
+- Clear downloads applies across filters in the current download library. It removes inactive history and deletes verified AI-managed files while keeping ordinary files. Tracked AI downloads in regular windows expire after seven days by default. Settings → Storage offers 1, 7 or 30 days. Keeping a file moves it to durable workspace Files.
+
 Quick tabs share a persistent login per space and a separate local tab list across restarts. They are never synced or archived. Private and temporary windows retain in-memory tabs and disposable logins. Auto-close supports presets, custom hours and Never. Keep, Move and Copy group actions reuse the searchable GroupPicker.
 
 Group connection controls reuse per-login advanced preferences, so groups sharing a login share proxy and unencrypted-page policy. IP checks run only on request in a separate in-memory session without group cookies. See `apps/browser/Design.md` and `apps/browser/src/utils/groupConnection.ts`.
@@ -38,6 +46,10 @@ Websites can sit side by side as page panels: an ordered, resizable list of up t
 AI work stays in the background. It never changes the selected tab or takes keyboard focus unless the user asked to see a tab (`show: true`) or their attention is needed (hand-off, approval); other news uses a toast. Page views are created with `focusOnNavigation: false`, and only the page the user is on takes focus when it loads. See `apps/browser/docs/mcp-connector.md`.
 
 Favorites layout defaults to Automatic: icons in a narrow sidebar, a list when it is wide enough, with an Undo toast when it switches.
+
+Sidebar widgets (updates, reading, media and suggestions) share a 6 px vertical gap. Each space remembers its widget order and column locally. The single-column layout keeps those placements for the next time Favorites and the current space appear side by side.
+
+Widget drags use `liftItem` to keep the live widget mounted while it follows the pointer. Native list and tab reordering uses `useReorderPresentation` for the full item preview and a fitted opening inside the drop target. Each component still decides which moves are valid and saves its own order.
 
 ## Brand and communication
 

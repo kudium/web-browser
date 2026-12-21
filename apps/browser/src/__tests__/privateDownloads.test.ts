@@ -125,7 +125,12 @@ it('isolates private lists, broadcasts and controls without writing history or d
       'no longer in history',
     );
     const privateSend = jest.fn();
-    await handler({sender:{session:first,mainFrame:frame,send:privateSend},senderFrame:frame}, 'open-browser', record.id);
+    const history = await handler(
+      { sender: { session: first, mainFrame: frame, send: privateSend }, senderFrame: frame },
+      'open-browser',
+      record.id,
+    );
+    expect(history).toEqual(getDownloadHistory(first));
     expect(privateSend).toHaveBeenCalledWith('browser-tab-request', {action:'open-external',url: new URL('file://' + record.path).href});
     expect(publicDocument).not.toHaveBeenCalled();
     await expect(performDownloadAction('open-file', record.id)).rejects.toThrow(

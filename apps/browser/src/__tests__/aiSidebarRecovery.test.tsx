@@ -730,6 +730,27 @@ it.each([false, true])(
   }
 );
 
+it.each(['t3', 'opencode'])('keeps All groups when a fresh %s chat follows the active tab', async engine => {
+  const { ai } = mockAI();
+  ai.settings.mockResolvedValue({engine, endpoint: 'https://api.openai.com/v1', model: 'test', t3Model: 'codex/test', openCodeModel: 'opencode/test'});
+  const groups = ['one', 'two'].map(id => ({
+    id, name:id, slug:id, tabs:[{id:id+'-tab',name:id,url:'https://example.com',icon:''}],
+  }));
+  ai.groups.mockResolvedValue({groups,groupId:null});
+  ai.attachContext.mockImplementation(({id}) => Promise.resolve({
+    kind:'tab',id,groupId:id.split('-')[0],name:id,icon:'',tabCount:1,
+  }));
+  Object.assign(ai,{conversations:jest.fn().mockResolvedValue({
+    selectedId:'chat',history:[],conversations:[],draft:'',workspaceScope:'kudium:browser',
+  })});
+  const {rerender}=render(<AISidebar activeTabId="one-tab" />);
+  await waitFor(()=>expect(ai.attachContext).toHaveBeenCalledTimes(1));
+  rerender(<AISidebar activeTabId="two-tab" />);
+  await waitFor(()=>expect(ai.attachContext).toHaveBeenCalledTimes(2));
+  expect(ai.groups.mock.calls.every(args=>args.length===0)).toBe(true);
+  expect(screen.getByRole('button',{name:'AI scope'}).textContent).toContain('All groups');
+});
+
 it.each(['shortcut', 'menu'] as const)(
   'switches pages after a Developer %s request',
   async (source) => {

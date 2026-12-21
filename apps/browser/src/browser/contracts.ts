@@ -283,6 +283,7 @@ export interface BrowserClient {
   searchSuggestions(query: string, engineId?: string): Promise<string[]>;
   downloads(action: DownloadAction, id?: string): Promise<DownloadRecord[]>;
   downloadThumbnail(id: string): Promise<string | null>;
+  managedWorkspace(action: import('./kudiumWorkspace').WorkspaceAction): Promise<import('./kudiumWorkspace').WorkspaceInfo>;
   downloadRecovery(): Promise<DownloadRecoveryInfo>;
   onDownloads(callback: (records: DownloadRecord[]) => void): () => void;
   sync(layout: BrowserLayout): void;

@@ -1,4 +1,5 @@
 export type ProjectAction =
+  | 'workspace'
   | 'choose-folder'
   | 'get'
   | 'link'
@@ -11,6 +12,7 @@ export type ProjectAction =
   | 'folder-permissions'
   | 'folder';
 export interface DeveloperProject {
+  managed?: boolean;
   name: string;
   path: string;
   repository?: string;

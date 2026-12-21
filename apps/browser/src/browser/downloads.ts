@@ -8,6 +8,7 @@ export type DownloadState =
 export interface DownloadRecord {
   id: string;
   aiManaged?: boolean;
+  canKeep?: boolean;
   sourceKey?: string;
   name: string;
   path: string;
@@ -29,6 +30,7 @@ export type DownloadAction =
   | 'get'
   | 'open'
   | 'open-file'
+  | 'keep'
   | 'open-browser'
   | 'reveal'
   | 'pause'

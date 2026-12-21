@@ -21,6 +21,7 @@ export const browser: BrowserClient = {
   onHistory: (callback) => window.electron.browser.onHistory(callback),
   searchSuggestions: (query, engineId) => window.electron?.browser?.searchSuggestions?.(query, engineId) ?? Promise.resolve([]),
   downloads: (action, id) => window.electron.browser.downloads(action, id),
+  managedWorkspace: action => window.electron.browser.managedWorkspace(action),
   downloadRecovery: () => window.electron.browser.downloadRecovery(),
   downloadThumbnail: (id) => window.electron.browser.downloadThumbnail(id),
   onDownloads: (callback) => window.electron.browser.onDownloads(callback),

@@ -43,6 +43,13 @@ it('reorders a page or whole group without changing cookie partitions', () => {
   ]);
   expect(reorderTabs(tabs, 'a', 'b', true)).toBe(tabs);
 });
+it('places pages and whole groups after the indicated target', () => {
+  const ids = (items: IApp[]) => items.map(item => item.id);
+  expect(ids(reorderTabs(tabs, 'a', 'b', false, 'after'))).toEqual(['b', 'a', 'c']);
+  expect(ids(reorderTabs(tabs, 'a', 'c', true, 'after'))).toEqual(['c', 'a', 'b']);
+  expect(ids(reorderTabs(tabs, 'c', 'a', true, 'after'))).toEqual(['a', 'b', 'c']);
+  expect(reorderTabs(tabs, 'a', 'b', true, 'after')).toBe(tabs);
+});
 it('detaches a page into a fresh partition while preserving the other pages', () => {
   const next = moveTab(tabs, 'b', 'https://example.com/messages');
   expect(next[1].sessionId).not.toBe(tabs[1].sessionId);

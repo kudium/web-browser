@@ -3,6 +3,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { browser } from '../../browser/client';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import type { BrowserPreferences } from '../../browser/preferences';
+import type { WidgetColumns } from './SidebarWidgets';
 
 type Layout = BrowserPreferences['favoritesLayout'];
 // Both columns fit from 400px, the same width as the stylesheet's container query.
@@ -15,7 +16,8 @@ const shownKey = 'kudiumbrowser-favorites-shown';
 const SETTLE_MS = 600;
 
 /** Retain both navigation trees while changing their presentation. */
-export function FavoritesLayout({ favorites, children, enabled, layout, onChange, onListMode, onAutoSwitch, dropHandlers }: {
+export function FavoritesLayout({ favorites, children, enabled, layout, onChange, onListMode, onAutoSwitch, dropHandlers, onWidgetColumns }: {
+  onWidgetColumns?: (columns:WidgetColumns|null)=>void;
   favorites: ReactNode;
   children: ReactNode;
   enabled: boolean;
@@ -56,6 +58,24 @@ export function FavoritesLayout({ favorites, children, enabled, layout, onChange
     return () => observer.disconnect();
   }, [automatic]);
   const list = enabled && (layout === 'list' || (automatic && roomy));
+  const leftWidgets = useRef<HTMLDivElement>(null);
+  const rightWidgets = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element=container.current, left=leftWidgets.current, right=rightWidgets.current;
+    if(!list||!onWidgetColumns||!element||!left||!right)return;
+    let split=false;
+    const update=()=>{
+      // The CSS layout is authoritative, including during live resizing.
+      const next=getComputedStyle(left).display!=='none';
+      if(next===split)return;
+      split=next;
+      onWidgetColumns(next?{left,right}:null);
+    };
+    update();
+    const observer=new ResizeObserver(update);
+    observer.observe(element);
+    return ()=>{observer.disconnect();if(split)onWidgetColumns(null);};
+  },[list,onWidgetColumns]);
   const autoSwitch = useRef(onAutoSwitch);
   autoSwitch.current = onAutoSwitch;
   // Remembered across restarts, so only a real change is announced.
@@ -117,12 +137,13 @@ export function FavoritesLayout({ favorites, children, enabled, layout, onChange
         </div>}
         {favorites}
         {error && <p className="favorites-layout-error" role="alert">{error}</p>}
+        {onWidgetColumns && <div ref={leftWidgets} className="widget-stack" data-column="left" />}
       </div>
       <SidebarResizeHandle width={width} label="Resize Favorites column" className="favorites-column-divider"
         minWidth={140} maxWidth={224} resetWidth={176}
         liveResize={{ target: root, property: '--favorites-width' }}
         onChange={next => { setWidth(next); localStorage.setItem(widthKey, String(next)); }} onResizingChange={setResizing} />
-      <div className="current-space-column">{children}</div>
+      <div className="current-space-column">{children}{onWidgetColumns && <div ref={rightWidgets} className="widget-stack" data-column="right" />}</div>
     </div>
   </div>;
 }
