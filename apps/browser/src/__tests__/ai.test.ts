@@ -490,7 +490,7 @@ it('permits routine login and form targets while flagging sensitive submissions'
       page.elements.forEach((entry) => {
         expect(
           actAIPage('inspect', entry.id, '', page.snapshotId)
-        ).toMatchObject({ sensitiveAction: true, safeInteraction: false });
+        ).toMatchObject({ sensitiveAction: true, financialAction: true, safeInteraction: false });
       });
     });
     document.body.innerHTML =
@@ -501,13 +501,18 @@ it('permits routine login and form targets while flagging sensitive submissions'
     ).toMatchObject({ sensitiveInput: true });
     expect(
       actAIPage('inspect', page.elements[1].id, '', page.snapshotId)
-    ).toMatchObject({ sensitiveAction: true, safeInteraction: false });
+    ).toMatchObject({ sensitiveAction: true, financialAction: true, safeInteraction: false });
+    document.body.innerHTML =
+      '<form><input required aria-label="Account" /><button>Submit</button></form>';
+    page = readAIPage();
+    expect(actAIPage('inspect', page.elements[1].id, '', page.snapshotId))
+      .toMatchObject({ submitControl: true, invalidForm: true });
     document.body.innerHTML =
       '<form><input aria-label="Search" /><button>Submit</button></form>';
     page = readAIPage();
     expect(
       actAIPage('inspect', page.elements[1].id, '', page.snapshotId)
-    ).toMatchObject({ sensitiveAction: false, safeInteraction: true });
+    ).toMatchObject({ sensitiveAction: false, financialAction: false, safeInteraction: true });
   } finally {
     jest.restoreAllMocks();
   }

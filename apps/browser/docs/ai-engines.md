@@ -164,8 +164,35 @@ checks provider readiness, approval mode, environment compatibility and
 native executable availability. Neither check sends a paid inference request
 or guarantees account entitlements.
 OpenCode receives the selected provider's inline configuration directly.
+When the inline configuration leaves Ollama unconfigured, managed discovery
+also checks the local Ollama catalog on port 11434. The request has a 1.5 second
+deadline, a 2 MiB limit and no redirects. It never starts Ollama or downloads
+models. Choosing an installed Ollama model provides that model and loopback
+endpoint to OpenCode. Changing local models creates a fresh server.
+The isolated server starts in an empty working directory separate from its
+database, logs and caches. Requests still target the authorized chat folder.
+
+For OpenCode models identified by `ollama/`, Kudium sends six common
+browser tools, discovery and execution helpers, and up to four tools matched
+to the current request. The connection retains only the selected names.
+`discover_tools` returns additional schemas and workflow guidance on demand.
+`use_tool` routes the original name and arguments through the same validation,
+chat ownership, scope checks and approvals as a direct MCP call. Discovery
+can cost an extra model turn. Other engines and external MCP clients still
+receive the full catalog.
+
 Managed T3 launches use a clean environment without inherited provider
-instance variables. Kudium does not copy login files or proxy inference.
+instance variables. Kudium does not copy login files. For Codex profiles
+using Azure CLI sign-in, the main process can relay streamed Responses
+requests for the selected deployment. This supports user-owned ~/.codex
+and ~/.codex-* profiles with a protected config.toml, an Azure OpenAI or
+Cognitive Services /openai/v1 endpoint and subscription-specific Azure CLI
+authentication. The Azure CLI must be signed in and available on Kudium’s PATH.
+Kudium uses Azure Identity and never executes commands from the profile.
+Each turn gets a random loopback route. Only streaming POST requests for the
+selected model are accepted, up to 16 MiB. The relay rejects redirects and
+closes on cancellation or completion. The sandbox receives neither an Azure
+credential nor a link to the Codex sign-in file in this mode.
 
 This boundary covers launched providers. The independent T3 host, other MCP
 clients, linked external projects and Kudium itself remain

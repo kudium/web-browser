@@ -116,6 +116,13 @@ export async function runAIAct(
         receipt.tabId = receiptTab(step.args, output);
         receipt.url = receiptURL(output);
         value = output;
+        if (aiVerification(output)) {
+          receipt.error = AI_CHECK_REQUIRED;
+          receipts.push(receipt);
+          options.onStep?.(receipt, steps.length);
+          error = AI_CHECK_REQUIRED;
+          return;
+        }
         if (isPending(output)) {
           receipt.pending = true;
           receipts.push(receipt);
@@ -151,3 +158,17 @@ export async function runAIAct(
     budgetMs,
   };
 }
+
+// Only browser observations carry a human check. Never interpret arbitrary
+// page evaluation values or form field validation as a handoff.
+export function aiVerification(output: unknown) {
+  const result = output as {
+    verification?: { status?: string };
+    observation?: { verification?: { status?: string } };
+  } | undefined;
+  const challenge = result?.verification ?? result?.observation?.verification;
+  return challenge?.status === 'pending' ? challenge : undefined;
+}
+
+export const AI_CHECK_REQUIRED =
+  'A website requires human verification. The AI stopped. Complete the check before continuing.';

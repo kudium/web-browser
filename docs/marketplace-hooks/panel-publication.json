@@ -2,8 +2,8 @@
   {
     "source": "listen-article.json",
     "url": "https://browser.kudium.com/hooks/9594f984-2792-4e3e-ab02-489943094819",
-    "version": 2,
-    "contentHash": "93e8d114ca6ef1f523c5c06da47d84801575a6df265689bcc71535148de80780",
+    "version": 3,
+    "contentHash": "d6d64b59e18980c38a0b55d62920de774f20b066ba92d321c8929389601495ba",
     "screenshots": [
       "listen-article-overview.webp",
       "listen-article-settings.webp",

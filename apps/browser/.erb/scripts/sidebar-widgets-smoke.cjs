@@ -34,16 +34,18 @@ Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{voiceURI:
 const tabs=[{id:'a',name:'News'},{id:'b',name:'Music'}],states={b:{mediaPlaying:true,sidebarMediaEligible:true,title:'Song'}};
 function Fixture(){
  const [columns,setColumns]=React.useState(null),[space,switchSpace]=React.useState('space1'),[theme,setTheme]=React.useState('dark');
+ const [groups,setGroups]=React.useState(false),[tips,setTips]=React.useState(false);
+ window.setGroups=setGroups;window.showTips=value=>{window.tips=value;setTips(value);};
  window.switchSpace=switchSpace;window.setTheme=setTheme;
  return <Theme appearance={theme}><main className="workspace" data-glass="true">
  <aside className="workspace-sidebar" style={{width:464}}><div className="sidebar-pager"><div className="sidebar-page">
- <FavoritesLayout enabled layout="list" onWidgetColumns={setColumns} onListMode={()=>{}} dropHandlers={{}} favorites={<div className="favorites-grid">Studio</div>}>
+ <FavoritesLayout enabled layout={groups?"groups":"list"} groupPanel={<div className="group-view-tabs"><div className="group-view-title">Research</div></div>} onWidgetColumns={setColumns} onListMode={()=>{}} dropHandlers={{}} favorites={<div className="favorites-grid">Studio</div>}>
  <div className="space-heading">Work</div><div className="sidebar-tab-list-region">Research</div></FavoritesLayout>
  </div></div>
  <SidebarWidgets space={space} columns={columns} onError={console.error} items={{
  updates:<AppUpdateBanner/>,media:<MediaSession tabs={tabs} states={states} selectedId="a" onSelect={()=>{}} onCommand={()=>{}}/>,
  reader:<SidebarReader tabs={tabs} states={states} onSelect={()=>{}}/>,
- suggestions:<SuggestionsWidget expanded onHide={()=>{}}><ActionSuggestions onMarketplace={()=>true}/></SuggestionsWidget>
+ suggestions:<SuggestionsWidget expanded onHide={()=>{}}><ActionSuggestions groupId={tips?"tips":"tasks"} onMarketplace={()=>true}/></SuggestionsWidget>
  }}/>
  <div className="sidebar-bottom">Library</div></aside>
  <div style={{position:'absolute',right:20,top:24,width:260,height:400}}>
@@ -69,7 +71,7 @@ createRoot(document.querySelector('#root')).render(<Fixture/>);
           path: 'browser',
           namespace: 'mock',
         }));
-        b.onResolve({ filter: /\/BrowserRecommendations$/ }, () => ({
+        b.onResolve({ filter: /\/AccountSyncSuggestion$/ }, () => ({
           path: 'tips',
           namespace: 'mock',
         }));
@@ -79,8 +81,8 @@ createRoot(document.querySelector('#root')).render(<Fixture/>);
             p === 'browser'
               ? `export const browser={nativeMenu:async items=>window.choice,preferences:async()=>({}),onAppUpdates:f=>{window.update=f;return()=>{}},appUpdates:async()=>({status:'available',currentVersion:'1.0.1',version:'1.0.2'})};`
               : p === 'tips'
-                ? 'export function BrowserRecommendations(){return null}'
-                : `const entries=['Make a crumb bread','Review article'].map((title,i)=>({title,id:String(i),noteId:'list',today:'2026-12-13'}));export function useTodoEntries(){return {entries,day:'2026-12-13'}}`,
+                ? 'export function useSyncSuggestionEligibility(){return false}'
+                : `const empty=[];const entries=['Make a crumb bread','Review article'].map((title,i)=>({title,id:String(i),noteId:'list',today:'2026-12-13'}));export function useTodoEntries(){return {entries:window.tips?empty:entries,day:'2026-12-13'}}`,
         }));
       },
     },
@@ -210,6 +212,66 @@ Promise.all([build, app.whenReady()])
       );
     }
     await checkHistory('after');
+    const resize = async width => {
+      await run(`document.querySelector('.workspace-sidebar').style.width='${width}px'`);
+      await wait(350);
+    };
+    const checkColumn = async side => {
+      const result = await run(`(()=>{
+        const card = document.querySelector('[data-widget=suggestions] .browser-recommendations');
+        const parent = card.closest('[data-column]');
+        return [parent?.dataset.column,card.getBoundingClientRect().width > 100,
+          card.scrollWidth <= card.clientWidth,document.querySelector('.widget-stack-single').childElementCount];
+      })()`);
+      assert.deepEqual(result, [side,true,true,0]);
+    };
+    await run("window.setGroups(true);window.savedCard=document.querySelector('.suggestion-open');undefined");
+    await resize(464);
+    await checkColumn('right');
+    await shot('groups-dark');
+    await run("window.choice='across';document.querySelector('[data-widget=suggestions] .widget-grip').click()");
+    await wait(120);
+    await checkColumn('left');
+    await shot('groups-left');
+    await run("document.querySelector('.favorites-space-layout').style.setProperty('--favorites-width','140px')");
+    await wait(180);
+    await checkColumn('right');
+    await shot('groups-small');
+    await run("document.querySelector('.favorites-space-layout').style.setProperty('--favorites-width','176px');document.querySelector('.group-rail-toggle').click()");
+    await wait(180);
+    await checkColumn('right');
+    await shot('groups-rail');
+    await run("document.querySelector('.group-rail-toggle').click()");
+    await wait(180);
+    await checkColumn('left');
+    await resize(380);
+    await checkColumn('left');
+    await resize(290);
+    await checkColumn('right');
+    assert(await run("window.savedCard===document.querySelector('.suggestion-open')"), 'Card retained across placement changes');
+    await shot('groups-narrow');
+    await run("window.setTheme('light');window.showTips(true)");
+    await wait(150);
+    await checkColumn('right');
+    await shot('tips-narrow');
+    await resize(464);
+    await checkColumn('left');
+    await shot('tips-left');
+    assert(await run(`(()=>{
+      const later=document.querySelector('.recommendation-later');
+      const primary=later.previousElementSibling;
+      return later.getBoundingClientRect().bottom <= later.closest('.widget-stack').getBoundingClientRect().bottom &&
+        Math.abs(later.getBoundingClientRect().top-primary.getBoundingClientRect().top)<2;
+    })()`), 'Both recommendation actions fit in a narrow saved column');
+    await run("window.setTheme('dark')");
+    await shot('tips-left-dark');
+    await run("window.setTheme('light')");
+    await run("window.choice='reset';document.querySelector('[data-widget=suggestions] .widget-grip').click()");
+    await wait(130);
+    await checkColumn('right');
+    await shot('tips-default');
+    await run("window.setGroups(false);window.setTheme('dark');window.showTips(false)");
+    await wait(180);
     await run('read()');
     await wait(150);
     await run('utterance.onend()');

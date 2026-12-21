@@ -5,7 +5,8 @@
     {
       "id": "listen-article",
       "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API",
-      "title": "Web Speech API - Web APIs | MDN"
+      "title": "Web Speech API - Web APIs | MDN",
+      "capturedAt": "2026-12-21T15:50:02.001Z"
     },
     {
       "id": "page-explorer",
@@ -29,28 +30,28 @@
     }
   ],
   "listeningGallery": {
-    "packageSHA256": "86cbb7bd0a9302c038105eb959b539d492c65cb103c2610530556f01d2f7f276",
+    "packageSHA256": "a015c4e28f2bc1968edf5843247a7a637f7a751c54125e2ffd13eb4f52da534f",
     "assets": [
       {
         "file": "listen-article-overview.webp",
         "width": 1600,
         "height": 1036,
-        "bytes": 127268,
-        "sha256": "9899fa743840ef701ae7049b849a49b30718494655cb06a809a5845c9aceedd9"
+        "bytes": 133526,
+        "sha256": "626c60cc25c7fb7d9fff3d6bc744e9fcf60b26295b4061caf5ac7e94d0492c6e"
       },
       {
         "file": "listen-article-settings.webp",
         "width": 736,
         "height": 1600,
-        "bytes": 22074,
-        "sha256": "a1343d6ead8e3c21ca549ca46d8db9993c2eb00ed3cfddf8ee07a1ab3650b448"
+        "bytes": 29058,
+        "sha256": "ea19542a2d37993633e0470b337d7eeedeb8051adc8ae73ba73f9b1b15b96e4f"
       },
       {
         "file": "listen-article-transcript.webp",
         "width": 736,
         "height": 1600,
-        "bytes": 70818,
-        "sha256": "683696a059b116a725c96ee2e161f7a6b7d542dbd694285734a4fa68ea222e22"
+        "bytes": 73820,
+        "sha256": "a29153c04c82317be9e3527846de4555378ba50b982c4cb6a11cabfa1debf492"
       }
     ]
   },

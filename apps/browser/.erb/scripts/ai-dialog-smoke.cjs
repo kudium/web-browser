@@ -98,8 +98,12 @@ const decode = (result) => {
     console.log('APPROVAL', options.message);
     return { response: 1 };
   };
-  const call = (name, args = {}) =>
-    client.callTool({ name, arguments: { tabId: 'first', ...args } });
+  // Allow the native cancellation to settle as it would during a human review.
+  const approveDialog = async (_host, options) => {
+    if (options.message === 'Leave this page?') await new Promise(resolve => setTimeout(resolve, 50));
+    return { response: 1 };
+  };
+  const call = require('./ai-smoke-call.cjs')(client, 'first');
   const page = decode(await call('read_page'));
   const clicked = decode(
     await call('click', {
@@ -157,7 +161,7 @@ const decode = (result) => {
     'Denied response must preserve lease'
   );
   assert.deepEqual((await recoverDialogs())[0].pendingDialog, dismissed.dialog);
-  dialog.showMessageBox = async () => ({ response: 1 });
+  dialog.showMessageBox = approveDialog;
   decode(
     await call('handle_dialog', {
       dialogId: dismissed.dialog.id,
@@ -181,7 +185,7 @@ const decode = (result) => {
   const second = decode(
     await call('handle_dialog', { dialogId: repeat.dialog.id, accept: true })
   );
-  assert.equal(second.dialog.message, 'Second fixture');
+  assert.equal(second.dialog?.message, 'Second fixture', JSON.stringify(second));
   assert.deepEqual((await recoverDialogs())[0].pendingDialog, second.dialog);
   decode(
     await call('handle_dialog', { dialogId: second.dialog.id, accept: false })
@@ -315,15 +319,16 @@ const decode = (result) => {
   assert.equal(view.webContents.getURL(), url + 'before');
   assert.equal(
     await view.webContents.executeJavaScript('localStorage.unloadCount'),
-    null,
-    'Denied departure must not fire unload handlers'
+    '1',
+    'Denied departure must only run the initial native beforeunload check'
   );
-  dialog.showMessageBox = async () => ({ response: 1 });
+  dialog.showMessageBox = approveDialog;
   decode(await call('navigate', { url }));
+  assert.equal(view.webContents.getURL(), url);
   assert.equal(
     await view.webContents.executeJavaScript('localStorage.unloadCount'),
-    '1',
-    'Approved navigation must fire unload exactly once'
+    '3',
+    'Approved navigation checks beforeunload and retries once after approval'
   );
   decode(await call('navigate', { url: url + 'before' }));
   await view.webContents.executeJavaScript(
@@ -333,7 +338,7 @@ const decode = (result) => {
   decode(await call('reload'));
   assert.equal(
     await view.webContents.executeJavaScript('localStorage.unloadCount'),
-    '2'
+    '5'
   );
   await view.webContents.executeJavaScript(
     "document.querySelector('button').click()",
@@ -343,7 +348,7 @@ const decode = (result) => {
   assert.equal(view.webContents.getURL(), url);
   assert.equal(
     await view.webContents.executeJavaScript('localStorage.unloadCount'),
-    '3'
+    '7'
   );
   decode(await call('forward'));
   await view.webContents.executeJavaScript(
@@ -360,12 +365,12 @@ const decode = (result) => {
   assert.equal(view.webContents.getURL(), url);
   assert.equal(
     await view.webContents.executeJavaScript('localStorage.unloadCount'),
-    '5'
+    '11'
   );
   assert.equal(
     nativeDepartures,
-    5,
-    'Every approved departure must handle a genuine native beforeunload event once'
+    11,
+    'One denied departure and five native checks followed by approved retries'
   );
   decode(await call('navigate', { url: url + 'before' }));
   await view.webContents.executeJavaScript(
@@ -373,6 +378,7 @@ const decode = (result) => {
     true
   );
   dialog.showMessageBox = async () => {
+    await new Promise(resolve => setTimeout(resolve, 50));
     view.webContents.once('will-prevent-unload', (event) =>
       event.preventDefault()
     );
@@ -383,7 +389,7 @@ const decode = (result) => {
   assert(
     replacedApproval.isError &&
       replacedApproval.content[0].text.includes('changed'),
-    'Same-URL replacement must invalidate departure approval'
+    'Same-URL replacement must invalidate departure approval ' + JSON.stringify(replacedApproval)
   );
   assert.equal(view.webContents.getURL(), url + 'before');
   await view.webContents.executeJavaScript(
@@ -406,7 +412,7 @@ const decode = (result) => {
   assert((await stoppedDeparture).isError);
   assert.equal(view.webContents.getURL(), url + 'before');
   assert(!view.webContents.debugger.isAttached());
-  dialog.showMessageBox = async () => ({ response: 1 });
+  dialog.showMessageBox = approveDialog;
   decode(await call('navigate', { url: url + 'embedded' }));
   const nativeFrame = view.webContents.mainFrame.framesInSubtree.find(
     (frame) => frame.url === frameURL
@@ -431,12 +437,12 @@ const decode = (result) => {
   );
   assert.equal(view.webContents.getURL(), url + 'embedded');
   const beforeFrameDeparture = nativeDepartures;
-  dialog.showMessageBox = async () => ({ response: 1 });
+  dialog.showMessageBox = approveDialog;
   decode(await call('navigate', { url }));
   assert.equal(
     nativeDepartures,
-    beforeFrameDeparture + 1,
-    'Approved OOP frame departure must authorize one genuine native event'
+    beforeFrameDeparture + 2,
+    'Frame departure needs the native check and the approved retry'
   );
   const newTab = decode(await call('new_tab', { url: url + 'navigation' }));
   assert.equal(newTab.dialog.message, 'Navigation fixture');

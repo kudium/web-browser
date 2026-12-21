@@ -43,6 +43,7 @@ function TaskChecklist({
   tasks,
   busy,
   todayView = false,
+  showEmpty = true,
   onChange,
   onMove,
   onSchedule,
@@ -54,6 +55,7 @@ function TaskChecklist({
   tasks: TodoEntry[];
   busy: boolean;
   todayView?: boolean;
+  showEmpty?: boolean;
   onChange: (task: TodoEntry, change: Change, title?: string, markdown?: string) => void;
   onMove: (task: TodoEntry, target: TodoEntry, after: boolean) => void;
   onSchedule: (task: TodoEntry, date: string) => Promise<boolean>;
@@ -265,7 +267,7 @@ function TaskChecklist({
           )}
         </form>
       )}
-      {!tasks.length && <EmptyState title={todayView ? 'Nothing for today' : 'No tasks'} description={null} />}
+      {showEmpty && !tasks.length && <EmptyState title={todayView ? 'Nothing for today' : 'No tasks'} description={null} />}
       <div className="todo-items">
         {activeTasks.map(renderTask)}
       </div>
@@ -322,12 +324,14 @@ function TaskEditor({
   tasks,
   scope,
   todayView,
+  pending,
   error,
   focusTask,
 }: {
   tasks: TodoEntry[];
   scope?: string;
   todayView?: boolean;
+  pending?: boolean;
   error?: string;
   focusTask?: string;
 }) {
@@ -377,11 +381,12 @@ function TaskEditor({
       )
     : tasks;
   return (
-    <div className="todo-list">
+    <div className="todo-list" aria-busy={pending || undefined}>
       <TaskChecklist
         tasks={today}
         busy={busy}
         todayView={todayView}
+        showEmpty={!pending && !error}
         focusTask={focusTask}
         focusKey={`today:${scope || 'browser'}`}
         onChange={(task,action,title,markdown)=>change(task,action,title,undefined,markdown)}
@@ -417,6 +422,6 @@ function TaskEditor({
 }
 
 export function TodayTodos({ scope, all }: { scope?: string; all: boolean }) {
-  const { entries, error } = useTodoEntries(scope, all);
-  return <TaskEditor tasks={entries} scope={scope} todayView error={error} />;
+  const { entries, error, pending } = useTodoEntries(scope, all);
+  return <TaskEditor tasks={entries} scope={scope} todayView pending={pending} error={error} />;
 }

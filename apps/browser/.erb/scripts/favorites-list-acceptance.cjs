@@ -15,12 +15,12 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu, runtimeDir }) =>
   const choose=async label=>{
     await run("document.querySelector('.favorites-column').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined");
     await wait(80);
-    const menu=nativeMenu(),item=menu.items.find(item=>item.label==='Layout')?.submenu?.items.find(item=>item.label===label);
+    const menu=nativeMenu(),item=menu.items.find(item=>item.label==='Sidebar Layout')?.submenu?.items.find(item=>item.label===label);
     assert(item?.enabled,'Native layout choice: '+label);item.click();menu.closePopup(main);await wait(150);
   };
   for(const appearance of ['light','dark'])for(const width of [1160,720]) {
     if(process.argv.includes('--favorite-reveal-only'))break;
-    await run(`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','one');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-active-space','default');localStorage.setItem('kudiumbrowser-appearance',${JSON.stringify(appearance)});localStorage.setItem('kudiumbrowser-sidebar-visible-mode','expanded');localStorage.setItem('kudiumbrowser-sidebar-width','300');localStorage.removeItem('kudiumbrowser-favorites-layout');localStorage.removeItem('kudiumbrowser-favorites-width');undefined`);
+    await run(`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','one');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-active-space','default');localStorage.setItem('kudiumbrowser-appearance',${JSON.stringify(appearance)});localStorage.setItem('kudiumbrowser-sidebar-visible-mode','expanded');localStorage.setItem('kudiumbrowser-sidebar-width','300');localStorage.removeItem('kudium-space-layouts');localStorage.removeItem('kudiumbrowser-favorites-layout');localStorage.removeItem('kudiumbrowser-favorites-width');undefined`);
     await run("window.electron.browser.preferences('update',{setupCompleted:true,hoverTabPreviews:false,tabDisplayMode:'horizontal',showSpaceSuggestions:false,favoritesLayout:'icons'})");
     main.reload();main.setSize(width,800);main.show();main.focus();main.webContents.focus();
     await until("!!document.querySelector('[data-favorite-tab-id=two]')");

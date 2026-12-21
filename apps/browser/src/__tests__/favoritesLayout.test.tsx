@@ -10,9 +10,9 @@ const dropHandlers = { onDragOver: jest.fn(), onDrop: jest.fn() };
 beforeEach(() => { localStorage.clear(); menu.mockReset(); });
 function fixture(initial: 'icons' | 'list' = 'icons') {
   const list = jest.fn();
-  const change = jest.fn(async (_layout: 'auto' | 'icons' | 'list') => {});
+  const change = jest.fn(async (_layout: 'auto' | 'icons' | 'list' | 'groups') => {});
   function Fixture({ enabled = true }: { enabled?: boolean }) {
-    const [layout, setLayout] = useState<'auto' | 'icons' | 'list'>(initial);
+    const [layout, setLayout] = useState<'auto' | 'icons' | 'list' | 'groups'>(initial);
     return <FavoritesLayout enabled={enabled} layout={layout} onChange={async next => { await change(next); setLayout(next); }} dropHandlers={dropHandlers} onListMode={list} favorites={<nav><button type="button">Favorite tab</button></nav>}>
       <input aria-label="Search space" />
     </FavoritesLayout>;
@@ -122,7 +122,7 @@ describe('automatic switch notice', () => {
   const original = global.ResizeObserver;
   let resize = () => {}, available = 300, size: jest.SpyInstance;
   const notice = jest.fn();
-  const tree = (layout: 'auto' | 'icons' | 'list', enabled = true) => <FavoritesLayout enabled={enabled} layout={layout} onChange={async () => {}} dropHandlers={dropHandlers} onListMode={() => {}} onAutoSwitch={notice} favorites={<nav/>}><input /></FavoritesLayout>;
+  const tree = (layout: 'auto' | 'icons' | 'list' | 'groups', enabled = true) => <FavoritesLayout enabled={enabled} layout={layout} onChange={async () => {}} dropHandlers={dropHandlers} onListMode={() => {}} onAutoSwitch={notice} favorites={<nav/>}><input /></FavoritesLayout>;
   const to = (width: number, wait = 600) => { available = width; act(() => resize()); act(() => { jest.advanceTimersByTime(wait); }); };
   beforeEach(() => {
     jest.useFakeTimers(); notice.mockReset(); available = 300;

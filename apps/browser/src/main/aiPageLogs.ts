@@ -5,6 +5,7 @@
  * page-authored read for the taint rule.
  */
 import type { Event as ElectronEvent, Session, WebContents, WebContentsConsoleMessageEventParams } from 'electron';
+import { recordAISiteResponse } from './aiSiteLimits';
 import { addRequestRule } from './requestRules';
 
 export const AI_LOG_LIMIT = 500;
@@ -264,10 +265,16 @@ export class AIPageLogs {
     });
     const filter = { urls: ['http://*/*', 'https://*/*'] };
     session.webRequest.onCompleted(filter, (details) => {
-      if (typeof details.webContentsId === 'number') logs.get(details.webContentsId)?.completed(details);
+      if (typeof details.webContentsId === 'number' && logs.has(details.webContentsId)) {
+        recordAISiteResponse(session, details);
+        logs.get(details.webContentsId)?.completed(details);
+      }
     });
     session.webRequest.onErrorOccurred(filter, (details) => {
-      if (typeof details.webContentsId === 'number') logs.get(details.webContentsId)?.failed(details);
+      if (typeof details.webContentsId === 'number' && logs.has(details.webContentsId)) {
+        recordAISiteResponse(session, details);
+        logs.get(details.webContentsId)?.failed(details);
+      }
     });
     const observer: SessionObserver = {
       logs,

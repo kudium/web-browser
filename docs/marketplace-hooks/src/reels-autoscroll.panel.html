@@ -1,0 +1,55 @@
+<main>
+  <header>
+    <div>
+      <h1>Auto-scroll</h1>
+      <p id="status" role="status">Off</p>
+    </div>
+    <button
+      id="toggle"
+      role="switch"
+      aria-label="Auto-scroll"
+      aria-checked="false"
+      disabled
+    ></button>
+  </header>
+  <section aria-label="Playback">
+    <label
+      ><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg
+      >Replay<select id="replay">
+        <option value="0">Never</option>
+        <option value="1">Once</option>
+        <option value="2">Twice</option>
+        <option value="-1">On loop</option>
+      </select></label
+    >
+    <label
+      ><svg viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" /></svg
+      >Delay<select id="delay">
+        <option value="0">None</option>
+        <option value="1">1 sec</option>
+        <option value="3">3 sec</option>
+        <option value="5">5 sec</option>
+      </select></label
+    >
+    <label
+      ><svg viewBox="0 0 24 24">
+        <circle cx="12" cy="14" r="8" />
+        <path d="M10 2h4m-2 0v4m0 8 3-3m3-3 2-2" /></svg
+      >Stop after<select id="minutes">
+        <option value="0">Off</option>
+        <option value="15">15 min</option>
+        <option value="30">30 min</option>
+        <option value="60">1 hour</option>
+      </select></label
+    >
+  </section>
+  <footer>
+    <span id="count">0 reels watched</span
+    ><button id="reset" aria-label="Reset count" title="Reset count" disabled>
+      <svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 6M4 5v6h6" /></svg>
+    </button>
+  </footer>
+  <p id="error" role="alert"></p>
+</main>

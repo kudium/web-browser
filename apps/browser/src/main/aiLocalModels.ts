@@ -1,3 +1,4 @@
+import { OLLAMA_API, OLLAMA_ENDPOINT, ollamaTags } from './aiOllama';
 import { shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -9,8 +10,7 @@ import { LOCAL_MODEL_CHOICES, LocalModelId } from '../browser/aiModelTiers';
  * in Preferences; every command is shown before it runs; the Gemma licence is
  * shown once. Ollama's local server is the only endpoint touched.
  */
-export const OLLAMA_API = 'http://127.0.0.1:11434';
-export const OLLAMA_ENDPOINT = 'http://localhost:11434/v1';
+export { OLLAMA_API, OLLAMA_ENDPOINT } from './aiOllama';
 const EXTRA_PATH = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin'];
 
 export interface LocalModelStatus {
@@ -106,12 +106,8 @@ export class LocalModels {
     let running = false;
     let models: string[] = [];
     try {
-      const response = await this.fetcher(`${OLLAMA_API}/api/tags`, { signal: AbortSignal.timeout(1500) });
-      if (response.ok) {
-        running = true;
-        const data = (await response.json()) as { models?: { name?: string }[] };
-        models = (data.models ?? []).map((item) => String(item.name || '')).filter(Boolean);
-      }
+      models = await ollamaTags(this.fetcher);
+      running = true;
     } catch {
       running = false;
     }

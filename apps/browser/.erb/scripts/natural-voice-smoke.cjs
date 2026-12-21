@@ -202,7 +202,7 @@ app
     await until(
       () =>
         run(
-          "document.querySelector('#voice-note').textContent.includes('One-time')",
+          "!document.querySelector('#install').disabled && !document.querySelector('#natural').hidden",
         ),
       'download prompt',
     );
@@ -211,6 +211,10 @@ app
       "kudiumHookPanel.speech.synthesize('test', 'invalid').then(()=>false,()=>true)",
     );
     assert(validation);
+    require('electron').dialog.showMessageBox = async () => { throw new Error('Fixture download error'); };
+    await click(currentView, 'install');
+    await until(() => run("document.querySelector('#voice-note').textContent.includes('Download failed')"), 'retry after download error');
+    await capture('reader', 'error');
     require('electron').dialog.showMessageBox = async () => ({ response: 1 });
     await click(currentView, 'install');
     await until(
@@ -248,7 +252,8 @@ app
       await capture('reader', theme + '-focus');
       assert(await run('document.documentElement.scrollWidth<=innerWidth+1'));
     }
-    await run("document.querySelector('#speed').value='1.25'");
+    await run("document.querySelector('#speed').value='1.25';document.querySelector('#speed').dispatchEvent(new Event('change'))");
+    await capture('reader', 'speed');
     await click(currentView, 'preview');
     await until(
       () =>

@@ -173,3 +173,14 @@ it.each([0, -1, 1.5, '120', Number.MAX_SAFE_INTEGER + 1])(
     ).toBeUndefined();
   }
 );
+
+it('restores a human handoff with the same clickable reason', () => {
+  const filename = path.join(directory, 'checkpoint');
+  const value = {
+    ...checkpoint(),
+    reason: 'Sign in.\n\n[Open tab](kudium://tab/one?group=work&space=default)',
+  };
+  const store = new AICheckpointStore(filename, storage as any);
+  store.save(value);
+  expect(store.load()).toEqual(value);
+});

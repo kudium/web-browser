@@ -31,6 +31,77 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const hover = async (selector) => { const point = await at(selector); for (const step of [3, 0]) { main.webContents.sendInputEvent({ type: 'mouseMove', x: point.x + step, y: point.y }); await wait(160); } await wait(160); };
   const click = async (selector) => { const point = await at(selector); main.webContents.sendInputEvent({ type: 'mouseMove', ...point }); for (const type of ['mouseDown', 'mouseUp']) main.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...point }); await wait(220); };
 
+  if (process.argv.includes('--group-view')) {
+    await run(`localStorage.setItem('user_apps',JSON.stringify(JSON.parse(localStorage.getItem('user_apps')).map(tab =>
+      ['mail','dev'].includes(tab.sessionId) ? {...tab,sessionProfileId:'fixture'} : tab)));
+      window.electron.browser.preferences('update',{favoritesLayout:'groups'})`);
+    for (const theme of ['light', 'dark']) {
+      await appearance(theme);
+      await until("document.querySelectorAll('.group-view-tabs .sidebar-group-tab').length===3", 'active group');
+      assert.equal(await run("document.querySelectorAll('.favorites-column .sidebar-group-tab').length"), 0);
+      await shot('groups-' + theme);
+      await hover('.sidebar-app[aria-label="Mail"]');
+      await shot('row-' + theme);
+      await click('[data-sidebar-tab-id="mail-1"]');
+      await hover('.group-view-tabs .sidebar-group-tab');
+      await shot('hover-' + theme);
+      await click('.sidebar-app[aria-label="Services"]');
+      await until("document.querySelector('.group-view-title')?.textContent==='Services'", 'nested group');
+      await click('.sidebar-app[aria-label="Mail"]');
+      await until("!!document.querySelector('.group-view-tabs .active [data-sidebar-tab-id=mail-1]')", 'remembered tab');
+      await click('.group-view-system [title="Favorites"]');
+      await until("document.querySelectorAll('.group-view-tabs .favorite-row').length===5", 'favorites');
+      await shot('favorites-' + theme);
+      await click('.group-view-system [title="Quick Tabs"]');
+      await until("!!document.querySelector('.group-view-tabs .quick-tabs')", 'quick tabs');
+      await shot('quick-' + theme);
+      await click('.sidebar-app[aria-label="Mail"]');
+      await click('.group-rail-toggle');
+      await until("document.querySelector('.favorites-column').offsetWidth < 60", 'rail');
+      await shot('rail-' + theme);
+      await click('.group-rail-toggle');
+      await run("document.querySelector('.group-view-tabs .sidebar-group-tab-select').focus();undefined");
+      main.webContents.sendInputEvent({type:'keyDown', keyCode:'Tab'});
+      main.webContents.sendInputEvent({type:'keyUp', keyCode:'Tab'});
+      await wait(200);
+      await shot('focus-' + theme);
+      await run("document.querySelector('.workspace').style.setProperty('--sidebar-width','290px');undefined");
+      await wait(450);
+      await shot('narrow-' + theme);
+      assert(await run("document.querySelector('.favorites-column').offsetWidth < 60"));
+      await click('[aria-label="Sidebar layout options"]');
+      const menu = nativeMenu();
+      const layout = menu.items.find(item => item.label === 'Sidebar Layout').submenu;
+      layout.items.find(item => item.label === 'List').click();
+      menu.closePopup(main);
+      await until("!document.querySelector('[data-group-view]')", 'switch to list');
+      await click('.space-title-menu');
+      const root = nativeMenu();
+      const options = root.items.find(item => item.label === 'Sidebar Layout').submenu;
+      assert(options.items.find(item => item.label === 'List').checked);
+      options.items.find(item => item.label === 'Use Preferences').click();
+      root.closePopup(main);
+      await until("!!document.querySelector('[data-group-view]')", 'restore default');
+      await click('[data-sidebar-tab-id="mail-0"]');
+    }
+    await run(`window.groupDrag=new DataTransfer();
+      document.querySelector('[data-sidebar-tab-id=mail-2]').closest('.sidebar-group-tab')
+        .dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:window.groupDrag}));undefined`);
+    await wait(120);
+    await run(`for (const type of ['dragover','drop']) document.querySelector('[data-sidebar-group-id=dev]')
+      .dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:window.groupDrag}));undefined`);
+    await until("JSON.parse(localStorage.getItem('user_apps')).find(tab=>tab.id==='mail-2')?.sessionId==='dev'", 'move tab between columns');
+    await run(`document.querySelector('[data-footer-space=work]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
+    await wait(180);
+    const footer = nativeMenu();
+    const layouts = footer.items.find(item => item.label === 'Sidebar Layout').submenu;
+    layouts.items.find(item => item.label === 'Icons').click();
+    footer.closePopup(main);
+    await until("JSON.parse(localStorage.getItem('kudium-space-layouts')).work==='icons'", 'inactive space override');
+    assert(await run("!!document.querySelector('[data-group-view]')"));
+    console.log('Group View passed');
+    return;
+  }
   for (const theme of ['light', 'dark']) {
     await appearance(theme);
     const line = await run(`(()=>{const q=s=>document.querySelector(s)?.getBoundingClientRect(),b=r=>({l:r.left,r:r.right,t:r.top,b:r.bottom,m:r.top+r.height/2});return {row:b(q('.sidebar-navigation')),title:b(q('.space-title-menu')),drag:b(q('.space-heading-drag-handle')),search:b(q('.space-search-trigger')),toggle:b(q('.sidebar-navigation .sidebar-header-toggle')),favorites:b(q('.favorites-grid')),tiles:[...document.querySelectorAll('.favorites-grid .sidebar-app')].map(e=>b(e.getBoundingClientRect())),region:getComputedStyle(document.querySelector('.space-heading-drag-handle')).webkitAppRegion,chromeToggle:!!document.querySelector('.browser-chrome .sidebar-header-toggle'),headings:document.querySelectorAll('.space-heading').length}})()`);

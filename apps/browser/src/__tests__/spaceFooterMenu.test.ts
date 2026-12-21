@@ -64,6 +64,7 @@ it.each([
     sidebarPage: 'personal',
     compact: false,
     showSpaceSuggestions: true,
+    spaceLayout: { menu: () => ({ label: "Sidebar Layout" }) },
     browser: { nativeMenu: jest.fn().mockResolvedValue(choice), preferences },
     spaceFooterMenu,
     activateSidebarPage: activate,

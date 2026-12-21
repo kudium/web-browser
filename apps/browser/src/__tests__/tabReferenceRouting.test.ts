@@ -17,3 +17,21 @@ it('focuses the existing owner, selects without navigation, and cleans up closed
   expect(openTabReference('kudium://delete/one', owner as unknown as BrowserWindow)).toBe(false);
   expect(owner.webContents.send).not.toHaveBeenCalled();
 });
+
+it('focuses the exact requested tab when another tab has the same page open', () => {
+  const host = windowFixture(), owner = windowFixture();
+  const tabs = ['form:1', 'form:2'].map(id => ({
+    id, sessionId: 'orders', spaceId: 'work', name: 'Checkout',
+    url: 'https://example.org/order', icon: '',
+  }));
+  registerTabReferences(host as unknown as BrowserWindow, () => tabs,
+    id => (id === 'form:2' ? owner : host) as unknown as BrowserWindow);
+  try {
+    expect(openTabReference('kudium://tab/form%3A2?group=orders&space=work')).toBe(true);
+    expect(owner.focus).toHaveBeenCalledTimes(1);
+    expect(owner.webContents.send).toHaveBeenCalledWith('browser-tab-request', {action: 'select', id: 'form:2'});
+    expect(host.focus).not.toHaveBeenCalled();
+  } finally {
+    host.emit('closed');
+  }
+});

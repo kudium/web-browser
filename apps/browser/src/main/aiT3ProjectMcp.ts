@@ -13,6 +13,7 @@ export function t3ProjectMcp(
   connection: Connection,
   executable: string,
   managed = false,
+  azureUrl?: string,
 ) {
   if (!path.isAbsolute(root) || !fs.statSync(root).isDirectory())
     throw new Error(
@@ -77,15 +78,29 @@ export function t3ProjectMcp(
       const runtime = fs.mkdtempSync(path.join(directory, 'runtime-'));
       const sandbox = nativeProviderSandbox({
         driver,
+        skipAccount: !!azureUrl,
         command: executable,
         chat: root,
         runtime,
-        loopback: [connection.url],
+        loopback: [connection.url, ...(azureUrl ? [azureUrl] : [])],
         config:
           driver === 'claudeAgent'
             ? path.join(directory, 'mcp.json')
             : undefined,
       });
+      if (azureUrl && driver === 'codex') {
+        fs.writeFileSync(
+          path.join(runtime, '.codex', 'config.toml'),
+          [
+            'model_provider="kudium_azure"',
+            '[model_providers.kudium_azure]',
+            'name="Azure"',
+            'wire_api="responses"',
+            'base_url=' + JSON.stringify(azureUrl),
+          ].join('\n'),
+          { mode: 0o600, flag: 'wx' },
+        );
+      }
       if (driver === 'opencode')
         prefix = 'export OPENCODE_DISABLE_PROJECT_CONFIG=true OPENCODE_DISABLE_EXTERNAL_PLUGINS=true\n'+prefix;
       // Do not expose MCP configuration in env's command line.

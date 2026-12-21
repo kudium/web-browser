@@ -1,3 +1,4 @@
+import { ollamaTags, ollamaModelName, ollamaProvider } from './aiOllama';
 import {
   nativeProviderSandbox,
   openCodeAccountRevision,
@@ -102,7 +103,12 @@ export async function readOpenCodeEvents(
 
 /** A loopback-only harness. Provider authentication stays inside OpenCode. */
 export class AIOpenCode {
-  private sandbox?: { root: string; endpoint: string; provider: string };
+  private sandbox?: {
+    root: string;
+    endpoint: string;
+    provider: string;
+    model: string;
+  };
   private discovery = false;
   private fullAccess = false;
   private managedCatalog?: {
@@ -128,6 +134,15 @@ export class AIOpenCode {
       configuration?: Record<string, unknown>;
     } = {},
   ) {}
+  private configuration() {
+    let inherited: Record<string, unknown>;
+    try {
+      inherited = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
+    } catch {
+      throw new Error('OpenCode has invalid inline configuration.');
+    }
+    return { ...inherited, ...this.options.configuration };
+  }
   private async start() {
     if (this.disposed) throw new Error('OpenCode engine is closed.');
     if (this.child && this.origin) return;
@@ -155,18 +170,16 @@ export class AIOpenCode {
         }) ||
         'opencode';
       this.password = randomBytes(32).toString('hex');
-      let inherited: Record<string, unknown> = {};
-      try {
-        inherited = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
-      } catch {
-        reject(new Error('OpenCode has invalid inline configuration.'));
-        return;
-      }
-      const configuration = { ...inherited, ...this.options.configuration };
+      const configuration = this.configuration();
 
       const providers = configuration.provider as
         Record<string, { options?: { baseURL?: string } }> | undefined;
-      const selected = this.sandbox && providers?.[this.sandbox.provider];
+      const selected =
+        this.sandbox &&
+        (providers?.[this.sandbox.provider] ??
+          (this.sandbox.provider === 'ollama'
+            ? ollamaProvider(this.sandbox.model)
+            : undefined));
       const address = selected?.options?.baseURL;
       const isolation = this.discovery
         ? nativeProviderSandbox({
@@ -189,6 +202,11 @@ export class AIOpenCode {
               ...(typeof address === 'string' ? [address] : []),
             ],
           });
+      // OpenCode watches its launch directory. Watching the runtime home also
+      // watches its own database, caches and logs while a model is responding.
+      const cwd = isolation
+        ? fs.mkdtempSync(path.join(this.directory, 'work-'))
+        : this.directory;
       const child = spawn(
         isolation?.command ?? executable,
         [
@@ -200,7 +218,7 @@ export class AIOpenCode {
           '0',
         ],
         {
-          cwd: this.directory,
+          cwd,
           env: {
             ...(isolation?.env ?? process.env),
             ...(isolation && {
@@ -353,13 +371,27 @@ export class AIOpenCode {
       Date.now() - this.managedCatalog.at < 30000
     )
       return [...(await this.managedCatalog.result)];
+    // An explicitly configured provider owns its entire namespace, even offline.
+    const providers = this.configuration().provider as
+      Record<string, unknown> | undefined;
+    const localModels = providers?.ollama ? [] : ollamaTags().catch(() => []);
     const probe = new AIOpenCode(this.options);
     probe.discovery = true;
     this.managedRuns.add(probe);
-    const result = probe.models().finally(() => {
-      this.managedRuns.delete(probe);
-      probe.dispose();
-    });
+    const result = Promise.all([probe.models(), localModels])
+      .then(([models, local]) =>
+        models.some((id) => id.startsWith('ollama/'))
+          ? models
+          : models
+              .concat(
+                local.filter(ollamaModelName).map((name) => 'ollama/' + name),
+              )
+              .slice(0, 2000),
+      )
+      .finally(() => {
+        this.managedRuns.delete(probe);
+        probe.dispose();
+      });
     this.managedCatalog = { revision, at: Date.now(), result };
     try {
       return [...(await result)];
@@ -408,13 +440,14 @@ export class AIOpenCode {
     if (project.managed || input.project.managed || input.fullAccess) {
       // A shared server would retain the other chats' directory permissions.
       if (this.disposed) throw new Error('OpenCode engine is closed.');
-      const provider = openCodeModel(input.model).providerID;
+      const { providerID: provider, modelID } = openCodeModel(input.model);
       const key = JSON.stringify([
         input.chatId,
         !!input.fullAccess,
         project.groupId,
         project.root,
         provider,
+        provider === 'ollama' ? modelID : undefined,
         new URL(input.connection.url).origin,
         openCodeAccountRevision(),
       ]);
@@ -426,11 +459,14 @@ export class AIOpenCode {
       if (!reuse) cached?.engine.dispose();
       const child = reuse ? cached.engine : new AIOpenCode(this.options);
       child.fullAccess = !!input.fullAccess;
-      child.sandbox = input.fullAccess ? undefined : {
-        root: project.root,
-        endpoint: input.connection.url,
-        provider,
-      };
+      child.sandbox = input.fullAccess
+        ? undefined
+        : {
+            root: project.root,
+            endpoint: input.connection.url,
+            provider,
+            model: modelID,
+          };
       this.managedRuns.add(child);
       try {
         const text = await child.runSession(input);

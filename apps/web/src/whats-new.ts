@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.64', date: '2026-12-21', title: 'Return to the right tab',
+    highlights: [
+      ['Pick up where AI paused', 'Click the link in a handoff to open the exact tab that needs your attention. The link stays in chat history, even if several tabs have the same page open.'],
+      ['More control over website actions', 'AI pauses a sequence of actions for human verification, respects website cooldowns and asks before recognized payments and transfers, even in Full access.'],
+      ['A sidebar for each space', 'Choose Group View to see groups alongside the tabs in the selected group. Set a layout for one space or use the default from Preferences.'],
+      ['Larger extensions', 'Kudium can install larger Chrome Web Store extensions. Files are extracted in chunks while signature checks and size limits stay in place.'],
+      ['Use local models', 'OpenCode can find models already installed in Ollama on your Mac.'],
+    ],
+  },
+  {
     version: '1.0.63', date: '2026-12-21', title: 'A workspace for every chat',
     highlights: [
       ['Use AI across the browser', 'Choose All groups to use T3 Code or OpenCode without linking a project. Your workspace stays selected when you switch tabs. Click the folder above the message box to open it in Finder.'],

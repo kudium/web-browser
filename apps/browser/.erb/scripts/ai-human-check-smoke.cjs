@@ -27,7 +27,7 @@ require('esbuild').buildSync({
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),events:()=>events,resume:()=>ipcRenderer.invoke('ai-resume-external')});`
+  `const {contextBridge,ipcRenderer}=require('electron');const events=[];ipcRenderer.on('ai-event',(_e,event)=>events.push(event));contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),events:()=>events,permissions:m=>ipcRenderer.invoke('ai-permissions',m),resume:()=>ipcRenderer.invoke('ai-resume-external')});`
 );
 // Never show a real notification on the Mac running the check.
 const notifications = [];
@@ -65,6 +65,10 @@ const pages = {
   // /slow sends its first part, then holds the connection open until released.
   let releaseSlow = () => {};
   const server = http.createServer((request, response) => {
+    if (request.url === '/limited') {
+      response.writeHead(429, { 'Retry-After': '45', 'content-type': 'text/html' });
+      return response.end('<title>Limited</title><button>Retry</button>');
+    }
     if (request.url !== '/slow') return response.end(pages[request.url] || 'missing');
     response.writeHead(200, { 'content-type': 'text/html' });
     response.write('<title>Orders</title><h1>Orders</h1><p>Loading orders…</p>');
@@ -82,12 +86,12 @@ const pages = {
   host.contentView.addChildView(view);
   view.setBounds({ x: 0, y: 0, width: 800, height: 500 });
   await view.webContents.loadURL(`${base}/plain`);
-  const tabs = [{ id: 'first', name: 'Shop', url: `${base}/plain`, sessionId: 'shop', sessionName: 'Shopping' }];
+  const tabs = [{ id: 'manual', name: 'Manual', url: base, sessionId: 'shop', sessionName: 'Shopping' }, { id: 'first', name: 'Shop', url: `${base}/plain`, sessionId: 'shop', sessionName: 'Shopping' }];
   const ai = require(path.join(root, 'ai.cjs'));
   await ai.initializeLocalStorage();
   ai.registerAI(host, {
     tabs: () => tabs,
-    focused: () => 'first',
+    focused: () => 'manual',
     contents: (id) => (id === 'first' ? view.webContents : undefined),
   });
   await host.loadURL('data:text/html,Human check test');
@@ -97,26 +101,13 @@ const pages = {
   const client = new Client({ name: 'human-check-smoke', version: '1' }, { capabilities: {} });
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
   const approvals = [];
+  let declineTransaction = false;
   dialog.showMessageBox = async (_host, options) => {
     approvals.push(options.message);
+    if (declineTransaction && /irreversible/.test(options.message)) return { response: 0 };
     return { response: 1 };
   };
-  // Actions that wait for approval finish through get_operation, as an outside AI would poll.
-  const call = async (name, args = {}) => {
-    let result = await client.callTool({ name, arguments: name === 'hand_off' ? args : { tabId: 'first', ...args } });
-    for (let attempt = 0; attempt < 100 && !result.isError; attempt += 1) {
-      const value = JSON.parse(result.content[0].text);
-      if (!value || value.status !== 'running' || !value.operationId) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const polled = await client.callTool({ name: 'get_operation', arguments: { operationId: value.operationId } });
-      if (polled.isError) return polled;
-      const state = JSON.parse(polled.content[0].text);
-      if (state.pending) continue;
-      if (state.error) return { isError: true, content: [{ type: 'text', text: JSON.stringify(state.error) }] };
-      return { content: [{ type: 'text', text: JSON.stringify(state.result) }] };
-    }
-    return result;
-  };
+  const call = require('./ai-smoke-call.cjs')(client, 'first');
   const results = {};
 
   // A plain page reports no check; a click that changes nothing says so.
@@ -140,6 +131,8 @@ const pages = {
   const clicked = decode(await call('click', { elementId: pay.id, snapshotId: page.snapshotId }));
   assert.equal(clicked.verification?.provider, 'Cloudflare', JSON.stringify(clicked));
   assert(clicked.tabLink);
+  assert.equal(clicked.ok, false);
+  assert.equal(view.webContents.getTitle(), 'Checkout', 'pending verification blocks further actions');
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const pausedFor = async (ms) => {
@@ -155,6 +148,8 @@ const pages = {
   // 1. A check made only of page markup is focused but never ends the hand-off by itself.
   let handed = decode(await call('hand_off', { reason: 'Please confirm you are human on the checkout page.' }));
   assert.equal(handed.paused, true);
+  assert(handed.reason.includes(handed.tabLink.markdown));
+  assert((await evaluate('test.events()')).some(e => e.type === 'handoff' && e.text === handed.reason));
   assert.equal(handed.resumesAutomatically, false);
   assert.match(handed.reason, /Choose Resume when you are done/);
   assert.match(handed.next, /kudium:\/\/tab\/first/);
@@ -169,7 +164,7 @@ const pages = {
 
   // 2. A check served by its provider: the AI continues once the person answers it.
   decode(await call('navigate', { url: `${base}/real` }));
-  handed = decode(await call('hand_off', { reason: 'Please confirm you are human.' }));
+  handed = decode(await call('hand_off', { tabId: 'first', reason: 'Please confirm you are human.' }));
   assert.equal(handed.resumesAutomatically, true, JSON.stringify(handed));
   assert.match(handed.reason, /continues by itself/);
   assert((await call('read_page', { maxText: 0 })).isError, 'paused while the person has control');
@@ -227,6 +222,44 @@ const pages = {
   assert(!finished.state, 'ready pages carry no state');
   assert(finished.elements.some((element) => /Export orders/.test(element.label)));
   results.loading = { listed: listedTab.state, read: partial.state };
+
+  // A human check stops both forms of batch, including scripts that catch tool errors.
+  for (const kind of ['act', 'run_script']) {
+    await view.webContents.loadURL(base + '/check');
+    const args = kind === 'act'
+      ? { steps: [{ tool: 'read_page', args: {tabId:'first'} }, { tool:'click', args:{tabId:'first', selector:'text=Pay'} }] }
+      : { source: 'const s=await session(), p=s.page("first"); try { await p.snapshot() } catch {} await p.click("text=Pay")' };
+    const batch = decode(await call(kind, args));
+    assert(batch.paused && !batch.ok && batch.humanRequired, JSON.stringify(batch));
+    assert.match(batch.tabLink.url, /tab\/first/);
+    assert.equal(view.webContents.getTitle(), 'Checkout');
+    await view.webContents.loadURL(base + '/plain');
+    await resumeByHand();
+    results[kind] = 'stopped at human check on working tab';
+  }
+  await evaluate("test.permissions('full')");
+  await view.webContents.loadURL(base + '/plain');
+  await view.webContents.executeJavaScript("document.querySelector('button').textContent='Confirm transfer'");
+  const before = approvals.length;
+  for (let i = 0; i < 2; i++) decode(await call('click', {selector:'text=Confirm transfer'}));
+  assert.equal(approvals.slice(before).filter(message => /irreversible/.test(message)).length, 2);
+  declineTransaction = true;
+  await view.webContents.executeJavaScript("document.querySelector('button').onclick=()=>{document.title='Executed'}; void 0");
+  const rejected = await call('click', {selector:'text=Confirm transfer'});
+  assert(rejected.isError && /declined/.test(rejected.content[0].text), JSON.stringify(rejected));
+  assert.equal(view.webContents.getTitle(), 'Plain');
+  declineTransaction = false;
+  results.finance = 'separate approvals in Full access, declined action did not run';
+  await view.webContents.loadURL(base + '/limited');
+  await wait(100);
+  const blocked = await call('reload');
+  assert(blocked.isError && /HTTP 429/.test(blocked.content[0].text), JSON.stringify(blocked));
+  const limited = decode(await call('read_page'));
+  assert.equal(limited.restriction.reason, 'HTTP 429');
+  assert(Date.parse(limited.restriction.retryAt) > Date.now() + 30000);
+  await view.webContents.loadURL(base + '/plain');
+  assert.equal(view.webContents.getTitle(), 'Plain');
+  results.rateLimit = 'AI paused, reading and manual browsing available';
 
   console.log('HUMAN_CHECK_SMOKE', JSON.stringify(results, null, 2));
   await client.close();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@radix-ui/themes';
 import {
   Check,
@@ -31,6 +31,7 @@ import { PanelPopoverContent } from './PanelDialog';
 import { BrowserRecommendations } from './BrowserRecommendations';
 import { useTodoEntries } from './useTodoEntries';
 import { discussTodoWithAI, openTodoNote } from './noteNavigation';
+const noHooks: HookSuggestion[] = [];
 const HOUR = 3600000;
 const copyLabels = {
   web: 'Copy Link',
@@ -53,8 +54,10 @@ export function ActionSuggestions({
   groupId?: string;
   onMarketplace: () => boolean;
 }) {
-  const { entries, day } = useTodoEntries(scope);
-  const [hooks, setHooks] = useState<HookSuggestion[]>([]);
+  const { entries, day, pending } = useTodoEntries(scope, false, true);
+  const [result, setResult] = useState<{ groupId?: string; items: HookSuggestion[] }>();
+  const hooksReady = result !== undefined && result.groupId === groupId;
+  const hooks = hooksReady ? result.items : noHooks;
   const [queue, setQueue] = useState<'today' | 'hooks'>('today');
   const [todayOrder, setTodayOrder] = useState<string[]>([]);
   const [hookOrder, setHookOrder] = useState<string[]>([]);
@@ -70,11 +73,11 @@ export function ActionSuggestions({
     let alive = true;
     let generation = 0;
     let timer: number | undefined;
-    setHooks([]);
+    setResult(undefined);
     setError('');
     setBusy(false);
     setCompleted([]);
-    setTodayOrder([]);
+    // Reconciliation drops scoped tasks and keeps the shared queue position.
     setHookOrder([]);
     setDetails(false);
     setPicker(false);
@@ -86,7 +89,7 @@ export function ActionSuggestions({
           groupId,
         })) as HookSuggestion[];
         if (!alive || current !== generation) return;
-        setHooks(result);
+        setResult({ groupId, items: result });
         clearTimeout(timer);
         if (result.length)
           timer = window.setTimeout(
@@ -97,13 +100,13 @@ export function ActionSuggestions({
             ),
           );
       } catch {
-        if (alive && current === generation) setHooks([]);
+        if (alive && current === generation) setResult({ groupId, items: noHooks });
       }
     };
     refresh();
     const stop = window.electron.siteDeveloper?.onSuggestionsChanged?.(refresh);
     const groups = window.electron.groupLocks?.onState?.(() => {
-      setHooks([]);
+      setResult(undefined);
       refresh();
     });
     window.addEventListener('focus', refresh);
@@ -161,8 +164,27 @@ export function ActionSuggestions({
       : suggestions.length
         ? 'hooks'
         : 'today';
-  const task = activeQueue === 'today' ? todos[0] : undefined;
-  const hook = activeQueue === 'hooks' ? suggestions[0] : undefined;
+  const task = activeQueue === 'today' && (queue === 'today' || hooksReady)
+    ? todos[0] : undefined;
+  const hook = activeQueue === 'hooks' && (!pending || queue === 'hooks') ? suggestions[0] : undefined;
+  // An unanswered request is not an empty queue. Keep an existing browser tip
+  // mounted, or reserve the previous card's space without any scoped content.
+  const waiting = !task && !hook && (pending || !hooksReady);
+  const showingTip = useRef(false);
+  const card = useRef<HTMLElement>(null);
+  const height = useRef(0);
+  useLayoutEffect(() => {
+    if (!waiting) showingTip.current = !task && !hook && !error;
+  }, [waiting, task, hook, error]);
+  const hasCard = !!(task || hook);
+  useLayoutEffect(() => {
+    if (!hasCard || !card.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      height.current = entry.borderBoxSize[0].blockSize;
+    });
+    observer.observe(card.current);
+    return () => observer.disconnect();
+  }, [hasCard]);
   const count = task ? todos.length : suggestions.length;
   const links = useMemo(() => todoLinks(task?.details || task?.markdown || task?.title || ''), [task?.title, task?.markdown, task?.details]);
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
@@ -321,6 +343,9 @@ export function ActionSuggestions({
       },
     ],
   ];
+  if (waiting && !showingTip.current) {
+    return height.current ? <div className="browser-recommendations" aria-hidden="true" style={{ height: height.current }} /> : null;
+  }
   if (!task && !hook) {
     if (error)
       return (
@@ -351,6 +376,7 @@ export function ActionSuggestions({
       actions={() => (task ? taskActions(task) : hookActions(hook!))}
     >
     <section
+      ref={card}
       className="browser-recommendations action-suggestions"
       aria-label="Suggested actions"
     >

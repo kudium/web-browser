@@ -1,0 +1,153 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  --accent: var(--kudium-primary, #397659);
+  --soft: color-mix(in srgb, currentColor 7%, transparent);
+  --rule: color-mix(in srgb, currentColor 11%, transparent);
+}
+main {
+  padding: 16px clamp(14px, 5vw, 24px);
+  margin: auto;
+  max-width: 480px;
+}
+header,
+label,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header,
+footer {
+  justify-content: space-between;
+}
+header {
+  padding: 2px 0 16px;
+}
+h1 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+  font-weight: 620;
+  margin: 0;
+}
+p,
+footer {
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 4px 0 0;
+}
+#status,
+footer span {
+  opacity: 0.72;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  background: none;
+  border-radius: 9px;
+}
+button {
+  display: grid;
+  place-items: center;
+}
+button:disabled,
+select:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+button:enabled:hover,
+select:enabled:hover {
+  background-color: var(--soft);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#toggle {
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 16px;
+  background: color-mix(in srgb, CanvasText 28%, Canvas);
+}
+#toggle:before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+}
+#toggle[aria-checked="true"] {
+  background: light-dark(#22885b, #34b67d);
+}
+#toggle[aria-checked="true"]:before {
+  transform: translateX(18px);
+}
+#toggle:enabled:hover {
+  box-shadow: 0 0 0 4px var(--soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #toggle:before {
+    transition: transform 0.14s;
+  }
+}
+section {
+  border-block: 1px solid var(--rule);
+}
+label {
+  min-height: 48px;
+  font-weight: 500;
+}
+label + label {
+  border-top: 1px solid var(--rule);
+}
+svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.7;
+}
+select {
+  margin-left: auto;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 7px 3px;
+  min-width: 78px;
+}
+footer {
+  margin-top: 8px;
+}
+#reset {
+  width: 32px;
+  height: 32px;
+}
+#reset svg {
+  width: 16px;
+  height: 16px;
+}
+#error {
+  color: light-dark(#af2932, #ffadad);
+}
+#error:empty {
+  display: none;
+}

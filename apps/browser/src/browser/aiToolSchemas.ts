@@ -104,7 +104,7 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
     'limit',
   ],
   select_options: ['tabId', 'elementId', 'snapshotId', 'values', 'frameId', 'selector', 'then'],
-  hand_off: ['reason'],
+  hand_off: ['tabId', 'reason'],
   resume_control: ['reason'],
   handle_dialog: ['tabId', 'dialogId', 'accept', 'promptText'],
   list_tabs: ['groupId', 'encoding'],
@@ -308,7 +308,7 @@ const properties: Record<string, Record<string, unknown>> = {
   preferences: {
     type: 'object',
     description:
-      'Partial browser preferences to change, keyed exactly as get_preferences returns them. favoritesLayout accepts auto, icons or list. autoCollapseGroups accepts after-inactivity, end-of-day or never; autoCollapseGroupsAfterMinutes accepts 1 to 10080. Account sync, advanced network settings and diagnostics consent cannot be changed here.',
+      'Partial browser preferences to change, keyed exactly as get_preferences returns them. favoritesLayout accepts auto, icons, list or groups. autoCollapseGroups accepts after-inactivity, end-of-day or never; autoCollapseGroupsAfterMinutes accepts 1 to 10080. Account sync, advanced network settings and diagnostics consent cannot be changed here.',
   },
   resource: {
     type: 'string',
@@ -896,7 +896,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
     'Emulate a viewport on this tab for responsive checks: width, height, mobile, deviceScale and an optional page-only light/dark colorScheme (browser appearance stays unchanged); reset:true removes it. Agent-opened tabs change silently, the user’s tabs after approval; every emulation is removed when the run ends.',
   wait_event:
     'Wait up to timeoutMs for the next download, popup tab or website dialog from this tab; returns its id so the flow can continue.',
-  act: 'Run an ordered list of ordinary tool calls in one request with one receipt per step; stops at the first failure or pending dialog and returns the last output. Each step keeps its usual approvals.',
+  act: 'Run an ordered list of ordinary tool calls in one request with one receipt per step; stops at the first failure, pending dialog or human verification check and returns the last output. Each step keeps its usual approvals.',
   run_script: AI_SCRIPT_API_DESCRIPTION,
   evaluate: AI_EVALUATE_DESCRIPTION,
   list_skills:
@@ -912,7 +912,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
   setup_project:
     'Point Kudium at a project folder: creates or reuses the group linked to it, links the folder, opens the manifest’s tabs, registers its scripts and site permissions, and writes kudium.workspace.json, the AGENTS.md reference and a project-level .mcp.json bridge entry, all in one approved step. Pass manifest to override or replace the file in the folder. Use only when the user asks to set up or link a project.',
   get_preferences:
-    'Read browser-wide preferences (appearance, favoritesLayout: auto, icons or list, tabs, shortcuts, link routing, downloads, search, permissions, performance). Account sync and advanced network settings are not returned.',
+    'Read browser-wide preferences (appearance, favoritesLayout: auto, icons, list or groups, tabs, shortcuts, link routing, downloads, search, permissions, performance). Account sync and advanced network settings are not returned.',
   export_audit_log:
     'Export the AI run audit log as JSON lines (one run per line: agent, group, intent, steps with receipts, approvals asked and answered, outcome, timestamps). Without auditPath the lines are returned; with an absolute .jsonl auditPath they are written after native review. auditSince limits the range. Entries hold no page content or saved values.',
   set_preferences:

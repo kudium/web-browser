@@ -1,9 +1,9 @@
-Terminals that remember, and an AI that tells you what it can see.
+Return to the exact tab when AI needs your help, and choose a sidebar layout for each space.
 
-- New terminal tabs and their folders are now saved with the group. They come back after a restart and after you archive and reopen the group. Deleting a group still removes its terminal history.
-- Use familiar Mac shortcuts in the terminal: Command-Left and Command-Right jump to the start or end of the line, Option-Left and Option-Right move by word, and Command-Delete clears to the start of the line. Command-Up and Command-Down scroll to the top or bottom.
-- Right-click a to-do suggestion in the sidebar and choose Discuss with AI to start a chat about it. You can edit the message before sending it.
-- When a to-do list is not shared with AI, AI now says so instead of reporting that you have no to-dos. Turn on Allow AI access for the list to let AI read it.
-- Long AI tasks are less likely to stop with a context window error. Older page reads are shortened when space runs low, and AI can read the page again if it needs the details.
+- Click the link in an AI handoff to return to the right tab, even when several tabs have the same page open. The link stays in your chat history.
+- AI stops a sequence of actions when a website asks for human verification, respects website cooldowns and asks before recognized payments and transfers, even in Full access.
+- Choose Group View to see groups alongside the tabs in the selected group. Each space can use its own layout or follow your preference.
+- Install larger Chrome Web Store extensions. Kudium now extracts files in chunks and keeps signature checks and size limits in place.
+- OpenCode can find models already installed in Ollama on your Mac.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

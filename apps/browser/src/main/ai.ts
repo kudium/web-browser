@@ -177,6 +177,7 @@ import {
   AI_FULL_ACCESS_REVIEW_CHOICE,
   AI_FULL_ACCESS_REVIEW_DETAIL,
   aiFullAccessReviewOffered,
+  aiTransactionContext,
   aiAccessMode,
   userTaskAccess,
   requiresAIPrivateReview,
@@ -209,7 +210,8 @@ import { watchAITabDocument } from './aiTabs';
 import { observeAIPage } from './aiObservation';
 import { aiEvaluateRequest, evaluationFrame, evaluateAIPage, type AIEvaluateResult } from './aiEvaluate';
 import { AIDialogs, AIDepartureBlockedError } from './aiDialogs';
-import { runAIAct, AIStepDispatch, AIStepReceipt } from './aiRun';
+import { siteActions, checkAISite, aiSiteRestriction } from './aiSiteLimits';
+import { AI_CHECK_REQUIRED, aiVerification, runAIAct, AIStepDispatch, AIStepReceipt } from './aiRun';
 import { AIScriptAPI } from './aiScriptApi';
 import type { AIScriptRuntime } from './aiScriptRuntime';
 import { installScriptRuntime } from './aiScriptRuntimeWindow';
@@ -276,7 +278,7 @@ import { captureAIPage, AIScreenshotFormat } from './aiScreenshot';
 import { AIPageLogs } from './aiPageLogs';
 import { AIViewports, aiViewportRequest } from './aiViewport';
 import { aiBaselinePath, aiDiffThreshold, compareAIScreenshot } from './aiScreenshotDiff';
-import { aiHandoffReason } from '../browser/aiHandoff';
+import { aiHandoffReason, needsAIPageAttention, withAITabLink } from '../browser/aiHandoff';
 import { aiSelectValues, aiOptionRange } from '../browser/aiSelect';
 import { AIToolCatalog } from './aiToolCatalog';
 import { AIUsageTracker } from './aiUsage';
@@ -873,7 +875,7 @@ return function registerScopedAI(
     forceReview = false,
     forcePrivateReview = false,
     forceScopeReview = false,
-    context: { hardFloor?: boolean; uploadPermission?: boolean; reviewOrigin?: string } = {}
+    context: { transaction?: boolean; hardFloor?: boolean; uploadPermission?: boolean; reviewOrigin?: string } = {}
   ) => {
     options.signal?.throwIfAborted();
     const allowed = (how: AIActivityAllowance) => {
@@ -893,15 +895,15 @@ return function registerScopedAI(
       return {response:1, checkboxChecked:false};
     };
     const mode = effectiveAccessMode();
-    if (name === 'evaluate' && (mode === 'full' || (!forceReview && trustedGroup() &&
+    if (!context.transaction && name === 'evaluate' && (mode === 'full' || (!forceReview && trustedGroup() &&
         executionState().externalClient?.ceiling !== 'standard' && executionState().externalClient?.ceiling !== 'ask'))) return allowed(mode === 'full' ? 'automatic' : 'trusted');
     const privateReview =
       forcePrivateReview ||
       ((executionState().externalRun ? mcp.privateDataDisclosed() : executionState().disclosureTaskPrivate) &&
         requiresAIPrivateReview(name));
-    // Hard-floor actions review in every mode unless the group is trusted.
+    // A transaction always needs its own decision, including in a trusted group.
     const hardFloor =
-      (context.hardFloor === true || aiHardFloor(name)) && !trustedGroup();
+      context.transaction === true || ((context.hardFloor === true || aiHardFloor(name)) && !trustedGroup());
     const actionClass = aiActionClass(name);
     const origin = context.reviewOrigin || scopeOrigin();
     const target = access.tabs().find(tab => tab.id === executionState().workingTabId);
@@ -2065,7 +2067,31 @@ return function registerScopedAI(
     attentionTabId = tabId;
     if (!host.isDestroyed()) sendUI('ai-event', { type: 'attention', text: '', ...(tabId ? { tabId } : {}) });
   };
-  const { reportHumanCheck, providerChallengeFrame, watchHumanCheck, pendingChallenge } = createAIHumanChecks({
+  // External controller cleanup clears workingTabId after every request. Keep
+  // the last observed target separately, without reserving its tab.
+  const handoffTabs = new WeakMap<ExecutionState, { id: string; contentsId: number; reference: string }>();
+  const handoffRevisions = new WeakMap<ExecutionState, number>();
+  const handoffMessages = new WeakMap<AbortController, string>();
+  const waitingForHuman = new WeakSet<WebContents>();
+  const finalPageReply = (text: string) => {
+    const state = executionState();
+    const target = handoffTabs.get(state);
+    if (!target) return text;
+    const tabs = access.tabs();
+    const tab = tabs.find(item => item.id === target.id && !item.archived);
+    if (!tab || isGroupLocked(tab) || tabDeepLink(tab) !== target.reference) return text;
+    try {
+      if (!scopedAITabs(tabs, state.groupId).includes(tab)) return text;
+    } catch {
+      // A removed group must not suppress the provider's final answer.
+      return text;
+    }
+    const page = access.contents(target.id);
+    if (!page || page.isDestroyed() || page.id !== target.contentsId) return text;
+    if (!waitingForHuman.has(page) && !needsAIPageAttention(parseAISuggestions(text).text)) return text;
+    return withAITabLink(text, aiTabLink(target.id));
+  };
+  const { requireClear, reportHumanCheck, providerChallengeFrame, watchHumanCheck, pendingChallenge } = createAIHumanChecks({
     access,
     aiTabLink,
     emit: (event) => emit(event),
@@ -2166,6 +2192,8 @@ return function registerScopedAI(
     // not reserve the focused page; nested run steps claim their actual targets.
     // One engine path: a run is ordinary tool calls under one controller lease,
     // with the same recovery checks an external client gets per call.
+    const scriptStop = name === 'run_script' ? new AbortController() : undefined;
+    let checkTab: string | undefined;
     const runStep: AIStepDispatch = async (stepName, stepArgs, stepSignal) => {
       if (
         !(AI_TOOLS as readonly string[]).includes(stepName) ||
@@ -2213,6 +2241,11 @@ return function registerScopedAI(
             ...(typeof opened === 'string' ? { openedTabId: opened } : {}),
           });
         }
+        if (aiVerification(output)) {
+          checkTab = typeof opened === 'string' ? opened :
+            typeof stepArgs.tabId === 'string' ? stepArgs.tabId : scopeTab();
+          scriptStop?.abort(new Error(AI_CHECK_REQUIRED));
+        }
         noteRead(step, stepArgs, output);
         return output;
       };
@@ -2225,6 +2258,15 @@ return function registerScopedAI(
       const output = await tool(step, stepArgs, stepSignal, privateBinding);
       if (recovery === executionState().externalRecovery) recovery?.completed(step, stepTab);
       return own(output);
+    };
+    const finishBatch = async (result: object) => {
+      if (!checkTab) return result;
+      signal.throwIfAborted();
+      if (!scopedAITabs(access.tabs(), executionState().groupId).some(t => t.id === checkTab))
+        throw new Error('The verification tab is no longer available.');
+      executionState().workingTabId = checkTab;
+      const handoff = await executeTool('hand_off', { reason: AI_CHECK_REQUIRED }, signal);
+      return { ...result, ...handoff, ok: false, error: AI_CHECK_REQUIRED };
     };
     if (name === 'act') {
       const steps = aiActSteps(args.steps);
@@ -2246,7 +2288,7 @@ return function registerScopedAI(
             ),
         });
         recordRun('act', intent, result);
-        return result;
+        return await finishBatch(result);
       } finally {
         await executionState().viewports.resetAll().catch(() => {});
         release();
@@ -2306,12 +2348,12 @@ return function registerScopedAI(
         const result = await executionState().scriptRuntime!.run({
           source,
           budgetMs: aiRunBudget(args.budgetMs),
-          signal,
+          signal: AbortSignal.any([signal, scriptStop!.signal]),
           api,
           intent,
         });
         recordRun('run_script', intent, result);
-        return result;
+        return await finishBatch(result);
       } finally {
         await executionState().viewports.resetAll().catch(() => {});
         release();
@@ -2724,7 +2766,8 @@ return function registerScopedAI(
         signal.addEventListener('abort', abort, { once: true });
         emit({
           type: 'message',
-          text: `${title}\n\n${reason}${tabLink ? `\n\n${tabLink.markdown}` : ''}`,
+          text: tabLink ? withAITabLink(`${title}\n\n${reason}`, tabLink)
+            : finalPageReply(`${title}\n\n${reason}`),
           feedbackId: id,
           suggestions: args.suggestions as string[] | undefined,
         });
@@ -2738,34 +2781,49 @@ return function registerScopedAI(
       return { answered: true, answer, ...(tabLink ? { tabLink } : {}) };
     }
     if (name === 'hand_off') {
-      const allowed = scopedAITabs(access.tabs(), executionState().groupId);
-      const focused =
-        allowed.find(
-          (tab) => tab.id === executionState().workingTabId || tab.id === access.focused()
-        )?.id || allowed[0]?.id;
+      const previous = executionState().externalRun ? handoffTabs.get(executionState()) : undefined;
+      if (args.tabId !== undefined && (typeof args.tabId !== 'string' || !args.tabId))
+        throw new Error('Use a tab ID from list_tabs.');
+      const focused = typeof args.tabId === 'string' ? args.tabId :
+        executionState().workingTabId || previous?.id || scopeTab();
+      if (focused && !scopedAITabs(access.tabs(), executionState().groupId).some(t => t.id === focused && !isGroupLocked(t)))
+        throw new Error('The handoff tab is no longer available. Read the intended tab again.');
       const contents = focused ? access.contents(focused) : undefined;
+      if (previous && previous.id === focused && (contents?.isDestroyed() || contents?.id !== previous.contentsId))
+        throw new Error('The handoff tab changed. Read the intended tab again.');
       const page = contents && !contents.isDestroyed() ? contents : undefined;
       // Read before pausing: pausing aborts this run's signal.
       const challenge = page ? await pendingChallenge(page, signal) : undefined;
+      signal.throwIfAborted();
+      if (focused && (!scopedAITabs(access.tabs(), executionState().groupId).some(t => t.id === focused && !isGroupLocked(t)) || access.contents(focused) !== contents))
+        throw new Error('The handoff tab changed. Read the page again.');
       const resumesAutomatically = !!challenge && !!page && providerChallengeFrame(page);
       const tabLink = aiTabLink(focused);
+      if (previous && previous.id === focused && previous.reference !== tabLink?.url)
+        throw new Error('The handoff tab moved. Read the intended tab again.');
       const reason = challenge
         ? `${aiHandoffReason(args.reason)}\n\n${resumesAutomatically ? AI_CHALLENGE_HANDOFF_TEXT : AI_CHALLENGE_MANUAL_HANDOFF_TEXT}`
         : aiHandoffReason(args.reason);
+      const handoffText = withAITabLink(reason, tabLink);
+      const active = executionState().run;
+      if (active) handoffMessages.set(active, handoffText);
       const ownerId = controllers.current()?.id;
       setHumanControl(true);
       const revision = controlRevision;
+      if (active) handoffRevisions.set(executionState(), revision);
       setAttention(focused);
       controllers.stop(controllers.current()?.id);
       controllers.values().forEach(state => { if (state !== executionState()) state.run?.abort(); });
-      if (controllers.current()) executionState().run?.abort();
+      // Direct chat records the tool receipt and checkpoints the remaining calls.
+      // Managed providers must stop here because they own their own tool loop.
+      if (controllers.current() && aiEngine(settings.engine) !== 'direct') active?.abort();
       executionState().externalRecovery = new AIRecoveryObservation();
       notifyMCP(mcp.status());
       emit({
         type: 'handoff',
         source: executionState().externalRun ? 'external' : undefined,
-        resumable: !!executionState().run,
-        text: reason,
+        resumable: !!active && aiEngine(settings.engine) === 'direct',
+        text: handoffText,
       });
       if (focused)
         sendUI('browser-tab-request', {
@@ -2785,7 +2843,7 @@ return function registerScopedAI(
           if (host.isFocused() || !humanControl || controlRevision !== revision) return;
           const notification = new Notification({
             title: 'Human check needed',
-            body: 'Kudium is waiting for you to confirm you are human. The AI continues once it clears.',
+            body: resumesAutomatically ? 'Kudium is waiting for you to confirm you are human. The AI continues once it clears.' : 'Complete the human check, then choose Resume.',
           });
           notification.on('click', () => {
             host.show();
@@ -2803,7 +2861,7 @@ return function registerScopedAI(
       return {
         paused: true,
         humanRequired: true,
-        reason,
+        reason: handoffText,
         ...(challenge ? { verification: challenge, resumesAutomatically } : {}),
         ...(tabLink
           ? { tabLink, next: `Show the user ${tabLink.markdown} so they can find the tab.` }
@@ -3162,6 +3220,10 @@ return function registerScopedAI(
       throw new Error('Group creation requires native tab creation.');
     const newDestination =
       name === 'new_tab' || creatingGroup ? await navigationDestination(args.url) : undefined;
+    if (newDestination && tab && (!creatingGroup || args.shareSession === true)) {
+      const source = access.contents(tab.id);
+      if (source && !source.isDestroyed()) checkAISite(source.session, newDestination);
+    }
     const needsEarlyReview = newDestination
       ? (creatingGroup && executionState().groupId !== null) ||
         requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()) ||
@@ -3777,6 +3839,8 @@ return function registerScopedAI(
         throw new Error(
           'Only prompt dialogs accept promptText (maximum 10000 characters).'
         );
+      const transaction = args.accept && aiTransactionContext(pending.message, pending.url);
+      if (args.accept) checkAISite(contents.session, pending.url);
       const answer = await approve(name, {
         type: 'question',
         signal,
@@ -3789,10 +3853,11 @@ return function registerScopedAI(
         buttons: ['Cancel', 'Allow response'],
         defaultId: 0,
         cancelId: 0,
-      });
+      }, false, true, false, false, { transaction });
       signal.throwIfAborted();
       if (answer.response !== 1)
         throw new Error('User declined responding to this dialog.');
+      if (args.accept) checkAISite(contents.session, pending.url);
       return executionState().dialogs.respond(
         contents,
         pending.id,
@@ -3893,6 +3958,13 @@ return function registerScopedAI(
       contents = access.contents(id);
       if (!contents || contents.isDestroyed()) throw new Error('Tab is sleeping. Use select_tab with this tabId to wake it, then retry.');
     }
+    if (siteActions.has(name) && !['navigate','forward','back'].includes(name))
+      checkAISite(contents.session, name === 'download_file' && typeof args.url === 'string' ? args.url : contents.getURL());
+    if (waitingForHuman.has(contents) && siteActions.has(name) && !['navigate', 'back', 'forward'].includes(name)) {
+      const verification = await requireClear(contents, signal);
+      if (verification) return { ok: false, error: AI_CHECK_REQUIRED, verification, tabLink: aiTabLink(id) };
+      waitingForHuman.delete(contents);
+    }
     if (name === 'evaluate') {
       const request = aiEvaluateRequest(args);
       const targetContents = contents;
@@ -3902,7 +3974,9 @@ return function registerScopedAI(
         return await bindAction(tab, signal, async check => {
           const frame = await evaluationFrame(targetContents, request.frameId, signal);
           frameURL = frame.url;
+          checkAISite(targetContents.session, frameURL);
           check();
+          const transaction = aiTransactionContext(request.intent, request.source, frame.url, targetContents.getTitle());
           const mode = effectiveAccessMode();
           const trusted = trustedGroup() &&
             executionState().externalClient?.ceiling !== 'standard' &&
@@ -3912,11 +3986,12 @@ return function registerScopedAI(
             message: `Run script in page: ${request.intent}. Script can read and change page content.`,
             detail: `Tab: ${targetContents.getTitle() || tab?.name || request.tabId}\nFrame: ${frame.url}`,
             buttons: ['Cancel', 'Run script'], defaultId: 0, cancelId: 0,
-          }, false, mode !== 'full' && !trusted, false, false, {reviewOrigin: aiOrigin(frame.url)});
+          }, false, mode !== 'full' && !trusted, false, false, {transaction, reviewOrigin: aiOrigin(frame.url)});
           check();
           signal.throwIfAborted();
           if (answer.response !== 1)
             throw new Error('User declined page evaluation. Script was not run.');
+          checkAISite(targetContents.session, frame.url);
           const result = await evaluateAIPage(targetContents, request, frame, signal);
           if (result.ok) check();
           return result;
@@ -4491,6 +4566,7 @@ return function registerScopedAI(
         const approval = await approve(name, {type:'question',signal,message:'Download this file?',detail:url,buttons:['Cancel','Download'],defaultId:0,cancelId:0});
         if (approval.response !== 1) throw new Error('User declined the download.');
         check(); signal.throwIfAborted();
+        checkAISite(contents.session, url);
         const identity = actionFingerprint(tab);
         const authority = executionState(); const revision = authority.authorityRevision;
         authorizeAIDownloadURL(contents, url, controllers.current()?.id || 'builtin', signal, () => authority.authorityRevision === revision && !host.isDestroyed() && access.contents(tab.id) === contents && access.tabs().some(item => item.id === tab.id && !item.archived && !isGroupLocked(item) && actionFingerprint(item) === identity), authority.groupId);
@@ -4738,6 +4814,7 @@ return function registerScopedAI(
       if (!/^(https?:|about:blank|about:srcdoc)/.test(frame.url))
         throw new Error('Only webpage frames can be controlled.');
       frameURL = frame.url;
+      if (siteActions.has(name)) checkAISite(contents.session, frameURL);
     }
     // Selector uploads share the protocol world so hidden inputs can be resolved
     // by DOM identity rather than requiring a visible hit-test point.
@@ -4841,9 +4918,14 @@ return function registerScopedAI(
             const observed = await tool('find_element', shared, signal, privateBinding);
             const element = observed.elements[0];
             if (element.role !== 'checkbox' && element.role !== 'radio' && element.role !== 'switch') throw new Error('checked requires a checkbox, radio or switch.');
-            if ((element.checked === true || element.checked === 'true') !== field.checked)
-              await tool('click', shared, signal, privateBinding);
-          } else await tool(action, {...shared, ...(field.values ? {values:field.values} : {text:field.text, mode:'replace'})}, signal, privateBinding);
+            if ((element.checked === true || element.checked === 'true') !== field.checked) {
+              const clicked = await tool('click', shared, signal, privateBinding);
+              if (aiVerification(clicked)) return { ...clicked, ok: false, receipts };
+            }
+          } else {
+            const filled = await tool(action, {...shared, ...(field.values ? {values:field.values} : {text:field.text, mode:'replace'})}, signal, privateBinding);
+            if (aiVerification(filled)) return { ...filled, ok: false, receipts };
+          }
           receipts.push({selector:field.selector,tool:action,ok:true});
         } catch(error) {
           signal.throwIfAborted();
@@ -5079,6 +5161,7 @@ return function registerScopedAI(
       }
     };
     const approveDeparture = async (destination: string, check: () => void) => {
+      checkAISite(contents.session, destination);
       const sourceURL = contents.getURL();
       const review =
         requiresAIPrivateActionReview(effectiveAccessMode(), privateBrowserContext()) ||
@@ -5097,6 +5180,7 @@ return function registerScopedAI(
           },
           check
         );
+      checkAISite(contents.session, destination);
       return sourceURL;
     };
     const approveUnload = (
@@ -5736,6 +5820,14 @@ return function registerScopedAI(
     if (name === 'type')
       actionDetail = `\nText: ${observed.passwordInput ? '[password]' : text}`;
     if (name === 'press_key') actionDetail = `\nKey: ${args.key}`;
+    const activating = ['click', 'click_at', 'double_click', 'drag', 'drag_at'].includes(name) ||
+      (name === 'press_key' && /enter|return|space|^ $/i.test(String(args.key)));
+    const transaction = activating && !!observed.financialAction;
+    if (activating && observed.invalidForm && (observed.submitControl ||
+        (name === 'press_key' && /enter|return/i.test(String(args.key)) && observed.implicitSubmit)))
+      throw new Error('The form has invalid fields. Read and correct them before submitting.');
+    if (transaction && name === 'double_click')
+      throw new Error('Use a single reviewed action for a transaction.');
     let safeInteraction = !!observed.safeInteraction;
     if (name === 'type') safeInteraction = !observed.sensitiveInput;
     if (name === 'press_key')
@@ -5750,17 +5842,17 @@ return function registerScopedAI(
         {
           type: 'question',
           signal,
-          message: `Allow AI to ${name.replace(/_/g, ' ')} on ${
+          message: transaction ? 'Allow this potentially irreversible action once?' : `Allow AI to ${name.replace(/_/g, ' ')} on ${
             new URL(fileDestination).hostname || 'this page'
           }?`,
           detail: `${
             observed.label || 'Selected control'
           }${actionDetail}\nWebsite: ${new URL(frameURL || url).origin}`,
-          buttons: ['Cancel', 'Allow action'],
+          buttons: ['Cancel', transaction ? 'Allow once' : 'Allow action'],
           defaultId: 0,
           cancelId: 0,
         },
-        safeInteraction, false, false, false, {reviewOrigin: aiOrigin(frameURL || url)}
+        safeInteraction, false, false, false, {transaction, reviewOrigin: aiOrigin(frameURL || url)}
       );
       check();
       signal.throwIfAborted();
@@ -5770,6 +5862,14 @@ return function registerScopedAI(
         );
       if (contents.getURL() !== url)
         throw new Error('Page changed during approval. Read it again.');
+      if (activating && allowances.get(executionState()) === 'approved') {
+        const current = await pageProgram(inspectCode);
+        check();
+        if (current.financialAction !== observed.financialAction || current.label !== observed.label)
+          throw new Error('The action changed during review. Read the page again.');
+      }
+      checkAISite(contents.session, url);
+      checkAISite(contents.session, fileDestination);
       return executionState().dialogs.perform(
         contents,
         signal,
@@ -6186,7 +6286,22 @@ return function registerScopedAI(
     const allowance = () => { const how = allowances.get(state); return how ? { allowedBy: how } : {}; };
     const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', ...readable });
     try {
-      const result = await reportHumanCheck(name, tabId, await executeTool(...parameters), signal);
+      let result = await reportHumanCheck(name, tabId, await executeTool(...parameters), signal);
+      const observedTab = name === 'new_tab' ? result?.tabId : tabId;
+      if (observedTab && (siteActions.has(name) || ['read_page', 'wait_until', 'find_element', 'select_tab', 'screenshot'].includes(name))) {
+        const observedPage = access.contents(observedTab);
+        if (observedPage && !observedPage.isDestroyed()) {
+          const currentTab = access.tabs().find(item => item.id === observedTab && !item.archived);
+          if (currentTab) handoffTabs.set(state, {
+            id: observedTab, contentsId: observedPage.id, reference: tabDeepLink(currentTab),
+          });
+          if (aiVerification(result)) waitingForHuman.add(observedPage);
+          if (['read_page', 'navigate', 'new_tab', 'reload', 'back', 'forward'].includes(name)) {
+            const restriction = aiSiteRestriction(observedPage.session, observedPage.getURL());
+            if (restriction) result = { ...result, restriction };
+          }
+        }
+      }
       if (name === 'evaluate') recordEvaluation(result);
       const failed = result && typeof result === 'object' && (result.ok === false || result.isError === true || typeof result.error === 'string');
       finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, ...readable, ...allowance() });
@@ -6211,6 +6326,7 @@ return function registerScopedAI(
     attachedContent: any[] = []
   ): Promise<AITaskOutcome> => {
     const { signal } = controller;
+    handoffTabs.delete(executionState());
     if (managedTools()) managedRuns.add(controller);
     executionState().disclosureContext = taskId
       ? `task:${taskId}`
@@ -6313,13 +6429,15 @@ return function registerScopedAI(
         }
         emit({ type:'status', text:`Connecting to ${harnessName}…` });
         await mcp.ready; signal.throwIfAborted();
-        connection = mcp.managedConnection(owner);
+        connection = mcp.managedConnection(owner, {
+          localPrompt: harness === 'opencode' && harnessModel.startsWith('ollama/') ? prompt || '' : undefined,
+        });
         const revoke = () => {connection?.dispose(); controllers.release(owner);};
         signal.addEventListener('abort', revoke, {once:true});
         const fullAccess = effectiveAccessMode() === 'full';
         const runInput = { chatId:currentChat.id,model:harnessModel,project,checkProject,fullAccess,
           prompt:[...projectMessages.map(message => message.content), prompt || 'Continue the current task.'].join('\n\n'), attachments:attachedContent,connection:connection.connection,signal,history:historyContext.messages,
-          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only the current chat’s Kudium MCP tools for browser actions. ${!fullAccess ? 'Use Kudium tools for files and terminals.' : ''} ${managed ? 'Use project_files with fileRequest.workspace set to current for durable workspace files. The chat directory is working space only.' : ''} ${harness === 'opencode' && !fullAccess ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use get_scope and list_tabs to inspect current context.${followUpContext() ? `\n${followUpContext()}` : ''}`,
+          system: `${aiSystemPrompt(settings.richResponses !== false, aiGroupContextPolicy(settings.groupContextPolicy))}\nUse only the current chat’s Kudium MCP tools for browser actions. ${!fullAccess ? 'Use Kudium tools for files and terminals.' : ''} ${managed ? 'Use project_files with fileRequest.workspace set to current for durable workspace files. The chat directory is working space only.' : ''} ${harness === 'opencode' && !fullAccess ? 'Native OpenCode tools are disabled.' : 'Follow the user’s permission mode. Browser scope is enforced by Kudium MCP.'} Current group: ${executionState().groupId || 'All groups'}. Use list_groups and list_tabs to inspect current context.${followUpContext() ? `\n${followUpContext()}` : ''}`,
           onText:(text:string) => emit({type:'partial',text}), onStatus:(text:string) => emit({type:'status',text}),
         };
         let summary:string;
@@ -6354,9 +6472,14 @@ return function registerScopedAI(
           }}) : await openCode.run(runInput);
         } finally {signal.removeEventListener('abort',revoke);}
         if (!summary.trim()) throw new Error(`${harnessName} returned no response. Check its model access and authentication.`);
+        const handoff = handoffMessages.get(controller);
+        if (handoff) return { state: 'paused', summary: handoff };
+        summary = finalPageReply(summary);
         emit({type:'message',text:summary});
         return {state:'completed',summary};
       } catch (error) {
+        const handoff = handoffMessages.get(controller);
+        if (handoff) return { state: 'paused', summary: handoff };
         const summary = signal.aborted ? 'Task stopped.' : (error as Error).message;
         emit({type:signal.aborted?'handoff':'error',text:summary});
         return {state:signal.aborted?'stopped':'failed',summary};
@@ -6642,6 +6765,8 @@ return function registerScopedAI(
             });
           }
         }
+        if (message.content && !message.tool_calls?.length)
+          message.content = finalPageReply(String(message.content));
         if (message.content)
           emit({
             type: 'message',
@@ -6731,8 +6856,10 @@ return function registerScopedAI(
                 args.format ??= 'compact';
               output = await tool(call.function.name, args, signal);
             }
-            if (call.function.name === 'hand_off')
-              handoffReason = aiHandoffReason(args.reason);
+            if (humanControl && (output as {humanRequired?: boolean})?.humanRequired)
+              handoffReason = String((output as {reason?: string}).reason || AI_CHECK_REQUIRED);
+            else if (call.function.name === 'hand_off')
+              handoffReason = handoffMessages.get(controller) || aiHandoffReason(args.reason);
             if (
               call.function.name === 'screenshot' &&
               output &&
@@ -8134,8 +8261,11 @@ return function registerScopedAI(
   };
   ipcMain.handle('ai-resume', (event) => {
     trusted(event);
-    setHumanControl(false);
-    return resumeSavedTask();
+    // Continuing a saved chat must not release an independent external pause.
+    const returningControl = handoffRevisions.get(executionState()) === controlRevision || executionState().pauseRequested;
+    const result = resumeSavedTask();
+    if (returningControl) setHumanControl(false);
+    return result;
   });
 
   ipcMain.handle('ai-stop-working-tab', async (event, tabId: unknown, agentIds: unknown) => {

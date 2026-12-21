@@ -222,6 +222,7 @@ export function nativeProviderSandbox(options: {
   loopback: string[];
   server?: boolean;
   driver?: string;
+  skipAccount?: boolean;
   config?: string;
 }) {
   if (process.platform !== 'darwin' || !fs.existsSync(launcher))
@@ -258,7 +259,7 @@ export function nativeProviderSandbox(options: {
     }
   }
   const account =
-    options.driver && providerAccount(options.driver, binary, runtime);
+    !options.skipAccount && options.driver && providerAccount(options.driver, binary, runtime);
   if (account) {
     args.push('-D', 'ACCOUNT=' + account);
     // Permit in-place refresh only. No creation, removal or directory write grant.

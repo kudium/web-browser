@@ -155,3 +155,17 @@ it('propagates Stop through the budget signal and clears its timer', async () =>
   await expect(outcome).resolves.toBeInstanceOf(AIRunBudgetError);
   expect(new AIRunBudgetError(10).message).toBe('Run budget of 10 ms exceeded.');
 });
+
+it.each([false, true])('stops a batch at human verification (nested observation %s)', async nested => {
+  const check = { verification: { status: 'pending', provider: 'Cloudflare' } };
+  const output = nested ? { observation: check } : check;
+  const dispatch = jest.fn().mockResolvedValue(output);
+  const result = await runAIAct(
+    aiActSteps([{ tool: 'read_page' }, { tool: 'click' }]),
+    dispatch,
+    new AbortController().signal
+  );
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(result).toMatchObject({ ok: false, value: output, completed: 1 });
+  expect(result.error).toMatch(/human verification/);
+});

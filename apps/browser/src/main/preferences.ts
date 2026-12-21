@@ -274,7 +274,7 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
   let favoritesLayoutConfigured = false;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    favoritesLayoutConfigured = ['auto', 'icons'].includes(saved.favoritesLayout) || saved.favoritesLayout === 'list';
+    favoritesLayoutConfigured = ['auto', 'icons', 'list', 'groups'].includes(saved.favoritesLayout);
     // Every save used to store the Icons default. Automatic looks the same in a
     // narrow sidebar; choosing Icons from now on is kept.
     if (saved.favoritesLayout === 'icons' && saved.favoritesLayoutVersion !== 1)

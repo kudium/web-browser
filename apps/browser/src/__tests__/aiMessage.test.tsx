@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AIMessage, renderAIMessage } from '../components/UI/AIMessage';
+import { tabLinkMarkdown } from '../browser/tabReferences';
+import { withAITabLink } from '../browser/aiHandoff';
 import { browser } from '../browser/client';
 
 jest.mock('../browser/client', () => ({ browser: { nativeMenu: jest.fn() } }));
@@ -350,5 +352,22 @@ it('turns an AI follow-up link into one quiet "Add to todo" chip that reports th
     expect(seen).toHaveLength(1);
   } finally {
     window.removeEventListener('kudiumbrowser-add-follow-up', listener);
+  }
+});
+
+it('uses the exact encoded tab, group and space when clicking a saved handoff', () => {
+  const tab = { id: 'form:2', sessionId: 'orders', spaceId: 'work', name: 'Checkout', icon: '', url: 'https://example.org/order' };
+  const link = tabLinkMarkdown(tab, tab.name);
+  const open = jest.fn();
+  window.addEventListener('kudiumbrowser-open-tab-reference', open);
+  try {
+    render(<AIMessage text={withAITabLink('Confirm the order.', link)} />);
+    const target = screen.getByRole('link', { name: link.label });
+    expect(target).toHaveAttribute('href', 'kudium://tab/form%3A2?group=orders&space=work');
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(target);
+    expect(open.mock.calls[0][0].detail).toBe(link.url);
+  } finally {
+    window.removeEventListener('kudiumbrowser-open-tab-reference', open);
   }
 });

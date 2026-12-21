@@ -235,3 +235,20 @@ it('reviews the copied default-locale name and rejects locale traversal or chang
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+it('rejects an oversized cached file and removes the staging directory', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kudium-package-limit-'));
+  try {
+    const source = path.join(root, 'source');
+    await fs.mkdir(source);
+    const script = path.join(source, 'background.js');
+    await fs.writeFile(script, '');
+    await fs.truncate(script, 128 * 1024 * 1024 + 1);
+    await expect(
+      prepareExtensionPackage('a'.repeat(32), root, root, () => {}, source)
+    ).rejects.toThrow('Extension package is too large.');
+    expect(await fs.readdir(root)).toEqual(['source']);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

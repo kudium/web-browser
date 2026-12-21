@@ -1,3 +1,4 @@
+import { layoutOptions } from './spaceLayout';
 import type { AutofillPopupPlacement } from './autofillPopupPlacement';
 import { emptyWorkspaceAppearance, type WorkspaceAppearance } from './workspaceAppearance';
 import type { ActivitySoundName } from './activitySound';
@@ -16,7 +17,7 @@ export interface BrowserPreferences {
   startPageURL: string;
   spaceFontSize: number;
   spaceBackground: boolean;
-  favoritesLayout: 'auto' | 'icons' | 'list';
+  favoritesLayout: 'auto' | 'icons' | 'list' | 'groups';
   /** 1 once Automatic exists, so a saved Icons is a choice rather than the old default. */
   favoritesLayoutVersion: number;
   showSpaceSuggestions: boolean;
@@ -170,7 +171,7 @@ export const preferenceControls: PreferenceControl[] = [
   {key:'spaceFontSize',section:'appearance',title:'Space text size',description:'Size of collection names, group names and tabs in the space sidebar.',kind:'number',min:11,max:20},
   {key:'showSpaceSuggestions',section:'appearance',title:'Space suggestions',description:'Show Today tasks and discovery suggestions above the space footer.',kind:'toggle'},
   {key:'spaceBackground',section:'appearance',title:'Space container background',description:'Show the background behind space content. Turn off for a lighter sidebar.',kind:'toggle'},
-  {key:'favoritesLayout',section:'appearance',title:'Favorites layout',description:'Show Favorites as icons or a vertical list beside the current space. Automatic uses the list when the sidebar is wide enough for both.',kind:'select',options:[{label:'Automatic',value:'auto'},{label:'Icons',value:'icons'},{label:'List',value:'list'}]},
+  {key:'favoritesLayout',section:'appearance',title:'Sidebar layout',description:'Default for spaces. Automatic switches between icons and a list. Group View shows groups beside their tabs.',kind:'select',options:[...layoutOptions]},
   {
     key: 'automaticPictureInPicture', section: 'websites',
     title: 'Automatic picture in picture',

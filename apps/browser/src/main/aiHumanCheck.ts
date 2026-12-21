@@ -49,6 +49,7 @@ export function createAIHumanChecks({
   const watchHumanCheck = (contents: WebContents, revision: number, ownerId?: string) => {
     const watching = new AbortController();
     const started = Date.now();
+    const initialURL = contents.getURL();
     let cleared = 0;
     const standDown = (text: string) => {
       watching.abort();
@@ -65,18 +66,13 @@ export function createAIHumanChecks({
       }
       // Typing in the page means the person is doing more than the check (a
       // code, a password); leave resuming to them.
-      const typing = await executeAIPageProtocol(
-        contents,
-        `(() => { const active = document.activeElement; return !!active && active.tagName !== 'IFRAME' && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)); })()`,
-        watching.signal
-      ).catch(() => false);
-      if (!humanControl() || controlRevision() !== revision) return;
-      if (typing) {
+      const result = await probe(contents, watching.signal, true);
+      if (!humanControl() || controlRevision() !== revision || contents.isDestroyed()) return;
+      if (!result || result.typing || !result.ready || contents.isLoadingMainFrame() || contents.getURL() !== initialURL) {
         standDown('Choose Resume when you are done.');
         return;
       }
-      const waiting = await pendingChallenge(contents, watching.signal);
-      if (!humanControl() || controlRevision() !== revision) return;
+      const waiting = result.challenge;
       cleared = waiting ? 0 : cleared + 1;
       // Two clear reads in a row, so a reloading widget is not mistaken for success.
       if (cleared >= 2) {
@@ -92,13 +88,22 @@ export function createAIHumanChecks({
     setTimeout(tick, 1000);
   };
   /** A waiting human check on the tab, read in at most 300 ms; never solved or clicked. */
-  const pendingChallenge = async (contents: WebContents, signal: AbortSignal) => {
+  const probe = async (contents: WebContents, signal: AbortSignal, watch = false) => {
+    if (signal.aborted) return undefined;
     const reading = new AbortController();
     const stop = () => reading.abort();
     signal.addEventListener('abort', stop, { once: true });
     const timer = setTimeout(stop, 300);
     try {
-      return await executeAIPageProtocol(contents, `(${detectAIChallenges.toString()})()`, reading.signal) as AIChallenge & { count: number } | undefined;
+      const state = await executeAIPageProtocol(contents, `(() => {
+        const active = document.activeElement;
+        return {
+          ready: document.readyState === 'complete',
+          typing: ${watch} && !!active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)),
+          challenge: (${detectAIChallenges.toString()})()
+        };
+      })()`, reading.signal) as { ready: boolean; typing: boolean; challenge?: AIChallenge & { count: number } };
+      return reading.signal.aborted ? undefined : state;
     } catch {
       return undefined;
     } finally {
@@ -106,5 +111,14 @@ export function createAIHumanChecks({
       signal.removeEventListener('abort', stop);
     }
   };
-  return { reportHumanCheck, providerChallengeFrame, watchHumanCheck, pendingChallenge };
+  const pendingChallenge = async (contents: WebContents, signal: AbortSignal) =>
+    (await probe(contents, signal))?.challenge;
+  const requireClear = async (contents: WebContents, signal: AbortSignal) => {
+    const state = await probe(contents, signal);
+    signal.throwIfAborted();
+    if (!state || !state.ready)
+      throw new Error('Unable to confirm the human check cleared. Read the page again before acting.');
+    return state.challenge;
+  };
+  return { requireClear, reportHumanCheck, providerChallengeFrame, watchHumanCheck, pendingChallenge };
 }

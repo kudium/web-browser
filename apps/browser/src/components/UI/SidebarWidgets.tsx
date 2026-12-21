@@ -20,7 +20,10 @@ import {
   type Placement,
 } from '../../browser/sidebarWidgets';
 
-export type WidgetColumns = Record<WidgetSide, HTMLDivElement>;
+export type WidgetColumns = Record<WidgetSide, HTMLDivElement> & {
+  // An icon rail or a narrow column cannot hold cards. Keep saved sides intact.
+  single?: WidgetSide;
+};
 type Target = { side: WidgetSide; before?: WidgetId };
 
 function loadLayout(key: string) {
@@ -78,14 +81,15 @@ export function SidebarWidgets({
   const clickBlocked = useRef(false);
   const lift = useRef<ReturnType<typeof liftItem> | null>(null);
   const [moving, setMoving] = useState<WidgetId | null>(null);
+  const split = columns && !columns.single;
   function stack(side: WidgetSide) {
-    return columns?.[side] ?? fallback.current!;
+    return columns ? columns[columns.single ?? side] : fallback.current!;
   }
   function visible(side: WidgetSide, except?: WidgetId) {
     return order.filter(
       (entry) =>
         entry.id !== except &&
-        (!columns || entry.side === side) &&
+        (!split || entry.side === side) &&
         hosts.get(entry.id)!.getClientRects().length,
     );
   }
@@ -135,7 +139,7 @@ export function SidebarWidgets({
     }
   }
   function location(id: WidgetId, x: number, y: number): Target | null {
-    for (const side of columns
+    for (const side of split
       ? (['left', 'right'] as const)
       : (['right'] as const)) {
       const area = stack(side);
@@ -154,7 +158,7 @@ export function SidebarWidgets({
         return y < bounds.top + bounds.height / 2;
       });
       return {
-        side: columns ? side : order.find((item) => item.id === id)!.side,
+        side: split ? side : order.find((item) => item.id === id)!.side,
         before: before?.id,
       };
     }
@@ -205,7 +209,7 @@ export function SidebarWidgets({
     const other = side === 'left' ? 'right' : 'left';
     try {
       const choice = await browser.nativeMenu([
-        ...(columns
+        ...(split
           ? [{ id: 'across', label: 'Move to ' + other + ' column' }]
           : []),
         { id: 'up', label: 'Move up', enabled: index > 0 },
@@ -225,7 +229,7 @@ export function SidebarWidgets({
       )
         return;
       if (choice === 'reset') save(widgetOrder);
-      if (choice === 'across' && columns) save(moveWidget(order, id, other));
+      if (choice === 'across' && split) save(moveWidget(order, id, other));
       if (choice === 'up' && index > 0)
         save(moveWidget(order, id, side, siblings[index - 1].id));
       if (choice === 'down' && index >= 0 && index < siblings.length - 1)

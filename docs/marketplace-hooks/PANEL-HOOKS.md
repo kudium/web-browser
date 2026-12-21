@@ -14,10 +14,10 @@ required to use these packages.
 
 ## Published packages
 
-- [Listen to this page](https://browser.kudium.com/hooks/9594f984-2792-4e3e-ab02-489943094819): article/selection extraction; voice and speed selection;
+- [Read Aloud](https://browser.kudium.com/hooks/9594f984-2792-4e3e-ab02-489943094819): article/selection extraction; voice and speed selection;
   play/pause/resume/stop, passage navigation, progress seeking and transcript.
   Up to 30,000 extracted characters; no PDF/OCR, hidden content, cloud audio or
-  audio-file export. Voice quality depends on installed macOS voices.
+  audio-file export. Choose a local Mac voice or one of four optional natural English voices.
 - [GitHub PR review navigator](https://browser.kudium.com/hooks/f837e01e-e524-4ac8-86d6-f78ee850a85c): loaded file/folder search, tests filter, file jumps,
   local session checklist, description and loaded thread excerpts. Tested on a
   public PR with 88 files. Up to 150 files within a bounded output budget; no GitHub API/token or review writes.
@@ -26,6 +26,26 @@ required to use these packages.
 - [Page outline & link explorer](https://browser.kudium.com/hooks/37473415-ec2d-4d6c-b3ae-66784c8728b8): searchable headings, section jumps, unique link
   labels/domains, external/internal filters. Tested with 16 headings and 49 links.
   Up to 120 headings and 180 links within a bounded output budget. Refresh is manual; there is no polling.
+
+## Reels AutoScroll (local site hook)
+
+The portable [Reels AutoScroll package](reels-autoscroll.json) targets
+`www.instagram.com/reels/*`. In the desktop feed, open **Panels → Reels AutoScroll**
+and turn on Auto-scroll. Choose zero, one or two replays, or continuous looping.
+Delay is disabled for continuous looping. Stop after turns off automation after
+15, 30 or 60 minutes of wall time. It does not stop Instagram playback.
+
+The counter counts a Reel on its first completion, excluding repeat plays.
+The hook uses video events and the centered video in the vertical scroll snap
+feed. No scrolling while hidden or while a dialog is open. Manual interaction
+cancels a pending advance. Settings and counts stay in the current document
+across Reel route changes and reset on reload. Instagram markup changes may
+affect detection. No account data or video content is saved.
+
+Run `node .erb/scripts/background-electron.cjs panel-marketplace-hooks-smoke.cjs --reels-only`
+from `apps/browser` with ffmpeg on PATH. This uses a disposable native panel and
+short local videos. Set `KUDIUM_REELS_EVIDENCE` to an output directory for
+screenshots. The error state is exercised by disconnecting the fixture handler.
 
 ## Source and validation
 
@@ -63,11 +83,26 @@ isolated session and declared-action bridge. No API keys or new browser grants.
 
 ## Listening player redesign (published version 2)
 
-The local listening package uses compact SVG playback controls, system typography,
-a slim progress control, and expandable voice settings and transcript. The public package matches the local source recorded in `panel-publication.json`.
+Version 2 introduced compact SVG playback controls, system typography, a slim progress control, and expandable voice settings and transcript. The published version and hash are recorded in `panel-publication.json`.
 The marketplace gallery shows actual playback, expanded voice settings and the
 follow-along transcript. WebP masters and image hashes are in the capture manifest. Native QA checks both
 collapsed and expanded layouts at 280/368/640px and captures the transcript state.
+
+## Read Aloud (published version 3)
+
+Version 3 renamed Listen to this page to Read Aloud. The updated hook places five controls on one centerline and shows the current
+passage number in the Transcript row. Opening the transcript replaces the
+excerpt with a searchable list. Search suspends automatic scrolling until
+cleared. The estimate uses the selected speed. The Voice row expands to show
+the installed voices and optional local download on Kudium 1.0.63 and later.
+
+From `apps/browser`, run
+`node .erb/scripts/background-electron.cjs panel-marketplace-hooks-smoke.cjs --listen-only`
+to test playback, alignment, speed, seeking, search and selection refresh, and
+update only the listening captures. Run
+`node .erb/scripts/background-electron.cjs natural-voice-smoke.cjs` for the
+muted download, error, preview, focus and playback tests in a disposable profile.
+Then regenerate gallery images with the Python command above.
 
 ## Navigator redesigns (published PR version 4, explorer version 3)
 
@@ -95,10 +130,9 @@ and reveals its panel, preserving the original hook behavior.
 
 ## Natural English voices in custom HTML panels
 
-The local Listen to this page package adds four optional Kokoro voices under
-**Voice & speed**. Heart and Michael use US English. Emma and George use
-British English. System voices stay available. The marketplace listing must be
-updated separately after a browser version with this API ships.
+The local Read Aloud package adds four optional Kokoro voices under
+**Voice**. Heart and Michael use US English. Emma and George use
+British English. System voices stay available. The speech API shipped in Kudium 1.0.63. Marketplace publication is separate.
 
 Use `kudiumHookPanel.speech` inside the panel script. Older versions may lack
 this API. Call `status()` when opening voice settings. It returns

@@ -96,10 +96,18 @@ favorites never do. List names start on one edge whatever icon the row draws.
 Single-tab favorites are shortcuts to the existing tab, independent of group
 favorites. Reuse the favorite tile, tab icon, native tab menu and saved workspace
 model. Preserve tab identity, login session and collection/group membership.
-Favorites offers Layout → Automatic / Icons / List in its lazy native area context menu.
-Appearance preferences exposes the same Favorites layout selector. Both write
-`favoritesLayout` (`auto`, `icons` or `list`) through the shared browser preferences and
-update every browser window. The browser-preferences.json file and the reviewed
+Preferences → Appearance → Sidebar layout sets the browser default
+`favoritesLayout` (Automatic, Icons, List or Group View). Favorites options,
+the space heading and the footer space context menu offer the same lazy
+Sidebar Layout submenu. Overrides are local to each space in
+`kudium-space-layouts`. Use Preferences clears an override.
+Group View reuses the existing collection tree on the left and the selected
+group's nested tab rows on the right. Favorites and Quick Tabs are navigation
+choices only. Keep the full search and focus views and preserve the underlying
+group display modes. Below 336px of available space use an icon rail. Wider
+layouts have a per-space collapse button. Check with
+`node .erb/scripts/background-electron.cjs browser-ui-smoke.cjs --space-sidebar-only --group-view`.
+The browser-preferences.json file and the reviewed
 AI get_preferences/set_preferences tools use that same field. Import the legacy
 renderer layout only when no file preference exists; retain search and tab identity.
 Run `.erb/scripts/favorites-preferences-smoke.cjs` with Electron for the production

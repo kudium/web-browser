@@ -7821,7 +7821,7 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 
 /* A quiet return-to-tab control floats at the obscured edge of the group list. */
 .sidebar-tab-list-region { position:relative; display:flex; flex-direction:column; flex:1; min-height:0; }
-.favorites-layout-container { display:flex; flex-direction:column; flex:1; min-height:0; container-type:inline-size; }
+.favorites-layout-container { container-name:space-layout; display:flex; flex-direction:column; flex:1; min-height:0; container-type:inline-size; }
 .favorites-grid [data-favorite-key] { position:relative; }
 .favorite-row { position:relative; min-width:0; }
 .favorite-row > :is(.favorite-remove, .favorite-reveal) { display:none; }
@@ -7865,8 +7865,8 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
 .favorites-layout-error { margin:4px 6px; font-size:12px; color:var(--red-11); }
 .favorites-column-divider.sidebar-resize-handle { display:none; }
 /* Stacked: a hairline ends Favorites, whose rows otherwise read as more groups. */
-.favorites-space-layout[data-layout=list] .favorites-column:not(:has(.favorites-grid[hidden])) { padding-bottom:8px; }
-.favorites-space-layout[data-layout=list] .favorites-column:not(:has(.favorites-grid[hidden])) ~ .current-space-column { padding-top:8px; box-shadow:inset 0 1px var(--gray-a4); }
+.favorites-space-layout[data-layout=list]:where(:not([data-group-view])) .favorites-column:not(:has(.favorites-grid[hidden])) { padding-bottom:8px; }
+.favorites-space-layout[data-layout=list]:where(:not([data-group-view])) .favorites-column:not(:has(.favorites-grid[hidden])) ~ .current-space-column { padding-top:8px; box-shadow:inset 0 1px var(--gray-a4); }
 @container (min-width:400px) {
   .favorites-space-layout[data-layout=list] { flex-direction:row; }
   .favorites-space-layout[data-layout=list] .favorites-column { width:min(var(--favorites-width), calc(100% - 206px)); max-height:none; }
@@ -7874,8 +7874,8 @@ html[data-input-modality="pointer"] .radix-themes .browser-feature-tour .browser
   .favorites-space-layout[data-layout=list] .favorites-column-divider::after { top:6px; bottom:6px; height:auto; right:2px; width:1px; background:var(--gray-a5); }
   .favorites-space-layout[data-layout=list] .favorites-column-divider:is(:hover,:focus-visible)::after { background:var(--accent-8); }
   .favorites-space-layout[data-resizing=true] .favorites-column-divider::after { background:var(--accent-8); }
-  .favorites-space-layout[data-layout=list] .favorites-column:not(:has(.favorites-grid[hidden])) { padding-bottom:0; }
-  .favorites-space-layout[data-layout=list] .favorites-column:not(:has(.favorites-grid[hidden])) ~ .current-space-column { padding-top:0; box-shadow:none; }
+  .favorites-space-layout[data-layout=list]:where(:not([data-group-view])) .favorites-column:not(:has(.favorites-grid[hidden])) { padding-bottom:0; }
+  .favorites-space-layout[data-layout=list]:where(:not([data-group-view])) .favorites-column:not(:has(.favorites-grid[hidden])) ~ .current-space-column { padding-top:0; box-shadow:none; }
   .favorites-space-layout[data-layout=list] .current-space-column { padding-left:4px; }
   .favorites-space-layout[data-layout=list] .current-space-column > .space-heading { margin-top:0; }
 }
@@ -8535,9 +8535,10 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
 /* Sidebar widgets stay mounted while their hosts move between the two lists. */
 .widget-stack { --widget-gap:6px; flex:none; display:flex; flex-direction:column; row-gap:var(--widget-gap); min-width:0; max-height:48%; overflow:auto; scrollbar-width:thin; margin-top:auto; -webkit-app-region:no-drag; }
 .widget-stack[data-column] { display:none; }
-@container (min-width:400px) {
+@container space-layout (min-width:400px) {
   .favorites-space-layout[data-layout=list] .widget-stack[data-column] { display:flex; }
 }
+.favorites-space-layout[data-group-view] .widget-stack[data-column] { display:flex; }
 .widget-stack-single:empty { display:none; }
 .widget-stack:has(.app-update-banner,.sidebar-media-widget:not([hidden]),.suggestions-widget .browser-recommendations) { padding-top:var(--widget-gap); }
 .sidebar-widget { position:relative; min-width:0; flex:none; padding:0 2px; container-type:inline-size; }
@@ -8608,4 +8609,98 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
   .sidebar-widget .recommendation-actions { flex-wrap:wrap; }
   .sidebar-widget .recommendation-stack .recommendation-card[data-front] > div { min-width:0; overflow-wrap:anywhere; }
   .sidebar-widget .app-update-copy { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+}
+
+/* Give a narrow recommendation the full text width and keep both actions together. */
+@container (max-width:210px) {
+  .sidebar-widget .browser-recommendations:not(.action-suggestions) .recommendation-card[data-front] {
+    padding:10px 11px;
+    border-radius:10px;
+  }
+  .sidebar-widget .browser-recommendations:not(.action-suggestions) .recommendation-card > svg { display:none; }
+  .sidebar-widget .browser-recommendations:not(.action-suggestions) .recommendation-card p { margin:4px 0 6px; }
+  .sidebar-widget .browser-recommendations:not(.action-suggestions) .recommendation-actions { gap:6px; }
+}
+
+/* Group View shares the space tree, favorite list and nested tab rows. */
+.favorites-space-layout[data-group-view] {
+  flex-direction:row;
+  --group-column-width:min(var(--favorites-width), calc(100% - 172px));
+}
+.favorites-space-layout[data-group-view] .favorites-column {
+  width:var(--group-column-width);
+  max-height:none;
+  padding:0 4px 0 0;
+  box-sizing:border-box;
+}
+.favorites-space-layout[data-group-view] .current-space-column {
+  padding:0 0 0 4px;
+  box-shadow:none;
+}
+[data-group-view] .favorites-column-divider.sidebar-resize-handle {
+  display:block; position:relative; inset:auto; flex:0 0 6px; width:6px; background:transparent;
+}
+[data-group-view] .favorites-column-divider::after {
+  top:6px; bottom:6px; height:auto; right:2px; width:1px; background:var(--gray-a5);
+}
+[data-group-view] .favorites-column-divider:is(:hover,:focus-visible)::after { background:var(--accent-8); }
+[data-group-view] .favorites-list-heading, .group-view-title {
+  display:flex; align-items:center; height:36px; min-height:36px; padding:0 8px;
+  color:var(--sidebar-muted); font-size:12px; font-weight:500;
+}
+[data-group-view] .favorites-list-heading { padding:0 2px; gap:6px; }
+[data-group-view] .favorites-list-heading .workspace-row-action { margin-left:auto; opacity:1; pointer-events:auto; }
+.group-view-system { display:grid; gap:1px; border-bottom:1px solid var(--gray-a4); padding-bottom:6px; margin-bottom:5px; }
+.group-view-system .sidebar-app { display:flex; align-items:center; justify-content:flex-start; gap:9px; padding:0 9px; min-height:32px; font-weight:400; }
+.group-view-system svg { color:var(--accent-11); stroke-width:1.65; }
+.group-view-system .sidebar-app[aria-pressed=true] { background:var(--gray-a5); }
+.group-view-tabs { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; }
+.group-view-title { position:relative; line-height:36px; }
+.group-view-title > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.group-view-empty { padding:12px 8px; color:var(--sidebar-muted); font-size:13px; }
+.workspace:not(.compact-sidebar) .group-view-tabs.sidebar-apps .sidebar-group-tabs { padding:0 2px; grid-template-columns:minmax(0,1fr); }
+.group-view-tabs .sidebar-group-tab-select { min-height:32px; }
+.group-view-tabs .favorites-grid { max-height:none; }
+.group-view-tabs .quick-tabs { margin:0; padding:0; border:0; }
+.group-view-tabs .quick-tabs-heading-row { min-height:36px; }
+[data-group-view] :is(.group-view-system button,.sidebar-group-tab-select,.group-rail-toggle):focus-visible {
+  outline:2px solid var(--accent-8) !important; outline-offset:-2px;
+}
+[data-group-view] .favorites-column .sidebar-create-actions > [aria-label="Add tab"] { display:none; }
+[data-group-view][data-rail] { --group-column-width:46px; }
+@container space-layout (max-width:335px) {
+  [data-group-view].favorites-space-layout { --group-column-width:46px; }
+  [data-group-view] .group-rail-toggle { display:none; }
+}
+[data-group-view] .favorites-column { container-type:inline-size; }
+@container (max-width:65px) {
+  [data-group-view] .favorites-column :is(.sidebar-app-copy,.sidebar-folder-label,.group-view-system span,.favorites-list-heading span,.sidebar-create-actions span,.sidebar-app-row > button:not(.sidebar-app),.folder-header > :not(.folder-heading),.widget-stack) { display:none; }
+  [data-group-view] .favorites-column :is(.sidebar-app,.folder-heading,.sidebar-create-actions,.favorites-list-heading) {
+    justify-content:center; padding:0; gap:0;
+  }
+  [data-group-view] .favorites-column .folder-content-inner { padding:0; }
+  [data-group-view] .favorites-column :is(.sidebar-create-actions,.favorites-list-heading) { flex-direction:column; height:auto; }
+  [data-group-view] .favorites-column .favorites-list-heading .workspace-row-action { margin:0; }
+  [data-group-view] .favorites-column .space-footer-more { margin:0; }
+}
+[data-group-view][data-rail] .favorites-column-divider { visibility:hidden; }
+@container space-layout (min-width:336px) {
+  [data-group-view][data-rail] .favorites-list-heading .workspace-row-action { display:none; }
+}
+@container space-layout (max-width:335px) {
+  [data-group-view] .favorites-column-divider { visibility:hidden; }
+}
+
+.group-view-tabs.sidebar-apps > * { flex-shrink:0; }
+.group-view-title .group-view-terminal { position:absolute; right:2px; top:5px; opacity:0; pointer-events:none; }
+.group-view-title:is(:hover,:focus-within) .group-view-terminal { opacity:1; pointer-events:auto; }
+.group-view-title:is(:hover,:focus-within) span { mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent calc(100% - 20px)); width:100%; }
+.group-view-tabs .quick-tabs-heading { padding-left:8px; min-height:36px; }
+.group-view-tabs .quick-tabs-add-icon { opacity:1; }
+[data-group-view] .favorites-column .sidebar-app-copy strong { font-weight:450; }
+[data-group-view] .group-view-system .sidebar-app { padding-inline:5px; }
+
+[data-group-view] .group-view-tabs.sidebar-apps .sidebar-group-tab-close:focus-visible {
+  outline:2px solid var(--accent-8) !important;
+  outline-offset:-2px;
 }

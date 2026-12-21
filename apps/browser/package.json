@@ -155,6 +155,7 @@
     ]
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
     "@browsermt/bergamot-translator": "0.4.9",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",

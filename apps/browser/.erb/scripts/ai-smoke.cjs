@@ -55,7 +55,7 @@ const server = http.createServer(async (req, res) => {
     assert(request.messages.some(message => message.role === 'tool' && message.content.includes('screenshot')),
       'Deferred screenshot schema must follow a successful discovery result');
     assert.deepEqual(Object.keys(screenshot.function.parameters.properties),['tabId','imageFormat','scale','compareTo','threshold']);
-    assert.deepEqual(request.tools.find(tool=>tool.function.name==='type').function.parameters.required,['elementId','text']);
+    assert.deepEqual(request.tools.find(tool=>tool.function.name==='type').function.parameters.required,['text']);
     assert(!request.tools.find(tool=>tool.function.name==='read_page').function.parameters.properties.text);
     assert(['Bearer local-test-key', ...(windowRecoveryPaused ? ['Bearer new-session-key'] : [])].includes(req.headers.authorization));
     if(request.messages.some(message=>message.role==='user' && message.content==='Window recovery test')) {
@@ -90,7 +90,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     const calls=plan?[{id:`call-${step}-${recoveryStage}`,type:'function',function:{name:plan[0],arguments:JSON.stringify({...plan[1],...(['new_tab','navigate'].includes(plan[0])?{url:`http://127.0.0.1:${port}/second`}:{})})}}]:[];
     if(plan?.[0]==='hand_off')calls.push({id:'must-not-run',type:'function',function:{name:'click',arguments:JSON.stringify({tabId:'first',elementId:1})}});
-    res.end(JSON.stringify({choices:[{message:plan?{role:'assistant',content:null,tool_calls:calls}:{role:'assistant',content:'Completed local browser task.'}}]}));
+    res.end(JSON.stringify({choices:[{message:plan?{role:'assistant',content:null,tool_calls:calls}:{role:'assistant',content:handoffTest ? 'Please review and submit the form.' : 'Completed local browser task.'}}]}));
     return;
   }
   if (req.url === '/v1/models') {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({data:[{id:'test'},{id:'test-other'}]}));return;}
@@ -138,7 +138,13 @@ const server = http.createServer(async (req, res) => {
     assert.equal(approvals,1,'Exhaustion must not execute the next browser action');
     assert(events.some(event=>(event.type===(handoffTest?'handoff':'error')) && event.resumable));
     if(handoffTest) {
-      const beforeReload=await evaluate('ai.status()');assert(beforeReload.resumable && !beforeReload.busy);
+      const link = '(kudium://tab/first?group=shared-test&space=default)';
+      const handoff = events.find(event => event.type === 'handoff');
+      assert(handoff.text.includes(link), handoff.text);
+      const beforeReload=await evaluate('ai.status()');
+      assert.equal(beforeReload.reason, handoff.text);
+      assert(beforeReload.history.some(item => item.type === 'handoff' && item.text === handoff.text));
+      assert(beforeReload.resumable && !beforeReload.busy);
       await host.loadURL('data:text/html,<h1>Reloaded AI sidebar host</h1>');
       assert.deepEqual(await evaluate('ai.status()'),beforeReload,'Renderer reload must preserve task status without exposing conversation or key');
     }
@@ -156,7 +162,10 @@ const server = http.createServer(async (req, res) => {
   assert.equal(approvals, 2); assert.equal(tabs.length, 2);
   assert.equal(retryFaults,recoveryTest ? 3 : 2);assert.equal(events.filter(event=>event.text?.startsWith('Retrying AI connection')).length,2,'Transient provider errors must recover within the original task');
   assert.equal(views.get(tabs[1].id).webContents.session, view.webContents.session);
-  assert(events.some((event) => event.text === 'Completed local browser task.'));
+  if (handoffTest) {
+    const answer = events.find(event => event.type === 'message' && event.text.startsWith('Please review'));
+    assert(answer?.text.includes('(kudium://tab/first?group=shared-test&space=default)'), answer?.text);
+  } else assert(events.some((event) => event.text === 'Completed local browser task.'));
   assert.equal(events.filter(event=>event.type==='error').length,recoveryTest ? 1 : 0,JSON.stringify(events));
   assert(await evaluate('ai.continue().then(()=>false,()=>true)'), 'Consumed checkpoint must not replay the task');
   const stopped = new Promise((resolve) => { done = resolve; });

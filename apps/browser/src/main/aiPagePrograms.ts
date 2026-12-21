@@ -785,6 +785,15 @@ export function actAIPage(
     } ${Array.from(form?.querySelectorAll('input') || [])
       .map((input) => `${input.name} ${input.autocomplete}`)
       .join(' ')}`;
+    const control = node.closest('button, a, [role="button"], [role="menuitem"], input') || node;
+    const actionLabel = labelFor(control);
+    const transaction = /\b(?:pay|payment|purchase|buy|sell|transfer|checkout|donate|withdraw|withdrawal|swap|stake|unstake|subscribe|remit|refund|wire|transaction|send (?:funds|money|crypto)|sign (?:message|request)|approve (?:token|spending)|delete account|close account)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i;
+    const financialAction = transaction.test(actionLabel) ||
+      (transaction.test(context) && (control.matches('button, [role="button"], input[type="submit"], input[type="image"]') || !!form)) ||
+      (/^(?:confirm|approve|sign|send|submit|continue)$/i.test(actionLabel) &&
+        /wallet|crypto|checkout|payment|transaction|transfer|withdraw|banking|order summary|total due/i.test(
+          document.title + ' ' + location.pathname + ' ' + (document.querySelector('h1')?.textContent || '')
+        ));
     const sensitiveAction =
       /\b(?:delete|remove|erase|destroy|pay|payment|purchase|buy|transfer|checkout|donate|subscribe|unsubscribe|publish|send|authorize|grant)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i.test(
         context
@@ -805,6 +814,11 @@ export function actAIPage(
       hiddenFileInput: node instanceof HTMLInputElement && node.type === 'file' &&
         (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden'),
       sensitiveAction,
+      financialAction,
+      submitControl: control.matches('button[type="submit"], button:not([type]), input[type="submit"], input[type="image"]'),
+      implicitSubmit: node.matches('input:not([type="checkbox"]):not([type="radio"])'),
+      invalidForm: form instanceof HTMLFormElement && !form.noValidate &&
+        !control.hasAttribute('formnovalidate') && form.matches(':invalid'),
       safeInteraction:
         !sensitiveAction &&
         ((node instanceof HTMLAnchorElement && /^https?:/.test(node.href)) ||

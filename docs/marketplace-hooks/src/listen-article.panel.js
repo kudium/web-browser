@@ -9,11 +9,13 @@ let naturalVoices = [],
 const naturalId = () =>
   naturalVoices.find((v) => v.id === el("voice").value)?.id;
 function voiceControls() {
+  el("choice").textContent =
+    el("voice").selectedOptions[0]?.textContent.split(" · ")[0] ||
+    "Choose voice";
   el("preview").hidden = !naturalId();
   el("install").hidden = naturalVoices.length > 0;
-  el("voice-note").textContent = naturalVoices.length
-    ? "English · Generated on this device"
-    : "Four English voices · One-time download";
+  if (el("install").disabled) return;
+  el("voice-note").textContent = "";
 }
 async function loadVoices(install) {
   el("install").disabled = true;
@@ -24,7 +26,9 @@ async function loadVoices(install) {
     const result = await (install ? speech.install() : speech.status());
     naturalVoices = result.installed ? result.voices : [];
     voiceList();
-    if (install && result.installed) el("voice").value = naturalVoices[0].id;
+    if (install && naturalVoices.length && !playing)
+      el("voice").value = naturalVoices[0].id;
+    el("install").disabled = false;
     voiceControls();
   } catch {
     el("voice-note").textContent = install
@@ -93,41 +97,116 @@ function voiceList() {
     voices[0];
   if (naturalVoices.some((v) => v.id === saved)) el("voice").value = saved;
   else if (matching) el("voice").value = matching.voiceURI;
+  voiceControls();
   el("play").disabled =
     (!voices.length && !naturalVoices.length) || !speechChunks.length;
-  if (!voices.length && !naturalVoices.length)
+  controls();
+  if (!voices.length && !naturalVoices.length && speechChunks.length)
     el("status").textContent =
       "No local voice is available. Install a voice in macOS Accessibility → Spoken Content.";
-  else controls();
 }
+function follow() {
+  const list = el("transcript");
+  const current = list.querySelector("[aria-current=true]");
+  if (!current || current.hidden || !list.clientHeight) return;
+  const row = current.getBoundingClientRect(),
+    box = list.getBoundingClientRect();
+  if (row.top < box.top || row.bottom > box.bottom)
+    list.scrollTop +=
+      row.top - box.top - Math.max(0, (box.height - row.height) / 2);
+}
+document.querySelector(".transcript-section").ontoggle = follow;
+function passageCount() {
+  return speechChunks.length
+    ? (speechChunks[speechIndex]?.paragraph || 0) +
+        1 +
+        " / " +
+        articleData.paragraphs.length
+    : "";
+}
+function filter() {
+  const query = el("search").value.trim().toLowerCase();
+  let matches = 0;
+  for (const row of el("transcript").children) {
+    row.hidden = !row.textContent.toLowerCase().includes(query);
+    if (!row.hidden) matches++;
+  }
+  el("empty").hidden = !!matches || !query;
+  el("count").textContent = query
+    ? matches + (matches === 1 ? " match" : " matches")
+    : passageCount();
+  el("transcript").scrollTop = 0;
+  if (!query) follow();
+}
+el("search").oninput = filter;
+function progress(index) {
+  const max = Number(el("progress").max);
+  const percent = Math.round((100 * index) / Math.max(1, max));
+  el("progress").style.setProperty("--pos", percent + "%");
+  el("progress").title = percent + "%";
+  const position =
+    "passage " +
+    ((speechChunks[index]?.paragraph || 0) + 1) +
+    " of " +
+    articleData.paragraphs.length +
+    " · " +
+    percent +
+    "%";
+  el("progress").setAttribute("aria-valuetext", position);
+  return position;
+}
+el("progress").oninput = () => {
+  const index = Number(el("progress").value);
+  if (index === speechIndex) controls();
+  else el("status").textContent = "Seek to " + progress(index);
+};
 function controls() {
+  if (!articleData) return;
+  el("meta").textContent = articleData.words
+    ? (articleData.selection ? "Selection · " : "") +
+      "~" +
+      Math.max(
+        1,
+        Math.ceil(articleData.words / (170 * Number(el("speed").value))),
+      ) +
+      " min"
+    : "";
   const label = playing ? (paused ? "Resume" : "Pause") : "Play";
   el("play").setAttribute("aria-label", label);
-  el("play").innerHTML =
-    '<svg viewBox="0 0 24 24"><path d="' +
-    (playing && !paused ? "M6 5h4v14H6zM14 5h4v14h-4z" : "m9 5 11 7-11 7z") +
-    '"/></svg><span class="sr-only">' +
-    label +
-    "</span>";
+  el("play").removeAttribute("aria-busy");
+  el("play").title = label;
+  el("play")
+    .querySelector("path")
+    .setAttribute(
+      "d",
+      playing && !paused
+        ? "M5 5Q5 4 6 4H9Q10 4 10 5V19Q10 20 9 20H6Q5 20 5 19ZM14 5Q14 4 15 4H18Q19 4 19 5V19Q19 20 18 20H15Q14 20 14 19Z"
+        : "M6 5Q6 3 8 4L20 11Q22 12 20 13L8 20Q6 21 6 19Z",
+    );
   el("progress").value = speechIndex;
   const paragraph = speechChunks[speechIndex]?.paragraph || 0;
-  [...el("transcript").children].forEach((node, index) => {
-    node.style.background =
-      index === paragraph
-        ? "color-mix(in srgb,var(--kudium-primary) 16%,Canvas)"
-        : "";
-    node.setAttribute("aria-current", String(index === paragraph));
-  });
+  const excerpt = el("excerpt");
+  excerpt.textContent = speechChunks[speechIndex]?.text || "";
+  el("previous").disabled = !paragraph;
+  el("next").disabled = paragraph >= articleData.paragraphs.length - 1;
+  el("progress").disabled = speechChunks.length < 2;
+  el("stop").disabled = !playing && !previewing && !speechIndex;
+  const list = el("transcript");
+  const current = list.children[paragraph];
+  if (!el("search").value) el("count").textContent = passageCount();
+  if (current && !current.hasAttribute("aria-current")) {
+    list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    current.setAttribute("aria-current", "true");
+    if (!el("search").value) follow();
+  }
+  const position = progress(speechIndex);
+  el("status").classList.toggle(
+    "sr-only",
+    !!speechChunks.length && !el("play").disabled,
+  );
   el("status").textContent = !speechChunks.length
-    ? "No readable article text found. Select text on the page, then refresh."
-    : (playing ? (paused ? "Paused" : "Playing") : "Ready") +
-      " · passage " +
-      (paragraph + 1) +
-      " of " +
-      articleData.paragraphs.length +
-      " · " +
-      Math.round((100 * speechIndex) / Math.max(1, speechChunks.length - 1)) +
-      "%";
+    ? "Select text on the page, then refresh to listen."
+    : (playing ? (paused ? "Paused" : "Playing") : "Ready") + " · " + position;
 }
 function cancel() {
   generation++;
@@ -175,7 +254,10 @@ function naturalSpeech(voice, preview) {
         el("status").textContent = "Finished · ready to listen again";
         return;
       }
-      if (!paused) el("status").textContent = "Preparing voice…";
+      if (!paused) {
+        el("play").setAttribute("aria-busy", "true");
+        el("status").textContent = "Preparing voice…";
+      }
       const audio = await request;
       if (ticket !== generation) return;
       const buffer = audioContext.createBuffer(
@@ -309,7 +391,9 @@ for (const id of ["voice", "speed"])
   };
 el("refresh").onclick = async () => {
   el("refresh").disabled = true;
+  el("error").textContent = "";
   cancel();
+  controls();
   try {
     await kudiumHookPanel.invoke("article-refresh");
   } catch (error) {
@@ -328,7 +412,9 @@ kudiumHookPanel.onUpdate((output) => {
     while (rest.length) {
       let cut = Math.min(220, rest.length);
       if (cut < rest.length) {
-        const space = rest.lastIndexOf(" ", cut);
+        const sentence = rest.slice(0, cut).match(/^.*[.!?](?=\s)/u)?.[0];
+        const space =
+          sentence?.length > 60 ? sentence.length : rest.lastIndexOf(" ", cut);
         if (space > 60) cut = space;
       }
       speechChunks.push({ text: rest.slice(0, cut), paragraph });
@@ -336,12 +422,10 @@ kudiumHookPanel.onUpdate((output) => {
     }
   });
   el("title").textContent = articleData.title;
-  el("meta").textContent =
-    articleData.words +
-    " words · about " +
-    Math.max(1, Math.ceil(articleData.words / 170)) +
-    " min at 1×" +
-    (articleData.selection ? " · selected passage" : "");
+  el("error").textContent = "";
+  el("search").value = "";
+  el("domain").textContent =
+    new URL(articleData.url).hostname.replace(/^www\./, "") || "Original page";
   el("source").href = articleData.url;
   el("progress").max = Math.max(0, speechChunks.length - 1);
   el("limit").textContent = articleData.limited
@@ -358,7 +442,7 @@ kudiumHookPanel.onUpdate((output) => {
       return button;
     }),
   );
-  controls();
+  filter();
   voiceList();
 });
 if (synth) synth.addEventListener("voiceschanged", voiceList);

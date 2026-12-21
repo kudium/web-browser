@@ -26,7 +26,7 @@ const unsubscribe=prefs.onBrowserPreferencesChanged(()=>window.webContents.send(
 const run=code=>window.webContents.executeJavaScript(code).catch(error=>{console.error('Failed fixture step: '+code);throw error;});
 const until=async code=>{for(let n=0;n<100;n++){if(await run(code))return;await wait(20);}throw Error('Timed out: '+code);};
 const capture=async name=>{await wait(80);fs.writeFileSync(path.join(out,name+'.png'),(await window.webContents.capturePage()).toPNG());};
-const choose=async (option,label='Favorites layout')=>{const selector=JSON.stringify('[aria-label="'+label+'"][role="combobox"]');await until(`Boolean(document.querySelector(${selector})&&!document.querySelector(${selector}).disabled)`);window.focus();window.webContents.focus();await run(`document.querySelector(${selector}).focus();undefined`);window.webContents.sendInputEvent({type:'keyDown',keyCode:'Down'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Down'});await until('!!document.querySelector("[role=option]")');await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent===${JSON.stringify(option)}).click();undefined`);};
+const choose=async (option,label='Sidebar layout')=>{const selector=JSON.stringify('[aria-label="'+label+'"][role="combobox"]');await until(`Boolean(document.querySelector(${selector})&&!document.querySelector(${selector}).disabled)`);window.focus();window.webContents.focus();await run(`document.querySelector(${selector}).focus();undefined`);window.webContents.sendInputEvent({type:'keyDown',keyCode:'Down'});window.webContents.sendInputEvent({type:'keyUp',keyCode:'Down'});await until('!!document.querySelector("[role=option]")');await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent===${JSON.stringify(option)}).click();undefined`);};
 try{for(const width of [1000,480])for(const appearance of ['light','dark']){
  prefs.updateBrowserPreferences({favoritesLayout:'icons'});window.setContentSize(width,800);
  fs.writeFileSync(path.join(root,'index.html'),`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script>window.appearance=${JSON.stringify(appearance)}</script><script src="renderer.js"></script>`);
@@ -54,15 +54,16 @@ try{for(const width of [1000,480])for(const appearance of ['light','dark']){
   assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true);
   continue;
  }
- await until('!!document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]")');
- await run('document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]").scrollIntoView({block:"center",behavior:"instant"});undefined');await wait(100);
+ await until('!!document.querySelector("[aria-label=\\"Sidebar layout\\"][role=combobox]")');
+ await run('document.querySelector("[aria-label=\\"Sidebar layout\\"][role=combobox]").scrollIntoView({block:"center",behavior:"instant"});undefined');await wait(100);
  assert.equal(await run('document.documentElement.scrollWidth<=innerWidth'),true);await capture(`${width}-${appearance}-normal`);
+ await choose('Group View');await until('window.electron.browser.preferences("get").then(value=>value.favoritesLayout==="groups")');
  await choose('List');await until('document.querySelector(".favorites-space-layout").dataset.layout==="list"');
  assert.equal(prefs.getBrowserPreferences().favoritesLayout,'list');assert.equal(JSON.parse(fs.readFileSync(path.join(app.getPath('userData'),'browser-preferences.json'))).favoritesLayout,'list');
- await run('document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]").focus();undefined');await capture(`${width}-${appearance}-focus`);
- await run('window.menuChoice="icons";document.querySelector(".favorites-column").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));undefined');await until('document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]").textContent==="Icons"');
+ await run('document.querySelector("[aria-label=\\"Sidebar layout\\"][role=combobox]").focus();undefined');await capture(`${width}-${appearance}-focus`);
+ await run('window.menuChoice="icons";document.querySelector(".favorites-column").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));undefined');await until('document.querySelector("[aria-label=\\"Sidebar layout\\"][role=combobox]").textContent==="Icons"');
  assert.equal(await run('document.querySelector("[aria-label=\\"Search space\\"]").value'),'research');
- pending={};pending.promise=new Promise((resolve,reject)=>{pending.resolve=resolve;pending.reject=reject;});await choose('List');await until('document.querySelector("[aria-label=\\"Favorites layout\\"][role=combobox]").disabled');await capture(`${width}-${appearance}-pending`);
+ pending={};pending.promise=new Promise((resolve,reject)=>{pending.resolve=resolve;pending.reject=reject;});await choose('List');await until('document.querySelector("[aria-label=\\"Sidebar layout\\"][role=combobox]").disabled');await capture(`${width}-${appearance}-pending`);
  pending.reject(Error('Could not save preferences'));pending=undefined;await until('!!document.querySelector("[role=alert]")');await run('window.previousScroll=document.querySelector(".preferences-main").scrollTop;document.querySelector(".preferences-main").scrollTop=0;undefined');await capture(`${width}-${appearance}-error`);await run('document.querySelector(".preferences-main").scrollTop=window.previousScroll;undefined');await wait(80);assert.equal(prefs.getBrowserPreferences().favoritesLayout,'icons');
  await choose('List');await until('document.querySelector(".favorites-space-layout").dataset.layout==="list"');
  prefs.updateBrowserPreferences({favoritesLayout:'icons'});await until('document.querySelector(".favorites-space-layout").dataset.layout==="icons"');assert.equal(await run('document.querySelector("[aria-label=\\"Search space\\"]").value'),'research');

@@ -44,6 +44,7 @@ it('opens group creation from the space menu in the active space', async () => {
   const setEditingGroup = jest.fn();
   const context = vm.createContext({
     browser: { nativeMenu },
+    spaceLayout: { menu: () => ({ label: 'Sidebar Layout' }) },
     active: { id: 'work' },
     spaces: [{ id: 'work' }],
     appList: [],

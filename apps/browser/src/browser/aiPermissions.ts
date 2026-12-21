@@ -183,3 +183,10 @@ export function aiFullAccessReviewOffered(request: {
     !requiresAIActionReview({ ...review, mode: 'full' })
   );
 }
+
+/** Non-element actions have only the page, script or dialog context to review. */
+export function aiTransactionContext(...parts: string[]) {
+  return parts.some(part =>
+    /\b(pay|payment|purchase|checkout|transfer|withdraw|buy|sell|donate|refund|transaction|wallet|banking|swap|stake|subscribe)\b|place.?order|confirm.?order|send.?money|send.?funds|sign.?transaction|delete.?account|close.?account/i.test(part)
+  );
+}

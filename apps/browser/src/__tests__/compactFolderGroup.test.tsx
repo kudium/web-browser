@@ -23,10 +23,10 @@ const tree = ts.createSourceFile(
   true,
   ts.ScriptKind.TSX,
 );
-let declaration!: ts.VariableDeclaration;
+const declarations: string[] = [];
 function visit(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'renderApp')
-    declaration = node;
+  if (ts.isVariableDeclaration(node) && ['renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
+    declarations.push(`const ${node.getText(tree)};`);
   ts.forEachChild(node, visit);
 }
 visit(tree);
@@ -66,6 +66,9 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   const context = vm.createContext({
     React,
     compact: true,
+    groupView: false,
+    section: 'group',
+    chooseSystem: jest.fn(),
     GroupIcon,
     SidebarFolderLabel,
     TabIcon,
@@ -118,7 +121,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     endWindowDrag: jest.fn(),
   });
   vm.runInContext(
-    ts.transpileModule(`const ${declaration.getText(tree)};`, {
+    ts.transpileModule(declarations.join('\n'), {
       compilerOptions: {
         jsx: ts.JsxEmit.React,
         target: ts.ScriptTarget.ES2022,
@@ -170,4 +173,18 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   expect(
     view.container.querySelector('.sidebar-group-content'),
   ).toHaveAttribute('inert');
+
+  context.groupView = true;
+  expand.mockClear();
+  view.rerender(row());
+  expect(view.container.querySelector('.sidebar-group-content')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Work' }));
+  expect(select).toHaveBeenCalledWith(item);
+  expect(expand).not.toHaveBeenCalled();
+  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  expect(view.container.querySelectorAll('.sidebar-group-tab')).toHaveLength(2);
+  expect(view.container.querySelector('.sidebar-app-row')).toBeNull();
+  context.lockedGroup = () => true;
+  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  expect(view.container).toBeEmptyDOMElement();
 });

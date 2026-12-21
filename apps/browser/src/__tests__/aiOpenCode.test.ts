@@ -1,4 +1,8 @@
 /** @jest-environment node */
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { EventEmitter } from 'node:events';
 import {
   AIOpenCode,
@@ -297,3 +301,57 @@ test('Stop aborts the OpenCode session and detaches its browser connection', asy
     engine.dispose();
   }
 });
+
+(process.platform === 'darwin' ? test : test.skip)(
+  'isolated OpenCode launches outside its state directories with only the selected Ollama model',
+  async () => {
+    const root = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'oc-test-')),
+    );
+    const engine = new AIOpenCode({
+      executable: '/bin/echo',
+      configuration: { provider: {} },
+      request: async (url) => {
+        const route = new URL(String(url));
+        expect(route.searchParams.get('directory')).toBe(root);
+        if (route.pathname === '/event') return new Response('');
+        if (route.pathname === '/session')
+          return Response.json({ id: 'ses_local' });
+        if (route.pathname.endsWith('/message'))
+          return Response.json({ parts: [{ type: 'text', text: 'ok' }] });
+        return Response.json({});
+      },
+    });
+    try {
+      for (const model of ['one:latest', 'two:latest']) {
+        expect(
+          await engine.run({
+            project: {
+              root,
+              groupId: 'kudium:browser',
+              managed: true,
+              name: 'Kudium Workspace',
+            },
+            chatId: 'local',
+            model: 'ollama/' + model,
+            prompt: 'hello',
+            system: 'test',
+            connection: { url: 'http://127.0.0.1:1234/mcp', headers: {} },
+            signal: new AbortController().signal,
+            onText: () => {},
+            onStatus: () => {},
+          }),
+        ).toBe('ok');
+        const options = (spawn as jest.Mock).mock.calls.at(-1)[2];
+        expect(fs.realpathSync(options.cwd)).not.toBe(options.env.HOME);
+        expect(fs.readdirSync(options.cwd)).toEqual([]);
+        const config = JSON.parse(options.env.OPENCODE_CONFIG_CONTENT);
+        expect(Object.keys(config.provider.ollama.models)).toEqual([model]);
+        expect(config.permission['*']).toBe('deny');
+      }
+    } finally {
+      engine.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

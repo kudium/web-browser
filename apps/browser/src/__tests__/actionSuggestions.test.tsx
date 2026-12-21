@@ -97,7 +97,7 @@ test('completion advances immediately without a status card and clicking opens i
 test('future scheduled tasks stay out of suggestions until their scheduled day', async () => {
   entries = [{ ...entries[0], today:'2026-11-27' }];
   const view = render(<ActionSuggestions onMarketplace={() => true} />);
-  expect(screen.getByText('Discover fallback')).toBeInTheDocument();
+  expect(await screen.findByText('Discover fallback')).toBeInTheDocument();
   entries = [{ ...entries[0], today:'2026-11-26' }];
   view.rerender(<ActionSuggestions onMarketplace={() => true} />);
   expect(screen.getByRole('button', {name:'First'})).toBeInTheDocument();

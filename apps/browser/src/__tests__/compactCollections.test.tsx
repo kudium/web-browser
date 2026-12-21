@@ -64,6 +64,7 @@ function fixture() {
     ChromeIconButton,
     Plus,
     compact: true,
+    groupView: false,
     folder: { id: 'docs', name: 'Documents' },
     filteringGroups: false,
     collapsedFolders: [],

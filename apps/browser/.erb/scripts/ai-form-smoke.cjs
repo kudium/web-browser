@@ -40,7 +40,7 @@ const build = require('esbuild').build({
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');ipcRenderer.on('browser-tab-request',(_event,request)=>ipcRenderer.send('wake-fixture',request));contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:()=>ipcRenderer.invoke('ai-external-sessions')});`,
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:()=>ipcRenderer.invoke('ai-external-sessions')});`,
 );
 let host, view, dispose;
 const clients = [];
@@ -101,9 +101,13 @@ const clients = [];
     icon: '',
   };
   let sleeping=false,wakeRequests=0;
-  require('electron').ipcMain.on('wake-fixture',(_event,request)=>{if(request.action==='select'&&request.id==='page'){sleeping=false;wakeRequests++;}});
   dispose = main.registerAI(host, {
     tabs: () => [tab],
+    wakeTab: id => {
+      assert.equal(id, tab.id);
+      sleeping = false;
+      wakeRequests++;
+    },
     focused: () => tab.id,
     contents: (id) => (id === tab.id && !sleeping ? view.webContents : undefined),
   });

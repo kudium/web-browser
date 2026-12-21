@@ -5,10 +5,10 @@ import { constants } from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { downloadExtension } from 'electron-chrome-web-store';
+import limits from './extensionPackageLimits.json';
 import { readBoundedLocalFile } from './boundedLocalFile';
 
-const MAX_BYTES = 256 * 1024 * 1024;
-const MAX_FILES = 10000;
+const MIB = 1024 * 1024;
 export function extensionKeyId(key: string) {
   return createHash('sha256')
     .update(key, 'base64')
@@ -68,7 +68,7 @@ export async function prepareExtensionPackage(
         withFileTypes: true,
       })) {
         entries += 1;
-        if (entries > MAX_FILES)
+        if (entries > limits.entries)
           throw new Error('Extension package contains too many files.');
         const name = path.join(relative, entry.name);
         paths.add(name);
@@ -89,7 +89,11 @@ export async function prepareExtensionPackage(
           try {
             const initial = await input.stat();
             total += initial.size;
-            if (!initial.isFile() || total > MAX_BYTES)
+            if (
+              !initial.isFile() ||
+              initial.size > limits.fileMiB * MIB ||
+              total > limits.totalMiB * MIB
+            )
               throw new Error('Extension package is too large.');
             const target = await fs.open(output, 'wx', 0o600);
             try {
@@ -156,7 +160,7 @@ export async function prepareExtensionPackage(
       (
         await readBoundedLocalFile(
           path.join(directory, 'manifest.json'),
-          1024 * 1024,
+          limits.manifestMiB * MIB,
           assertCurrent
         )
       ).toString()
@@ -192,7 +196,7 @@ export async function prepareExtensionPackage(
         (
           await readBoundedLocalFile(
             path.join(directory, relative),
-            1024 * 1024,
+            MIB,
             assertCurrent
           )
         ).toString()

@@ -52,6 +52,50 @@ test('only a main-issued managed credential binds tools to a chat and revocation
       'x-kudium-controller': 'chat:forged',
     });
     expect(contexts[1].managedControllerId).toBeUndefined();
+    const local = controller.managedConnection('chat:local', {
+      localPrompt: 'Find tabs and take a screenshot',
+    });
+    const client = await connect(local.connection);
+    const normal = (await one.listTools()).tools;
+    const compact = (await client.listTools()).tools;
+    const names = compact.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'get_current_tab',
+        'read_page',
+        'list_tabs',
+        'find_tabs',
+        'discover_tools',
+        'use_tool',
+      ]),
+    );
+    expect(names).not.toContain('list_todos');
+    expect(JSON.stringify(compact).length).toBeLessThan(
+      JSON.stringify(normal).length / 4,
+    );
+    expect(normal.some((tool) => tool.name === 'use_tool')).toBe(false);
+    const count = contexts.length;
+    const found = await client.callTool({
+      name: 'discover_tools',
+      arguments: { query: 'list_todos' },
+    });
+    expect(found.isError).toBeFalsy();
+    const content = found.content as { text: string }[];
+    expect(JSON.parse(content[0].text).tools).toContainEqual(
+      normal.find((tool) => tool.name === 'list_todos'),
+    );
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({
+        name: 'use_tool',
+        arguments: { name, arguments: args },
+      });
+    expect((await call('unknown', {})).isError).toBe(true);
+    expect((await call('list_todos', { unexpected: true })).isError).toBe(true);
+    expect(contexts).toHaveLength(count);
+    expect((await call('list_todos', {})).isError).toBeFalsy();
+    expect(contexts[count].managedControllerId).toBe('chat:local');
+    local.dispose();
+    await expect(call('list_todos', {})).rejects.toThrow();
     managed.dispose();
     await expect(
       one.callTool({ name: 'list_tabs', arguments: {} }),

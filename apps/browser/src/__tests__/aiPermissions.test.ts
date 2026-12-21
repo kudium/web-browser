@@ -1,5 +1,6 @@
 import {
   aiAccessMode,
+  aiTransactionContext,
   aiEffectiveAccessMode,
   aiExecutionAccessMode,
   requiresAIActionReview,
@@ -153,4 +154,11 @@ it('uses live browser permissions for external actions rather than stale task ov
   expect(aiExecutionAccessMode({mode:'full',taskMode:'standard',external:false})).toBe('standard');
   expect(aiExecutionAccessMode({mode:'full',external:true,clientCeiling:'standard'})).toBe('standard');
   expect(aiExecutionAccessMode({mode:'full',external:true,relayCeiling:'ask'})).toBe('ask');
+});
+
+it('recognizes transaction context in dialogs, URLs and script requests', () => {
+  expect(aiTransactionContext('Confirm payment?')).toBe(true);
+  expect(aiTransactionContext('Continue', 'https://shop.test/checkout')).toBe(true);
+  expect(aiTransactionContext('Confirm', 'wallet.signTransaction()')).toBe(true);
+  expect(aiTransactionContext('Confirm search', 'https://shop.test/')).toBe(false);
 });

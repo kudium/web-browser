@@ -1,3 +1,4 @@
+import { managedAzure } from './aiManagedAzure';
 import fs from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import { T3Rpc, t3LocalAccess, t3Revoke, type T3Access } from './aiT3Transport';
@@ -393,6 +394,7 @@ export class AIT3 {
       completed = false,
       dispatched = false,
       stream: Promise<unknown> | undefined;
+    let releaseAzure: (() => void) | undefined;
     let releaseProjectMcp: (() => void) | undefined;
     let releaseProjectGuard:
       ((signal: AbortSignal) => Promise<void>) | undefined;
@@ -596,12 +598,18 @@ export class AIT3 {
           'This T3 provider uses a private environment value that cannot be inherited. Use its signed-in provider home instead.',
         );
       const isolated = !!input.project.managed && mode !== 'full-access';
+      const azure = isolated && provider.driver === 'codex'
+        ? await managedAzure(original.config?.homePath, model.modelID, input.signal)
+        : undefined;
+      releaseAzure = azure?.dispose;
+      input.checkProject?.();
       const launcher = t3ProjectMcp(
         input.project.root,
         provider.driver,
         input.connection,
         this.executable(provider),
         isolated,
+        azure?.url,
       );
       releaseProjectMcp = launcher.dispose;
       privateProviderId =
@@ -843,6 +851,7 @@ export class AIT3 {
           cleanup,
         ).catch(() => {});
       await releaseProjectGuard?.(cleanup).catch(() => {});
+      releaseAzure?.();
       releaseProjectMcp?.();
     }
   }

@@ -17,20 +17,29 @@ await require('esbuild').build({
     import {SuggestionsWidget} from './src/components/UI/SuggestionsWidget';
     import {ActionSuggestions} from './src/components/UI/ActionSuggestions';
     import './src/renderer/index.css';
+    import {localDay} from './src/browser/todos';
+    const entries=[{id:'one',noteId:'list',title:'Review the launch checklist and confirm the remaining details',today:localDay()},{id:'two',noteId:'list',title:'Send the approved design',today:localDay()}];
+    window.reads=0;window.tips=0;
     window.electron={passwordManager:async request=>{
+      if(request.action==='todos'){
+        window.reads++;
+        if(request.scope==='group:private')return entries.map(item=>({...item,scope:request.scope}));
+        if(request.scope==='group:next')return new Promise(resolve=>{window.nextGroup=()=>resolve(entries);});
+        if(request.scope==='group:slow')return new Promise(resolve=>{window.deliver=()=>resolve(entries);});
+        return entries;
+      }
       if(request.action==='todoChange'){window.changes.push(request);return new Promise((resolve,reject)=>{window.finish=resolve;window.fail=()=>reject(new Error('Could not save task'));});}
       return [];
     },siteDeveloper:{onSuggestionsChanged:()=>()=>{}}};
     window.changes=[];window.opened=0;window.addEventListener('kudiumbrowser-open-note',()=>window.opened++);
-    function Fixture(){const [expanded,setExpanded]=React.useState(true);window.collapse=()=>setExpanded(false);return <Theme appearance={window.appearance}><main className="workspace" style={{height:'100vh'}}><aside className="workspace-sidebar" style={{width:window.sidebarWidth,minWidth:0,height:'100vh',padding:8,boxSizing:'border-box'}}><header className="sidebar-navigation">Window chrome</header><div style={{flex:1}}/><SuggestionsWidget expanded={expanded} onHide={()=>setExpanded(false)}><ActionSuggestions onMarketplace={()=>true}/></SuggestionsWidget><footer className="sidebar-bottom">Workspace</footer></aside></main></Theme>}
+    function Fixture(){const [group,setGroup]=React.useState('start');window.switchGroup=setGroup;const [expanded,setExpanded]=React.useState(true);window.collapse=()=>setExpanded(false);return <Theme appearance={window.appearance}><main className="workspace" style={{height:'100vh'}}><aside className="workspace-sidebar" style={{width:window.sidebarWidth,minWidth:0,height:'100vh',padding:8,boxSizing:'border-box'}}><header className="sidebar-navigation">Window chrome</header><div style={{flex:1}}/><SuggestionsWidget expanded={expanded} onHide={()=>setExpanded(false)}><ActionSuggestions groupId={group} scope={'group:'+group} onMarketplace={()=>true}/></SuggestionsWidget><footer className="sidebar-bottom">Workspace</footer></aside></main></Theme>}
     createRoot(document.getElementById('root')).render(<Fixture/>);
   `},bundle:true,outfile:path.join(temporary,'renderer.js'),jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'fixture-data',setup(build){
-    build.onResolve({filter:/\/useTodoEntries$/},()=>({path:'todos',namespace:'fixture'}));
     build.onResolve({filter:/browser\/client$/},()=>({path:'browser',namespace:'fixture'}));
     build.onResolve({filter:/\/BrowserRecommendations$/},()=>({path:'recommendations',namespace:'fixture'}));
-    build.onLoad({filter:/^recommendations$/,namespace:'fixture'},()=>({loader:'js',contents:'export function BrowserRecommendations(){return "All tasks complete";}'}));
-    build.onLoad({filter:/.*/,namespace:'fixture'},({path:p})=>({loader:'js',contents:p==='browser'?'export const browser={nativeMenu:async items=>{window.menus=(window.menus||[]).concat([items.map(i=>i.label)]);return null;}};':`const entries=[{id:'one',noteId:'list',title:'Review the launch checklist and confirm the remaining details',today:'2026-12-13'},{id:'two',noteId:'list',title:'Send the approved design',today:'2026-12-13'}];export function useTodoEntries(){return {entries,day:'2026-12-13'};}`}));
+    build.onLoad({filter:/^recommendations$/,namespace:'fixture'},()=>({loader:'js',contents:'export function BrowserRecommendations(){window.tips++;return "All tasks complete";}'}));
+    build.onLoad({filter:/.*/,namespace:'fixture'},()=>({loader:'js',contents:'export const browser={nativeMenu:async items=>{window.menus=(window.menus||[]).concat([items.map(i=>i.label)]);return null;}};'}));
   }}],
 });
 // Optional reproduction of the pre-fix native boundary, without editing production CSS.
@@ -63,6 +72,20 @@ await app.whenReady();
       if(nativeMouse){app.focus({steal:true});window.focus();}window.webContents.focus();
       await until('document.hasFocus() && !!document.querySelector(".suggestions-widget[data-open=true]")','Widget ready');await wait(300);
       assert.equal(await evaluate('document.querySelector(".workspace-sidebar").getBoundingClientRect().width'),width,'Actual sidebar width');
+      await evaluate(`window.original=document.querySelector('.suggestion-open');window.startHeight=document.querySelector('.suggestions-widget').offsetHeight;window.startReads=window.reads;window.switchGroup('slow');undefined`);
+      await until('!!window.deliver','Delayed group load');
+      await wait(160);
+      assert(await evaluate("window.original===document.querySelector('.suggestion-open') && !window.tips && window.startHeight===document.querySelector('.suggestions-widget').offsetHeight"),'Shared task stays in place throughout the pending read');
+      await capture(`${width}-${appearance}-switch`);
+      await evaluate('window.deliver();undefined');await wait(80);
+      await evaluate("window.switchGroup('start');undefined");await wait(100);
+      assert(await evaluate("window.reads===window.startReads+1 && !window.tips && window.original===document.querySelector('.suggestion-open')"),'Cached return has no extra read or remount');
+      await evaluate("window.switchGroup('private');undefined");await wait(120);
+      await evaluate("window.switchGroup('next');undefined");
+      await until('!!window.nextGroup','Waiting for next group');
+      await wait(120);
+      assert(await evaluate("!document.querySelector('.suggestion-open') && !window.tips && window.startHeight===document.querySelector('.suggestions-widget').offsetHeight"),'Only the prior card height survives a private group switch');
+      await evaluate('window.nextGroup();undefined');await until('!!document.querySelector(".suggestion-open")','Next task');
       await mouseMove({x:width+50,y:20});
       const metrics=()=>evaluate(`(()=>{const widget=document.querySelector('.suggestions-widget'),button=document.querySelector('.suggestion-complete-overlay'),label=document.querySelector('.suggestion-open'),r=label.getBoundingClientRect(),b=button.getBoundingClientRect();return{region:getComputedStyle(widget).webkitAppRegion,opacity:getComputedStyle(button).opacity,pointer:getComputedStyle(button).pointerEvents,disabled:button.disabled,label:[r.x,r.width],button:[b.x,b.y,b.width,b.height],fit:b.x>=0&&b.right<=${width},overflow:document.documentElement.scrollWidth>innerWidth}})()`);
       const before=await metrics();assert.equal(before.opacity,'0');assert.equal(before.overflow,false);
