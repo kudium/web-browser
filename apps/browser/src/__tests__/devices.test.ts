@@ -1,0 +1,1064 @@
+/** @jest-environment node */
+import {
+  EmulatorFrames,
+  EmulatorPackets,
+  surfaceSize,
+} from '../main/emulatorStream';
+import { VideoFrames } from '../main/deviceStream';
+import { DeviceManager } from '../main/deviceManager';
+import { spawnSync } from 'child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { setupScript, runnerSigning } from '../main/deviceSetup';
+import { setupCommands } from '../browser/devices';
+import {
+  deviceCommandError,
+  PhoneGeometry,
+  mobileTargets,
+  deviceChoiceKey,
+  phonePoint,
+  phoneControls,
+} from '../main/deviceBridge';
+import {
+  deviceDefaults,
+  deviceTools,
+  isDeviceLink,
+  type DeviceTool,
+} from '../browser/devices';
+import { aiToolParameters } from '../browser/aiToolSchemas';
+import { mcpArguments, mcpToolResult, MCP_NAMES } from '../main/mcp';
+import { AI_RUN_NESTED_EXCLUDED } from '../browser/aiRun';
+const phone = {
+  id: 'fixture',
+  name: 'Test phone',
+  platform: 'android' as const,
+};
+const actor = { external: true, name: 'Client', id: 'client' };
+const prefs = { ...deviceDefaults, enabled: true };
+const tree = {
+  app: 'org.example.app',
+  viewport: { width: 400, height: 800 },
+  controls: [
+    {
+      role: 'button',
+      label: 'Menu',
+      ref: '@e1',
+      rect: { x: 20, y: 30, width: 20, height: 40 },
+    },
+    {
+      role: 'textfield',
+      label: 'Search',
+      ref: '@e2',
+      rect: { x: 100, y: 300, width: 40, height: 40 },
+    },
+  ],
+};
+async function fixture(
+  enabled = true,
+  platform: 'ios' | 'android' = 'android',
+) {
+  const bridge = {
+    power: jest.fn(
+      async (_id: string, _start: boolean, _signal: AbortSignal) => {},
+    ),
+    list: jest.fn(async () => [{ ...phone, platform }]),
+    stopVideo: jest.fn(),
+    videoFrame: jest.fn(
+      (_signal: AbortSignal): Promise<ArrayBuffer | undefined> | undefined =>
+        undefined,
+    ),
+    prepareControls: jest.fn(async (_signal: AbortSignal) => {}),
+    open: jest.fn(async () => {}),
+    close: jest.fn(async () => {}),
+    frame: jest.fn(async (_signal: AbortSignal) => 'jpeg'),
+    run: jest.fn(async () => {}),
+    keyboard: jest.fn(async () => {}),
+    tap: jest.fn(async () => {}),
+    swipe: jest.fn(async () => {}),
+    scroll: jest.fn(async () => {}),
+    tree: jest.fn(async () => tree),
+  };
+  const manager = new DeviceManager(
+    bridge,
+    { ...prefs, enabled },
+    () => {},
+    () => true,
+  );
+  await manager.request(1, { action: 'show' });
+  const connect = async () => {
+    await manager.request(1, { action: 'scan' });
+    await manager.request(1, { action: 'connect', id: phone.id });
+  };
+  const tool = (name: DeviceTool, args = {}, who = actor) =>
+    manager.tool(
+      1,
+      who,
+      name,
+      { deviceId: phone.id, ...args },
+      new AbortController().signal,
+    );
+  const pending = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(manager.state.pending).toBeDefined();
+    return manager.state.pending!;
+  };
+  const review = async (allow = true) =>
+    manager.request(1, { action: 'review', id: (await pending()).id, allow });
+  const snapshot = async () => {
+    const task = tool('device_snapshot');
+    await review();
+    return ((await task) as { controls: { deviceRef: string }[] }).controls;
+  };
+  return { manager, bridge, tool, review, connect, snapshot, pending };
+}
+it('denies access by default and separates internal, external and media permissions', async () => {
+  const { manager, tool, bridge } = await fixture(false);
+  await expect(tool('list_devices')).rejects.toThrow('Preferences');
+  manager.configure({ ...prefs, external: 'deny' });
+  await expect(tool('list_devices')).rejects.toThrow('disabled');
+  manager.configure({
+    ...prefs,
+    internal: 'deny',
+    screenshots: 'deny',
+    interact: 'deny',
+  });
+  await expect(
+    tool('list_devices', {}, { ...actor, external: false }),
+  ).rejects.toThrow('disabled');
+  await expect(tool('device_screenshot')).rejects.toThrow('disabled');
+  await expect(tool('device_scroll')).rejects.toThrow('disabled');
+  expect(bridge.list).not.toHaveBeenCalled();
+});
+it('requires approval, rechecks the target and consumes each reference', async () => {
+  const { bridge, tool, review, connect, snapshot } = await fixture();
+  await connect();
+  const [target] = await snapshot();
+  const tap = tool('device_tap', target);
+  expect(bridge.run).not.toHaveBeenCalled();
+  await review();
+  await tap;
+  expect(bridge.run).toHaveBeenCalledWith(['press', '@e1'], expect.anything());
+  await expect(tool('device_tap', target)).rejects.toThrow('fresh');
+  const [next] = await snapshot();
+  const changed = tool('device_tap', next);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  bridge.tree.mockResolvedValueOnce({ ...tree, app: 'org.other' });
+  const rejected = expect(changed).rejects.toThrow('changed');
+  await review();
+  await rejected;
+  expect(bridge.run).toHaveBeenCalledTimes(1);
+});
+it('keeps the exact screenshot local until approved and prevents competing control', async () => {
+  const { manager, connect, pending, tool, review } = await fixture();
+  await connect();
+  const task = tool('device_screenshot');
+  expect((await pending()).image).toBe('jpeg');
+  await expect(
+    manager.request(1, {
+      action: 'keyboard',
+      phoneId: phone.id,
+      input: { text: 'pending' },
+    }),
+  ).rejects.toThrow('Click the phone field');
+  expect(manager.state.pending?.image).toBe('jpeg');
+  expect(manager.read(2).pending).toBeUndefined();
+  await expect(
+    manager.request(2, { action: 'review', id: '1', allow: true }),
+  ).rejects.toThrow();
+  await review();
+  expect(await task).toEqual({ data: 'jpeg', mimeType: 'image/jpeg' });
+  await expect(
+    tool('list_devices', {}, { ...actor, id: 'other' }),
+  ).rejects.toThrow('Another controller');
+});
+it('cancels pending actions on manual takeover, hide or revoked consent', async () => {
+  for (const action of ['takeover', 'hide', 'configure'] as const) {
+    const { manager, bridge, tool, pending, connect } = await fixture();
+    await connect();
+    const result = expect(
+      tool('device_scroll', { deviceDirection: 'up' }),
+    ).rejects.toThrow();
+    await pending();
+    if (action === 'configure') manager.configure(deviceDefaults);
+    else await manager.request(1, { action });
+    await result;
+    expect(bridge.run).not.toHaveBeenCalled();
+    expect(manager.state.pending).toBeUndefined();
+    if (action !== 'takeover') expect(manager.state.connected).toBeUndefined();
+  }
+});
+it('does not pass raw app links, arbitrary CLI arguments or secrets to the device', async () => {
+  const { bridge, tool, connect, snapshot } = await fixture();
+  await connect();
+  await expect(
+    tool('device_open_app', { deviceApp: 'https://example.org' }),
+  ).rejects.toThrow();
+  const [, field] = await snapshot();
+  await expect(
+    tool('device_type', { ...field, text: '123456' }),
+  ).rejects.toThrow();
+  expect(bridge.run).not.toHaveBeenCalled();
+  expect(() =>
+    phoneControls([{ role: 'SecureTextField', ref: 'e1' }]),
+  ).toThrow();
+  expect(
+    phoneControls([
+      { role: 'EditText', ref: 'e2', text: 'personal', label: 'private' },
+    ])[0].label,
+  ).toBe('');
+});
+it('disconnects after losing the live phone', async () => {
+  const { bridge, manager, connect } = await fixture();
+  await connect();
+  bridge.frame.mockRejectedValue(Error('offline'));
+  for (let i = 0; i < 2; i++)
+    await expect(manager.request(1, { action: 'frame' })).rejects.toThrow();
+  expect(manager.state.connected).toBeUndefined();
+  expect(bridge.close).toHaveBeenCalledTimes(1);
+});
+it('publishes only scoped MCP operations and accepts navigation-only links', () => {
+  for (const tool of deviceTools) {
+    expect(MCP_NAMES).toContain(tool);
+    expect(AI_RUN_NESTED_EXCLUDED).toContain(tool);
+  }
+  expect(aiToolParameters('device_tap').required).toEqual([
+    'deviceId',
+    'deviceRef',
+  ]);
+  expect(() => mcpArguments('device_tap', { deviceId: '1', x: 1 })).toThrow();
+  expect(
+    mcpToolResult(
+      'device_screenshot',
+      {},
+      { data: 'jpeg', mimeType: 'image/jpeg' },
+    ).content[0],
+  ).toMatchObject({ type: 'image', data: 'jpeg' });
+  expect(isDeviceLink('kudium://devices')).toBe(true);
+  expect(isDeviceLink('kudium://devices?connect=1')).toBe(false);
+});
+
+it('keeps discovery and connection behind separate decisions', async () => {
+  const { tool, review, bridge, manager } = await fixture();
+  const denied = expect(tool('list_devices')).rejects.toThrow('declined');
+  await review(false);
+  await denied;
+  expect(bridge.list).not.toHaveBeenCalled();
+  const list = tool('list_devices');
+  await review();
+  await list;
+  const connect = tool('connect_device');
+  expect(bridge.open).not.toHaveBeenCalled();
+  await review();
+  await connect;
+  expect(manager.state.connected).toEqual(phone);
+  await tool('disconnect_device');
+  expect(bridge.close).toHaveBeenCalledTimes(1);
+});
+it('cancels an outstanding review on unplug even while the preview is frozen', async () => {
+  const { tool, pending, manager, bridge, connect } = await fixture();
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  try {
+    await connect();
+    const result = expect(tool('device_screenshot')).rejects.toThrow();
+    await pending();
+    bridge.list.mockResolvedValue([]);
+    await jest.advanceTimersByTimeAsync(10001);
+    await result;
+    expect(manager.state.connected).toBeUndefined();
+    expect(manager.state.pending).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('skips prompts only for the allowed assistant and capabilities and still honors takeover', async () => {
+  const { tool, manager, bridge, review } = await fixture();
+  manager.configure({
+    ...prefs,
+    external: 'allow',
+    interact: 'allow',
+    inspect: 'allow',
+  });
+  await tool('list_devices');
+  await tool('connect_device');
+  const snapshot = (await tool('device_snapshot')) as {
+    controls: { deviceRef: string }[];
+  };
+  await tool('device_tap', snapshot.controls[0]);
+  expect(bridge.run).toHaveBeenCalledWith(['press', '@e1'], expect.anything());
+  const request = tool('device_screenshot');
+  await review();
+  await request;
+  await manager.request(1, { action: 'takeover' });
+  await expect(tool('list_devices')).rejects.toThrow('disabled');
+  await manager.request(1, { action: 'resume' });
+  const internal = tool('list_devices', {}, { ...actor, external: false });
+  await review();
+  await internal;
+  await manager.request(1, { action: 'hide' });
+  await expect(tool('list_devices')).rejects.toThrow('Open Devices');
+});
+it('applies the strictest permission to screenshots and preserves sensitive screen checks', async () => {
+  const { manager, bridge, tool, connect, review } = await fixture();
+  const allowed = {
+    ...prefs,
+    external: 'allow',
+    screenshots: 'allow',
+  } as const;
+  manager.configure({ ...allowed, inspect: 'deny' });
+  await connect();
+  await expect(tool('device_screenshot')).rejects.toThrow('disabled');
+  expect(bridge.frame).not.toHaveBeenCalled();
+  manager.configure(allowed);
+  await connect();
+  const ask = tool('device_screenshot');
+  await review();
+  await ask;
+  manager.configure({ ...allowed, inspect: 'allow' });
+  await connect();
+  await expect(tool('device_screenshot')).resolves.toEqual({
+    data: 'jpeg',
+    mimeType: 'image/jpeg',
+  });
+  bridge.tree.mockRejectedValueOnce(
+    Error('Complete this step directly on your phone.'),
+  );
+  await expect(tool('device_screenshot')).rejects.toThrow('directly');
+  expect(bridge.frame).toHaveBeenCalledTimes(2);
+  await manager.request(1, { action: 'disconnect' });
+});
+
+test('device errors distinguish the Mac gate, iPhone settings and signing without exposing output', () => {
+  const mac = {
+    stdout: JSON.stringify({
+      error: {
+        message: 'Developer mode is disabled for Apple development tools',
+      },
+    }),
+  };
+  expect(deviceCommandError(mac, true).message).toContain('on this Mac');
+  expect(deviceCommandError(mac, false).message).not.toContain('on this Mac');
+  expect(
+    deviceCommandError({ stderr: 'device_developer_mode_disabled' }, true)
+      .message,
+  ).toContain('on your iPhone');
+  expect(
+    deviceCommandError(
+      { stderr: 'No provisioning profile for private.bundle' },
+      true,
+    ).message,
+  ).toContain('Xcode');
+  expect(
+    deviceCommandError({ stderr: 'private.bundle' }, true).message,
+  ).not.toContain('private.bundle');
+  expect(
+    deviceCommandError(
+      { stdout: 'Runner did not accept connection (xcodebuild exited early)' },
+      true,
+    ).message,
+  ).toContain('automation prompt');
+  expect(
+    deviceCommandError({ stdout: 'xcodebuild build-for-testing failed' }, true)
+      .message,
+  ).toContain('Xcode');
+  expect(deviceCommandError({ killed: true }, true).message).toContain(
+    'timed out',
+  );
+});
+test('setup accepts only built-in command identifiers', () => {
+  for (const input of [
+    '__proto__',
+    'constructor',
+    'helper; echo unexpected',
+    ['helper'],
+  ])
+    expect(() => setupScript(input as 'helper')).toThrow(
+      'Unknown setup command',
+    );
+});
+(process.platform === 'darwin' ? test : test.skip)(
+  'Terminal waits for Return before running the displayed command',
+  () => {
+    for (const command of ['developerTools', 'helper'] as const) {
+      const script = setupScript(command);
+      expect(script).toContain(setupCommands[command] + ' || exit 1');
+      for (const input of ['', '\n']) {
+        const dir = mkdtempSync(join(tmpdir(), 'device-script-'));
+        try {
+          const file = join(dir, 'Device Setup.command');
+          writeFileSync(
+            file,
+            script.replace(
+              setupCommands[command] + ' || exit 1',
+              'echo EXECUTED',
+            ),
+          );
+          const result = spawnSync('/bin/bash', [file], {
+            input,
+            encoding: 'utf8',
+          });
+          expect(result.stdout).toContain(setupCommands[command]);
+          expect(result.stdout.includes('EXECUTED')).toBe(!!input);
+          expect(result.status).toBe(input ? 0 : 1);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  },
+);
+
+test('only runner signing identifiers are forwarded from local configuration', () => {
+  const input = {
+    teamId: 'ABCD123456',
+    bundleId: 'com.example.runner',
+    PATH: '/tmp',
+  };
+  expect(runnerSigning(input)).toEqual({
+    AGENT_DEVICE_IOS_TEAM_ID: input.teamId,
+    AGENT_DEVICE_IOS_BUNDLE_ID: input.bundleId,
+  });
+  expect(() =>
+    runnerSigning({ ...input, bundleId: '$(OTHER_SETTING)' }),
+  ).toThrow('bundleId');
+  expect(() => runnerSigning({ ...input, teamId: 'bad' })).toThrow('teamId');
+});
+
+it('prioritizes manual controls over one slow preview without dropping the phone', async () => {
+  const { manager, bridge, connect } = await fixture();
+  await connect();
+  bridge.frame.mockImplementationOnce(
+    (signal) =>
+      new Promise<string>((_, reject) =>
+        signal.addEventListener('abort', () => reject(Error('cancelled')), {
+          once: true,
+        }),
+      ),
+  );
+  const frame = manager.request(1, { action: 'frame' });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect((await manager.request(1, { action: 'frame' })).image).toBeUndefined();
+  await manager.request(1, { action: 'tap', x: 0.4, y: 0.6 });
+  expect((await frame).image).toBeUndefined();
+  expect(bridge.tap).toHaveBeenCalledTimes(1);
+  expect((await manager.request(1, { action: 'frame' })).image).toBe('jpeg');
+  expect(bridge.close).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+it('reuses a warm viewport only when the first frame confirms its aspect ratio', async () => {
+  for (const rotated of [false, true]) {
+    const geometry = new PhoneGeometry();
+    const read = jest.fn(async () => ({ width: 400, height: 800 }));
+    await geometry.viewport(read);
+    geometry.frame(
+      rotated ? { width: 1600, height: 800 } : { width: 800, height: 1600 },
+    );
+    if (rotated) read.mockResolvedValue({ width: 800, height: 400 });
+    expect((await geometry.viewport(read)).width).toBe(rotated ? 800 : 400);
+    expect(read).toHaveBeenCalledTimes(rotated ? 2 : 1);
+  }
+});
+
+it('reuses only matching frame geometry and refreshes on rotation or resolution changes', async () => {
+  const geometry = new PhoneGeometry();
+  const read = jest.fn(async () => ({ width: 400, height: 800 }));
+  geometry.frame({ width: 1200, height: 2400 });
+  await geometry.viewport(read);
+  geometry.frame({ width: 1200, height: 2400 });
+  await geometry.viewport(read);
+  expect(read).toHaveBeenCalledTimes(1);
+  geometry.frame({ width: 2400, height: 1200 });
+  read.mockResolvedValue({ width: 800, height: 400 });
+  expect((await geometry.viewport(read)).width).toBe(800);
+  geometry.frame({ width: 1800, height: 1200 });
+  await geometry.viewport(read);
+  await geometry.viewport(read);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+it('warms a manually connected iPhone once after the first preview and aborts on disconnect', async () => {
+  const { bridge, manager, connect } = await fixture(true, 'ios');
+  await connect();
+  expect(bridge.prepareControls).not.toHaveBeenCalled();
+  await manager.request(1, { action: 'frame' });
+  await manager.request(1, { action: 'frame' });
+  expect(bridge.prepareControls).toHaveBeenCalledTimes(1);
+  await manager.disconnect();
+  expect(bridge.prepareControls.mock.calls[0][0].aborted).toBe(true);
+});
+
+it('decodes fragmented and coalesced USB video frames and bounds allocation', () => {
+  const packet = Buffer.alloc(15);
+  packet.writeUInt32BE(3);
+  packet.writeUInt32BE(1320, 4);
+  packet.writeUInt32BE(2868, 8);
+  packet.write('jpg', 12);
+  const decoder = new VideoFrames();
+  const emit = jest.fn();
+  decoder.push(packet.subarray(0, 5), emit);
+  decoder.push(packet.subarray(5, 13), emit);
+  expect(emit).not.toHaveBeenCalled();
+  decoder.push(Buffer.concat([packet.subarray(13), packet]), emit);
+  expect(emit).toHaveBeenCalledTimes(2);
+  expect(emit.mock.calls[1][0]).toEqual({
+    width: 1320,
+    height: 2868,
+    bytes: Buffer.from('jpg'),
+  });
+  packet.writeUInt32BE(0xffffffff);
+  expect(() => decoder.push(packet, emit)).toThrow('Invalid USB video frame');
+});
+it('live preview continues during an outstanding manual gesture and stops for still capture', async () => {
+  const { bridge, manager, connect } = await fixture(true, 'ios');
+  await connect();
+  bridge.videoFrame.mockImplementation(async () => new ArrayBuffer(8));
+  let release!: () => void;
+  bridge.scroll.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const scroll = manager.request(1, { action: 'scroll', direction: 'up' });
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    const frame = await manager.request(1, { action: 'frame' });
+    expect(frame.streaming).toBe(true);
+    expect(frame.frame?.byteLength).toBe(8);
+    expect(bridge.frame).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await scroll;
+  }
+  const capture = await manager.request(1, { action: 'capture' });
+  expect(capture.image).toBe('jpeg');
+  expect(bridge.stopVideo).toHaveBeenCalled();
+  await manager.disconnect();
+});
+it('does not send an outstanding USB frame after hiding the panel', async () => {
+  const { bridge, manager, connect } = await fixture(true, 'ios');
+  await connect();
+  let release!: (value: ArrayBuffer) => void;
+  bridge.videoFrame.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const frame = manager.request(1, { action: 'frame' });
+  manager.hide(1);
+  release(new ArrayBuffer(2));
+  expect((await frame).frame).toBeUndefined();
+  expect(bridge.stopVideo).toHaveBeenCalled();
+});
+it('does not start USB video for Android', async () => {
+  const { bridge, manager, connect } = await fixture();
+  await connect();
+  expect((await manager.request(1, { action: 'frame' })).image).toBe('jpeg');
+  expect(bridge.videoFrame).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+
+it('passes normalized manual swipes to the phone and refuses invalid coordinates', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  await connect();
+  const swipe = {
+    action: 'swipe' as const,
+    x: 0.25,
+    y: 0.75,
+    endX: 0.18,
+    endY: 0.2,
+  };
+  await manager.request(1, swipe);
+  expect(bridge.swipe).toHaveBeenCalledWith(
+    0.25,
+    0.75,
+    0.18,
+    0.2,
+    expect.any(AbortSignal),
+  );
+  for (const invalid of [
+    { x: -0.1 },
+    { endY: 1 },
+    { y: NaN },
+    { endX: Infinity },
+    { endX: 0.25, endY: 0.75 },
+  ])
+    await expect(manager.request(1, { ...swipe, ...invalid })).rejects.toThrow(
+      'Unsupported',
+    );
+  expect(bridge.swipe).toHaveBeenCalledTimes(1);
+  expect(bridge.tap).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+
+it('keeps swipes inside the helper border without shifting taps', () => {
+  const viewport = { width: 440, height: 956 };
+  expect(phonePoint(viewport, 0, 0, true)).toEqual({ x: 1, y: 1 });
+  expect(phonePoint(viewport, 0.999999, 0.999999, true)).toEqual({
+    x: 439,
+    y: 955,
+  });
+  expect(phonePoint(viewport, 0, 0, false)).toEqual({ x: 0, y: 0 });
+});
+it('distinguishes a rejected gesture from a USB failure without disclosing coordinates', () => {
+  for (const stderr of [
+    'INVALID_ARGS GESTURE_TRAJECTORY_OUT_OF_BOUNDS',
+    'Gesture point (115, 649) is outside the usable area of the 307x667 viewport at (337, 134)',
+  ]) {
+    const error = deviceCommandError({ stderr }, true);
+    expect(error.message).toContain('active window');
+    expect(error.message).not.toMatch(/USB|115|649/);
+  }
+});
+
+it('routes manual iPhone system gestures to SpringBoard instead of a scaled app card', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  await connect();
+  await manager.request(1, { action: 'app-switcher' });
+  expect(bridge.run).toHaveBeenNthCalledWith(
+    1,
+    ['open', 'com.apple.springboard'],
+    expect.any(AbortSignal),
+  );
+  expect(bridge.run).toHaveBeenNthCalledWith(
+    2,
+    ['app-switcher'],
+    expect.any(AbortSignal),
+  );
+  await manager.request(1, { action: 'home' });
+  expect(bridge.run).toHaveBeenNthCalledWith(
+    3,
+    ['home'],
+    expect.any(AbortSignal),
+  );
+  expect(bridge.run).toHaveBeenNthCalledWith(
+    4,
+    ['open', 'com.apple.springboard'],
+    expect.any(AbortSignal),
+  );
+  await manager.disconnect();
+});
+it('keeps Android system actions on the selected device', async () => {
+  const { manager, bridge, connect } = await fixture();
+  await connect();
+  await manager.request(1, { action: 'app-switcher' });
+  expect(bridge.run).toHaveBeenCalledTimes(1);
+  expect(bridge.run).toHaveBeenCalledWith(
+    ['app-switcher'],
+    expect.any(AbortSignal),
+  );
+  await manager.disconnect();
+});
+
+it('limits manual keyboard input to the visible owner and current phone', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  await connect();
+  const type = {
+    action: 'keyboard' as const,
+    phoneId: phone.id,
+    input: { text: 'wifi' },
+  };
+  await manager.request(1, type);
+  expect(bridge.keyboard).toHaveBeenCalledWith(
+    { text: 'wifi' },
+    expect.any(AbortSignal),
+  );
+  await expect(manager.request(2, type)).rejects.toThrow();
+  await expect(
+    manager.request(1, { ...type, phoneId: 'different' }),
+  ).rejects.toThrow();
+  for (const text of ['', 'line\nbreak', 'a'.repeat(1025)])
+    await expect(
+      manager.request(1, { ...type, input: { text } }),
+    ).rejects.toThrow();
+  await manager.disconnect();
+  await expect(manager.request(1, type)).rejects.toThrow();
+  expect(bridge.keyboard).toHaveBeenCalledTimes(1);
+});
+
+it('never sends a delete character or guesses a keyboard coordinate for already sent text', async () => {
+  const { manager, connect, bridge } = await fixture(true, 'ios');
+  await connect();
+  await expect(
+    manager.request(1, {
+      action: 'keyboard',
+      phoneId: phone.id,
+      input: { key: 'backspace' as 'enter' },
+    }),
+  ).rejects.toThrow('on-screen keyboard');
+  expect(bridge.keyboard).not.toHaveBeenCalled();
+  expect(bridge.tap).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+
+it('keeps stable opaque IDs across discovery and isolates physical and virtual targets', () => {
+  const ios = {
+    kind: 'simulator',
+    platform: 'ios',
+    target: 'mobile',
+    booted: true,
+    ios: { udid: 'ios-test' },
+  };
+  const android = {
+    kind: 'emulator',
+    platform: 'android',
+    target: 'mobile',
+    identifiers: { serial: 'emulator-5554' },
+  };
+  const targets = mobileTargets([
+    ios,
+    android,
+    { ...ios, kind: 'device' },
+    ios,
+    { ...ios, booted: false, ios: { udid: 'offline' } },
+    { ...android, booted: false, id: 'off' },
+    { ...ios, kind: 'emulator' },
+    { ...android, target: 'tv' },
+  ]);
+  expect(targets.map((t) => t.kind)).toEqual([
+    'simulator',
+    'emulator',
+    'device',
+    'simulator',
+    'emulator',
+  ]);
+  expect(targets.filter((t) => t.stopped)).toHaveLength(2);
+  expect(new Set(targets.map((t) => t.id)).size).toBe(5);
+  expect(mobileTargets([android, ios], targets).map((t) => t.id)).toEqual([
+    targets[1].id,
+    targets[0].id,
+  ]);
+});
+it('uses only freshly observed controls for gestures, then returns a new view to an allowed assistant', async () => {
+  const { manager, bridge, tool, connect } = await fixture();
+  manager.configure({
+    ...prefs,
+    external: 'allow',
+    inspect: 'allow',
+    interact: 'allow',
+  });
+  await connect();
+  type View = { controls: { deviceRef: string }[] };
+  let view = (await tool('device_snapshot')) as View;
+  for (const [name, cmd] of [
+    ['device_swipe', ['swipe', '30', '50', '120', '320']],
+    [
+      'device_drag',
+      ['gesture', 'pan', '30', '50', '90', '270', '450', '--hold-ms', '800'],
+    ],
+    ['device_long_press', ['longpress', '@e1', '800']],
+  ] as const) {
+    const args = {
+      deviceId: phone.id,
+      deviceRef: view.controls[0].deviceRef,
+      ...(name === 'device_long_press'
+        ? {}
+        : { deviceEndRef: view.controls[1].deviceRef }),
+    };
+    expect(mcpArguments(name, args)).toMatchObject({ name, args });
+    const result = (await tool(name, args)) as {
+      completed: boolean;
+      observation: View;
+    };
+    expect(result.completed).toBe(true);
+    expect(bridge.run).toHaveBeenLastCalledWith(cmd, expect.anything());
+    expect(result.observation.controls[0].deviceRef).not.toBe(args.deviceRef);
+    view = result.observation;
+  }
+  const [from, end] = view.controls;
+  await expect(
+    tool('device_drag', { ...from, deviceEndRef: 'old' + end.deviceRef }),
+  ).rejects.toThrow('distinct controls');
+  expect(bridge.run).toHaveBeenCalledTimes(3);
+  await manager.disconnect();
+});
+it('does not attach controls without inspection consent or replay a completed action when the next screen is private', async () => {
+  const { manager, bridge, tool, connect } = await fixture();
+  for (const inspect of ['ask', 'deny', 'allow'] as const) {
+    manager.configure({
+      ...prefs,
+      external: 'allow',
+      inspect,
+      interact: 'allow',
+    });
+    await connect();
+    if (inspect === 'allow')
+      bridge.tree.mockRejectedValueOnce(Error('sensitive'));
+    const result = await tool('device_open_app', { deviceApp: 'example.test' });
+    expect(result).toMatchObject({ completed: true });
+    expect(result).not.toHaveProperty('observation');
+    if (inspect === 'allow')
+      expect(result).toMatchObject({ observationUnavailable: true });
+    else expect(bridge.tree).not.toHaveBeenCalled();
+    await manager.disconnect();
+  }
+  expect(bridge.run).toHaveBeenCalledTimes(3);
+});
+it('continues showing local frames during an AI gesture and revokes the controller immediately on takeover', async () => {
+  const { manager, bridge, tool, connect } = await fixture();
+  manager.configure({
+    ...prefs,
+    external: 'allow',
+    inspect: 'allow',
+    interact: 'allow',
+  });
+  await connect();
+  const view = (await tool('device_snapshot')) as {
+    controls: { deviceRef: string }[];
+  };
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  (bridge.run as jest.Mock).mockImplementationOnce(
+    (_args: string[], signal: AbortSignal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(Error('stopped')), {
+          once: true,
+        });
+        start();
+      }),
+  );
+  const action = expect(
+    tool('device_long_press', view.controls[0]),
+  ).rejects.toThrow('stopped');
+  await started;
+  expect((await manager.request(1, { action: 'frame' })).image).toBe('jpeg');
+  await manager.request(1, { action: 'takeover' });
+  await action;
+  expect(manager.state.paused).toBe(true);
+  expect(manager.state.controller).toBeUndefined();
+  await expect(tool('device_snapshot')).rejects.toThrow('disabled');
+  await manager.disconnect();
+});
+it('revalidates both endpoints after approval without leaking controls on a changed screen', async () => {
+  const { manager, bridge, connect, snapshot, review, tool, pending } =
+    await fixture();
+  await connect();
+  const [from, to] = await snapshot();
+  const task = expect(
+    tool('device_swipe', { ...from, deviceEndRef: to.deviceRef }),
+  ).rejects.toThrow('Screen changed');
+  expect((await pending()).detail).toContain(
+    'Swipe from button Menu to textfield Search',
+  );
+  bridge.tree.mockResolvedValueOnce({
+    ...tree,
+    viewport: { width: 800, height: 400 },
+  });
+  await review();
+  await task;
+  expect(bridge.run).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+it.each(['ios', 'android'] as const)(
+  'streams a virtual %s device without warming a physical runner',
+  async (platform) => {
+    const { manager, bridge, connect } = await fixture(true, platform);
+    bridge.list.mockResolvedValue([
+      {
+        ...phone,
+        platform,
+        ...{ kind: platform === 'ios' ? 'simulator' : 'emulator' },
+      },
+    ]);
+    await connect();
+    await manager.request(1, { action: 'frame' });
+    expect(bridge.prepareControls).not.toHaveBeenCalled();
+    expect(bridge.videoFrame).toHaveBeenCalled();
+    bridge.videoFrame.mockImplementation(async () => new ArrayBuffer(8));
+    expect(await manager.request(1, { action: 'frame' })).toMatchObject({
+      frame: new ArrayBuffer(8),
+      streaming: true,
+    });
+    expect(bridge.frame).toHaveBeenCalledTimes(1);
+    await manager.disconnect();
+  },
+);
+
+it('matches remembered devices across scans without relying on ephemeral IDs or emulator ports', () => {
+  const emulator = {
+    ...phone,
+    kind: 'emulator' as const,
+    serial: 'emulator-5554',
+  };
+  expect(deviceChoiceKey(emulator)).toEqual(
+    deviceChoiceKey({ ...emulator, id: 'fresh', serial: 'emulator-5556' }),
+  );
+  expect(deviceChoiceKey(emulator)).not.toEqual(
+    deviceChoiceKey({ ...emulator, name: 'Other' }),
+  );
+  const real = { ...emulator, kind: 'device' as const };
+  expect(deviceChoiceKey(real)).not.toEqual(
+    deviceChoiceKey({ ...real, serial: 'other-device' }),
+  );
+  expect(deviceChoiceKey(real)).not.toContain(real.serial);
+});
+it('bounds fragmented Android gRPC frames and validates the embedded image', () => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const data = Buffer.concat([
+    Buffer.from([10, 2, 24, 1, 16, 1, 34, png.length]),
+    png,
+  ]);
+  const wire = Buffer.concat([Buffer.from([0, 0, 0, 0, data.length]), data]);
+  const decoder = new EmulatorFrames();
+  const receive = jest.fn();
+  for (const part of [
+    wire.subarray(0, 3),
+    wire.subarray(3, 9),
+    Buffer.concat([wire.subarray(9), wire]),
+  ])
+    decoder.push(part, receive);
+  expect(receive).toHaveBeenCalledTimes(2);
+  expect(receive.mock.calls[0][0]).toEqual({ width: 1, height: 1, bytes: png });
+  expect(() =>
+    decoder.push(Buffer.from([0, 255, 255, 255, 255]), receive),
+  ).toThrow('packet');
+  expect(() =>
+    new EmulatorFrames().push(Buffer.from([0, 0, 0, 0, 3, 34, 33, 1]), receive),
+  ).toThrow('image');
+});
+
+it('binds Android display notifications to the negotiated RGBA surface and size', () => {
+  const region = Buffer.from('/test');
+  function message(width: number[], height: number[], mode = 1) {
+    const transport = [8, mode, 18, region.length, ...region];
+    const format = [
+      8,
+      1,
+      24,
+      ...width,
+      32,
+      ...height,
+      50,
+      transport.length,
+      ...transport,
+    ];
+    return Buffer.from([10, format.length, ...format]);
+  }
+  const portrait = message([255, 3], [184, 8]);
+  const landscape = message([184, 8], [255, 3]);
+  expect(surfaceSize(portrait, '/test')).toEqual({ width: 511, height: 1080 });
+  expect(surfaceSize(landscape, '/test')).toEqual({ width: 1080, height: 511 });
+  expect(surfaceSize(portrait, '/other')).toBeUndefined();
+  expect(surfaceSize(message([185, 8], [1]), '/test')).toBeUndefined();
+  expect(surfaceSize(message([0], [1]), '/test')).toBeUndefined();
+  expect(surfaceSize(message([1], [1], 0), '/test')).toBeUndefined();
+  expect(() => surfaceSize(portrait.subarray(0, -1), '/test')).toThrow();
+  const packets = new EmulatorPackets(4096);
+  expect(() => packets.push(Buffer.from([0, 0, 0, 16, 1]), jest.fn())).toThrow(
+    'packet',
+  );
+});
+
+it('starts only a freshly matched stopped virtual device without connecting or exposing it to an assistant', async () => {
+  const { bridge, manager, tool } = await fixture();
+  const stopped = { ...phone, kind: 'emulator' as const, stopped: true };
+  const running = { ...stopped, id: 'new-id', stopped: false };
+  bridge.list.mockResolvedValue([stopped]);
+  manager.configure({ ...prefs, internal: 'allow', external: 'allow' });
+  const visible = await tool('list_devices', {});
+  expect(visible).toMatchObject({ devices: [] });
+  await expect(
+    manager.request(1, { action: 'connect', id: stopped.id }),
+  ).rejects.toThrow();
+  bridge.power.mockImplementationOnce(async () => {
+    bridge.list.mockResolvedValue([running]);
+  });
+  const ready = await manager.request(1, { action: 'boot', id: stopped.id });
+  expect(ready.phones).toEqual([running]);
+  expect(bridge.open).not.toHaveBeenCalled();
+  expect(bridge.power).toHaveBeenCalledWith(
+    stopped.id,
+    true,
+    expect.anything(),
+  );
+  await manager.request(1, { action: 'shutdown', ids: [running.id] });
+  expect(bridge.power).toHaveBeenCalledWith(
+    running.id,
+    false,
+    expect.anything(),
+  );
+  await manager.disconnect();
+});
+it('rejects physical devices, duplicate IDs and changed emulator targets before shutdown', async () => {
+  const { manager, bridge } = await fixture();
+  await manager.request(1, { action: 'scan' });
+  const stop = (...ids: string[]) =>
+    manager.request(1, { action: 'shutdown', ids });
+  await expect(stop(phone.id)).rejects.toThrow();
+  const running = { ...phone, kind: 'emulator' as const };
+  bridge.list.mockResolvedValue([running]);
+  await manager.request(1, { action: 'scan' });
+  await expect(stop(phone.id, phone.id)).rejects.toThrow();
+  bridge.list.mockResolvedValue([{ ...running, id: 'other' }]);
+  await expect(stop(phone.id)).rejects.toThrow('status changed');
+  expect(bridge.power).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+it('coalesces queued live images and releases the display on detach', () => {
+  const { DeviceFrames } = require('../components/UI/DeviceFrames');
+  const sink = new DeviceFrames();
+  const display = { src: '' };
+  sink.attach(display);
+  sink.show('first');
+  sink.show('stale');
+  sink.show('newest');
+  expect(display.src).toContain('first');
+  sink.decoded();
+  expect(display.src).toContain('newest');
+  sink.show('pending');
+  sink.attach(null);
+  sink.decoded();
+  sink.show('later');
+  expect(display.src).toContain('newest');
+});
+
+it('remembers only explicit app and action approvals until takeover', async () => {
+  const { manager, bridge, tool, connect, pending, review } = await fixture();
+  await connect();
+  const remember = async () => {
+    const prompt = await pending();
+    expect(prompt.rememberLabel).toContain(tree.app);
+    await manager.request(1, {
+      action: 'review',
+      id: prompt.id,
+      allow: true,
+      remember: true,
+    });
+  };
+  const first = tool('device_snapshot');
+  await remember();
+  await first;
+  const view = (await tool('device_snapshot')) as {
+    controls: { deviceRef: string }[];
+  };
+  const tap = tool('device_tap', view.controls[0]);
+  await remember();
+  await tap;
+  const second = (await tool('device_snapshot')) as typeof view;
+  bridge.tree.mockClear();
+  await tool('device_tap', second.controls[0]);
+  expect(bridge.tree).toHaveBeenCalledTimes(1);
+  expect(bridge.stopVideo).not.toHaveBeenCalled();
+  const shot = tool('device_screenshot');
+  expect((await pending()).rememberLabel).toBeUndefined();
+  await review();
+  await shot;
+  bridge.tree.mockResolvedValueOnce({ ...tree, app: 'org.other.app' });
+  const other = tool('device_snapshot');
+  expect((await pending()).rememberLabel).toContain('org.other.app');
+  await review();
+  await other;
+  await manager.request(1, { action: 'takeover' });
+  await manager.request(1, { action: 'resume' });
+  const again = tool('device_snapshot');
+  await review();
+  await again;
+  await manager.disconnect();
+});

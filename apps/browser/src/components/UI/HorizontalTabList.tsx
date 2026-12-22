@@ -1,4 +1,5 @@
 /* eslint-disable react/jsx-props-no-spreading, react/require-default-props */
+import type { TabActivity } from './TabActivityRing';
 import { HTMLAttributes, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { DropdownMenu } from '@radix-ui/themes';
@@ -16,13 +17,17 @@ export function HorizontalTabList({
   ...props
 }: HTMLAttributes<HTMLDivElement> & {
   mode: 'dropdown' | 'scroll';
-  tabs: Array<{ id: string; title: string; icon?: string } & TabAppearance>;
+  tabs: Array<{ id: string; title: string; icon?: string; activity?: TabActivity; aiLabel?: string } & TabAppearance>;
   onSelect: (id: string) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [overflowIds, setOverflowIds] = useState<string[]>([]);
   const [dragRegions, setDragRegions] = useState<DragRect[]>([]);
+  // Activity, titles and favicons can change without changing tab geometry.
+  // ResizeObserver covers changes in size, including pinning and unpinning.
+  const order = tabs.map(tab => tab.id).join('\0');
   useLayoutEffect(() => {
+    const ids = order ? order.split('\0') : [];
     const element = list.current;
     if (!element) return undefined;
     const measure = () => {
@@ -36,15 +41,10 @@ export function HorizontalTabList({
       setDragRegions(previous => JSON.stringify(previous) === JSON.stringify(gaps) ? previous : gaps);
       element.dataset.fadeLeft = String(mode === 'scroll' && rects.some(rect => rect.left < bounds.left - 1));
       element.dataset.fadeRight = String(mode === 'scroll' && rects.some(rect => rect.right > bounds.right + 1));
-      const hidden = tabs
-        .filter((tab, index) => {
-          const rect = rects[index];
-          return (
-            rect &&
-            (rect.left < bounds.left - 1 || rect.right > bounds.right + 1)
-          );
-        })
-        .map((tab) => tab.id);
+      const hidden = ids.filter((_, index) => {
+        const rect = rects[index];
+        return rect && (rect.left < bounds.left - 1 || rect.right > bounds.right + 1);
+      });
       setOverflowIds((previous) =>
         previous.join('\0') === hidden.join('\0') ? previous : hidden
       );
@@ -69,7 +69,7 @@ export function HorizontalTabList({
       element.removeEventListener('scroll', schedule);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [tabs, mode]);
+  }, [order, mode]);
   return (
     <>
       <div {...props} ref={list} data-overflow={mode}>
@@ -99,8 +99,8 @@ export function HorizontalTabList({
                   onSelect={() => onSelect(tab.id)}
                   textValue={tab.title}
                 >
-                  <TabIcon tab={{ ...tab, icon: tab.icon || '', name: tab.title }} />
-                  <span className="tab-overflow-title" title={tab.title}>
+                  <TabIcon activity={tab.activity} tab={{ ...tab, icon: tab.icon || '', name: tab.title }} />
+                  <span className="tab-overflow-title" title={tab.aiLabel ? `${tab.title}\n${tab.aiLabel}` : tab.title}>
                     {tab.title}
                   </span>
                 </DropdownMenu.Item>

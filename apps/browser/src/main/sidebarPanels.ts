@@ -19,6 +19,7 @@ export interface SidebarPanelProvider {
   info: SidebarPanelInfo;
   /** Panels in one group can follow the active tab without taking over Chat. */
   groupId?: string;
+  hookOutputKey?: string;
   contentKey: string;
   available?: () => boolean;
   createView: () => WebContentsView;
@@ -49,12 +50,14 @@ export class SidebarPanelRegistry {
   private history: string[] = [];
   private historyIndex = -1;
   private preferredGroup?: string;
+  private preferredHookOutput?: string;
   targetGroup?: string;
   private targets: SidebarPanelTarget[] = [];
   private onTarget?: (id?: string) => void;
   private focusedGroup?: string;
   private lastBounds?: SidebarPanelBounds;
   private request = 0;
+  private automaticHook = false;
   private error?: string;
   private floating?: {
     window: BrowserWindow;
@@ -86,6 +89,7 @@ export class SidebarPanelRegistry {
       canGoBack: this.historyTarget(-1) !== undefined,
       canGoForward: this.historyTarget(1) !== undefined,
       openRequest: this.request,
+      ...(this.automaticHook && { automaticHook: true }),
       floating: selected?.floating ?? Boolean(this.floating),
       targets: this.targets,
       targetGroup: this.targetGroup,
@@ -195,9 +199,13 @@ export class SidebarPanelRegistry {
       current?.view?.setVisible(false);
       current?.provider.closed?.();
       const remembered = this.entries.get(this.sourceSelections.get(this.activeSourceId || '') || '');
+      const preferred = this.preferredHookOutput && [...this.entries.values()].find(
+        ({provider}) => provider.hookOutputKey === this.preferredHookOutput &&
+          provider.info.sourceId === this.activeSourceId && provider.available?.() !== false,
+      );
       const next = remembered?.provider.available?.() !== false && remembered
         ? remembered
-        : this.preferredGroup &&
+        : preferred || this.preferredGroup &&
         [...this.entries.values()].find(
           ({ provider }) =>
             provider.groupId === this.preferredGroup &&
@@ -211,10 +219,31 @@ export class SidebarPanelRegistry {
     }
     this.publish();
   }
-  activate(id: string, reveal = true, hookGroupId?: string, recordHistory = true) {
+  activate(id: string, reveal = true, hookGroupId?: string, recordHistory = true, manualRun = false) {
     const entry = this.entries.get(id);
     const hookReveal = Boolean(hookGroupId && entry?.provider.info.kind === 'hook' &&
       entry.provider.groupId === hookGroupId);
+    const automatic = hookReveal && !!entry?.provider.info.sourceId && !manualRun;
+    if (automatic && entry) {
+      const source = entry.provider.info.sourceId;
+      // Publishing another result never replaces a visible result on this tab.
+      // Explicit picker choices and user-initiated hook runs still switch it.
+      const lane = this.independent ? this.laneFor(id) : this;
+      const current = lane?.entries.get(lane.activeId || '')?.provider;
+      if (source !== this.activeSourceId && this.activeSourceId) return;
+      if (this.targetGroup) return;
+      if (current && current.info.sourceId === source && current.available?.() !== false) {
+        // A preferred output may register after another hook on a new tab.
+        // Restore it quietly, but never replace this tab's own selection.
+        if (lane && source && !lane.sourceSelections.has(source) &&
+            entry.provider.hookOutputKey && lane.preferredHookOutput === entry.provider.hookOutputKey &&
+            current?.info.id !== id && entry.provider.available?.() !== false) {
+          if (this.activeId === current.info.id) this.activeId = id;
+          lane.activate(id, false, undefined, false);
+        }
+        return;
+      }
+    }
     if (hookReveal && this.targetGroup) {
       // Revealing page output must follow navigation, never pin or select a tab.
       this.setTarget(undefined);
@@ -223,6 +252,7 @@ export class SidebarPanelRegistry {
     if (hookReveal && entry?.provider.available?.() === false) return;
     if (!entry || entry.provider.available?.() === false)
       throw new Error('Sidebar panel is unavailable in this tab.');
+    if (reveal) this.automaticHook = automatic;
     if (this.independent) {
       const key = this.laneKey(entry.provider);
       let lane = this.lanes.get(key);
@@ -232,6 +262,10 @@ export class SidebarPanelRegistry {
         for (const item of this.entries.values()) if (this.laneKey(item.provider) === key) lane.register(item.provider);
         lane.setSession(this.activeSession, this.activeGroup, this.activeSourceId);
         void lane.setSuspended(this.suspended, true);
+      }
+      if (!automatic && entry.provider.hookOutputKey) {
+        lane.preferredHookOutput = entry.provider.hookOutputKey;
+        if (entry.provider.info.sourceId) lane.sourceSelections.set(entry.provider.info.sourceId, id);
       }
       lane.activate(id, false, undefined, false);
       this.activeId = id;

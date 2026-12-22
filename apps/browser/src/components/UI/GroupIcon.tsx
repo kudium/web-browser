@@ -1,3 +1,4 @@
+import type { TabActivity } from './TabActivityRing';
 import { createContext, useContext } from 'react';
 import { TabIcon } from './TabIcon';
 import { Folder, FolderOpen } from 'lucide-react';
@@ -26,12 +27,14 @@ export const GroupRailContext = createContext(false);
 export function GroupIcon({
   item,
   tabs,
+  activityFor,
   sidebarStack = false,
   compact = false,
   expanded = false,
 }: {
   item: IApp;
   tabs: IApp[];
+  activityFor?: (tab: IApp) => TabActivity | undefined;
   sidebarStack?: boolean;
   compact?: boolean;
   expanded?: boolean;
@@ -79,7 +82,7 @@ export function GroupIcon({
             title={item.sessionName || item.name}
           />
         ) : (
-          <TabIcon tab={tabs.find((tab) => tab.id === item.id) || item} />
+          <TabIcon tab={tabs.find((tab) => tab.id === item.id) || item} activity={activityFor?.(item)} />
         ))}
     </span>
   );

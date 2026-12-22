@@ -4,6 +4,7 @@ const effects = new Set([
   'create_task',
   'create_todo',
   'update_todo',
+  'hook_session',
   'configure_site_hooks',
   'save_global_hook',
   'set_page_appearance',

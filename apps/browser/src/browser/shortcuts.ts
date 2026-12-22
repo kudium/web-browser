@@ -5,6 +5,7 @@ export const shortcutActions = [
   { id: 'extensions', title: 'Open extensions menu', keys: ['Mod+Alt+KeyX'] },
   { id: 'browser-options', title: 'Open browser options', keys: ['Mod+Alt+KeyO'] },
   { id: 'reload-options', title: 'Open reload options', keys: ['Mod+Alt+KeyR'] },
+  { id: 'devices-panel', title: 'Open Devices panel', keys: ['Mod+Alt+Shift+KeyP'] },
   { id: 'panels-sidebar', title: 'Toggle sidebar panels', keys: ['Mod+Alt+KeyP'] },
   { id: 'developer-sidebar', title: 'Toggle Developer sidebar', keys: ['Mod+Alt+KeyD'] },
   { id: 'activity-sidebar', title: 'Toggle Activity sidebar', keys: ['Mod+Alt+KeyA'] },
@@ -88,7 +89,7 @@ export const defaultShortcuts = Object.fromEntries(
 ) as ShortcutBindings;
 // Older exported snapshots predate these actions. Existing keys remain required.
 const addedActions = new Set<ShortcutAction>([
-  'ai-sidebar', 'browser-options', 'reload-options', 'panels-sidebar',
+  'ai-sidebar', 'browser-options', 'reload-options', 'panels-sidebar', 'devices-panel',
   'developer-sidebar', 'activity-sidebar', 'email-sidebar', 'notes-sidebar',
   'today-todos', 'tasks-sidebar',
   'site-settings', 'copy-link-menu', 'translation-options', 'picture-in-picture',

@@ -1,3 +1,4 @@
+import {isDeviceLink} from '../browser/devices';
 import {
   defaultSearchEngines,
   searchUrl,
@@ -32,7 +33,7 @@ export function resolveAddress(value: string): string {
     if (!isLocalFileURL(input)) throw new Error('Enter a local file URL, such as file:///Users/name/document.html.');
     return new URL(input).href;
   }
-  if (parseTabReference(input)) return new URL(input).href;
+  if (isDeviceLink(input) || parseTabReference(input)) return new URL(input).href;
   if (/^kudium:\/\/install-hook(?:[/?#]|$)/i.test(input)) return new URL(input).href;
   if (/^kudium:/i.test(input)) throw new Error('Unsupported or invalid Kudium reference.');
   if (!isNavigationAddress(input)) return searchUrl(defaultSearchEngine(), input);

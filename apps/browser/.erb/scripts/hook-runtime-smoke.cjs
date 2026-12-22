@@ -13,41 +13,12 @@ const server = http.createServer((_request, response) => {
 });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-hook-native-'));
 app.setPath('userData', path.join(dir, 'profile'));
-const file = fs.readFileSync(
-  path.join(__dirname, '../../src/main/siteDeveloper.ts'),
-  'utf8',
-);
-const template = file.slice(
-  file.indexOf('String.raw`') + 11,
-  file.indexOf('`;\nlet preloadPath'),
-);
-const ts = require('typescript');
-const runtime = {};
-new Function(
-  'exports',
-  ts.transpileModule(
-    fs.readFileSync(
-      path.resolve(__dirname, '../../../../packages/hooks/runtime.ts'),
-      'utf8',
-    ),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-  ).outputText,
-)(runtime);
-const source = new Function(
-  'installPageTranslation',
-  'installPersonalDataAutofill',
-  'createPersonalDataMatching',
-  'createAutofillPopupPlacement',
-  'pageHookBody',
-  `return String.raw\`${template}\``,
-)(
-  () => {},
-  () => {},
-  () => ({ score: () => 0 }),
-  () => ({}),
-  runtime.pageHookBody,
-);
+const bundle=require('esbuild').buildSync({entryPoints:[path.resolve('src/main/siteDeveloperPreloadSource.ts')],bundle:true,platform:'node',write:false});
+const definition={exports:{}};
+new Function('module','exports','require',bundle.outputFiles[0].text)(definition,definition.exports,require);
+const source=definition.exports.developerPreloadSource;
 fs.writeFileSync(path.join(dir, 'preload.cjs'), source);
+for(const channel of ['page-translation','personal-data-autofill-popup-position','personal-data-autofill-position','personal-data-autofill-enabled','personal-data-autofill-focus'])ipcMain.handle(channel,()=>false);
 const events = [];
 const visualOutputs = [];
 ipcMain.handle('site-developer-output', (_event, message) => {
@@ -148,6 +119,18 @@ app.whenReady().then(async () => {
       'applied',
     );
     assert(!events.some((e) => e.value.includes('fresh-enabled-marker')));
+    const wc=window.webContents;
+    const hook={...config.hooks[1],enabled:true,css:'main{color:rgb(1,2,3)}',after:"document.querySelector('main').dataset.runs='1';context.onCleanup(()=>delete document.querySelector('main').dataset.runs)"};
+    const preview=(hook,cssOnly=false)=>wc.send('site-developer-live',{token:'native-'+sequence,id:'fresh',hook,cssOnly});
+    preview(hook);
+    await wait(()=>wc.executeJavaScript("document.querySelector('main').dataset.runs==='1'"));
+    await wc.executeJavaScript("document.querySelector('main').dataset.runs='retained'");
+    preview({...hook,css:'main{color:rgb(3,4,5)}'},true);
+    await wait(()=>wc.executeJavaScript("getComputedStyle(document.querySelector('main')).color==='rgb(3, 4, 5)'"));
+    assert.equal(await wc.executeJavaScript("document.querySelector('main').dataset.runs"),'retained');
+    preview(undefined);
+    await wait(()=>wc.executeJavaScript("!document.querySelector('main').dataset.runs"));
+    assert(await wc.executeJavaScript("!!document.getElementById('native-hook-style')"));
     config.hooks[1].enabled = true;
     const reloaded = new Promise((resolve) =>
       window.webContents.once('did-finish-load', resolve),

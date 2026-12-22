@@ -5,6 +5,9 @@ import { EMPTY_SIDEBAR_PANELS } from './sidebarPanels';
 export const browser: BrowserClient = {
   onTabThumbnails: callback => window.electron?.browser?.onTabThumbnails?.(callback) ?? (() => {}),
   transferTabSession: (sourceId, targetId, copySession) => window.electron.browser.transferTabSession(sourceId, targetId, copySession),
+  devices: request => window.electron.browser.devices(request),
+  onDevices: callback => window.electron.browser.onDevices(callback),
+  onDeviceReveal: callback => window.electron?.browser?.onDeviceReveal?.(callback) ?? (() => {}),
   sidebarPanels: (request) => window.electron?.browser?.sidebarPanels?.(request) ?? Promise.resolve(EMPTY_SIDEBAR_PANELS),
   onSidebarPanels: (callback) => window.electron?.browser?.onSidebarPanels?.(callback) ?? (() => {}),
   taskManager: (request) => window.electron.browser.taskManager(request),

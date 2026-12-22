@@ -3,7 +3,7 @@ import { decodedSiteIcon, siteIconFallback } from '../../../browser/siteIcons';
 import { iconSymbols, imageSymbol } from '../iconSymbols';
 import { Props } from './types';
 
-export function AppIcon({ icon, title, url }: Props) {
+export function AppIcon({ icon, title, url, children }: Props) {
   const [loadedIcon, setLoadedIcon] = useState<string>();
   const [failedIcon, setFailedIcon] = useState<string>();
   useEffect(() => {
@@ -26,11 +26,13 @@ export function AppIcon({ icon, title, url }: Props) {
   if (Symbol)
     return (
       <span className="app-icon">
+        {children}
         <Symbol size={22} strokeWidth={1.6} aria-hidden="true" />
       </span>
     );
   return (
     <span className="app-icon">
+      {children}
       {icon && failedIcon !== icon && (loadedIcon === icon || decodedSiteIcon(icon)) ? (
         <img src={icon} alt={title || ''} onError={() => setFailedIcon(icon)} />
       ) : (

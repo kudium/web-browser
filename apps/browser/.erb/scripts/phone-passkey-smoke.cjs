@@ -14,7 +14,7 @@ const evidence = process.env.KUDIUM_PHONE_PASSKEY_EVIDENCE;
 const live = process.env.KUDIUM_PHONE_PASSKEY_RELAY === 'live';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
-  const stubs = { './extensions': `exports.bitwardenPasskeyAction = () => ({ label: 'Open Bitwarden', open: async () => {} });`,
+  const stubs = { './extensions': `exports.bitwardenPasskeyAction = () => undefined;`,
     './nearby': `exports.phonePasskeysAvailable = () => true; exports.findNearbyPhone = (match, signal) => global.fixtureNearby(match, signal);` };
   const build = (contents, outfile) => require('esbuild').build({
     stdin: { contents, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, minify: outfile.includes('passkeys'), platform: 'node', external: ['electron'], outfile: path.join(root, outfile),
@@ -82,7 +82,7 @@ for case let code as CIQRCodeFeature in detector.features(in: image) { print(cod
   await contents.debugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
   const sheet = async (title) => {
     for (let n = 0; n < 100; n++) {
-      const modal = BrowserWindow.getAllWindows().find((w) => w !== owner && !w.isDestroyed() && w.isVisible() && w.getOpacity() === 1);
+      const modal = BrowserWindow.getAllWindows().find((w) => w !== owner && !w.isDestroyed() && (w.isVisible() || w.isFocused()));
       if (modal && (await modal.webContents.executeJavaScript(`document.querySelector('h1').textContent`).catch(() => '')) === title) return modal;
       await pause(100);
     }
@@ -111,7 +111,17 @@ for case let code as CIQRCodeFeature in detector.features(in: image) { print(cod
       global.fixtureNearby = async (match) => { const override = await advertised; const found = match(phone.advert()); assert(found, 'The advert must match the code'); return override ? { ...found, relay: override } : found; };
       const id = `new Uint8Array(${JSON.stringify([...phone.credentialId])})`;
       await start(`navigator.credentials.get({publicKey:{challenge:new Uint8Array([1,2,3]),rpId:'localhost',userVerification:'required',allowCredentials:[{type:'public-key',id:${id},transports:['hybrid','internal']}]}})`);
-      const choice = await sheet('No passkey available'); await capture(choice, `${appearance}-1-choice`); await press(choice, 'Use your phone');
+      const choice = await sheet('Sign in with a passkey');
+      assert.deepEqual(await choice.webContents.executeJavaScript(`Array.from(document.querySelectorAll('footer button'), b => b.textContent)`), ['Cancel','Security key','Scan QR Code']);
+      await capture(choice, `${appearance}-1-choice`);
+      const point = await choice.webContents.executeJavaScript(`(() => {
+        const rect = document.querySelector('footer button.primary').getBoundingClientRect();
+        return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+      })()`);
+      choice.webContents.sendInputEvent({type:'mouseMove', ...point});
+      await capture(choice, `${appearance}-choice-hover`);
+      assert(await choice.webContents.executeJavaScript(`document.querySelector('footer button.primary').matches(':hover')`));
+      await press(choice, 'Scan QR Code');
       const scan = await sheet('Scan with your phone'); await capture(scan, `${appearance}-2-scan`);
       const text = await scanCode(scan);
       assert.match(text, /^FIDO:\/\d+$/, 'macOS must read the displayed code');
@@ -137,23 +147,23 @@ for case let code as CIQRCodeFeature in detector.features(in: image) { print(cod
 
       global.fixtureNearby = async () => { throw new PhonePasskeyError('bluetooth-denied'); };
       await start(`navigator.credentials.get({publicKey:{challenge:new Uint8Array([1]),rpId:'localhost',allowCredentials:[{type:'public-key',id:new Uint8Array(16),transports:['hybrid']}]}})`);
-      const remote = await sheet('This passkey is on another device'); await press(remote, 'Use your phone');
+      const remote = await sheet('Sign in with a passkey'); await press(remote, 'Scan QR Code');
       const denied = await sheet('Allow Bluetooth for Kudium'); await capture(denied, `${appearance}-5-bluetooth`); await press(denied, 'Done');
       assert.equal((await result()).error, 'NotAllowedError');
 
       await contents.loadURL(url); await click(); let stopped = false;
       global.fixtureNearby = (_match, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => { stopped = true; reject(signal.reason); }));
       await start(`navigator.credentials.get({publicKey:{challenge:new Uint8Array([1]),rpId:'localhost'}})`);
-      await press(await sheet('No passkey available'), 'Use your phone'); await press(await sheet('Scan with your phone'), 'Cancel');
+      await press(await sheet('Sign in with a passkey'), 'Scan QR Code'); await press(await sheet('Scan with your phone'), 'Cancel');
       assert.equal((await result()).error, 'NotAllowedError'); assert.equal(stopped, true, 'Canceling stops the Bluetooth scan');
       await contents.loadURL(url); await click();
 
       // The same sheets in the narrowest window.
       owner.setSize(360, 560); await pause(200);
       await start(`navigator.credentials.get({publicKey:{challenge:new Uint8Array([1]),rpId:'localhost'}})`);
-      const narrow = await sheet('No passkey available'); await capture(narrow, `${appearance}-6-narrow-choice`);
+      const narrow = await sheet('Sign in with a passkey'); await capture(narrow, `${appearance}-6-narrow-choice`);
       narrow.webContents.focus(); narrow.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' }); narrow.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
-      await capture(narrow, `${appearance}-7-narrow-focus`); await press(narrow, 'Use your phone');
+      await capture(narrow, `${appearance}-7-narrow-focus`); await press(narrow, 'Scan QR Code');
       const narrowScan = await sheet('Scan with your phone'); await capture(narrowScan, `${appearance}-8-narrow-scan`);
       assert.match(await scanCode(narrowScan), /^FIDO:/, 'The narrow code is readable'); await press(narrowScan, 'Cancel');
       assert.equal((await result()).error, 'NotAllowedError');

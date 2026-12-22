@@ -109,7 +109,7 @@ const clients = [];
   let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
-    if (holdActionReview && options.message.startsWith('Allow AI to type')) {
+    if (holdActionReview && options.message.startsWith('Allow Limited Muse to type')) {
       return new Promise((resolve,reject) => {
         options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
       });

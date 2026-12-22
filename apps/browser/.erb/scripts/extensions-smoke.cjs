@@ -18,10 +18,9 @@ require('esbuild').buildSync({
   platform: 'node',
   outfile: path.join(runtime, 'browser-identity.js'),
 });
-app.userAgentFallback = require(path.join(
-  runtime,
-  'browser-identity.js'
-)).browserUserAgent(app.userAgentFallback);
+app.userAgentFallback = require(
+  path.join(runtime, 'browser-identity.js')
+).browserUserAgent(app.userAgentFallback);
 
 for (const [moduleName, filename] of [
   ['electron-chrome-extensions/preload', 'chrome-extension-api.preload.js'],
@@ -29,7 +28,13 @@ for (const [moduleName, filename] of [
 ])
   fs.copyFileSync(require.resolve(moduleName), path.join(runtime, filename));
 require('esbuild').buildSync({
-  entryPoints: ['src/main/extensions.ts'],
+  stdin: {
+    contents: `export * from './src/main/extensions';
+      export { prepareExtensionPackage } from './src/main/extensionPackage';
+      export { applyAdvancedContents, waitForBrowserNetwork } from './src/main/advancedPreferences';
+      export { defaultAdvanced } from './src/browser/advancedPreferences';`,
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   platform: 'node',
   external: [
@@ -76,6 +81,7 @@ app
       if (details.level >= 3) workerErrors.push(details.message);
     });
     console.log('Electron', process.versions.electron);
+    manager.registerExtensionIconProtocol();
     const owner = new BrowserWindow({
       show: false,
       width: 1000,
@@ -230,7 +236,18 @@ app
     await owner.webContents.executeJavaScript(
       `(()=>{const list=document.createElement('browser-action-list');list.setAttribute('partition','persist:kudiumbrowser-a');list.setAttribute('tab','${popup.webContents.id}');list.setAttribute('alignment','bottom left');list.style.cssText='position:absolute;right:8px;top:8px';document.body.append(list);})()`
     );
-    await wait(1000);
+    // Check the renderer, since a valid action path alone does not mean
+    // the first workspace document can actually load the image.
+    let logoLoaded = false;
+    for (let attempt = 0; attempt < 50 && !logoLoaded; attempt++) {
+      logoLoaded = await owner.webContents.executeJavaScript(`(() => {
+        const button = document.querySelector('browser-action-list').shadowRoot.querySelector('button.action');
+        return Boolean(button && !button.classList.contains('no-icon') &&
+          getComputedStyle(button).backgroundImage.includes('crx://extension-icon/' + button.id + '/'));
+      })()`);
+      if (!logoLoaded) await wait(100);
+    }
+    assert(logoLoaded, 'Toolbar logo failed to load on first navigation');
     assert(
       await owner.webContents.executeJavaScript(
         `(()=>{const list=document.querySelector('browser-action-list');const button=list.shadowRoot.querySelector('button.action');if(!button)return false;button.click();return true})()`,
@@ -294,7 +311,18 @@ app
         },
       });
 
-      await target.setProxy({ mode: 'direct' });
+      // Electron takes a different network path when browser listeners exist.
+      // Keep those listeners active and isolate uBOL from built-in ad blocking.
+      manager.applyAdvancedContents(
+        page.webContents,
+        {
+          ...manager.defaultAdvanced,
+          adBlocking: false,
+          proxy: { ...manager.defaultAdvanced.proxy, mode: 'direct' },
+        },
+        profile
+      );
+      await manager.waitForBrowserNetwork(page.webContents);
 
       const failures = [];
       await page.loadURL(`http://fixture.test:${port}/`);
@@ -304,6 +332,12 @@ app
       });
       await page.webContents.debugger.sendCommand('Network.enable');
 
+      assert(
+        await page.webContents.executeJavaScript(
+          "fetch('/ordinary.js').then(response => response.ok)"
+        ),
+        'Ordinary resources must still load'
+      );
       const countBefore = trackerRequests;
       const result = await page.webContents.executeJavaScript(
         `fetch('http://ad.doubleclick.net:${port}/advertising.js?profile=${profile}', {signal:AbortSignal.timeout(8000)}).then(async response=>({ok:true,text:await response.text(),url:response.url,redirected:response.redirected}),error=>({ok:false,error:error.message}))`
@@ -327,15 +361,56 @@ app
         assert.equal(result.text, 'controlled tracker fixture');
         assert.equal(trackerRequests, countBefore + 1);
       }
+      const requests = trackerRequests - countBefore;
+      const trackerFailures = failures.slice();
+      if (shouldBlock) {
+        // Reproduce uBOL's trusted-site exception without changing the user's settings.
+        await popup.webContents.executeJavaScript(`
+          chrome.declarativeNetRequest.updateDynamicRules({addRules:[{
+            id: 2000000001, priority: 1000000, action: {type:'allowAllRequests'},
+            condition: {requestDomains:['fixture.test'], resourceTypes:['main_frame']}
+          }]})`);
+        try {
+          assert.equal(
+            await page.webContents.executeJavaScript(
+              `fetch('http://ad.doubleclick.net:${port}/advertising.js?allowed').then(r=>r.text())`
+            ),
+            'controlled tracker fixture'
+          );
+          assert.equal(trackerRequests, countBefore + 1);
+        } finally {
+          await popup.webContents.executeJavaScript(
+            'chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds:[2000000001]})'
+          );
+        }
+        await popup.webContents.executeJavaScript(`
+          chrome.declarativeNetRequest.updateSessionRules({addRules:[{
+            id: 2000000002, priority: 1000000, action: {type:'block'},
+            condition: {urlFilter:'/advertising.js?session-block', resourceTypes:['xmlhttprequest']}
+          }]})`);
+        try {
+          assert(
+            await page.webContents.executeJavaScript(
+              "fetch('/advertising.js?session-block').then(() => false, () => true)"
+            ),
+            'A session block must cancel the request'
+          );
+          assert.equal(trackerRequests, countBefore + 1);
+        } finally {
+          await popup.webContents.executeJavaScript(
+            'chrome.declarativeNetRequest.updateSessionRules({removeRuleIds:[2000000002]})'
+          );
+        }
+      }
       contentBlocking.push({
         profile,
         result,
-        failures,
-        requests: trackerRequests - countBefore,
+        failures: trackerFailures,
+        requests,
       });
       page.destroy();
     }
-    await new Promise((resolve) => server.close(resolve));
+
     // Enable globally using the same native management menu users receive.
     const entry = manager
       .extensionMenu(owner)
@@ -399,6 +474,141 @@ app
       b.extensions.getExtension(extension.id),
       'Store remove affected unrelated app'
     );
+    // Install the second package into the disposable profile after the first
+    // was removed. Exercise late registration, simultaneous filtering and unload.
+    const secondId = 'bgnkhhnnamicmpeenaelnjfhikgbkllg';
+    const prepared = await manager.prepareExtensionPackage(
+      secondId,
+      path.join(runtime, 'cache'),
+      app.getPath('userData'),
+      () => {}
+    );
+    await prepared.validate();
+    const dir = await prepared.commit();
+    await manager.applyExtensions(a, 'a', 'Account A', owner, {
+      createTab: async (details) => {
+        const tab = new BrowserWindow({
+          show: false,
+          webPreferences: { session: a, sandbox: true, contextIsolation: true },
+        });
+        if (details.url?.startsWith('chrome-extension://' + secondId + '/'))
+          await tab.loadURL(details.url);
+        return [tab.webContents, tab];
+      },
+    });
+    const second = await a.extensions.loadExtension(dir);
+    assert.equal(second.id, secondId);
+    const probe = new BrowserWindow({
+      show: false,
+      webPreferences: { session: a, sandbox: true, contextIsolation: true },
+    });
+    await probe.loadURL('chrome-extension://' + secondId + '/manifest.json');
+    let lists = [];
+    for (let attempt = 0; attempt < 60; attempt++) {
+      lists = await probe.webContents.executeJavaScript(
+        'chrome.declarativeNetRequest.getEnabledRulesets()'
+      );
+      if (lists.includes('ruleset_2')) break;
+      await wait(500);
+    }
+    assert(
+      lists.includes('ruleset_2'),
+      'AdGuard must initialize its base filter'
+    );
+    const actionApi = manager.getExtensionProfile('a').api.api.browserAction;
+    const icon = () => actionApi.getAction(secondId).icon?.imageData;
+    for (let i = 0; i < 60 && !icon(); i++) await wait(100);
+    assert(icon(), 'AdGuard worker must provide an ImageData icon');
+    const image =
+      typeof icon() === 'string' ? icon() : Object.values(icon())[0];
+    assert(
+      !require('electron').nativeImage.createFromDataURL(image).isEmpty(),
+      'Worker icon must decode'
+    );
+    await probe.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+      const ctx=new OffscreenCanvas(16,16).getContext('2d');
+      ctx.fillStyle='#f05a21'; ctx.fillRect(0,0,16,16);
+      chrome.action.setIcon({tabId:${probe.webContents.id}, imageData:{16:ctx.getImageData(0,0,16,16)}},
+        ()=>chrome.runtime.lastError?reject(new Error(chrome.runtime.lastError.message)):resolve());
+    })`);
+    const tabImage =
+      actionApi.getAction(secondId).tabs[probe.webContents.id].icon
+        .imageData[16];
+    assert.deepEqual(
+      [
+        ...require('electron')
+          .nativeImage.createFromDataURL(tabImage)
+          .toBitmap()
+          .subarray(0, 4),
+      ],
+      [33, 90, 240, 255]
+    );
+    const testPage = new BrowserWindow({
+      show: false,
+      webPreferences: { session: a, sandbox: true, contextIsolation: true },
+    });
+    await testPage.loadURL(`http://fixture.test:${port}/`);
+    const check = async (label) => {
+      const before = trackerRequests;
+      assert(
+        await testPage.webContents.executeJavaScript(
+          "fetch('/ordinary.js').then(r=>r.ok)"
+        )
+      );
+      const outcome = await testPage.webContents.executeJavaScript(
+        `fetch('http://ad.doubleclick.net:${port}/advertising.js?${label}',{signal:AbortSignal.timeout(8000)}).then(r=>r.url,e=>e.name)`
+      );
+      assert.equal(trackerRequests, before, label);
+      return outcome;
+    };
+    assert.equal(await check('adguard'), 'TypeError');
+    const groupAccess = manager
+      .extensionMenu(owner)
+      .find((item) => item.label === extension.name)
+      .submenu.find((item) =>
+        item.submenu?.some((group) => group.label === 'Account A')
+      );
+    await groupAccess.submenu
+      .find((group) => group.label === 'Account A')
+      .click();
+    for (let i = 0; i < 50 && !a.extensions.getExtension(extension.id); i++)
+      await wait(100);
+    assert(a.extensions.getExtension(extension.id));
+
+    const restored = new BrowserWindow({
+      show: false,
+      webPreferences: { session: a, sandbox: true, contextIsolation: true },
+    });
+    await restored.loadURL(
+      'chrome-extension://' + extension.id + '/manifest.json'
+    );
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      ready = await restored.webContents.executeJavaScript(
+        "chrome.declarativeNetRequest.getEnabledRulesets().then(ids=>ids.includes('ublock-filters'))"
+      );
+      if (!ready) await wait(100);
+    }
+    assert(ready, 'uBlock lists must be active after re-enabling group access');
+    assert.equal(await check('both'), 'TypeError');
+    restored.destroy();
+    probe.destroy();
+    await manager
+      .extensionMenu(owner)
+      .find((item) => item.label === second.name)
+      .submenu.find((item) => item.label === 'Disable extension')
+      .click();
+    for (let i = 0; i < 50 && a.extensions.getExtension(secondId); i++)
+      await wait(100);
+    assert(!a.extensions.getExtension(secondId));
+    await testPage.loadURL(`http://fixture.test:${port}/reloaded`);
+    assert(
+      (await check('after-removal')).startsWith(
+        'chrome-extension://' + extension.id + '/'
+      )
+    );
+    testPage.destroy();
+    await new Promise((resolve) => server.close(resolve));
     console.log(
       'PASS: live Web Store download, Manifest V3 toolbar popup and placement, profile-scoped installation/removal, native tracker filtering with unblocked controls, all-app enablement and isolated extension storage'
     );
@@ -406,6 +616,11 @@ app
       'src/main/extensions.ts',
       'src/main/extensionPackage.ts',
       'src/main/extensionStoreCompatibility.ts',
+      '.erb/scripts/patch-extension-actions.cjs',
+      'src/main/extensionFiltering.ts',
+      'src/main/extensionRuleActions.ts',
+      'src/main/extensionHostPermissions.ts',
+      'src/main/sharedExtensionStorage.ts',
       'src/main/requestHeaderRules.ts',
       'src/main/advancedPreferences.ts',
       '.erb/scripts/extensions-smoke.cjs',
@@ -424,9 +639,18 @@ app
         manifestName: manifest.name,
         reviewedName: items[0].name,
       },
+      secondExtension: {
+        id: second.id,
+        name: second.name,
+        version: second.version,
+        lists,
+      },
       verified: [
+        'AdGuard worker and tab-specific ImageData action icons',
+        'AdGuard alone, both filters together, uBlock Lite after disabling AdGuard',
         'live store install action',
-        'actual native DNR filtering with enabled static rules and regular/private unblocked controls',
+        'uBlock Lite filtering with production request listeners, built-in blocking off, and regular/private controls',
+        'ordinary requests, trusted-site exceptions and session blocks',
         'uBlock worker startup and shared browser/chrome APIs',
         'remote CRX download',
         'selected profile install',
@@ -453,7 +677,7 @@ app
       ),
     };
     fs.writeFileSync(
-      'docs/benchmarks/extension-live-store.json',
+      path.join(process.env.KUDIUM_EXTENSION_REPORT_DIR || 'docs/benchmarks', 'extension-live-store.json'),
       JSON.stringify(report, null, 2) + '\n'
     );
     store.webContents.close();

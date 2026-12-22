@@ -18,6 +18,7 @@ export function TabHoverPreview({
   states,
   thumbnails,
   isAllowed,
+  aiLabelFor,
 }: {
   enabled: boolean;
   blocked: boolean;
@@ -25,6 +26,7 @@ export function TabHoverPreview({
   tabs: IApp[];
   states: Record<string, BrowserState>;
   thumbnails: Record<string, Thumbnail>;
+  aiLabelFor?: (tab: IApp) => string | undefined;
   isAllowed: (tab: IApp) => boolean;
 }) {
   const [target, setTarget] = useState<Target>();
@@ -108,6 +110,7 @@ export function TabHoverPreview({
   )
     return null;
   const state = states[tab.id];
+  const aiLabel = aiLabelFor?.(tab);
   // Favorites icon tiles preview beside the sidebar so the popup never covers
   // neighbouring favorites or the group list below them.
   const tile = isFavoriteIconTile(target.anchor)
@@ -143,6 +146,7 @@ export function TabHoverPreview({
         <div className="tab-hover-preview-title">
           {tab.customName || state?.title || tab.name || tab.url}
         </div>
+        {aiLabel && <div className="tab-hover-preview-agent">{aiLabel}</div>}
         {tabGroupLabel(tab) && (
           <div className="tab-hover-preview-group">{tabGroupLabel(tab)}</div>
         )}

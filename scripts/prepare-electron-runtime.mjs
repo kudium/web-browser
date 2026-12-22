@@ -169,7 +169,17 @@ function probe(directory, arch, env) {
     repository,
     'apps/browser/.erb/scripts/browser-passkey-runtime-probe.cjs'
   );
-  const output = run(executable, [probeScript], repository, env, true);
+  const { runElectron } = require('../apps/browser/.erb/scripts/background-electron.cjs');
+  const child = runElectron(probeScript, [], {
+    env: { ...env, KUDIUM_SMOKE_FOREGROUND: '' },
+    stdio: 'pipe',
+    encoding: 'utf8',
+    executable,
+  });
+  if (child.error) throw child.error;
+  if (child.status !== 0)
+    throw new Error(`Runtime probe failed: ${child.stderr || child.stdout}`);
+  const output = child.stdout;
   const line = output
     .split('\n')
     .find((value) => value.startsWith('KUDIUM_RUNTIME_PROBE:'));

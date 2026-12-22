@@ -26,6 +26,7 @@ import {
   saveGlobalHooks,
   validGlobalHooks,
 } from './globalHooks';
+import type { showBrowserDialog } from './dialogs';
 import { prepareConfiguredWorkspaceHooks, workspaceSourceReviewed } from './workspaceAppearance';
 import { hookConfigDiff } from './hookReview';
 import { hookAPIReference, requestHookLanguage } from './hookLanguage';
@@ -50,6 +51,7 @@ export function validateAIHookArguments(
 export function readHookAuthoringReference() {
   return {
     apiVersion: 1,
+    liveEditing: 'Use hook_session start on the focused website tab with hookId and reason. Use inspect to recover the source, sessionId, revision, logs, visible panels and selected element. Supply sessionId and revision for subsequent actions. Preview accepts one complete named site hook without installed metadata. Use context.onCleanup to undo changes. Original and restore compare, undo and redo traverse drafts. Use test_hook for before-load code. Save persists only the reviewed draft. Capture page or combined, then prepare with publication.screenshots containing the selected IDs and publish only on user request. Verify published:true before reporting public availability.',
     declarations: hookAPIReference(),
     runtimeGuide: hookRuntimeGuide,
     actions:
@@ -133,8 +135,10 @@ export class AIHookAuthoring {
       message: string,
       detail: string,
       diff: string,
-      signal: AbortSignal
-    ) => Promise<void>
+      signal: AbortSignal,
+      tabId?: string
+    ) => Promise<void>,
+    private reviewWorkspace?: typeof showBrowserDialog
   ) {}
 
   async execute(
@@ -142,7 +146,8 @@ export class AIHookAuthoring {
     args: Record<string, any>,
     profile: string | undefined,
     signal: AbortSignal,
-    check: () => void
+    check: () => void,
+    tabId?: string
   ) {
     validateAIHookArguments(name, args);
     check();
@@ -198,13 +203,16 @@ export class AIHookAuthoring {
           { ...emptyDeveloperConfig, ...config },
           { ...emptyDeveloperConfig, ...next }
         ),
-        signal
+        signal,
+        scope === ALL_GROUPS_HOOK_SCOPE ? undefined : tabId
       );
       check();
       signal.throwIfAborted();
       if (scope === ALL_GROUPS_HOOK_SCOPE) {
         const reviewedSource = hook.workspace !== old?.workspace && (!old?.workspace || workspaceSourceReviewed(old.workspace)) ? hook.workspace : undefined;
-        await prepareConfiguredWorkspaceHooks(this.host, next, reviewedSource);
+        const review = this.reviewWorkspace;
+        await prepareConfiguredWorkspaceHooks(this.host, next, reviewedSource, review &&
+          ((owner, options) => review(owner, { ...options, signal })));
       }
       check();
       signal.throwIfAborted();

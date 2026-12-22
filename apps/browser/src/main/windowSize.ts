@@ -39,7 +39,8 @@ export function restoreWindowSize(
 export function rememberWindowSize(window: BrowserWindow, file: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const save = () => {
-    if (window.isDestroyed() || window.isMinimized() || window.isFullScreen())
+    if (window.isDestroyed() || window.isMinimized() || window.isFullScreen() ||
+        (process.platform === 'darwin' && window.isSimpleFullScreen()))
       return;
     const { width, height } = window.getNormalBounds();
     try {

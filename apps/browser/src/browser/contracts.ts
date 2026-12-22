@@ -1,3 +1,4 @@
+import type {DeviceRequest, DeviceReply} from './devices';
 import type { AppUpdateAction, AppUpdateState } from './appUpdates';
 import type { SidebarPanelRequest, SidebarPanelState } from './sidebarPanels';
 import type { SiteDeveloperConfig, SiteDeveloperState } from './siteDeveloper';
@@ -90,7 +91,8 @@ export interface BrowserState {
     blocked: boolean;
     developer?: SiteDeveloperState;
   };
-  extensionContext?: { profile: string; tab: string };
+  /** The browser-action-list tab property accepts only numeric WebContents IDs. */
+  extensionContext?: { profile: string; tab: number };
   discarded?: boolean;
   loading: boolean;
   canGoBack: boolean;
@@ -260,6 +262,9 @@ export interface BrowserClient {
   onHookVisuals(callback: (state: import('./hookVisuals').HookVisualState) => void): () => void;
   onTabThumbnails(callback: (update: TabThumbnailUpdate) => void): () => void;
   transferTabSession(sourceId: string, targetId?: string, copySession?: boolean): Promise<TabSessionTransferReply>;
+  devices(request: DeviceRequest): Promise<DeviceReply>;
+  onDevices(callback: () => void): () => void;
+  onDeviceReveal(callback: () => void): () => void;
   sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState>;
   onSidebarPanels(callback: (state: SidebarPanelState) => void): () => void;
   taskManager(request: TaskManagerRequest): Promise<TaskManagerState>;
@@ -307,7 +312,7 @@ export interface BrowserClient {
         | 'import'
         | 'passwords'
         | 'spaces'
-        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
         | 'updates';
     }
   ): Promise<BrowserPreferences>;

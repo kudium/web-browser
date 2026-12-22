@@ -99,7 +99,7 @@ let openPage:
         | 'import'
         | 'passwords'
         | 'spaces'
-        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+        | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
       | 'updates',
       personalDataScope?: string,
       personalDataAction?: 'add'
@@ -407,7 +407,7 @@ export function migrateFavoritesLayout(layout: unknown) {
 }
 export function showBrowserPreferences(
   _owner: BrowserWindow,
-  section?: 'archive' | 'sync' | 'import' | 'passwords' | 'spaces' | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+  section?: 'archive' | 'sync' | 'import' | 'passwords' | 'spaces' | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
       | 'updates',
   personalDataScope?: string,
   personalDataAction?: 'add'
@@ -423,7 +423,7 @@ export function registerPreferences(
       | 'import'
       | 'passwords'
       | 'spaces'
-      | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+      | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
       | 'updates',
     personalDataScope?: string,
     personalDataAction?: 'add'
@@ -493,7 +493,7 @@ export function registerPreferences(
           | 'import'
           | 'passwords'
           | 'spaces'
-          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
           | 'updates';
       }
     ) => {
@@ -507,7 +507,7 @@ export function registerPreferences(
             patch?.section === 'import' ||
             patch?.section === 'passwords' ||
             patch?.section === 'spaces' ||
-            patch?.section === 'hooks' || patch?.section === 'updates' || ['appearance', 'shortcuts', 'performance', 'routing', 'ai', 'extensions', 'storage'].includes(patch?.section || '')
+            patch?.section === 'hooks' || patch?.section === 'updates' || ['appearance', 'shortcuts', 'performance', 'routing', 'ai', 'extensions', 'storage', 'devices'].includes(patch?.section || '')
             ? patch?.section
             : undefined,
           typeof patch?.personalDataScope === 'string' && patch.personalDataScope.length <= 256 ? patch.personalDataScope : undefined,

@@ -17,7 +17,7 @@ header { display:flex; align-items:center; gap:12px; margin-bottom:12px; flex-sh
 .icon svg { width:26px; height:26px; }
 .icon[hidden], .eyebrow[hidden] { display:none; }
 .heading { min-width:0; }
-.eyebrow { font-size:11px; font-weight:500; color:light-dark(#737377,#adadb2); margin-bottom:4px; }
+.eyebrow { overflow-wrap:anywhere; font-size:11px; font-weight:500; color:light-dark(#737377,#adadb2); margin-bottom:4px; }
 h1 { font-size:16px; line-height:1.35; letter-spacing:-.25px; margin:0; font-weight:600; overflow-wrap:anywhere; }
 p { white-space:pre-line; line-height:1.55; margin:0 0 14px; color:light-dark(#646468,#bababe); overflow-wrap:anywhere; }
 .site { padding:10px 12px; margin-bottom:14px; border:1px solid light-dark(#dedee1,#464649); border-radius:8px; background:light-dark(#fff,#303033); font-size:13px; font-weight:500; overflow-wrap:anywhere; }

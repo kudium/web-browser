@@ -1,3 +1,4 @@
+import { activityDescription, type TabActivity } from './TabActivityRing';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { IApp } from '../../types';
@@ -6,8 +7,10 @@ import { TabIcon } from './TabIcon';
 type Direction = 'above' | 'below';
 
 /** Observe only the selected row. Scroll/resize/expansion work is coalesced per frame. */
-export function ActiveTabLocator({ tab, groupId, list, onReveal }: {
+export function ActiveTabLocator({ tab, activity, aiLabel, groupId, list, onReveal }: {
   tab: IApp;
+  activity?: TabActivity;
+  aiLabel?: string;
   groupId: string;
   list: RefObject<HTMLElement | null>;
   onReveal: () => void;
@@ -63,8 +66,8 @@ export function ActiveTabLocator({ tab, groupId, list, onReveal }: {
   const label = `Show active tab: ${tab.customName || tab.name}`;
   return (
     <button type="button" className="active-tab-locator" data-direction={location.direction}
-      aria-label={label} title={label} onClick={onReveal}>
-      <TabIcon tab={tab} />
+      aria-label={label} aria-describedby={activityDescription(activity)} title={aiLabel ? `${label}\n${aiLabel}` : label} onClick={onReveal}>
+      <TabIcon tab={tab} activity={activity} />
       <Chevron size={10} aria-hidden="true" />
     </button>
   );

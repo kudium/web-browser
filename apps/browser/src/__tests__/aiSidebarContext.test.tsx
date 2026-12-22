@@ -180,7 +180,7 @@ it('selects scope and model in the composer and expands scope explicitly for men
   fireEvent.change(input, { target: { value: '/', selectionStart: 1 } });
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(
-    screen.queryByRole('listbox', { name: 'Skills and project files' })
+    screen.queryByRole('listbox', { name: 'Hooks, skills and project files' })
   ).not.toBeInTheDocument();
   fireEvent.change(input, {
     target: { value: 'Read @home/m', selectionStart: 12 },
@@ -273,7 +273,7 @@ it('offers thinking controls for Ollama and saves the selected setting', async (
   const input = screen.getByRole('textbox', { name: 'Task for AI' });
   fireEvent.change(input, { target: { value: '/', selectionStart: 1 } });
   expect(
-    await screen.findByText(/No skills or project files available/)
+    await screen.findByText(/No hooks, skills or project files available/)
   ).toBeVisible();
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(screen.queryByText(/No skills or project files available/)).toBeNull();

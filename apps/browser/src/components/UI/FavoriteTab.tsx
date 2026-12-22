@@ -1,3 +1,4 @@
+import { activityDescription, type TabActivity } from './TabActivityRing';
 import type { CSSProperties, DragEventHandler } from 'react';
 import { Tooltip } from '@radix-ui/themes';
 import { LockKeyhole } from 'lucide-react';
@@ -8,8 +9,10 @@ import { FavoriteRemoveButton } from './FavoriteRemoveButton';
 import { ShowTabInGroupButton } from './ShowTabInGroupButton';
 
 /** A shortcut to an existing tab, using the shared favorite tile appearance. */
-export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview, style, onSelect, onContextMenu, onDragStart, onDragEnd, placement, dragging, isDragging, onRemove, onReveal }: {
+export function FavoriteTab({ tab, activity, aiLabel, selected, shown, marker, locked, hoverPreview, style, onSelect, onContextMenu, onDragStart, onDragEnd, placement, dragging, isDragging, onRemove, onReveal }: {
   tab: IApp;
+  activity?: TabActivity;
+  aiLabel?: string;
   selected: boolean;
   /** On screen beside the focused page. */
   shown?: boolean;
@@ -31,7 +34,7 @@ export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview
   const title = locked ? 'Locked group' : tab.customName || tab.name;
   return (
     <div className="favorite-row" data-reveal={!locked && !!onReveal || undefined}>
-    <Tooltip content={locked ? title : <>{title}{tabGroupLabel(tab) && <span className="tooltip-secondary">{tabGroupLabel(tab)}</span>}</>} open={dragging || (hoverPreview && !locked) ? false : undefined}
+    <Tooltip content={locked ? title : <>{title}{aiLabel && <span className="tooltip-secondary">{aiLabel}</span>}{tabGroupLabel(tab) && <span className="tooltip-secondary">{tabGroupLabel(tab)}</span>}</>} open={dragging || (hoverPreview && !locked) ? false : undefined}
       className="sidebar-tooltip favorite-tooltip" disableHoverableContent>
       <button
         type="button"
@@ -44,7 +47,7 @@ export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         data-tab-hover-id={hoverPreview && !locked ? tab.id : undefined}
-        aria-label={title}
+        aria-label={title} aria-describedby={activityDescription(activity)}
         data-shown={shown || undefined}
         aria-current={selected ? 'page' : undefined}
         style={style}
@@ -56,7 +59,7 @@ export function FavoriteTab({ tab, selected, shown, marker, locked, hoverPreview
           }
         }}
       >
-        {locked ? <LockKeyhole size={18} aria-hidden="true" /> : <TabIcon tab={tab} />}
+        {locked ? <LockKeyhole size={18} aria-hidden="true" /> : <TabIcon tab={tab} activity={activity} />}
         {!locked && marker && <span className="favorite-marker" aria-hidden="true">{marker}</span>}
         <span className="favorite-tab-title">{title}</span>
       </button>

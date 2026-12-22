@@ -62,31 +62,45 @@ setTimeout(() => finish(1), 220000).unref();
 app
   .whenReady()
   .then(async () => {
+    if (process.argv.includes('--require-extension-webauthn')) {
+      assert.equal(
+        app.isExtensionWebAuthnSupported?.(),
+        true,
+        'This check requires a patched extension WebAuthn runtime',
+      );
+    }
     const extensions = require(bundle);
-    const dir =
-      process.argv.find((arg) => arg.includes('/Extensions/' + id + '/')) ||
-      (await require('electron-chrome-web-store').downloadExtension(
-        id,
-        path.join(root, 'Extensions'),
-      ));
+    // Reopen the very same installed package and profile, even if the store
+    // updates between launches. A second download would overwrite the fixture.
+    const catalog = path.join(root, 'extensions.json');
+    const saved = restart && JSON.parse(fs.readFileSync(catalog, 'utf8'));
+    if (restart) assert.equal(saved[0]?.id, id);
+    const dir = restart
+      ? saved[0].path
+      : process.argv.find((arg) => arg.includes('/Extensions/' + id + '/')) ||
+        (await require('electron-chrome-web-store').downloadExtension(
+          id,
+          path.join(root, 'Extensions'),
+        ));
     const manifest = JSON.parse(
       fs.readFileSync(path.join(dir, 'manifest.json')),
     );
     console.log('Version', manifest.version);
-    fs.writeFileSync(
-      path.join(root, 'extensions.json'),
-      JSON.stringify([
-        {
-          id,
-          name: 'Trust Wallet',
-          path: dir,
-          enabled: true,
-          scope: 'all',
-          profiles: [],
-          excluded: [],
-        },
-      ]),
-    );
+    if (!restart)
+      fs.writeFileSync(
+        catalog,
+        JSON.stringify([
+          {
+            id,
+            name: 'Trust Wallet',
+            path: dir,
+            enabled: true,
+            scope: 'all',
+            profiles: [],
+            excluded: [],
+          },
+        ]),
+      );
     const owner = new BrowserWindow({ show: false });
     const target = session.fromPartition('persist:disposable-wallet');
     extensions.registerPasskeySession(target);
@@ -206,18 +220,26 @@ app
           `(async()=>{
       const available=await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
       try {
-        await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),
-          rp:{name:'Test only'},user:{id:new Uint8Array([1]),name:'Fixture',displayName:'Fixture'},
+        const created=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),
+          rp:{id:location.hostname,name:'Test only'},user:{id:new Uint8Array([1]),name:'Fixture',displayName:'Fixture'},
+          authenticatorSelection:{requireResidentKey:true,userVerification:'preferred'},
           pubKeyCredParams:[{type:'public-key',alg:-7}],timeout:3000}});
-        return {available,registration:'ok'};
+        const assertion=await navigator.credentials.get({publicKey:{
+          challenge:crypto.getRandomValues(new Uint8Array(32)),userVerification:'required',
+          allowCredentials:[{type:'public-key',id:created.rawId}],timeout:3000}});
+        return {available,registration:'ok',matched:created.id===assertion.id};
       } catch (err) {return {available,registration:err.name};}
     })()`,
         );
         console.log('Step extension WebAuthn', capability);
-        if (
-          process.platform === 'darwin' &&
-          capability.registration === 'SecurityError'
-        ) {
+        if (app.isExtensionWebAuthnSupported?.() === true) {
+          assert.deepEqual(capability, {
+            available: true,
+            registration: 'ok',
+            matched: true,
+          });
+        } else if (process.platform === 'darwin') {
+          assert.equal(capability.registration, 'SecurityError');
           assert.equal(
             capability.available,
             false,
@@ -345,36 +367,45 @@ app
     }
     await click(view, 'Reset wallet');
     await wait(1500);
-    const count = windows.length;
     await click(view, 'I understand, continue');
-    await wait(2600);
-    if (!page.isDestroyed())
-      console.log(
-        'Step reset',
-        windows.length - count,
-        await page.executeJavaScript(
-          `['Your wallet was reset', 'Try again', 'Create new wallet', 'I understand, continue', 'Unlock', 'Please try again'].filter(text=>document.body.innerText.includes(text))`,
-        ),
-      );
-    await until(
-      () =>
-        windows
-          .slice(count)
-          .some(
-            (w) =>
-              !w.isDestroyed() &&
-              w.webContents.getURL().startsWith(origin + 'home.html'),
-          ),
-      'reopen after reset',
-    );
-    await until(
-      () =>
-        run(
-          windows.at(-1),
-          "document.body.innerText.includes('Create new wallet')",
-        ),
-      'fresh onboarding',
-    );
+    // Trust Wallet can reload the existing extension page or create another
+    // one. The success criterion is a real, usable fresh onboarding screen.
+    const onboarding = async () => {
+      for (const win of [...windows].reverse()) {
+        if (
+          win.isDestroyed() ||
+          win.webContents.isDestroyed() ||
+          !win.webContents.getURL().startsWith(origin) ||
+          win.webContents.isLoadingMainFrame()
+        )
+          continue;
+        try {
+          if (
+            await run(
+              win,
+              "document.body.innerText.includes('Create new wallet') && !!document.querySelector('input[type=checkbox]')",
+            )
+          )
+            return true;
+        } catch {
+          // The extension may unload this document during the reset.
+        }
+      }
+      return false;
+    };
+    let automatic = false;
+    for (let i = 0; i < 120 && !automatic; i++) {
+      automatic = await onboarding();
+      if (!automatic) await wait(150);
+    }
+    if (!automatic) {
+      // Never repeat the destructive action. Test the vendor's documented
+      // reopen path separately and keep the missing auto-open visible.
+      console.log('WARN: wallet required reopening after reset');
+      await open(origin + manifest.action.default_popup);
+      await until(onboarding, 'fresh onboarding after reopening');
+    }
+    console.log('Step verified fresh onboarding');
     console.log(
       'PASS: disposable wallet setup, popup, lock, reload, unlock, reset and reopen',
     );

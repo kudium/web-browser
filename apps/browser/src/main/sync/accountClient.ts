@@ -1406,6 +1406,20 @@ export class AccountSyncClient {
     return { relayUrl: SYNC_ORIGIN, deviceId: body.deviceId, deviceToken };
   }
 
+  hookAccountId(){return this.saved.credential?.accountId}
+
+  async uploadHookImage(bytes: Buffer,signal: AbortSignal) {
+    const token=this.saved.credential?.token;
+    if(!token)throw Error('Sign in to Kudium first.');
+    const form=new FormData();
+    form.append('image',new Blob([new Uint8Array(bytes)],{type:'image/png'}),'preview.png');
+    const response=await fetch(SYNC_ORIGIN+'/api/hooks/images',{method:'POST',headers:{Authorization:'Bearer '+token},body:form,redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])});
+    if(!response.ok)throw Error('Screenshot upload failed ('+response.status+').');
+    const {key}=await response.json();
+    if(typeof key!=='string')throw Error('Invalid upload receipt.');
+    return key;
+  }
+
   async publishHook(data: unknown): Promise<{ id: string; version: number }> {
     const token = this.saved.credential?.token;
     if (!token)

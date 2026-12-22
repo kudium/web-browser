@@ -35,8 +35,9 @@ module.exports = async ({ main, evaluate, out }) => {
   const agent = new Client({ name: 'background-test', version: '1' }, { capabilities: {} });
   await agent.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
   dialog.showMessageBox = async () => ({ response: 1 });
+  const invoke = require('./ai-smoke-call.cjs')(agent);
   const call = async (name, args = {}) => {
-    const result = await agent.callTool({ name, arguments: args });
+    const result = await invoke(name, args);
     assert(!result.isError, `${name}: ${JSON.stringify(result.content).slice(0, 600)}`);
     const text = result.content.find((item) => item.type === 'text');
     try { return JSON.parse(text.text); } catch { return result.content; }
@@ -57,6 +58,31 @@ module.exports = async ({ main, evaluate, out }) => {
 
   await wait(300);
   await mine('start');
+  // A normal page can lose its native contents outside the discard flow.
+  const extensionDir = fs.mkdtempSync(path.join(out, 'loopback-extension-'));
+  fs.writeFileSync(path.join(extensionDir, 'manifest.json'), JSON.stringify({
+    name: 'Loopback test', version: '1', manifest_version: 3, action: {},
+    content_scripts: [{ matches: ['http://127.0.0.1/*', 'http://localhost/*'], js: ['local.js'], run_at: 'document_end' }],
+  }));
+  fs.writeFileSync(path.join(extensionDir, 'local.js'), 'document.documentElement.dataset.extension = chrome.runtime.id');
+  const extension = await page('mine').session.extensions.loadExtension(extensionDir);
+  await evaluate(main, `window.localContexts = {}; window.electron.browser.onState(state => {
+    if (state.extensionContext) window.localContexts[state.id] = state.extensionContext.tab;
+  }); undefined`);
+  const lost = await call('new_tab', { url: `${url}/lost` });
+  assert(lost.loaded);
+  const native = page('lost');
+  native.close();
+  await until(() => native.isDestroyed(), 'native tab destruction');
+  const local = await call('new_tab', { url: `${url}/trust-wallet` });
+  assert(local.loaded && page('trust-wallet'), 'A dead view must not block later tabs');
+  await until(async () => (await evaluate(main, `window.localContexts[${JSON.stringify(local.tabId)}]`)) === page('trust-wallet').id, 'extension toolbar targets the new native tab');
+  assert.equal(await page('trust-wallet').executeJavaScript('document.documentElement.dataset.extension'), extension.id);
+  const restored = await call('select_tab', { tabId: lost.tabId });
+  assert(restored.awake);
+  await until(() => page('lost') && !page('lost').isLoadingMainFrame(), 'lost tab reopens');
+  assert.equal(page('lost').session, page('mine').session);
+  await mine('native tab destruction');
   const created = await call('new_tab', { url: `${url}/research` });
   assert(created.loaded && created.url.endsWith('/research'), JSON.stringify(created));
   await mine('new tab');
@@ -93,6 +119,28 @@ module.exports = async ({ main, evaluate, out }) => {
   assert.deepEqual([...seen], [`${url}/mine`], 'No other page was ever shown');
   fs.writeFileSync(path.join(out, 'user-view.png'), (await main.capturePage()).toPNG());
 
+  const localhost = await call('new_tab', { url: `${url.replace('127.0.0.1', 'localhost')}/trust-wallet`, show: true });
+  assert(localhost.loaded);
+  await evaluate(main, `document.querySelector('[aria-label="Toggle address bar extensions"][aria-expanded="false"]')?.click(); undefined`);
+  await until(() => evaluate(main, `(() => {
+    const list = document.querySelector('.extension-toolbar browser-action-list');
+    const action = list?.shadowRoot?.getElementById(${JSON.stringify(extension.id)});
+    return !!action && action.getBoundingClientRect().width > 0 &&
+      list.tab === window.localContexts[${JSON.stringify(localhost.tabId)}];
+  })()`), 'localhost shows the extension action for the focused tab');
+  const [originalWidth, originalHeight] = main.getSize();
+  main.setSize(800, originalHeight);
+  await until(() => evaluate(main, `(() => {
+    const button = document.querySelector('.extension-toolbar button[aria-label="Extensions"]');
+    if (!button || button.closest('.address-bar').clientWidth > 520) return false;
+    const r = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })()`), 'narrow page headers keep Extensions clickable');
+  await evaluate(main, `document.querySelector('.extension-toolbar button[aria-label="Extensions"]').click(); undefined`);
+  await until(() => evaluate(main, `document.querySelector('.extension-picker browser-action-list')?.tab === window.localContexts[${JSON.stringify(localhost.tabId)}]`), 'the picker targets the same native tab');
+  main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  main.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  main.setSize(originalWidth, originalHeight);
   await call('select_tab', { tabId: 'asleep', show: true });
   await until(() => views().join() === `${url}/asleep`, 'an explicit request shows the tab');
   const shown = await call('new_tab', { url: `${url}/shown`, show: true });

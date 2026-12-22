@@ -21,6 +21,7 @@ import { nativeMenuLabels } from '../browser/menuLabels';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
 import { showBrowserDialog } from './dialogs';
 import { watchIPCRequest } from './ipcRequestBinding';
+import { initializeExtensionRules } from './extensionFiltering';
 import { prepareExtensionPackage } from './extensionPackage';
 import { configureExtensionStoreCompatibility } from './extensionStoreCompatibility';
 import { attachExtensionSidePanels, openExtensionSidePanel } from './extensionSidePanels';
@@ -463,6 +464,15 @@ export function releaseExtensionOwner(owner: BrowserWindow) {
     }
   }
 }
+// Electron gives a document its protocol handlers at navigation time.
+// Register once for the workspace, before any tab profiles are initialized.
+let iconProtocolReady = false;
+export function registerExtensionIconProtocol() {
+  if (iconProtocolReady) return;
+  ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
+  iconProtocolReady = true;
+}
+
 export async function applyExtensions(
   browserSession: Session,
   profileId: string,
@@ -484,7 +494,6 @@ export async function applyExtensions(
     Object.assign(existing.handlers, callbacks);
     return existing.ready;
   }
-  ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
   const handlers = { ...callbacks };
   configureSharedExtensionStorageSession(browserSession);
   const api = new ElectronChromeExtensions({
@@ -864,6 +873,10 @@ export function configureExtensionStore(
                 throw new Error('Loaded extension identity changed.');
               }
               request.assert();
+              if (!original) {
+                await initializeExtensionRules(profile.session, extension, request.assert);
+                request.assert();
+              }
               failures.delete(`${profile.id}:${id}`);
             }
           }

@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.66', date: '2026-12-22', title: 'Control a phone from the Devices panel',
+    highlights: [
+      ['Find your devices', 'Enable Devices in Preferences to see connected phones, iOS simulators and Android emulators together. Start a virtual device or open a running one. Kudium remembers your last choice.'],
+      ['Make room for the screen', 'Choose a 3D frame or a flat preview. Controls sit beside the screen, and permission requests float over it without moving the preview.'],
+      ['Work with an assistant', 'Let AI inspect and navigate an app while you watch. You can approve a single request or remember specific actions for that app during the session. Take over to stop AI control.'],
+      ['Keep your panel in place', 'Switch tabs without incoming hook output replacing the panel you selected.'],
+      ['Check local sites', 'Use extensions on localhost and loopback pages where you have granted site access.'],
+    ],
+  },
+  {
     version: '1.0.65', date: '2026-12-21', title: 'Fewer unexpected reloads',
     highlights: [
       ['Stay on the page you opened', 'Kudium avoids replaying old addresses when a search page changes its URL, a detached tab saves its state or you navigate while a tab is starting up.'],

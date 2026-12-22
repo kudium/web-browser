@@ -1,3 +1,4 @@
+import {DeviceSettings} from '../../UI/DevicesPanel';
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
 import { AutoCollapseGroupSetting } from '../../UI/AutoCollapseGroupSetting';
 import { QuickTabCloseSetting } from '../../UI/QuickTabCloseSetting';
@@ -32,6 +33,7 @@ import {
   Code2,
   Info,
   ArrowDownToLine,
+  Smartphone,
   Database,
 } from 'lucide-react';
 import { AppManager } from '../../../utils/AppManager';
@@ -61,6 +63,7 @@ import { StorageSettings } from './StorageSettings';
 
 // Add a navigation entry here and preference controls in browser/preferences.ts.
 const sections = [
+  { id: 'devices', title: 'Devices', icon: Smartphone, description: 'Connect your phone and review access for Kudium AI and external assistants.' },
   { id: 'storage', title: 'Storage', icon: Database, description: 'Manage Kudium Workspace, AI downloads, browser profiles and website storage.' },
   {id: 'routing', title: 'Link routing', icon: Globe, description: 'Open links from other apps in a chosen Space or group login.'},
   {
@@ -211,6 +214,7 @@ const sectionOrder = [
   'shortcuts',
   'downloads',
   'privacy',
+  'devices',
   'storage',
   'extensions',
   'languages',
@@ -491,6 +495,7 @@ export function Settings() {
                 {item.description}
               </PreferenceHint>
             </header>
+            {item.id === 'devices' && <DeviceSettings />}
             {item.id === 'hooks' && <HooksSettings />}
             {item.id === 'storage' && (filter ? <Button variant="soft" onClick={() => { setSection('storage'); setQuery(''); }}>Manage storage</Button> : <StorageSettings profiles={(info?.profiles || []).filter(profile => profile.persistent !== false)}/>)}
             {item.id === 'routing' && <LinkRoutingSettings rules={preferences.linkRoutingRules || []} busy={busy} save={async linkRoutingRules => save({linkRoutingRules})} />}

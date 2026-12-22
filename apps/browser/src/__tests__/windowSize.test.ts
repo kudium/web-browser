@@ -21,6 +21,7 @@ function makeWindow() {
     isDestroyed: (): boolean => false,
     isMinimized: (): boolean => false,
     isFullScreen: (): boolean => false,
+    isSimpleFullScreen: (): boolean => false,
     isMaximized: (): boolean => false,
     getNormalBounds: () => ({ x: 0, y: 0, width: 1000, height: 800 }),
   });
@@ -59,7 +60,7 @@ test('remembers maximization with the normal size, fitting a smaller display', (
   });
 });
 
-test.each(['isMinimized', 'isFullScreen'] as const)(
+test.each(['isMinimized', 'isFullScreen', ...(process.platform === 'darwin' ? ['isSimpleFullScreen' as const] : [])] as const)(
   '%s does not replace the last saved normal size',
   (state) => {
     const window = makeWindow();

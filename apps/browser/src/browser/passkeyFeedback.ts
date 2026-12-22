@@ -9,14 +9,17 @@ export interface PasskeyFailureReport {
   /** A password manager attached to this page, then removed itself. */
   detached: boolean;
   timeout?: number;
+  /** Ask before starting a native sign-in that may wait indefinitely. */
+  choose?: boolean;
   /** Chromium is waiting for a security key while the sheet is open. */
   roaming?: boolean;
   /** Present only when a phone may answer this request. */
   request?: Record<string, unknown>;
 }
 
-/** Either a phone's answer, or nothing: the website gets its original error. */
+/** A native choice continues the original browser request unchanged. */
 export type PasskeyAnswer =
+  | 'native'
   | { credential: Record<string, any>; error?: undefined }
   | { error: 'InvalidStateError'; credential?: undefined }
   | undefined;
@@ -251,7 +254,16 @@ export function adaptPasskeyRequests(
           );
         }
 
+        // Never turn silent or immediate requests into an interactive sheet.
+        if (operation === 'get' && phones === 'kudium' && (
+          options.mediation === 'silent' || options.mediation === 'immediate' ||
+          publicKey.extensions?.appid || publicKey.extensions?.prf ||
+          publicKey.extensions?.largeBlob ||
+          (document as any).featurePolicy?.allowsFeature('publickey-credentials-get') === false
+        )) return Reflect.apply(original, this, args);
+
         let remote = false;
+        let phoneEligible = false;
         let roaming = false;
         if (phones !== 'system') {
           try {
@@ -262,6 +274,7 @@ export function adaptPasskeyRequests(
               );
               const phone = (name: string) =>
                 name === 'hybrid' || name === 'cable';
+              phoneEligible = !lists.length || lists.some(names => !names.length || names.some(phone));
               const elsewhere =
                 lists.length > 0 &&
                 lists.every(
@@ -284,6 +297,8 @@ export function adaptPasskeyRequests(
         const request = phoneRequest(operation, publicKey);
         // Without another choice, Chromium's own wait for a key is enough.
         if (!request) roaming = false;
+        const choose = operation === 'get' && !!request && phoneEligible &&
+          (remote || publicKey.hints?.[0] !== 'security-key');
         const credProps = publicKey.extensions?.credProps === true;
         const explicit = navigator.userActivation.isActive;
         const started = performance.now();
@@ -318,12 +333,14 @@ export function adaptPasskeyRequests(
             answer = await ask({
               ...report(error),
               hold: true,
-              ...(roaming && { roaming }),
+              ...(choose ? { choose: true } : roaming && { roaming }),
               ...(request && { request }),
             });
           } catch {
+            if (choose) return 'native' as const;
             // The website still gets its original error.
           }
+          if (answer === 'native') return choose ? answer : undefined;
           if (answer?.error)
             throw new DOMException(
               'The authenticator was previously registered.',
@@ -339,6 +356,21 @@ export function adaptPasskeyRequests(
             'The operation either timed out or was not allowed.',
             'NotAllowedError',
           );
+
+        if (choose && !signal?.aborted) {
+          // Do not start a competing native prompt while the QR code is open.
+          let choice;
+          try {
+            choice = await Promise.race([answered('NotAllowedError'), untilAborted()]);
+          } finally {
+            settled = true;
+            release(id);
+          }
+          if (signal?.aborted) throw signal.reason;
+          if (choice === 'native') return Reflect.apply(original, this, args);
+          if (!choice) throw refused();
+          return choice;
+        }
 
         if (roaming && !signal?.aborted) {
           // A security key and a phone are both possible. The first one wins.

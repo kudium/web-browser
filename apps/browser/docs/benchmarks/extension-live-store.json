@@ -1,20 +1,32 @@
 {
   "runtime": {
-    "electron": "45.3.2",
-    "chromium": "156.0.8078.100",
+    "electron": "45.5.0",
+    "chromium": "156.0.8078.109",
     "platform": "darwin",
     "arch": "arm64"
   },
   "extension": {
     "id": "ddkjiahejlhfcafbddmgiahcphecmpfh",
     "name": "uBlock Origin Lite",
-    "version": "2026.1116.1650",
+    "version": "2026.1218.1630",
     "manifestName": "__MSG_extName__",
     "reviewedName": "uBlock Origin Lite"
   },
+  "secondExtension": {
+    "id": "bgnkhhnnamicmpeenaelnjfhikgbkllg",
+    "name": "AdGuard AdBlocker",
+    "version": "5.6.3.23",
+    "lists": [
+      "ruleset_10",
+      "ruleset_2"
+    ]
+  },
   "verified": [
+    "AdGuard worker and tab-specific ImageData action icons",
+    "AdGuard alone, both filters together, uBlock Lite after disabling AdGuard",
     "live store install action",
-    "actual native DNR filtering with enabled static rules and regular/private unblocked controls",
+    "uBlock Lite filtering with production request listeners, built-in blocking off, and regular/private controls",
+    "ordinary requests, trusted-site exceptions and session blocks",
     "uBlock worker startup and shared browser/chrome APIs",
     "remote CRX download",
     "selected profile install",
@@ -24,7 +36,7 @@
     "reload and selected-profile removal"
   ],
   "workerErrors": [],
-  "installVia": "extensions-menu",
+  "installVia": "store-button",
   "removeVia": "store-button",
   "contentBlocking": [
     {
@@ -43,7 +55,7 @@
       "result": {
         "ok": true,
         "text": "controlled tracker fixture",
-        "url": "http://ad.doubleclick.net:53889/advertising.js?profile=b",
+        "url": "http://ad.doubleclick.net:51198/advertising.js?profile=b",
         "redirected": false
       },
       "failures": [],
@@ -54,7 +66,7 @@
       "result": {
         "ok": true,
         "text": "controlled tracker fixture",
-        "url": "http://ad.doubleclick.net:53889/advertising.js?profile=private",
+        "url": "http://ad.doubleclick.net:51198/advertising.js?profile=private",
         "redirected": false
       },
       "failures": [],
@@ -71,11 +83,16 @@
   ],
   "scope": "Live uBlock installation, worker, native DNR filtering and isolated storage; controlled permission review and disposable profiles. Native messaging and real account autofill are not tested.",
   "sourceHashes": {
-    "src/main/extensions.ts": "7658a93ef56a329cf80fd90c91dbdbadccc86ac923861bc796d3a2fa6bc7eb79",
-    "src/main/extensionPackage.ts": "c0d64110af8f0c40145fe905d3343c31920551f0caada0ee707db97f6f673fa7",
+    "src/main/extensions.ts": "79f147e081ada8db3baea7b0b2d690ceb269b90245dc8636dbc985860a3b4fe1",
+    "src/main/extensionPackage.ts": "75fe3b29e4b8d73dc070e21a347edc436509c2819ac6a8a6de187087cc038df0",
     "src/main/extensionStoreCompatibility.ts": "367ee69906fd11f7a965930840a648f25d94a95acb3e51f07e093c4a376ae580",
+    ".erb/scripts/patch-extension-actions.cjs": "f269b42428be649230faa3293e587d90eb765ad403bfba7d4c74cae38033529f",
+    "src/main/extensionFiltering.ts": "fc97b4857a0a0b684d1fc73db06a05d5bb7dff656212d918ce6f571891830ff2",
+    "src/main/extensionRuleActions.ts": "b8f1ba56cb0f535bab7603b635b379847a989acc6668d104924961ab890b4479",
+    "src/main/extensionHostPermissions.ts": "d5eb150004c2f1948e70802236279dda341ea7450cd1904e955c668c774b5aad",
+    "src/main/sharedExtensionStorage.ts": "444f74f32113d43a5f9558bd57ec8daca4ebca7e97574f1113b939f32abf7fe5",
     "src/main/requestHeaderRules.ts": "f822b154a0faeab251f99a6f30748c94046a26b74f2b490ee49fc9184233f286",
-    "src/main/advancedPreferences.ts": "28a31f7b1307c94895fd1b5ef6b5709db35d6f1cda63d080a2276ab8a1793fc6",
-    ".erb/scripts/extensions-smoke.cjs": "527aef390cac3f59edce643c39dd4bdd8487c51318d27ab9dbbc7b90301d9e08"
+    "src/main/advancedPreferences.ts": "c57de7c2f9b07f9d6495a3f9faff7186c5cffb3280a0d2402b170c8957c15960",
+    ".erb/scripts/extensions-smoke.cjs": "433d782799d9ea01db003773d9ade23d2ee23b8eb627f010505152b8821085c2"
   }
 }

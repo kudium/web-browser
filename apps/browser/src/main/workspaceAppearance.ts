@@ -30,10 +30,10 @@ function approve(value: WorkspaceVisuals) {
   fs.renameSync(`${grantFile}.tmp`, grantFile);
 }
 /** Compile once into validated persistent output; source never runs on page navigation/startup. */
-export async function compileWorkspaceHook(owner: BrowserWindow, source: unknown, alreadyReviewed = false) {
+export async function compileWorkspaceHook(owner: BrowserWindow, source: unknown, alreadyReviewed = false, reviewDialog = showBrowserDialog) {
   if (typeof source !== 'string' || !source.trim() || source.length > 200000) throw new Error('Use a workspace hook up to 200,000 characters.');
   if (!alreadyReviewed) {
-    const answer = await showBrowserDialog(owner, { message: 'Apply workspace hook?', detail: 'This hook can style browser surfaces and create isolated decorations. It cannot access your webpages or browser credentials.',
+    const answer = await reviewDialog(owner, { message: 'Apply workspace hook?', detail: 'This hook can style browser surfaces and create isolated decorations. It cannot access your webpages or browser credentials.',
       technicalDetail: source, technicalDetailLabel: 'Hook source', buttons: ['Cancel', 'Apply'], cancelId: 0, defaultId: 0 });
     if (answer.response !== 1) throw new Error('Workspace hook was not applied.');
   }
@@ -91,7 +91,7 @@ export function workspaceSourceReviewed(source: string) {
   const visual = outputs[sourceDigest(source)];
   return !!visual && approved(visual);
 }
-export async function prepareConfiguredWorkspaceHooks(owner: BrowserWindow, config: GlobalHookConfig, reviewedSource?: string) {
+export async function prepareConfiguredWorkspaceHooks(owner: BrowserWindow, config: GlobalHookConfig, reviewedSource?: string, reviewDialog = showBrowserDialog) {
   const active = config.enabled ? config.hooks.filter(hook => hook.enabled && hook.workspace?.trim()) : [];
   if (!active.length) return;
   loadOutputs();
@@ -99,7 +99,7 @@ export async function prepareConfiguredWorkspaceHooks(owner: BrowserWindow, conf
   const next = { ...outputs };
   for (const hook of active) {
     const hash = sourceDigest(hook.workspace!);
-    if (!next[hash]) next[hash] = await compileWorkspaceHook(owner, hook.workspace, hook.workspace === reviewedSource);
+    if (!next[hash]) next[hash] = await compileWorkspaceHook(owner, hook.workspace, hook.workspace === reviewedSource, reviewDialog);
   }
   validateWorkspaceVisuals({ appearances: [], decorations: active.flatMap(hook => next[sourceDigest(hook.workspace!)].decorations) });
   if (JSON.stringify(next) === JSON.stringify(outputs)) return;

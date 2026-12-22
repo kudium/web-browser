@@ -107,7 +107,7 @@ function fixture(config = { enabled: false, hooks: [hook] }) {
   );
   const review = jest.fn(async (..._args: any[]) => {}),
     check = jest.fn();
-  const service = new AIHookAuthoring({} as any, review);
+  const service = new AIHookAuthoring({} as any, review, jest.fn());
   const signal = new AbortController().signal;
   return {
     service,
@@ -506,7 +506,7 @@ it('reviews workspace source once and sends exactly that reviewed source to prep
   expect(review).toHaveBeenCalledTimes(1);
   expect(review.mock.calls[0][2]).toContain('workspace');
   expect(review.mock.calls[0][2]).toContain(source);
-  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ enabled: true }), source);
+  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ enabled: true }), source, expect.any(Function));
   const latest = await execute('read_global_hooks', {});
   await expect(execute('save_global_hook', { hook: { ...hook, workspace: source }, expectedHash: latest.expectedHash, reason: 'Group workspace' })).rejects.toThrow('browser hook scope');
 });
@@ -518,5 +518,5 @@ it('keeps full source review for workspace code whose previous source was not ap
   const { execute } = fixture({ enabled: true, hooks: [existing] });
   const state = await execute('read_global_hooks', { hookScope: 'browser' }, null);
   await execute('save_global_hook', { hookScope: 'browser', hook: { ...existing, workspace: oldSource + '\n// changed' }, expectedHash: state.expectedHash, reason: 'Update an imported workspace hook' }, null);
-  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined);
+  expect(prepareConfiguredWorkspaceHooks).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, expect.any(Function));
 });

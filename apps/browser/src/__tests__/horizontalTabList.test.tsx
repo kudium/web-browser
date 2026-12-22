@@ -100,3 +100,18 @@ it('refreshes bounded drag gaps after scrolling without covering tab controls', 
     expect(gap.style.width).toBe('100px');
   });
 });
+
+it('does not remeasure every tab when only favicon activity changes', () => {
+  const strip = (ai: boolean) => (
+    <HorizontalTabList mode="scroll" tabs={tabs.map(tab => ({...tab, activity: ai ? 'ai' : undefined}))} onSelect={() => {}}>
+      <div className="horizontal-tab" />
+      <div className="horizontal-tab" data-left="100" />
+    </HorizontalTabList>
+  );
+  const view = render(strip(false));
+  const rect = HTMLElement.prototype.getBoundingClientRect as jest.Mock;
+  expect(rect).toHaveBeenCalled();
+  rect.mockClear();
+  view.rerender(strip(true));
+  expect(rect).not.toHaveBeenCalled();
+});

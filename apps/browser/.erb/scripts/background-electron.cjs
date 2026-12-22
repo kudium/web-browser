@@ -16,11 +16,12 @@ if (!process.versions.electron) {
   exports.background = (env = process.env) =>
     env.KUDIUM_SMOKE_FOREGROUND ? [] : ['-r', __filename];
   exports.runElectron = (script, args = [], options = {}) => {
+    const { executable, ...spawnOptions } = options;
     const env = { ...process.env, ...options.env };
     delete env.ELECTRON_RUN_AS_NODE;
     const background = env.KUDIUM_SMOKE_FOREGROUND ? [] : ['-r', __filename];
     return spawnSync(
-      require('electron'),
+      executable || require('electron'),
       [...background, path.resolve(__dirname, script), ...args],
       {
         cwd: path.resolve(__dirname, '../..'),
@@ -28,7 +29,7 @@ if (!process.versions.electron) {
         // Electron stays open when a script fails to load.
         timeout: 300000,
         killSignal: 'SIGKILL',
-        ...options,
+        ...spawnOptions,
         env,
       },
     );

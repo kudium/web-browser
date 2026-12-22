@@ -49,6 +49,7 @@ interface ManagedPage {
   owner?: BrowserWindow;
   stopTheme?: () => void;
   osSubscriptions?: Map<string,()=>void>;
+  live?: {saving?:boolean;id:string; draft?:import('../browser/siteDeveloper').SiteHook; url:string;end:()=>void};
   previewConfig?: (url: string) => SiteDeveloperConfig;
   profile: string;
   publish: () => void;
@@ -57,6 +58,7 @@ interface ManagedPage {
   scriptHash?: string;
   outputs?: number[];
   panelOutputs?: number[];
+  requestedPanel?: { hookId:string; url:string; until:number };
   idleOutputs?: number[];
   origin?: string;
   controls: number[];
@@ -67,9 +69,58 @@ interface ManagedPage {
 }
 const pages = new Map<WebContents, ManagedPage>();
 function pageConfig(page: ManagedPage, url: string) {
+  const live=page.live;
+  if(live?.draft && live.url===url){
+    const base=effectiveHookConfig(page.profile,url);
+    return {...base,enabled:true,hooks:[...(base.hooks||[]).filter(h=>h.id!==live.id),live.draft]};
+  }
   return page.previewConfig
     ? page.previewConfig(url)
     : effectiveHookConfig(page.profile, url);
+}
+// Keep the navigation token and unrelated hook instances alive during an edit.
+export function liveHookRuntime(contents:WebContents,id:string,end:()=>void){
+ const page=pages.get(contents);
+ const url=contents.getURL(), origin=siteOrigin(url);
+ if(!page||page.previewConfig||page.live||!origin)throw Error('This tab cannot start another hook preview.');
+ const live:NonNullable<ManagedPage['live']>={id,url,end};
+ page.live=live;
+ let original=effectiveHookConfig(page.profile,url).hooks?.find(h=>h.id===id);
+ const change=(draft?:typeof original)=>{
+   if(page.live!==live||contents.isDestroyed()||contents.getURL()!==url)throw Error('Preview ended.');
+   const previous=live.draft||original;
+   if(!draft&&!live.draft)return;
+   live.draft=draft;
+   const hook=draft||original;
+   const cssOnly=!!page.token && (previous?.after||'')===(hook?.after||'');
+   if(!cssOnly)removeHookPanels(contents,id);
+   if(page.token){
+     page.scriptHash=hookScriptHash(pageConfig(page,url));
+     const state = page.states.get(origin);
+     if (state) {
+       state.hookStatuses ||= {};
+       if (hook) state.hookStatuses[id] = 'running';
+       else delete state.hookStatuses[id];
+     }
+     contents.send('site-developer-live',{token:page.token,id,hook,cssOnly});
+   }else if(draft)contents.send('site-developer-start-hook',id,true);
+   page.publish();
+ };
+ return {change, commit:(write:()=>void)=>{
+   if(page.live!==live)throw Error('Preview ended.');
+   live.saving=true;
+   try{write()}finally{live.saving=false}
+   live.draft=undefined;
+   const saved=pageConfig(page,url);
+   original=saved.hooks?.find(h=>h.id===id);
+   page.scriptHash=hookScriptHash(saved);
+   page.publish();
+ }, close:(keep=false)=>{
+   if(page.live!==live)return;
+   if(!keep&&!contents.isDestroyed()&&contents.getURL()===url)change();
+   page.live=undefined;
+   if(keep)page.scriptHash=hookScriptHash(pageConfig(page,url));
+ }};
 }
 const developerChanges = new EventEmitter();
 export function onDeveloperStateChanged(
@@ -138,6 +189,7 @@ export function rerunDeveloperHook(contents: WebContents, origin: string, hookId
   state.status = 'running';
   page.states.set(origin, state);
   page.publish();
+  page.requestedPanel = { hookId, url: contents.getURL(), until: Date.now() + 10000 };
   contents.send(page.token ? 'site-developer-rerun' : 'site-developer-start-hook', hookId);
 }
 
@@ -156,6 +208,7 @@ function refreshPagePanels(contents: WebContents, url: string) {
 export function resetDeveloperState(contents: WebContents, origin: string) {
   const page = pages.get(contents);
   if (!page) return;
+  if(page.live){const {end}=page.live;page.live=undefined;end()}
   page.osSubscriptions?.forEach(stop=>stop());page.osSubscriptions?.clear();
   removeHookPanels(contents);removeHookVisuals(contents);
   removeSuggestions(contents);
@@ -239,6 +292,8 @@ export function registerDeveloperPage(
     pages.delete(contents);
   });
   contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+    const managed=pages.get(contents);
+    if(mainFrame&&managed?.live)managed.live.end();
     if (mainFrame && !inPlace) {refreshPagePanels(contents, url);removeHookVisuals(contents);removeSuggestions(contents);}
   });
   contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
@@ -249,7 +304,7 @@ export function registerDeveloperPage(
   onSiteSettingsChanged((changedProfile, origin) => {
     pages.forEach((page, ownedContents) => {
       if (
-        page.profile !== changedProfile ||
+        page.live?.saving || page.profile !== changedProfile ||
         page.origin !== origin ||
         !page.token
       )
@@ -279,8 +334,10 @@ export function registerDeveloperPage(
   getGroupLocks().subscribe(() => {
     pages.forEach((page, ownedContents) => {
       const identity = page.scope();
-      if (identity && page.origin && getGroupLocks().locked(identity.groupId))
-        resetDeveloperState(ownedContents, page.origin);
+      if (identity && getGroupLocks().locked(identity.groupId)) {
+        if (page.origin) resetDeveloperState(ownedContents, page.origin);
+        else page.live?.end();
+      }
     });
   });
   ipcMain.handle('site-developer-output', (event, request: unknown) => {
@@ -326,6 +383,7 @@ export function registerDeveloperPage(
           );
     if (data.hookId !== undefined && !hook)
       throw new Error('Hook is no longer enabled.');
+    if(page.live?.draft && data.hookId===page.live.id && !['panel','panel-close','panel-response','panel-dispose','panel-state-load'].includes(String(data.kind)))throw Error('Save the hook before using persistent outputs or page controls.');
     if (['page-idle-state','page-idle-reload','page-idle-cancel'].includes(String(data.kind))) {
       const options = pageIdleOptions(data.input);
       if (data.kind === 'page-idle-cancel') {
@@ -437,7 +495,11 @@ export function registerDeveloperPage(
         if(data.kind==='decoration-remove'&&(typeof data.input!=='string'||!data.input))throw new Error('Provide a decoration id.');
         return removeHookVisuals(event.sender,hook?.id||'',data.kind==='appearance-reset'?'appearance':'decoration',data.kind==='decoration-remove'?data.input as string:undefined);
       }
-      return data.kind === 'panel' ? showHookPanel(binding,data.input) : closeHookPanel(binding,data.input);
+      if (data.kind !== 'panel') return closeHookPanel(binding,data.input);
+      const requested = page.requestedPanel;
+      const manual = !!requested && requested.hookId === binding.hookId &&
+        requested.url === event.sender.getURL() && requested.until > now;
+      return showHookPanel(binding, data.input, manual ? () => { page.requestedPanel = undefined; } : undefined);
     }
     if (['os-power','os-appearance','os-locale'].includes(String(data.kind))) {
       page.outputs!.push(now);
@@ -540,6 +602,7 @@ export function registerDeveloperPage(
   });
   ipcMain.handle('site-developer-notify', async (event, request: unknown) => {
     const page = pages.get(event.sender);
+    if(page?.live?.draft && (request as any)?.hookId===page.live.id)throw Error('Notifications are disabled while previewing.');
     const data = request as { token?: unknown; key?: unknown; text?: unknown };
     const identity = page?.scope();
     const origin = siteOrigin(event.senderFrame?.url || '');
@@ -625,6 +688,7 @@ export function registerDeveloperPage(
       (identity && getGroupLocks().locked(identity.groupId)) ||
       !config?.enabled
     ) {
+      page.token=undefined;page.scriptHash=undefined;
       removeHookPanels(event.sender);
       event.returnValue = null;
       return;
@@ -701,6 +765,7 @@ export function registerDeveloperPage(
     }
     page.events.push(Date.now());
     if (kind === 'success' || kind === 'idle') finishHookPanelRefresh(event.sender);
+    if(page.live?.draft && hookId===page.live.id && kind==='control')return;
     if (kind === 'control') {
       if (!['reload', 'back', 'forward', 'stop'].includes(value)) return;
       page.controls = page.controls.filter((time) => Date.now() - time < 10000);
@@ -735,7 +800,7 @@ export function registerDeveloperPage(
         String(kind)
       )
     ) {
-      if (kind === 'hook-success' && !page.previewConfig) {
+      if (kind === 'hook-success' && !page.previewConfig && page.live?.id!==value) {
         try {
           const hook = value
             ? state.config.hooks?.find(
@@ -753,7 +818,7 @@ export function registerDeveloperPage(
       }
       if (kind === 'hook-success') {
         const id = value;
-        if (id === '' || state.config.hooks?.some((hook) => hook.id === id)) {
+        if (id === '' || page.live?.id===id || state.config.hooks?.some((hook) => hook.id === id)) {
           state.hookStatuses ||= {};
           if (state.hookStatuses[id] !== 'error') state.hookStatuses[id] = 'success';
         }
@@ -768,7 +833,7 @@ export function registerDeveloperPage(
               (entry) => entry.id === hookId && entry.enabled
             )
           : undefined;
-      if (kind === 'error' || kind === 'success') {
+      if ((kind === 'error' || kind === 'success') && !page.live?.draft) {
         const identity = page.scope();
         if (identity && !getGroupLocks().locked(identity.groupId)) {
           try {

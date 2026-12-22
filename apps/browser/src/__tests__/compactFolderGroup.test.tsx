@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import ts from 'typescript';
+import { tabTooltip } from '../utils/tabTooltip';
 import { GroupIcon } from '../components/UI/GroupIcon';
 import { SidebarFolderLabel } from '../components/UI/SidebarFolderLabel';
 import { TabIcon } from '../components/UI/TabIcon';
@@ -25,7 +26,7 @@ const tree = ts.createSourceFile(
 );
 const declarations: string[] = [];
 function visit(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && ['renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
+  if (ts.isVariableDeclaration(node) && ['tabActivity', 'aiHoverLabel', 'renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
     declarations.push(`const ${node.getText(tree)};`);
   ts.forEachChild(node, visit);
 }
@@ -66,6 +67,8 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   const context = vm.createContext({
     React,
     compact: true,
+    SpaceManager: { activeId: () => 'default' },
+    active: { id: 'default' },
     groupView: false,
     section: 'group',
     chooseSystem: jest.fn(),
@@ -75,7 +78,10 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     FolderTabBranch,
     folderTabBranches,
     nestedLinkTabs: true,
-    states: {},
+    states: { one: { loading: true } },
+    useCallback: (callback: unknown) => callback,
+    activeAI: new Map([['one','AI working: Atlas']]),
+    aiAttention: undefined,
     ContextMenu: { Root: passthrough, Trigger: passthrough },
     ChevronDown: icon,
     Terminal: icon,
@@ -95,6 +101,8 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     groupAccess: { protected: [] },
     appList: tabs,
     selected: item,
+    selectedGroup: item,
+    chooseSection: jest.fn(),
     focusedTab: item,
     groupExpansion: {
       isExpanded: (tab: any) => !tab.sessionChromeCollapsed,
@@ -104,6 +112,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     rapidRename: { record: jest.fn(), consume: jest.fn(() => false) },
     tabDisplayMode: 'horizontal-only',
     hoverTabPreviews: true,
+    tabTooltip,
     preview,
     tabsForPreview: () => tabs,
     closePreview: preview.close,
@@ -181,11 +190,25 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   expect(view.container.querySelector('.compact-group-stack')).toBeNull();
   expect(view.container.querySelector('.sidebar-group-content')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Work' }));
-  expect(select).toHaveBeenCalledWith(item);
+  expect(context.chooseSection).toHaveBeenCalledWith({ groupId: item.sessionId });
   expect(expand).not.toHaveBeenCalled();
   view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
   expect(view.container.querySelectorAll('.sidebar-group-tab')).toHaveLength(2);
+  expect(view.container.querySelectorAll('.tab-activity-ring[data-activity="ai"]')).toHaveLength(1);
   expect(view.container.querySelector('.sidebar-app-row')).toBeNull();
+  context.hoverTabPreviews = false;
+  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  const first = view.container.querySelector('[data-sidebar-tab-id="one"]');
+  expect(first?.getAttribute('title')).toContain('AI working: Atlas');
+  expect(view.container.querySelector('[data-sidebar-tab-id="two"]')?.getAttribute('title')).not.toContain('Atlas');
+  context.aiAttention = 'one';
+  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  expect(view.container.querySelector('.tab-activity-ring')).toHaveAttribute('data-activity', 'attention');
+  expect(first?.getAttribute('title')).not.toContain('Atlas');
+  context.aiAttention = undefined;
+  context.activeAI.clear();
+  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  expect(view.container.querySelector('.tab-activity-ring')).toHaveAttribute('data-activity', 'loading');
   context.lockedGroup = () => true;
   view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
   expect(view.container).toBeEmptyDOMElement();

@@ -24,6 +24,7 @@ function Fixture({
   allowed = true,
   scope = 'one',
   available = true,
+  agent = '',
 } = {}) {
   return (
     <Theme>
@@ -42,6 +43,7 @@ function Fixture({
           states={{}}
           thumbnails={{ a: thumbnail }}
           isAllowed={() => allowed}
+          aiLabelFor={() => agent || undefined}
         />
       </div>
     </Theme>
@@ -116,5 +118,19 @@ test('blocked, removed and locked tabs never reveal previews; disabling clears a
   fireEvent.pointerOver(screen.getByText('Vertical'));
   view.rerender(<Fixture enabled={false} />);
   wait();
+  expect(document.querySelector('.tab-hover-preview')).toBeNull();
+});
+
+test('an open preview follows the active agents and hides on lock', () => {
+  const view = render(<Fixture agent="AI working: Atlas, Nova" />);
+  fireEvent.pointerOver(screen.getByText('Horizontal'));
+  wait();
+  expect(screen.getByText('AI working: Atlas, Nova')).toBeTruthy();
+  view.rerender(<Fixture agent="AI working: Atlas" />);
+  expect(screen.queryByText(/Nova/)).toBeNull();
+  expect(screen.getByText('AI working: Atlas')).toBeTruthy();
+  view.rerender(<Fixture />);
+  expect(screen.queryByText(/AI working/)).toBeNull();
+  view.rerender(<Fixture agent="AI working: Atlas" allowed={false} />);
   expect(document.querySelector('.tab-hover-preview')).toBeNull();
 });

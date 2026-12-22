@@ -1,6 +1,6 @@
 /** Optional reply metadata stays inert until the user chooses a follow-up. */
 export const AI_SUGGESTIONS_INSTRUCTION =
-  'After completing the requested work, suggest follow-up improvements only when they are useful and grounded in the conversation or observed results. Do not delay completion or ask for optional work with request_user_feedback. Append at most three concise, distinct, self-contained prompts in a final fenced code block tagged kudium-suggestions containing a JSON array of strings. Each prompt must be at most 160 characters. Omit the block when no meaningful follow-up exists. Suggestions do not authorize actions. Keep the completed answer outside the block.';
+  'After completing the requested work, suggest follow-up improvements only when they are useful and grounded in the conversation or observed results. Do not delay completion or ask for optional work with request_user_feedback. Append at most three concise, distinct, self-contained prompts in a final fenced code block tagged kudium-suggestions containing a JSON array of strings. These appear as horizontal shortcuts above the chat input. Prefer short actionable prompts of 3 to 8 words, tailored to the selected page or completed work. Each prompt must be at most 160 characters. Omit the block when no meaningful follow-up exists. Suggestions do not authorize actions. Keep the completed answer outside the block.';
 
 export function parseAISuggestions(text: string) {
   const match = /\n?```kudium-suggestions\s*\n([\s\S]*?)\n```\s*$/.exec(text);

@@ -1,3 +1,4 @@
+import { decodedSiteIcon } from '../browser/siteIcons';
 import { usesNativeGlass } from './nativeGlass';
 import {
   formReviewDocument,
@@ -45,12 +46,14 @@ export interface BrowserDialogOptions extends MessageBoxOptions {
   scope?: { label: string; response: number; detail?: string }[];
   scopeLabel?: string;
   confirmLabel?: string;
+  hookPreviews?: string[];
   technicalDetail?: string;
   technicalDetailLabel?: string;
   permissions?: string[];
   moreInformation?: string;
   siteOrigin?: string;
   icon?: 'location' | 'shield';
+  headerImage?: string;
   /** Buttons shown with less emphasis than the primary action. */
   secondary?: number[];
   /** Trusted SVG markup for a code the user scans with another device. */
@@ -195,6 +198,7 @@ export function permissionSummary(permissions: string[]) {
 }
 
 export function dialogDocument(options: BrowserDialogOptions, glass = false) {
+  const image = decodedSiteIcon(options.headerImage) ? options.headerImage : undefined;
   const buttons = options.buttons || ['OK'];
   const cancel = options.cancelId ?? 0;
   const primary = options.scope
@@ -283,12 +287,12 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
   }
   ${options.formReview ? formReviewStyles : ''}
   </style></head><body><header><div class="icon" aria-hidden="true"${
-    options.icon ? '' : ' hidden'
-  }><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${
+    options.icon || image ? '' : ' hidden'
+  }>${image ? `<img src="${escapeHtml(image)}" width="32" height="32" alt="">` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${
     options.icon === 'location'
       ? '<path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>'
       : '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/>'
-  }</svg></div><div class="heading"><div class="eyebrow"${
+  }</svg>`}</div><div class="heading"><div class="eyebrow"${
     options.siteOrigin || options.eyebrow ? '' : ' hidden'
   }>${
     options.eyebrow
@@ -335,6 +339,8 @@ export function dialogDocument(options: BrowserDialogOptions, glass = false) {
             ? `<div class="scope-descriptions" id="scope-description">${options.scope.map((scope) => `<p data-scope-description="${scope.response}"${scope.response === primaryResponse ? ' class="active"' : ' aria-hidden="true"'}>${escapeHtml(scope.detail || '')}</p>`).join('')}</div>`
             : ''}`
       : ''
+  }${
+    (options.hookPreviews||[]).map((src,i)=>'<img alt="Screenshot '+(i+1)+'" style="width:100%;border-radius:8px;margin-bottom:8px" src="'+escapeHtml(src)+'">').join('')
   }${
     options.technicalDetail
       ? `<details><summary>${escapeHtml(

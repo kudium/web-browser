@@ -4,6 +4,7 @@ import type { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BITWARDEN_EXTENSION } from '../browser/extensionRecommendations';
+import { hasRequestRules } from './extensionHostPermissions';
 
 type Area = 'local' | 'session' | 'sync';
 type Values = Record<string, unknown>;
@@ -57,6 +58,7 @@ export function hasBitwardenAccounts(values: Values): boolean {
 
 function createStorage(extensionId: string) {
   const clients = new Map<Session, Client>();
+  const documentsBySession = new Map<Session, Promise<StorageDocument>>();
   let store: StorageDocument | undefined;
   let storeReady: Promise<void> | undefined;
   let queue: Promise<unknown> = Promise.resolve();
@@ -77,6 +79,7 @@ function createStorage(extensionId: string) {
     }
     store = undefined;
     clients.clear();
+    documentsBySession.forEach((_, target) => release(target));
   };
   const accessLevels: Partial<Record<Area, string>> = {};
   const methods = new Set([
@@ -214,6 +217,26 @@ function createStorage(extensionId: string) {
         view.webContents.close({ waitForBeforeUnload: false });
       throw new Error('Extension storage could not be opened');
     }
+  }
+  // Share the script-free manifest document with the profile's rule matcher.
+  // Never use the separate shared storage session to evaluate browsing requests.
+  function profileDocument(target: Session, extension: Extension) {
+    if (!hasRequestRules(extension)) return document(target, extension);
+    const existing = documentsBySession.get(target);
+    if (existing) return existing;
+    const forget = () => {
+      if (documentsBySession.get(target) === pending) documentsBySession.delete(target);
+    };
+    const pending = document(target, extension, 'manifest.json').then(view => {
+      view.webContents.on('will-navigate', event => event.preventDefault());
+      view.webContents.once('destroyed', forget);
+      return view;
+    }).catch(error => {
+      forget();
+      throw error;
+    });
+    documentsBySession.set(target, pending);
+    return pending;
   }
   async function ensureStore(extension: Extension) {
     if (!storeReady) {
@@ -406,7 +429,7 @@ function createStorage(extensionId: string) {
   async function prepare(client: Client, extension: Extension) {
     if (!client.ready) {
       client.ready = serial(async () => {
-        client.view = await document(client.ctx.session, extension);
+        client.view = await profileDocument(client.ctx.session, extension);
         const shared = await ensureStore(extension);
         const saved: Values = await native(shared, 'local', 'get', [null]);
         const legacy: Values = await native(client.view, 'local', 'get', [
@@ -512,7 +535,7 @@ function createStorage(extensionId: string) {
       throw new Error('Invalid Extension storage request');
     if (client.policy() === 'shared') await prepare(client, extension);
     else if (!client.view) {
-      client.view = await document(ctx.session, extension);
+      client.view = await profileDocument(ctx.session, extension);
       await observe(client, extension);
     }
     return serial(async () => {
@@ -605,14 +628,31 @@ function createStorage(extensionId: string) {
   }
   function release(target: Session) {
     const client = clients.get(target);
-    if (client?.view && !client.view.webContents.isDestroyed())
+    if (!documentsBySession.has(target) && client?.view && !client.view.webContents.isDestroyed())
       client.view.webContents.close({ waitForBeforeUnload: false });
     clients.delete(target);
+    const pending = documentsBySession.get(target);
+    documentsBySession.delete(target);
+    pending?.then(({ webContents: contents }) => {
+      if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
+    }).catch(() => {});
   }
-  return { request, release, cleanup };
+  return { request, release, cleanup, profileDocument };
 }
 
 const stores = new Map<string, ReturnType<typeof createStorage>>();
+function storageFor(id: string) {
+  let state = stores.get(id);
+  if (!state) {
+    state = createStorage(id);
+    stores.set(id, state);
+  }
+  return state;
+}
+export function extensionManifestDocument(target: Session, extension: Extension) {
+  return storageFor(extension.id).profileDocument(target, extension);
+}
+
 let cleanupRegistered = false;
 /** Installation scope controls account/settings storage, independently of website cookies. */
 export function attachSharedExtensionStorage(
@@ -636,12 +676,7 @@ export function attachSharedExtensionStorage(
       const extension = event.extension;
       if (!extension || !policy(extension.id))
         throw new Error('Extension storage is unavailable in this profile');
-      let state = stores.get(extension.id);
-      if (!state) {
-        state = createStorage(extension.id);
-        stores.set(extension.id, state);
-      }
-      return state.request(
+      return storageFor(extension.id).request(
         api,
         () => policy(extension.id),
         event,

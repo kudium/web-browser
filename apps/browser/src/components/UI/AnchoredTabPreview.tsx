@@ -1,3 +1,4 @@
+import type { TabActivity } from './TabActivityRing';
 import { frameResizeObserver } from '../../utils/frameResizeObserver';
 import { focusColorStyle } from '../../utils/focusColor';
 import { TabIcon } from './TabIcon';
@@ -59,6 +60,8 @@ export function AnchoredTabPreview({
   collection,
   tabs = [],
   entries,
+  activityFor,
+  aiLabelFor,
   selectedId,
   onSelect,
   onSelectGroup,
@@ -86,6 +89,8 @@ export function AnchoredTabPreview({
   collection?: Collection;
   tabs?: IApp[];
   entries: PreviewEntry[];
+  aiLabelFor?: (id: string) => string | undefined;
+  activityFor?: (id: string) => TabActivity | undefined;
   selectedId: string;
   onSelect: (id: string) => void;
   onSelectGroup?: () => void;
@@ -373,12 +378,12 @@ export function AnchoredTabPreview({
                   aria-label={entry.title}
                   aria-current={entry.id === selectedId ? 'page' : undefined}
                   onClick={() => onSelect(entry.id)}
-                  title={`${entry.title}\n${entry.detail}`}
+                  title={[entry.title, aiLabelFor?.(entry.id), entry.detail].filter(Boolean).join('\n')}
                 >
                   {entry.group ? (
                     <GroupIdentityIcon item={entry.group} tabs={tabs} />
                   ) : (
-                    <TabIcon tab={{ ...entry, name: entry.title }} />
+                    <TabIcon activity={activityFor?.(entry.id)} tab={{ ...entry, name: entry.title }} />
                   )}
                   <span>
                     <strong>{entry.title}</strong>

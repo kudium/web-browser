@@ -1,4 +1,4 @@
-import { inspectDiscardCandidate } from '../main/tabDiscard';
+import { inspectDiscardCandidate, liveDiscardContents } from '../main/tabDiscard';
 
 function contents(
   listeners: { type: string }[] = [],
@@ -49,4 +49,14 @@ test('does not interfere with an existing debugger', async () => {
   expect(await inspectDiscardCandidate(web as any)).toBeUndefined();
   expect(web.debugger.attach).not.toHaveBeenCalled();
   expect(web.debugger.detach).not.toHaveBeenCalled();
+});
+
+test('discard scans skip cleared and destroyed pages and continue to a live tab', () => {
+  const destroyed = { isDestroyed: () => true, getURL: jest.fn() };
+  const live = { isDestroyed: () => false, getURL: jest.fn(() => 'https://example.org/') };
+  const views = [{}, { webContents: destroyed }, { webContents: live }];
+  const candidate = views.find(view => liveDiscardContents(view as any)?.getURL());
+  expect(candidate?.webContents).toBe(live);
+  expect(destroyed.getURL).not.toHaveBeenCalled();
+  expect(live.getURL).toHaveBeenCalledTimes(1);
 });

@@ -1,3 +1,4 @@
+import type {DeviceRequest, DeviceReply} from '../browser/devices';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import type { AIActivityLogEntry } from '../browser/aiActivityLog';
 import type { ProjectGitRequest, ProjectGitResult } from '../browser/projectGit';
@@ -676,6 +677,20 @@ const electronHandler = {
     return () => ipcRenderer.removeListener('todos-changed', listener);
   },
   siteDeveloper: {
+    browseHookHints(): Promise<import('../browser/hookSession').AIHookHint[]> {
+      return invokeWhenReady('ai-browse-hook-hints');
+    },
+    pageHookHints(id: string, url: string): Promise<import('../browser/hookSession').AIHookHint[]> {
+      return invokeWhenReady('ai-page-hook-hints', id, url);
+    },
+    editing(id?:string,action?:import('../browser/hookSession').HookControl,revision?:number){
+      return invokeWhenReady('ai-hook-editing',id,action,revision);
+    },
+    onEditing(callback:(states:import('../browser/hookSession').HookEditingStatus[])=>void){
+      const listener=(_event:IpcRendererEvent,states:import('../browser/hookSession').HookEditingStatus[])=>callback(states);
+      ipcRenderer.on('hook-editing-changed',listener);
+      return ()=>ipcRenderer.removeListener('hook-editing-changed',listener);
+    },
     onSuggestionsChanged(callback: () => void) {
       const listener = () => callback();
       ipcRenderer.on('hook-suggestions-changed', listener);
@@ -1058,7 +1073,7 @@ const electronHandler = {
           | 'import'
           | 'passwords'
           | 'spaces'
-          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage'
+          | 'hooks' | 'appearance' | 'shortcuts' | 'performance' | 'routing' | 'ai' | 'extensions' | 'storage' | 'devices'
           | 'updates';
       }
     ): Promise<BrowserPreferences> {
@@ -1066,6 +1081,17 @@ const electronHandler = {
     },
     appUpdates(action: AppUpdateAction): Promise<AppUpdateState> {
       return ipcRenderer.invoke('browser-app-updates', action);
+    },
+    devices(request: DeviceRequest): Promise<DeviceReply> { return ipcRenderer.invoke('devices', request); },
+    onDevices(callback: () => void) {
+      const listener = () => callback();
+      ipcRenderer.on('devices-changed', listener);
+      return () => ipcRenderer.removeListener('devices-changed', listener);
+    },
+    onDeviceReveal(callback: () => void) {
+      const listener = () => callback();
+      ipcRenderer.on('device-reveal', listener);
+      return () => ipcRenderer.removeListener('device-reveal', listener);
     },
     sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState> {
       return ipcRenderer.invoke('browser-sidebar-panels', request);

@@ -107,7 +107,7 @@ const clients = [];
   let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
-    if (holdActionReview && options.message.startsWith('Allow AI to type')) {
+    if (holdActionReview && options.message.startsWith('Allow Limited Muse to type')) {
       return new Promise((resolve,reject) => {
         options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
       });
@@ -293,10 +293,13 @@ const clients = [];
   holdActionReview = true;
   const pendingRun = limited.callTool({name:'act',arguments:nameserverRun});
   const reviewDeadline = Date.now()+5000;
-  while (!reviews.some(item => item.message.startsWith('Allow AI to type'))) {
+  while (!reviews.some(item => item.message.startsWith('Allow Limited Muse to type'))) {
     if(Date.now()>reviewDeadline)throw Error('Expected pending Standard run review');
     await new Promise(resolve => setTimeout(resolve,10));
   }
+  const typing = reviews.find(item => item.message.startsWith('Allow Limited Muse to type'));
+  assert(typing.detail.includes('Task: ' + nameserverRun.intent));
+  assert(typing.detail.includes('Tab: '));
   await evaluate("test.mcp('client-ceiling',{id:'limited',ceiling:'full'})");
   const cancelledRun = await Promise.race([pendingRun, new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Stale run review did not cancel')),5000);timer.unref();})]);
   const cancelledReceipt=JSON.parse(cancelledRun.content.find(item=>item.type==='text').text);

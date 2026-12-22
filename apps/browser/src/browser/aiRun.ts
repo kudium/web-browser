@@ -1,3 +1,4 @@
+import {deviceTools} from './devices';
 /** Shared validation for multi-step runs (`act` step lists and `run_script`). */
 export interface AIActStep {
   tool: string;
@@ -20,6 +21,7 @@ export function aiRunGroups(value: unknown): string[] | undefined {
 }
 
 export const AI_RUN_NESTED_EXCLUDED = [
+  ...deviceTools,
   'act',
   'run_script',
   'request_access',

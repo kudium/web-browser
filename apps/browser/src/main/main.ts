@@ -1,3 +1,5 @@
+import { registerDeviceWindow } from './devices';
+import { isDeviceLink } from '../browser/devices';
 import { localDocumentURL } from './localDocuments';
 import { isLocalFileURL, browserDocumentPath, localPathURL } from '../utils/localFileURL';
 import { MCP_APPROVAL_LINK, focusMCPApproval } from './mcpApproval';
@@ -75,6 +77,7 @@ import { registerSystemSpaceRetention } from './systemSpaceRetention';
 import { registerHistory } from './history';
 import { registerSearchSuggestions } from './searchSuggestions';
 import MenuBuilder from './menu';
+import { registerExtensionIconProtocol } from './extensions';
 import { consolidateExtensionWarnings } from './extensionWarnings';
 import { registerNativeUi } from './nativeUi';
 import { registerFavoritesLayoutToast } from './favoritesLayoutToast';
@@ -296,6 +299,7 @@ export const createNewWindow = async ({
       ? restoreWindowSize(sizeFile, screen.getPrimaryDisplay().workAreaSize)
       : undefined;
 
+  if (!privateSession && view === 'main') registerExtensionIconProtocol();
   const newWindow = new BrowserWindow({
     show: false,
     title: privateSession ? 'Private — Kudium Browser' : 'Kudium Browser',
@@ -424,6 +428,7 @@ export const createNewWindow = async ({
   const documentURL = `${resolveHtmlPath('index.html', view)}${
     privateSession ? '&private=1' : ''
   }`;
+  if (!privateSession && (view === 'main' || view === 'settings')) registerDeviceWindow(newWindow, view, documentURL);
   const initialURL = preferencesSection
     ? `${documentURL}#${preferencesSection}`
     : documentURL;
@@ -505,7 +510,7 @@ const openExternalLink = (value: string) => {
       if (host && !host.isDestroyed()) focusMCPApproval(host);
       return;
     }
-    if (parseTabReference(value)) {
+    if (isDeviceLink(value) || parseTabReference(value)) {
       if (referenceLinks.length < 100) referenceLinks.push(value);
     } else if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
       queueHookInstallLink(value);

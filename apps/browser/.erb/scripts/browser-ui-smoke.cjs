@@ -60,6 +60,7 @@ require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.t
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
 require('esbuild').buildSync({entryPoints:['src/main/extensions.ts'],bundle:true,platform:'node',external:['electron','./dialogs','./downloads',require.resolve('electron-chrome-extensions'),require.resolve('electron-chrome-web-store')],alias:{'electron-chrome-extensions':require.resolve('electron-chrome-extensions'),'electron-chrome-web-store':require.resolve('electron-chrome-web-store')},outfile:path.join(runtimeDir,'extensions.js')});
+require('esbuild').buildSync({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./extensions','./dialogs'],outfile:path.join(runtimeDir,'preferences.js')});
 let delayTabInitialization;
 if (process.argv.includes('--navigation-sync-only')) {
   const file = path.join(runtimeDir, 'extensions.js');
@@ -71,7 +72,6 @@ if (process.argv.includes('--navigation-sync-only')) {
   } };
 }
 require('esbuild').buildSync({entryPoints:['src/main/preload.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(runtimeDir,'preload.js')});
-require('esbuild').buildSync({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./extensions','./dialogs'],outfile:path.join(runtimeDir,'preferences.js')});
 require('esbuild').buildSync({entryPoints:['src/main/nativeUi.ts'],bundle:true,platform:'node',external:['electron','./dialogs'],outfile:path.join(runtimeDir,'nativeUi.js')});
 require(path.join(runtimeDir,'nativeUi.js')).registerNativeUi(contents=>Object.values(windows).some(window=>window.webContents===contents));
 let nativeContextMenu;
@@ -122,7 +122,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const windows = {};
 let groupAuthenticationCalls=0, cancelGroupAuthentication=false, finishGroupAuthentication;
 require(path.join(runtimeDir,'electronBrowser.js')).registerGroupLocks(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents),{
-  available:async()=>process.argv.includes('--group-locks-only')||process.argv.includes('--page-panels-only'),
+  available:async()=>process.argv.includes('--group-locks-only')||process.argv.includes('--space-switching-only')||process.argv.includes('--page-panels-only'),
   authenticate:async()=>{groupAuthenticationCalls+=1;if(cancelGroupAuthentication)throw new Error('Authentication cancelled');if(finishGroupAuthentication!==undefined)await new Promise(resolve=>{finishGroupAuthentication=resolve;});}
 });
 eventBus.registerOnMain(ipcMain, windows);
@@ -718,8 +718,12 @@ app
       await require('./switching-stress-acceptance.cjs')({main,evaluate,out,url});
       server.close();app.exit(0);return;
     }
+    if (process.argv.includes('--website-fullscreen-only')) {
+      await require('./browser-fullscreen-acceptance.cjs')({main,evaluate,out,url});
+      server.close();app.exit(0);return;
+    }
     if (process.argv.includes('--space-switching-only')) {
-      await require('./space-switching-acceptance.cjs')({main,evaluate,out,url});
+      await require('./space-switching-acceptance.cjs')({main,evaluate,out,url,nativeMenu:()=>nativeContextMenu});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
     if (process.argv.includes('--tab-switcher-only')) {
@@ -2796,7 +2800,10 @@ app
       await web.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1,modifiers:4});
       await web.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1,modifiers:4});
       web.debugger.detach();
-      await wait(500);
+      for (let attempt = 0; attempt < 50; attempt++) {
+        if ((await storedTabs()).some(item => item.url === url + '/command-link' && item.name === 'Command link destination')) break;
+        await wait(50);
+      }
       assert(await web.executeJavaScript("mouseTrace.some(event=>event.name==='click'&&event.meta&&event.trusted&&event.target==='A')"),'Command-click must reach the actual source link as trusted input');
       const after = await storedTabs();
       assert.equal(after.length, before.length + 1, 'Command-click must create a tab');
@@ -3026,7 +3033,7 @@ app
               sourceFile:{type:'base64', data:fs.readFileSync(record.path).toString('base64')}
             }}));
             assert(staged.ready && staged.uploadId);
-            decode(await transferAgent.callTool({name:'upload_files',arguments:{tabId:earlyTab.id,elementId:target.elementId,snapshotId:target.snapshotId,uploadIds:[staged.uploadId]}}));
+            await settledTool(transferAgent,{name:'upload_files',arguments:{tabId:earlyTab.id,elementId:target.elementId,snapshotId:target.snapshotId,uploadIds:[staged.uploadId]}});
             const page=main.contentView.children.find(view=>view.webContents?.getURL()===destination).webContents;
             if(retireBeforeAdoption) assert.notEqual(page.id,retiredContentsId,'Recovery must use a genuinely replacement renderer');
             assert.equal(await runtime(page,'document.querySelector("input").files[0].name'),record.name);
@@ -3128,13 +3135,18 @@ app
           const page=main.contentView.children.find(view=>view.webContents?.getURL()===destination).webContents;
           assert.notEqual(page.id,oldContentsId);
           const agent=new Client({name:'active-download-recovery',version:'1'},{capabilities:{}});await agent.connect(new StreamableHTTPClientTransport(new URL(connection.url),{requestInit:{headers:connection.headers}}));
+          const invoke = require('./ai-smoke-call.cjs')(agent, source.id);
+          const control = (action, tabId = source.id) =>
+            invoke('control_download', { tabId, downloadId: record.id, action });
           const savedApproval=dialog.showMessageBox;dialog.showMessageBox=async()=>({response:1});
           try {
             const recovered=decode(await agent.callTool({name:'list_downloads',arguments:{tabId:source.id}})).downloads.find(item=>item.id===record.id);
             assert(recovered.active&&recovered.state==='progressing','Closing the source tab must preserve the active browser-session download');
             if(cancelRecovered) {
-              const cancelled=decode(await agent.callTool({name:'control_download',arguments:{tabId:source.id,downloadId:record.id,action:'cancel'}}));
-              assert(cancelled.confirmed,'Replacement renderer must cancel its original active download');
+              const cancelled=decode(await control('cancel'));
+              assert(cancelled.confirmed && cancelled.id === record.id &&
+                cancelled.state === 'cancelled' && !cancelled.active && !cancelled.paused,
+                'Replacement renderer must confirm cancellation of its original active download');
               const final=decode(await agent.callTool({name:'list_downloads',arguments:{tabId:source.id}})).downloads.find(item=>item.id===record.id);
               assert(!final.active&&final.state==='cancelled','Cancellation must reach the actual manager state');
               assert(!decode(await agent.callTool({name:'get_download',arguments:{tabId:source.id,downloadId:record.id}})).available,'Cancelled partial download must not be exposed as a completed artifact');
@@ -3143,23 +3155,58 @@ app
             }
 
             dialog.showMessageBox=async()=>({response:0});
-            assert((await agent.callTool({name:'control_download',arguments:{tabId:source.id,downloadId:record.id,action:'pause'}})).isError,'Declined pause must fail');
+            const declined = await control('pause');
+            assert(declined.isError && declined.content[0].text.includes('User declined the download action'),
+              'Declined pause must fail with the approval decision');
             assert(!downloads.getDownloadHistory().find(item=>item.id===record.id).paused,'Declined pause must preserve the background download');
-            await evaluate(main,`const button=document.querySelector('[aria-label="Toggle AI sidebar"]');if(button.getAttribute('aria-expanded')!=='true')button.click();undefined`);await wait(200);
             let approval;
             dialog.showMessageBox=(_owner,options)=>new Promise(resolve=>{approval=options;options.signal.addEventListener('abort',()=>resolve({response:0}),{once:true});});
-            const stopped=agent.callTool({name:'control_download',arguments:{tabId:source.id,downloadId:record.id,action:'pause'}});
+            const stopped=control('pause');
             for(let attempt=0;attempt<50&&!approval;attempt++)await wait(20);
-            assert(approval,'Download approval must be waiting before sidebar Stop');await wait(100);
-            await evaluate(main,`Array.from(document.querySelectorAll('.ai-composer button')).find(button=>button.getAttribute('aria-label')==='Stop AI task').click();undefined`);
-            assert((await stopped).isError,'Actual sidebar Stop must cancel the pending download action');
+            assert(approval, 'Download approval must be waiting before Stop');
+            // External controllers use the working tab's Stop action. The composer
+            // Stop button belongs to the selected built-in chat.
+            for (let attempt = 0; attempt < 50; attempt++) {
+              if (await evaluate(main, `!!document.querySelector('.chat-toolbar-button .ai-count-badge')`)) break;
+              await wait(40);
+            }
+            await evaluate(main, `document.querySelector('.chat-toolbar-button').dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+            ); undefined`);
+            const stopSelector = '.ai-working-tab-row[data-active] .ai-working-tab-stop';
+            for (let attempt = 0; attempt < 50; attempt++) {
+              if (await evaluate(main, `!!document.querySelector('${stopSelector}')`)) break;
+              await wait(40);
+            }
+            assert(await evaluate(main, `(() => {
+              const buttons = document.querySelectorAll('${stopSelector}');
+              if (buttons.length !== 1 || buttons[0].disabled) return false;
+              buttons[0].click();
+              return true;
+            })()`), 'The active external controller must have a Stop button');
+            assert((await stopped).isError, 'Stop must cancel the pending download action');
+            assert(approval.signal.aborted, 'Stop must dismiss the native download approval');
             const untouched=downloads.getDownloadHistory().find(item=>item.id===record.id);
             assert(untouched.active && !untouched.paused && untouched.state==='progressing','Stop before approval must not cancel or pause the existing session download');
             dialog.showMessageBox=async()=>({response:1});
 
-            const paused=decode(await agent.callTool({name:'control_download',arguments:{tabId:source.id,downloadId:record.id,action:'pause'}}));assert(paused.confirmed,'Replacement renderer must control its original active download');
-            assert((await agent.callTool({name:'control_download',arguments:{tabId:'personal-home',downloadId:record.id,action:'cancel'}})).isError,'Opener must not control the child download');
-            const resumed=decode(await agent.callTool({name:'control_download',arguments:{tabId:source.id,downloadId:record.id,action:'resume'}}));assert(resumed.confirmed);
+            const blocked = await control('pause');
+            assert(blocked.isError && blocked.content[0].text.includes('The user stopped this AI'),
+              'Stopped controller must remain paused until resumed');
+            const resumedControl = await settledTool(agent, {
+              name: 'resume_control', arguments: { reason: 'Continue the download recovery test after Stop.' },
+            });
+            assert(resumedControl.resumed && !resumedControl.alreadyActive);
+            const currentTabs = decode(await agent.callTool({ name: 'list_tabs', arguments: {} }));
+            assert(currentTabs.some(tab => tab.id === source.id && tab.url === destination));
+            for (const tabId of [source.id, 'personal-home']) {
+              decode(await agent.callTool({ name: 'read_page', arguments: { tabId } }));
+            }
+            const paused=decode(await control('pause'));assert(paused.confirmed,'Replacement renderer must control its original active download');
+            const denied = await control('cancel', 'personal-home');
+            assert(denied.isError && denied.content[0].text.includes('Download not found for this tab'),
+              'Opener must not control the child download');
+            const resumed=decode(await control('resume'));assert(resumed.confirmed);
             releaseActiveDownload=true;
             activeDownloadResponses.forEach(({response,remaining})=>{if(!response.destroyed)response.end('x'.repeat(remaining));});
             for(let attempt=0;attempt<100&&downloads.getDownloadHistory().find(item=>item.id===record.id).state!=='completed';attempt++)await wait(50);
@@ -3176,6 +3223,7 @@ app
       await verifyActiveDownloadRecovery();
       await verifyActiveDownloadRecovery(true);
       assert.equal(activeDownloadPageHits,4,'Each active source must load only at creation and explicit restoration');
+      console.log('PASS: restored download ownership, declined and stopped approval, pause, resume and confirmed cancellation');
 
 
       await runtime(child, `window.nestedRef=window.open('${url}/nested-child','_blank');undefined`);
@@ -3205,7 +3253,7 @@ app
         await wait(200);
         assert((await storedTabs()).find(tab => tab.id === 'personal-home').pinned === false, 'Fixture must explicitly unpin root through the human UI');
         await runtime(child,'window.savedOpener=opener;undefined');
-        const closed = decode(await finalAgent.callTool({name:'close_tab', arguments:{tabId:'personal-home'}}));
+        const closed = await settledTool(finalAgent, {name:'close_tab', arguments:{tabId:'personal-home'}});
         assert(closed.closed && web.isDestroyed(), 'Source closure must be confirmed before handoff');
         assert(!main.isDestroyed() && !child.isDestroyed() && !nested.isDestroyed(), 'Source closure must preserve child tabs and host');
         assert.equal(await runtime(child,'savedOpener.closed'), true, 'Child must observe the real closed opener');

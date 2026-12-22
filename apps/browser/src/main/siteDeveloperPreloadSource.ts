@@ -103,11 +103,11 @@ if (window === window.top) {
         finally {controller.signal.removeEventListener('abort',cancel);options.signal?.removeEventListener('abort',cancel);}
       };
       const page = Object.freeze({
-        ...Object.fromEntries(['reload','back','forward','stop'].map(action => [action, () => { if (alive()) send('control', action); }])),
+        ...Object.fromEntries(['reload','back','forward','stop'].map(action => [action, () => { if (alive()) send('control', action, detail); }])),
         getIdleState: options => idleCall('page-idle-state', options),
         reloadIfIdle: options => idleCall('page-idle-reload', options),
       });
-      const notify = (key, text) => alive() ? ipcRenderer.invoke('site-developer-notify', {token, key, text}) : Promise.reject(new Error('This hook run has stopped'));
+      const notify = (key, text) => alive() ? ipcRenderer.invoke('site-developer-notify', {token, key, text,hookId:hook.id}) : Promise.reject(new Error('This hook run has stopped'));
       const toastActions = new Map();
       const toastListener = (_event, request) => {
         if (!alive() || request?.token !== token || request.hookId !== (hook.id || '')) return;
@@ -240,6 +240,42 @@ if (window === window.top) {
         dispose();
       } finally { clearTimeout(timer); }
     };
+    const styles=new Map();
+    const installStyle=async hook=>{
+      const previous=styles.get(hook.id);
+      if(previous){previous();owned.delete(previous);hookOwned.get(hook.id)?.delete(previous)}
+      if(!hook.css.trim())return;
+      const key=await webFrame.insertCSS(hook.css);
+      const cleanup=()=>{styles.delete(hook.id);Promise.resolve(webFrame.removeInsertedCSS(key)).catch(()=>{})};
+      if(!active()){cleanup();return}
+      styles.set(hook.id,cleanup);own(hook,cleanup);
+    };
+    let updates=Promise.resolve();
+    const generations=new Map();
+    const liveListener=(_event,change)=>{
+      if(change.token!==token)return;
+      const {id,hook,cssOnly}=change;
+      if(!cssOnly){
+        generations.set(id,(generations.get(id)||0)+1);
+        // Abort a pending callback immediately, even when its promise never settles.
+        for(const cleanup of hookOwned.get(id)||[]){try{cleanup()}catch{}owned.delete(cleanup)}
+        hookOwned.delete(id);
+      }
+      const generation=generations.get(id);
+      const current=()=>active() && generations.get(id)===generation;
+      updates=updates.then(async()=>{
+        if(!current())return;
+        const index=hooks.findIndex(h=>h.id===id);
+        if(index>=0)hooks.splice(index,1);
+        if(hook)hooks.push(hook);
+        failedHooks.delete(id);
+        await installStyle(hook||{id,css:''});
+        if(hook&&!cssOnly&&current())await run(hook,'after');
+        if(current()&&hook&&!failedHooks.has(id))send('hook-success',id);
+      }).catch(error=>send('error',String(error),{hookId:change.id,phase:'css'}));
+    };
+    ipcRenderer.on('site-developer-live',liveListener);
+    owned.add(()=>ipcRenderer.removeListener?.('site-developer-live',liveListener));
     const rerunning = new Set();
     rerun = async (id) => {
       const hook = hooks.find(hook => (hook.id || '') === id);
@@ -251,7 +287,7 @@ if (window === window.top) {
       try {
         await run(hook, 'before');
         if (active() && hook.css.trim()) {
-          try { const key = await webFrame.insertCSS(hook.css); if (active()) own(hook, () => webFrame.removeInsertedCSS(key).catch(() => {})); else webFrame.removeInsertedCSS(key).catch(() => {}); }
+          try { await installStyle(hook); }
           catch (error) { failedHooks.add(hook.id); send('error', hook.name + ' · CSS: ' + String(error), {hookId: id, phase: 'css'}); }
         }
         await run(hook, 'after');
@@ -266,7 +302,7 @@ if (window === window.top) {
       if (!active()) return;
       if (hook.css.trim()) {
         send('running', hook.name + ' · CSS', {hookId: hook.id || '', phase: 'css'});
-        try { const key = await webFrame.insertCSS(hook.css); if (active()) own(hook, () => webFrame.removeInsertedCSS(key).catch(() => {})); else webFrame.removeInsertedCSS(key).catch(() => {}); }
+        try { await installStyle(hook); }
         catch (error) { failed = true; failedHooks.add(hook.id); send('error', hook.name + ' · CSS: ' + String(error), {hookId: hook.id || '', phase: 'css'}); }
       }
     }
@@ -283,7 +319,7 @@ if (window === window.top) {
     const applicable = hooks.some(hook => hook.css.trim() || hook.after.trim() || (!route && hook.before.trim()));
     if (active() && !failed) send(applicable ? 'success' : 'idle', applicable ? 'Hooks completed' : 'No hooks match this page and stage');
   };
-  ipcRenderer.on('site-developer-start-hook', (_event, id) => { if (typeof id === 'string') void start(false, id); });
+  ipcRenderer.on('site-developer-start-hook', (_event, id, live) => { if (typeof id === 'string') void start(!!live, id); });
   ipcRenderer.on('site-developer-rerun', (_event, id) => { if (typeof id === 'string') void rerun?.(id); });
   ipcRenderer.on('site-developer-route', () => { void start(true); });
   void start();

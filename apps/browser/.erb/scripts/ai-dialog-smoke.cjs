@@ -100,7 +100,7 @@ const decode = (result) => {
   };
   // Allow the native cancellation to settle as it would during a human review.
   const approveDialog = async (_host, options) => {
-    if (options.message === 'Leave this page?') await new Promise(resolve => setTimeout(resolve, 50));
+    if (options.message === 'dialog-smoke\nLeave this page?') await new Promise(resolve => setTimeout(resolve, 50));
     return { response: 1 };
   };
   const call = require('./ai-smoke-call.cjs')(client, 'first');
@@ -311,7 +311,7 @@ const decode = (result) => {
     true
   );
   dialog.showMessageBox = async (_host, options) => {
-    assert.equal(options.message, 'Leave this page?');
+    assert.equal(options.message, 'dialog-smoke\nLeave this page?');
     return { response: 0 };
   };
   const refusedDeparture = await call('navigate', { url });
@@ -428,7 +428,7 @@ const decode = (result) => {
     true
   );
   dialog.showMessageBox = async (_host, options) => {
-    assert.equal(options.message, 'Leave this page?');
+    assert.equal(options.message, 'dialog-smoke\nLeave this page?');
     return { response: 0 };
   };
   assert(

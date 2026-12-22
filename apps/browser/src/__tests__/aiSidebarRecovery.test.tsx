@@ -382,6 +382,7 @@ it('hides takeover for an idle external server and restores it only during activ
     url: 'http://127.0.0.1:43187/mcp',
   };
   act(() => mock.external(external));
+  expect(await screen.findByRole('group', { name: 'Chat suggestions' })).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Take control' })
   ).not.toBeInTheDocument();

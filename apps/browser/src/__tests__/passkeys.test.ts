@@ -6,6 +6,7 @@ import path from 'path';
 import {
   configureBrowserPasskeys,
   configureLocalPasskeys,
+  hideUnsupportedExtensionPasskeys,
   LOCAL_PASSKEY_ACCESS_GROUP,
   registerPasskeySession,
   releasePasskeyFailure,
@@ -148,6 +149,18 @@ it('keeps local credentials on the main executable without enabling managed brow
     'com.apple.developer.web-browser.public-key-credential',
   );
   expect(helpers).not.toContain('keychain-access-groups');
+});
+
+it('leaves extension hardware detection to Chromium only on capable Mac runtimes', () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const supported = jest.fn(() => false);
+  const runtime = { ...app, isExtensionWebAuthnSupported: supported };
+  expect(hideUnsupportedExtensionPasskeys(app, '45.5.0')).toBe(true);
+  expect(hideUnsupportedExtensionPasskeys(runtime, '45.5.0')).toBe(true);
+  supported.mockReturnValue(true);
+  expect(hideUnsupportedExtensionPasskeys(runtime, '45.5.0')).toBe(false);
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  expect(hideUnsupportedExtensionPasskeys(app, '45.5.0')).toBe(false);
 });
 
 it('only enables native passkeys with a runtime that verifies browser capability', () => {
@@ -559,6 +572,28 @@ describe('phone passkeys', () => {
     certificates().certificateErrorFor.mockReturnValue(undefined);
   });
   afterEach(() => phones().phonePasskeysAvailable.mockReturnValue(false));
+
+  it('offers QR sign-in without looking up a vault or starting Bluetooth early', async () => {
+    const r = failureRequest();
+    const request = { operation: 'get' };
+    dialogs().mockImplementation(async (_owner: any, options: any) => {
+      expect(phones().usePhonePasskey).not.toHaveBeenCalled();
+      expect(options.buttons).toEqual(['Cancel', 'Security key', 'Scan QR Code']);
+      return { response: 2 };
+    });
+    phones().usePhonePasskey.mockResolvedValue({ credential });
+    expect(await showPasskeyFailure(r.event, refusal({ choose: true, request }))).toEqual({ credential });
+    expect(provider()).not.toHaveBeenCalled();
+    expect(phones().usePhonePasskey).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves certificate errors to Chromium without a QR sheet', async () => {
+    const r = failureRequest();
+    certificates().certificateErrorFor.mockReturnValue('ERR_CERT_INVALID');
+    expect(await showPasskeyFailure(r.event, refusal({ choose: true, request: {} }))).toBe('native');
+    expect(dialogs()).not.toHaveBeenCalled();
+    expect(phones().usePhonePasskey).not.toHaveBeenCalled();
+  });
 
   it('returns the phone answer only after the user chooses the phone', async () => {
     const r = failureRequest();

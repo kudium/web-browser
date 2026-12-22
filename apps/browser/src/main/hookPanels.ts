@@ -76,6 +76,12 @@ const available = (e: Entry) =>
   ) ||
     (sidebarPanelsFor(e.binding.owner).targetGroup ||
       sidebarPanelsFor(e.binding.owner).activeGroup) === e.binding.groupId);
+export function editingPanels(source:WebContents,hookId:string){
+ return [...entries.values()].filter(e=>e.binding.source===source&&e.binding.hookId===hookId&&!e.refreshing&&available(e)).map(e=>({
+   id:e.output.id,title:e.output.title,type:e.output.content.type,
+   view:e.view?.getVisible() ? e.view.webContents : undefined,
+ }));
+}
 function initialize() {
   if (listening) return;
   listening = true;
@@ -199,7 +205,7 @@ export function closeHookPanel(binding: Binding, id: unknown) {
   const e = entries.get(identity(binding, id));
   if (e) removeEntry(e);
 }
-export function showHookPanel(binding: Binding, input: unknown) {
+export function showHookPanel(binding: Binding, input: unknown, manualRun?: () => void) {
   initialize();
   const output = validateHookPanel(input);
   if (!binding.authorized())
@@ -242,6 +248,7 @@ export function showHookPanel(binding: Binding, input: unknown) {
     },
     manage: binding.sourceId ? () => import('./hookMarketplace').then(({ manageInstalledPanelHook }) => manageInstalledPanelHook(binding.owner, binding.sourceId!, binding.hookId)) : undefined,
     groupId: binding.groupId,
+    hookOutputKey: JSON.stringify([binding.groupId, binding.hookId, output.id]),
     contentKey: key,
     available: () => available(e),
     createView: () => {
@@ -338,6 +345,9 @@ export function showHookPanel(binding: Binding, input: unknown) {
   });
   if (e.view && !e.view.webContents.isDestroyed())
     e.view.webContents.send('hook-panel-update', hookPanelPresentation(output));
-  if (output.reveal) sidebarPanelsFor(binding.owner).activate(id, true, binding.groupId);
+  if (output.reveal) {
+    manualRun?.();
+    sidebarPanelsFor(binding.owner).activate(id, true, binding.groupId, true, !!manualRun);
+  }
   return { id: output.id };
 }

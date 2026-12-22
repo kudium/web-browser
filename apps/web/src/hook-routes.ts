@@ -216,6 +216,10 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       if (bucket.count > 30)
         throw new HTTPException(429, { message: "too_many_requests" });
     }
+    // Bind an explicitly selected marketplace login to every upload and write.
+    const publisher = c.req.header("X-Kudium-Publisher");
+    if (publisher !== undefined && publisher !== viewer.user.id)
+      throw new HTTPException(409, {message: "publisher_changed"});
     c.set("user", viewer.user.id);
     c.set("admin", admins.has(viewer.user.id));
     await next();
@@ -232,6 +236,13 @@ export function hookRoutes(db: Database, auth?: Auth, adminIds: string[] = []) {
       throw new HTTPException(400, { message: "invalid_request" });
     return result.data;
   };
+  app.get("/api/hooks/publishing-account", async (c) => {
+    const viewer = await session(c);
+    if (!viewer || viewer.user.id !== c.get("user"))
+      throw new HTTPException(401, {message:"sign_in_required"});
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ id: viewer.user.id, email: viewer.user.email });
+  });
   app.post("/api/hooks/publisher", async (c) => {
     const data = await input(
       c,

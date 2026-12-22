@@ -1,5 +1,12 @@
 import { WebContents } from 'electron';
 
+// Electron can clear WebContentsView.webContents during teardown even though
+// its type is non-nullable. Check before reading the URL or inspecting the tab.
+export function liveDiscardContents(view: { readonly webContents?: WebContents }) {
+  const contents = view.webContents;
+  return contents && !contents.isDestroyed() ? contents : undefined;
+}
+
 /** Fail closed: editors, embedded frames and unload handlers remain resident. */
 export async function inspectDiscardCandidate(
   contents: WebContents

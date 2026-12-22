@@ -66,6 +66,7 @@ export async function configureLocalPasskeys(): Promise<boolean> {
 
 type BrowserPasskeyApp = typeof app & {
   isBrowserPasskeySupported?: () => boolean;
+  isExtensionWebAuthnSupported?: () => boolean;
 };
 
 /** Only the patched runtime exposes the browser API, not Associated Domains. */
@@ -79,6 +80,8 @@ export function configureBrowserPasskeys(): boolean {
 
 const registered = new WeakSet<Session>();
 let feedbackPreload: string | undefined;
+let platformAvailable = false;
+type PasskeyResponse = PhoneResult | 'native' | undefined;
 const feedbackRequests = new WeakMap<Electron.WebContents, number>();
 const feedbackPending = new WeakMap<Electron.WebContents, Promise<unknown>>();
 const PHONE_TIMEOUT = 5 * 60_000;
@@ -96,6 +99,19 @@ const IMMEDIATE_ERRORS = [
   'InvalidStateError',
 ];
 
+// A runtime feature test distinguishes patched and stock builds of the same
+// Electron version. Chromium remains responsible for hardware availability.
+export function hideUnsupportedExtensionPasskeys(
+  runtime: BrowserPasskeyApp = app,
+  version = process.versions.electron,
+) {
+  return (
+    process.platform === 'darwin' &&
+    /^45\./.test(version) &&
+    runtime.isExtensionWebAuthnSupported?.() !== true
+  );
+}
+
 /** Separate session preload also covers private profiles and site popups. */
 function passkeyFeedbackPreload() {
   if (feedbackPreload) return feedbackPreload;
@@ -112,7 +128,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 if (location.protocol === 'chrome-extension:') {
   // Electron 45 reports Mac hardware availability even though Chromium rejects
   // extension origins at registration. Never intercept create/get or change RP IDs.
-  if (${JSON.stringify(process.platform === 'darwin' && /^45\./.test(process.versions.electron))}) {
+  if (${JSON.stringify(hideUnsupportedExtensionPasskeys())}) {
     contextBridge.executeInMainWorld({ func: () => {
       const api = globalThis.PublicKeyCredential;
       if (!api?.isUserVerifyingPlatformAuthenticatorAvailable) return;
@@ -200,7 +216,7 @@ export function releasePasskeyFailure(
 export async function showPasskeyFailure(
   event: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
   report: unknown,
-): Promise<PhoneResult | undefined> {
+): Promise<PasskeyResponse> {
   const contents = event.sender;
   const frame = event.senderFrame;
   if (
@@ -220,6 +236,7 @@ export async function showPasskeyFailure(
     detached,
     timeout,
     roaming,
+    choose,
     request,
   } = report as Record<string, unknown>;
   const holding = hold === true;
@@ -309,7 +326,7 @@ export async function showPasskeyFailure(
         return undefined;
       }
     }
-    const sheet = (async (): Promise<PhoneResult | undefined> => {
+    const sheet = (async (): Promise<PasskeyResponse> => {
       if (!owner.isFocused()) {
         let focused!: () => void;
         const focus = new Promise<void>((resolve) => {
@@ -320,7 +337,8 @@ export async function showPasskeyFailure(
         owner.removeListener('focus', focused);
       }
       if (signal.aborted) return undefined;
-      const action = bitwardenPasskeyAction(owner, contents);
+      const signIn = choose === true && holding && operation === 'get';
+      const action = signIn ? undefined : bitwardenPasskeyAction(owner, contents);
       // Chromium refuses passkeys on pages with certificate errors. So do we.
       const phone =
         holding &&
@@ -328,6 +346,10 @@ export async function showPasskeyFailure(
         !certificateErrorFor(contents.session, origin)
           ? readPhoneRequest(request, operation, origin)
           : undefined;
+      // Invalid or unsupported requests still receive Chromium's own checks
+      // and errors, without exposing a QR code or a competing prompt.
+      if (signIn && !phone) return 'native';
+      const offerNative = signIn && remote !== true;
       const choosing = roaming === true && !!phone;
       const explanation = passkeyFailureMessage(error, operation, {
         remote: remote === true,
@@ -337,17 +359,20 @@ export async function showPasskeyFailure(
       });
       const provider = explanation.providerAction ? action : undefined;
       const buttons = [
-        choosing ? 'Cancel' : 'Done',
+        choosing || signIn ? 'Cancel' : 'Done',
+        ...(offerNative ? [platformAvailable ? 'Mac or security key' : 'Security key'] : []),
         ...(provider ? [provider.label] : []),
-        ...(phone ? ['Use your phone'] : []),
+        ...(phone ? [signIn ? 'Scan QR Code' : 'Use your phone'] : []),
       ];
       const result = await showBrowserDialog(owner, {
         title: 'Passkey',
         eyebrow: new URL(origin).host,
-        message: explanation.message,
-        detail: explanation.detail,
+        message: signIn ? 'Sign in with a passkey' : explanation.message,
+        detail: signIn
+          ? 'Scan the QR code with the phone or tablet that has your passkey.'
+          : explanation.detail,
         buttons,
-        ...(provider && phone && { secondary: [1] }),
+        ...((offerNative || (provider && phone)) && { secondary: [1] }),
         cancelId: 0,
         defaultId: 0,
         signal,
@@ -358,6 +383,7 @@ export async function showPasskeyFailure(
         contents.mainFrame === frame &&
         contents.getURL() === url;
       if (!current()) return undefined;
+      if (offerNative && result.response === 1) return 'native';
       if (phone && result.response === buttons.length - 1) {
         // Finding and unlocking a phone takes longer than most page timeouts.
         if (timer) clearTimeout(timer);
@@ -564,5 +590,6 @@ export async function registerPasskeys() {
   app.on('session-created', registerPasskeySession);
   const local = await configureLocalPasskeys();
   const system = configureBrowserPasskeys();
-  return local || system;
+  platformAvailable = local || system;
+  return platformAvailable;
 }

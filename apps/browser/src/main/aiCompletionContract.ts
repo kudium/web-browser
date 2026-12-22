@@ -49,6 +49,10 @@ export class AICompletionContract {
 
   record(name: string, output: any) {
     if (!this.contract) return;
+    if(name==='hook_session'){
+      if(output?.saved)name='configure_site_hooks';
+      else if(output?.sessionId||output?.discarded){this.blocked=true;return}
+    }
     if (output?.error || output?.ok === false) this.blocked = true;
     if (!(this.contract.tools as readonly string[]).includes(name)) return;
     const verified =

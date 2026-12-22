@@ -8,6 +8,11 @@ it('reconnects extension observers when changing login profiles, but keeps them 
     customElements.define(
       'browser-action-list',
       class extends HTMLElement {
+        set tab(value: number) {
+          if (typeof value === 'number') this.setAttribute('tab', String(value));
+          else this.removeAttribute('tab');
+        }
+
         constructor() {
           super();
           const root = this.attachShadow({ mode: 'open' });
@@ -31,14 +36,14 @@ it('reconnects extension observers when changing login profiles, but keeps them 
   }
   const { container, rerender } = render(
     <ExtensionActions
-      context={{ profile: 'persist:kudiumbrowser-a', tab: '1' }}
+      context={{ profile: 'persist:kudiumbrowser-a', tab: 1 }}
       order={null}
     />
   );
   const first = container.firstChild;
   rerender(
     <ExtensionActions
-      context={{ profile: 'persist:kudiumbrowser-a', tab: '2' }}
+      context={{ profile: 'persist:kudiumbrowser-a', tab: 2 }}
       order={null}
     />
   );
@@ -46,7 +51,7 @@ it('reconnects extension observers when changing login profiles, but keeps them 
   expect((first as Element).getAttribute('tab')).toBe('2');
   rerender(
     <ExtensionActions
-      context={{ profile: 'persist:kudiumbrowser-b', tab: '3' }}
+      context={{ profile: 'persist:kudiumbrowser-b', tab: 3 }}
       order={null}
     />
   );
@@ -61,7 +66,7 @@ it('reconnects extension observers when changing login profiles, but keeps them 
 it('updates pinned icons live, keeps DOM focus order aligned and applies policy to newly loaded actions', async () => {
   const { container, rerender } = render(
     <ExtensionActions
-      context={{ profile: 'pinning', tab: '1' }}
+      context={{ profile: 'pinning', tab: 1 }}
       order={['c', 'a']}
     />
   );
@@ -79,7 +84,7 @@ it('updates pinned icons live, keeps DOM focus order aligned and applies policy 
   root.appendChild(newAction);
   await waitFor(() => expect(newAction.hidden).toBe(true));
   rerender(
-    <ExtensionActions context={{ profile: 'pinning', tab: '2' }} order={null} />
+    <ExtensionActions context={{ profile: 'pinning', tab: 2 }} order={null} />
   );
   expect(container.firstElementChild).toBe(element);
   expect([...root.querySelectorAll('.action')].map((node) => node.id)).toEqual([
@@ -97,7 +102,7 @@ it('updates pinned icons live, keeps DOM focus order aligned and applies policy 
 
 it('opens the browser management menu for the exact right-clicked extension', () => {
   const menu = jest.fn();
-  const {container,unmount} = render(<ExtensionActions context={{profile:'menu',tab:'1'}} order={null} onExtensionMenu={menu} />);
+  const {container,unmount} = render(<ExtensionActions context={{profile:'menu',tab:1}} order={null} onExtensionMenu={menu} />);
   const action=container.firstElementChild!.shadowRoot!.querySelector<HTMLElement>('#b')!;
   const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});
   action.dispatchEvent(event);

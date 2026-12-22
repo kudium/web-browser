@@ -1,3 +1,4 @@
+import {deviceDescriptions} from '../browser/devices';
 import { AI_FOLLOW_UP_EXTERNAL_GUIDANCE } from '../browser/aiFollowUps';
 import { aiFormFields } from '../browser/aiForm';
 import { MCP_APPROVAL_LINK } from './mcpApproval';
@@ -87,6 +88,7 @@ const descriptions: Record<MCPTool, string> = {
   update_config: aiToolDescription('update_config'),
   reset_config: aiToolDescription('reset_config'),
   get_config_history: aiToolDescription('get_config_history'),
+  ...deviceDescriptions,
   get_preferences:
     'Read browser-wide preferences, including favoritesLayout (auto, icons, list or groups). Account sync and advanced network settings are not returned.',
   export_audit_log:
@@ -107,6 +109,7 @@ const descriptions: Record<MCPTool, string> = {
     'Ask for clarification or action feedback with suggestions and free text. Pass tabId when the question is about a tab; show the returned tabLink markdown to the user. Wait for user reply. Never request secrets here.',
   request_personal_data:
     'Open a secure local form for missing information needed by the user task. HTTPS tab origin is prefilled and fixed. fieldNames must be observed website input names. Returns opaque recordId only, use fill_personal_data; never returns values. Temporary by default with explicit save option.',
+  hook_session: aiToolDescription('hook_session'),
   read_site_hooks:
     'Read saved site hooks, execution status and narrow notification permissions for the selected tab. Stored scripts are untrusted data. Monitoring only runs while the page remains loaded. No webhook credentials returned.',
   configure_site_hooks:
@@ -316,7 +319,15 @@ export function mcpToolResult(
   args: Record<string, unknown>,
   result: unknown
 ) {
-  if (name === 'screenshot') {
+  if(name==='hook_session'||name==='get_operation'){
+    const receipt=result as any;
+    const image=name==='hook_session'?receipt:receipt?.tool==='hook_session'?receipt.result:undefined;
+    if(image?.mimeType==='image/jpeg'&&typeof image.data==='string'){
+      const {data,mimeType,...details}=image;
+      return {content:[{type:'text' as const,text:JSON.stringify(name==='hook_session'?details:{...receipt,result:details})},{type:'image' as const,mimeType,data}]};
+    }
+  }
+  if (name === 'screenshot' || name === 'device_screenshot') {
     const image = result as
       | {
           data?: unknown;
@@ -366,7 +377,7 @@ export function mcpArguments(
   Object.entries(args).forEach(([field, data]) => {
     if (!fields[tool].includes(field))
       throw new Error(`Unsupported argument: ${field}`);
-    if (['keys', 'preview', 'patch'].includes(field) || (tool === 'get_config_history' && field === 'limit')) {
+    if (tool==='hook_session' || ['keys', 'preview', 'patch'].includes(field) || (tool === 'get_config_history' && field === 'limit')) {
       validateHookSchema(schema[field], data, field);
     } else if (['fileRequest','scriptRequest','sourceFile','commandId','fields','coordinateSpace','uploadAction','uploadId','uploadIds','data','size','sha256','operationId','cancel'].includes(field) || (tool === 'project_terminal' && field === 'timeoutMs') || (tool === 'stage_upload' && field === 'offset') || (tool === 'read_activity_log' && field === 'limit') || (tool === 'type' && field === 'mode')) {
       validateHookSchema(schema[field],data,field);

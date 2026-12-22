@@ -1,3 +1,4 @@
+import {isDeviceLink} from '../../browser/devices';
 /* Functional components use parameter defaults instead of deprecated defaultProps. */
 /* eslint-disable react/require-default-props */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -83,6 +84,7 @@ export function renderAIMessage(text: string, groups: AIGroup[] = []) {
   document.querySelectorAll('a').forEach((link) => {
     try {
       const href = link.getAttribute('href') || '';
+      if (isDeviceLink(href)) { link.classList.add('ai-device-link'); return; }
       const reference = parseTabReference(href);
       if (reference) {
         // Show the tab as a chip with its site icon, so the user can spot it.
@@ -182,6 +184,7 @@ export function AIMessage({
   onReference,
   onTabContextMenu,
   onGroupContextMenu,
+  inlineSuggestions = true,
   followUps = false,
   onSuggestion,
   onReuse,
@@ -198,6 +201,7 @@ export function AIMessage({
   onReference?: (reference: AIContextReference) => void;
   onTabContextMenu?: (id: string) => void;
   onGroupContextMenu?: (id: string) => void;
+  inlineSuggestions?: boolean;
   followUps?: boolean;
   onSuggestion?: (prompt: string, previous?: string) => void;
   onReuse?: (text: string) => void;
@@ -257,6 +261,12 @@ export function AIMessage({
           } else followUp.disabled = false;
         };
         window.dispatchEvent(new CustomEvent('kudiumbrowser-add-follow-up', { detail: { followUp: value, settle } }));
+        return;
+      }
+      const deviceLink = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.ai-device-link');
+      if (deviceLink && isDeviceLink(deviceLink.getAttribute('href') || '')) {
+        event.preventDefault();
+        window.dispatchEvent(new Event('kudium-open-devices'));
         return;
       }
       const deepLink = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.ai-tab-deep-link');
@@ -426,7 +436,7 @@ export function AIMessage({
               </Suspense>
             </RenderErrorBoundary>)}
       </div>
-      {onSuggestion && !!reply.suggestions.length && !parts.some(part => part.type === 'openui' && /\bChoices\s*\(/.test(part.source)) && (
+      {inlineSuggestions && onSuggestion && !!reply.suggestions.length && !parts.some(part => part.type === 'openui' && /\bChoices\s*\(/.test(part.source)) && (
         <div
           className="ai-follow-up-suggestions"
           aria-label="Suggested follow-ups"

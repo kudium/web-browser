@@ -143,3 +143,10 @@ it('accepts site hook actions, website rules and test URLs and rejects invented 
   expect(mcpArguments('save_global_hook', { hook: { ...hook, exclusions: [] }, reason: 'Create', expectedHash: 'a'.repeat(64), hookScope: 'browser' }).name).toBe('save_global_hook');
   expect(mcpArguments('test_hook', { testAction: 'action', hook: { ...hook, exclusions: [] }, actionId: 'fill', sampleContext: { url: 'https://example.com', title: 'Example' }, sampleAnswers: [null, { email: 'sample@example.com' }] }).name).toBe('test_hook');
 });
+
+it('shares live editing and screenshot options with external AI',()=>{
+ const input={sessionAction:'capture',sessionId:'session',revision:2,captureOptions:{view:'combined',redact:[{x:1,y:3,width:44,height:18}]}};
+ expect(mcpArguments('hook_session',input).args).toEqual(input);
+ expect(()=>mcpArguments('hook_session',{...input,revision:-1})).toThrow();
+ expect(()=>mcpArguments('hook_session',{...input,publication:{token:'forbidden'}})).toThrow();
+});

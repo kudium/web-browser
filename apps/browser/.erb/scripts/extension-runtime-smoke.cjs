@@ -109,7 +109,7 @@ app
         .digest('hex'),
     };
     fs.writeFileSync(
-      'docs/benchmarks/extension-runtime-messaging.json',
+      path.join(process.env.KUDIUM_EXTENSION_REPORT_DIR || 'docs/benchmarks', 'extension-runtime-messaging.json'),
       JSON.stringify(report, null, 2) + '\n'
     );
     clearTimeout(deadline);

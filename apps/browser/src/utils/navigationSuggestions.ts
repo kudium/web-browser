@@ -1,3 +1,4 @@
+import {isDeviceLink} from '../browser/devices';
 import type { IApp } from '../types';
 import { isLocalFileURL, localPathURL } from './localFileURL';
 import { parseTabReference } from '../browser/tabReferences';
@@ -17,6 +18,7 @@ export function matchNavigationTabs(apps: IApp[], query: string, limit = 6): IAp
   return results;
 }
 export function navigationSuggestionTitle(query: string) {
+  if (isDeviceLink(query.trim())) return 'Open Devices';
   const reference = parseTabReference(query.trim());
   if (reference) return reference.tab ? 'Focus tab' : 'Focus group';
   if (isLocalFileURL(query.trim()) || localPathURL(query.trim())) return `Open ${query.trim()}`;

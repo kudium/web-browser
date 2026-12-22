@@ -13,7 +13,7 @@ export type AIConversationEvent =
         name: string;
         kind: 'image' | 'document';
       }>;
-      contexts?: Array<{ id: string; kind: 'tab' | 'group'; name: string }>;
+      contexts?: Array<{ id: string; kind: 'tab' | 'group' | 'hook'; name: string }>;
     };
 export interface AIConversationSummary {
   id: string;

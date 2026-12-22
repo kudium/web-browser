@@ -19,6 +19,11 @@ jest.mock('../browser/client', () => ({
 customElements.define(
   'browser-action-list',
   class extends HTMLElement {
+    set tab(value: number) {
+      if (typeof value === 'number') this.setAttribute('tab', String(value));
+      else this.removeAttribute('tab');
+    }
+
     constructor() {
       super();
       const root = this.attachShadow({ mode: 'open' });
@@ -38,7 +43,7 @@ const store = jest.fn();
 const view = (order: string[] | null = null) => (
   <Theme>
     <ExtensionPicker
-      context={{ profile: 'one', tab: '1' }}
+      context={{ profile: 'one', tab: 1 }}
       order={order}
       close={close}
       manage={manage}
@@ -49,6 +54,7 @@ const view = (order: string[] | null = null) => (
 
 it('searches real action rows, pins without changing other profiles, and keeps nodes across updates', async () => {
   const { container, rerender } = render(view());
+  expect(container.querySelector('browser-action-list')).toHaveAttribute('tab', '1');
   const root = container.querySelector('browser-action-list')!.shadowRoot!;
   await waitFor(() =>
     expect(root.querySelector('.picker-name')).toHaveTextContent('Passwords')

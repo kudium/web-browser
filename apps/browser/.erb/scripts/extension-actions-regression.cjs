@@ -3,7 +3,10 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { patchSource } = require('./patch-extension-actions.cjs');
+const { patchSource, patchIconPreload } = require('./patch-extension-actions.cjs');
+const preload = fs.readFileSync(require.resolve('electron-chrome-extensions/preload'), 'utf8');
+assert.equal(patchIconPreload(preload), preload, 'worker icon patch must be idempotent');
+assert.throws(() => patchIconPreload('unexpected dependency'), /requires dependency review/);
 const source = fs.readFileSync(
   require.resolve('electron-chrome-extensions/browser-action'),
   'utf8'

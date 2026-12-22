@@ -1,0 +1,220 @@
+import { spawn, type ChildProcess } from 'child_process';
+import { nodeBinary, toolsPath, toolsPrefix } from './deviceSetup';
+import os from 'os';
+import { randomUUID } from 'crypto';
+
+import type { PhoneKey, PhoneKind } from '../browser/devices';
+
+type Point = { x: number; y: number };
+type Target = { kind?: PhoneKind } & (
+  { platform: 'ios'; udid: string } | { platform: 'android'; serial: string }
+);
+type Observation = {
+  app?: string;
+  viewport?: { width: number; height: number };
+  nodes: Record<string, unknown>[];
+};
+export type ManualInput =
+  | { system: 'home' | 'back' | 'appSwitcher' }
+  | { ref: string; long?: boolean }
+  | { read: 'tree' | 'viewport' }
+  | PhoneKey
+  | { from: Point; to?: Point }
+  | { direction: 'up' | 'down' };
+type Dispatch = { path: string } | (ManualInput & { target: Target });
+
+// Keep the npm helper outside Electron. Only the main process supplies
+// the private state directory, session and per-frame output path.
+const worker = `
+  const { createAgentDeviceClient } = await import('agent-device');
+  const [stateDir,session] = process.argv.slice(1);
+  const client = createAgentDeviceClient({stateDir,session,cwd:stateDir});
+  // This worker lives for one immutable connection and dies on disconnect.
+  // Resolve only the random session opened by this bridge, never a default.
+  const attached=client.sessions.list().then(
+    sessions=>sessions.find(item=>(item.address ?? item.name)===session),
+    ()=>undefined
+  );
+  let current;
+  process.on('disconnect', () => process.exit());
+  process.on('message', async ({id, path, cancel, from, to, target, direction, text, key, read, system, ref, long}) => {
+    if (cancel) {
+      if (current?.id === cancel) current.controller.abort();
+      return;
+    }
+    const controller = new AbortController();
+    current = {id,controller};
+    try {
+      const signal=controller.signal;
+      if (path) await client.capture.screenshot({path,signal});
+      else {
+        // Repeating a UDID selector makes the helper enumerate connected devices.
+        // Use the private named session only after confirming its exact device.
+        const currentSession=await attached;
+        const device=currentSession?.device;
+        const idOnDevice=target.platform==='ios'
+          ? device?.ios?.udid ?? device?.identifiers?.udid ?? currentSession?.identifiers?.udid
+          : device?.android?.serial ?? device?.identifiers?.serial ?? currentSession?.identifiers?.serial;
+        if(!device || device.platform!==target.platform || device.kind!==(target.kind ?? 'device') ||
+            idOnDevice!==(target.udid ?? target.serial)) {
+          process.send({id,ok:false,code:'DEVICE_NOT_FOUND'});
+          return;
+        }
+        signal.throwIfAborted();
+        const options={signal,noRecord:true};
+        if(read){
+          const state=read==='tree'?await client.command.appState(options):undefined;
+          const app=state?.platform==='ios' ?
+            (state.state==='runningForeground' && state.appBundleId) : state?.package;
+          if(read==='tree' && !app)throw Error('No foreground app');
+          const snapshot=await client.capture.snapshot({...options,forceFull:true,...(read==='viewport'?{depth:1}:{})});
+          if(read==='tree' && (snapshot.truncated || (snapshot.appBundleId && snapshot.appBundleId!==app)))
+            throw Error('Unconfirmed screen');
+          const result={app,viewport:snapshot.viewport,nodes:read==='tree'?snapshot.nodes:[]};
+          if(Buffer.byteLength(JSON.stringify(result))>4*1024*1024)throw Error('Large snapshot');
+          process.send({id,ok:true,result});
+          return;
+        }
+        if(system)await client.command[system](options);
+        else if(ref) {
+          if(long)await client.interactions.longPress({...options,ref,durationMs:800});
+          else await client.interactions.press({...options,ref});
+        }
+        else if(key==='enter') await client.command.keyboard({...options,action:'enter'});
+        else if(typeof text==='string')
+          await client.interactions.type({...options,text});
+        else if(direction) await client.interactions.scroll({...options,direction,durationMs:100,postGestureStabilization:false});
+        else if(to && target.platform==='ios' && Math.abs(to.y-from.y)>Math.abs(to.x-from.x))
+          await client.interactions.pan({...options,...from,dx:to.x-from.x,dy:to.y-from.y,durationMs:100,holdMs:0});
+        else if(to) await client.interactions.swipe({...options,from,to,postGestureStabilization:false});
+        else await client.interactions.press({...options,...from});
+      }
+      process.send({id,ok:true});
+    } catch (error) {
+      // Some daemon versions omit details on an INVALID_ARGS response.
+      // Classify locally so no raw screen content crosses the worker boundary.
+      const bounds=error.code==='INVALID_ARGS' && /outside the usable area|trajectory does not fit/i.test(error.message);
+      process.send({id,ok:false,code:error.code,reason:bounds?'GESTURE_TRAJECTORY_OUT_OF_BOUNDS':error.details?.reason});
+    } finally {
+      if (current?.id === id) current = undefined;
+    }
+  });
+`;
+
+export class DevicePreview {
+  private child?: ChildProcess;
+  private unavailable = false;
+  constructor(
+    private root: string,
+    private session: string,
+  ) {}
+
+  warm() {
+    if (!this.child) this.start();
+  }
+  private start() {
+    const node = nodeBinary();
+    if (!node) throw Error('Install Node.js to preview your phone.');
+    const child = spawn(
+      node,
+      ['--input-type=module', '-e', worker, this.root, this.session],
+      {
+        cwd: toolsPrefix,
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        env: {
+          HOME: os.homedir(),
+          TMPDIR: os.tmpdir(),
+          PATH: toolsPath,
+          LANG: 'en_US.UTF-8',
+        },
+      },
+    );
+    this.child = child;
+    const clear = () => {
+      if (this.child === child) this.child = undefined;
+    };
+    child.once('exit', clear);
+    child.on('error', clear);
+    return child;
+  }
+
+  // The manager serializes captures. A cancelled read must never deliver
+  // a late image to a new request or delay a tap behind a slow screenshot.
+  async capture(file: string, signal: AbortSignal) {
+    if (this.unavailable) return false;
+    try {
+      await this.dispatch({ path: file }, signal);
+      return true;
+    } catch {
+      signal.throwIfAborted();
+      this.unavailable = true;
+      this.stop();
+      return false;
+    }
+  }
+  async dispatch(request: Dispatch, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const id = randomUUID();
+    const child = this.child ?? this.start();
+    const result = await new Promise<Observation | undefined>(
+      (resolve, reject) => {
+        const finish = (error?: Error, value?: Observation) => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', abort);
+          child.off('message', receive);
+          child.off('exit', failed);
+          child.off('error', failed);
+          if (error) reject(error);
+          else resolve(value);
+        };
+        const failed = () => finish(Error('Device helper disconnected.'));
+        const receive = (reply: {
+          id: string;
+          ok: boolean;
+          code?: string;
+          reason?: string;
+          result?: Observation;
+        }) => {
+          if (reply.id !== id) return;
+          if (!reply.ok && reply.code === 'DEVICE_NOT_FOUND') this.stop();
+          finish(
+            reply.ok
+              ? undefined
+              : Object.assign(Error('Device input failed.'), {
+                  stderr: [reply.code, reply.reason].join(' '),
+                }),
+            reply.result,
+          );
+        };
+        const abort = () => {
+          if (child.connected) child.send({ cancel: id }, () => {});
+          finish(signal.reason);
+        };
+        const timer = setTimeout(
+          () => {
+            if (child.connected) child.send({ cancel: id }, () => {});
+            finish(
+              Object.assign(Error('Device helper timed out.'), {
+                killed: true,
+              }),
+            );
+          },
+          'path' in request ? 15000 : 90000,
+        );
+        child.on('message', receive);
+        child.once('exit', failed);
+        child.once('error', failed);
+        signal.addEventListener('abort', abort, { once: true });
+        child.send({ id, ...request }, (error) => {
+          if (error) failed();
+        });
+      },
+    );
+    signal.throwIfAborted();
+    return result;
+  }
+  stop() {
+    this.child?.kill();
+    this.child = undefined;
+  }
+}

@@ -20,9 +20,9 @@ export function updateAIActivities(
     return next;
   }
   if (event.type !== 'activity' && event.type !== 'feedback') return previous;
-  const next = { ...previous };
-  const current = previous[id]
-    ? { ...previous[id] }
+  const prior = previous[id];
+  const current = prior
+    ? { ...prior }
     : {
         agentId: id,
         agentName:
@@ -34,7 +34,7 @@ export function updateAIActivities(
             : undefined,
       };
   if (event.agentName) current.agentName = event.agentName;
-  next[id] =
+  const updated =
     event.type === 'feedback'
       ? { ...current, feedbackId: event.feedbackId }
       : {
@@ -47,6 +47,40 @@ export function updateAIActivities(
           activeTabId: event.active ? event.tabId : undefined,
           feedbackId: event.feedbackId,
         };
-  if (!next[id].workingTabIds.length && !next[id].feedbackId) delete next[id];
-  return next;
+  if (!updated.workingTabIds.length && !updated.feedbackId) {
+    if (!prior) return previous;
+    const next = { ...previous };
+    delete next[id];
+    return next;
+  }
+  // Consecutive tool steps often publish identical tab ownership. Reuse the
+  // snapshot so React can skip rebuilding the tab strip and sidebar.
+  if (
+    prior &&
+    prior.activeTabId === updated.activeTabId &&
+    prior.feedbackId === updated.feedbackId &&
+    prior.agentName === updated.agentName &&
+    prior.conversationId === updated.conversationId &&
+    prior.workingTabIds.length === updated.workingTabIds.length &&
+    prior.workingTabIds.every((tab, i) => tab === updated.workingTabIds[i])
+  )
+    return previous;
+  return { ...previous, [id]: updated };
+}
+
+/** Working tabs include earlier steps. Only live targets should animate. */
+export function activeAIByTab(activities: Record<string, AIActivity>) {
+  const names = new Map<string, Set<string>>();
+  for (const { activeTabId, agentName, feedbackId } of Object.values(
+    activities,
+  )) {
+    if (!activeTabId || feedbackId) continue;
+    const agents = names.get(activeTabId) ?? new Set<string>();
+    agents.add(agentName);
+    names.set(activeTabId, agents);
+  }
+  const labels = new Map<string, string>();
+  for (const [id, agents] of names)
+    labels.set(id, `AI working: ${[...agents].join(', ')}`);
+  return labels;
 }

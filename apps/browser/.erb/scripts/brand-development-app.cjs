@@ -33,6 +33,7 @@ function prepareDevelopmentApp() {
     ['CFBundleDisplayName', productName],
     ['CFBundleExecutable', executable],
     ['CFBundleIdentifier', 'com.kudium.kudiumbrowser.development'],
+    ['NSCameraUsageDescription', 'Kudium uses video access for the USB iPhone preview and for websites you allow to use your camera.'],
     ['NSBluetoothAlwaysUsageDescription', 'Kudium uses Bluetooth to check that your phone is nearby when you use its passkey.'],
   ]) {
     try {

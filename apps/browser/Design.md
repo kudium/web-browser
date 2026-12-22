@@ -102,7 +102,9 @@ the space heading and the footer space context menu offer the same lazy
 Sidebar Layout submenu. Overrides are local to each space in
 `kudium-space-layouts`. Use Preferences clears an override.
 Group View reuses the existing collection tree on the left and the selected
-group's nested tab rows on the right. Favorites and Quick Tabs are navigation
+group's nested tab rows on the right. Expanding a folder, browsing a group or
+switching spaces keeps the current page or split visible. A remembered tab can
+guide the sidebar without loading a page. Favorites and Quick Tabs are navigation
 choices only. Opening a favorite tab keeps the Favorites list mounted. Show tab
 in group reveals its parent group instead. Keep the full search and focus views and preserve the underlying
 group display modes. The expanded first column shows each group’s Folder or Stack

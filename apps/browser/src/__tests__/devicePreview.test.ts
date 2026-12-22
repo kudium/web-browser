@@ -1,0 +1,117 @@
+/** @jest-environment node */
+import fs from 'fs';
+import path from 'path';
+import { DevicePreview } from '../main/devicePreview';
+import { toolsPrefix } from '../main/deviceSetup';
+
+jest.mock('../main/deviceSetup', () => {
+  const os = require('os');
+  return {
+    toolsPrefix: require('fs').mkdtempSync(
+      require('path').join(os.tmpdir(), 'kudium-input-test-'),
+    ),
+    toolsPath: process.env.PATH,
+    nodeBinary: () => process.execPath,
+  };
+});
+
+const calls = () =>
+  fs.readFileSync(path.join(toolsPrefix, 'calls'), 'utf8').trim().split('\n');
+const target = { platform: 'ios' as const, udid: 'test-device' };
+const from = { x: 100, y: 400 };
+const signal = new AbortController().signal;
+let preview: DevicePreview;
+beforeAll(() => {
+  const dir = path.join(toolsPrefix, 'node_modules', 'agent-device');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({ type: 'module', main: 'index.js' }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'index.js'),
+    `
+ import {appendFileSync} from 'node:fs';
+ const record=value=>appendFileSync('calls',value+'\\n');
+ export function createAgentDeviceClient({session}){
+   const interaction=name=>async opts=>{
+     if (!opts.noRecord || opts.udid || opts.serial || !opts.signal)throw Error('unexpected dispatch');
+     record(name);
+   };
+   return {
+     sessions:{list:async()=>{record('session');return [{address:'test-sim',device:{platform:'ios',kind:'simulator',ios:{udid:'test-device'}}},{address:'test-session',device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}}]}},
+     capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();record('snapshot');return {viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
+     command:{appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
+   };
+ }`,
+  );
+});
+beforeEach(() => {
+  fs.writeFileSync(path.join(toolsPrefix, 'calls'), '');
+  preview = new DevicePreview(toolsPrefix, 'test-session');
+});
+afterEach(() => preview.stop());
+afterAll(() => fs.rmSync(toolsPrefix, { force: true, recursive: true }));
+it('validates the selected phone once and reuses the worker for manual gestures', async () => {
+  await preview.dispatch({ target, from }, signal);
+  await preview.dispatch({ target, from, to: { x: 110, y: 220 } }, signal);
+  await preview.dispatch({ target, from, to: { x: 250, y: 406 } }, signal);
+  await preview.dispatch({ target, direction: 'up' }, signal);
+  await preview.dispatch({ target, text: 'wifi' }, signal);
+  await preview.dispatch({ target, key: 'enter' }, signal);
+  expect(calls()).toEqual([
+    'session',
+    'press',
+    'pan',
+    'swipe',
+    'scroll',
+    'type',
+    'keyboard',
+  ]);
+});
+it('refuses input for another phone without any dispatch', async () => {
+  await expect(
+    preview.dispatch({ target: { ...target, udid: 'other' }, from }, signal),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining('DEVICE_NOT_FOUND'),
+  });
+  expect(calls()).toEqual(['session']);
+});
+it('does not guess when the named session is missing', async () => {
+  preview = new DevicePreview(toolsPrefix, 'other');
+  await expect(preview.dispatch({ target, from }, signal)).rejects.toThrow();
+  expect(calls()).toEqual(['session']);
+});
+
+it('requires the exact device kind even if the session identifier matches', async () => {
+  preview = new DevicePreview(toolsPrefix, 'test-sim');
+  await preview.dispatch(
+    { target: { ...target, kind: 'simulator' }, from },
+    signal,
+  );
+  await expect(
+    preview.dispatch({ target, from }, signal),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining('DEVICE_NOT_FOUND'),
+  });
+  expect(calls()).toEqual(['session', 'press']);
+});
+
+it('uses the same verified worker for fresh screen reads, reference taps and system controls', async () => {
+  expect(
+    await preview.dispatch({ target, read: 'viewport' }, signal),
+  ).toMatchObject({ viewport: { width: 390, height: 844 }, nodes: [] });
+  expect(
+    await preview.dispatch({ target, read: 'tree' }, signal),
+  ).toMatchObject({ app: 'org.example.app', nodes: [{ ref: '@e1' }] });
+  await preview.dispatch({ target, ref: '@e1' }, signal);
+  await preview.dispatch({ target, system: 'home' }, signal);
+  expect(calls()).toEqual([
+    'session',
+    'snapshot',
+    'appstate',
+    'snapshot',
+    'press',
+    'home',
+  ]);
+});

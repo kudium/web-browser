@@ -132,3 +132,43 @@ test('a Recent tabs reveal replaces Autofill in the retained shared host', () =>
   expect(screen.getByLabelText('Built-in Autofill')).not.toBeVisible();
   expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('builtin:recent-tabs');
 });
+
+test('a native column reveals Devices in the shared host without activating a native panel', () => {
+  const reveal = jest.fn();
+  render(<SidebarPanels active state={{ panels: [], openRequest: 0 }} onClose={() => {}} onOpenDevices={reveal}/>);
+  fireEvent.click(screen.getByRole('button', {name:'Devices'}));
+  expect(reveal).toHaveBeenCalledTimes(1);
+  expect(browser.sidebarPanels).not.toHaveBeenCalled();
+});
+
+test('an automatic hook reveal leaves the user’s Autofill choice and editor intact',()=>{
+  const initial={panels:[],openRequest:0};
+  const view=render(<SidebarPanels state={initial} active onClose={()=>{}} renderAutofill={content}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Autofill'}));
+  const input=screen.getByLabelText('Retained search');
+  fireEvent.change(input,{target:{value:'Atlas'}});
+  const hook={id:'output',title:'Output',kind:'hook' as const,sourceId:'next'};
+  view.rerender(<SidebarPanels state={{panels:[hook],activeId:hook.id,openRequest:1,automaticHook:true}} active onClose={()=>{}} renderAutofill={content}/>);
+  expect(input).toBeVisible();
+  expect(input).toHaveValue('Atlas');
+  expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('autofill');
+  view.rerender(<SidebarPanels state={{panels:[hook],activeId:hook.id,openRequest:2}} active onClose={()=>{}} renderAutofill={content}/>);
+  expect(input).not.toBeVisible();
+});
+
+test('remounting the host ignores old reveal counters in favor of the last picker choice', () => {
+  localStorage.setItem('kudium-sidebar-panel-selection', 'autofill');
+  render(
+    <SidebarPanels
+      active
+      state={{ panels: [], openRequest: 0 }}
+      onClose={() => {}}
+      renderAutofill={content}
+      recentTabs={{ read: () => [], subscribe: () => () => {}, getSnapshot: () => 0, onSelect: () => {} }}
+      autofillRequest={1}
+      recentTabsRequest={2}
+    />,
+  );
+  expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
+  expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('autofill');
+});

@@ -119,9 +119,22 @@ app
     assert(id, 'Muse registered a sidebar resource');
     host.activate(id);
     host.layout(id, { x: 600, y: 60, width: 360, height: 560 });
-    const view = host.entries.get(id).view;
-    view.webContents.on('console-message', ({level, message}) => {
-      if (level === 'error') errors.push(message);
+    const lane = host.laneFor(id);
+    const view = lane.entries.get(id).view;
+    assert(view, 'Muse panel must mount in its independent lane');
+    // The vendor sometimes tries an embedded page that its own CSP forbids.
+    // Preserve that protection and require the separate sign-in tab below.
+    let blockedEmbed = false;
+    view.webContents.on('console-message', ({ level, message }) => {
+      if (level !== 'error') return;
+      if (
+        message.trim() ===
+        `Framing 'https://muse.ai/' violates the following Content Security Policy directive: "frame-ancestors 'self'". The request has been blocked.`
+      ) {
+        blockedEmbed = true;
+        return;
+      }
+      errors.push(message);
     });
     chrome.show();
     let text = '';
@@ -206,12 +219,16 @@ app
       chrome.id,
       'Panel keeps its logical owner after authentication opens',
     );
-    host.undock();
+    host.undock(id);
+    assert(lane.floating?.window, 'Muse must open in its own floating window');
     assert.match(
       await view.webContents.executeJavaScript('document.body.innerText'),
       /Sign in to Muse/,
     );
-    host.dock();
+    host.dock(id);
+    if (blockedEmbed)
+      console.log('WARN: Muse embedded frame blocked by vendor CSP');
+    assert.equal(errors.length, 0, `Muse runtime errors: ${errors.join('; ')}`);
     profile.extensions.removeExtension(extension.id);
     for (const authTab of authTabs)
       if (!authTab.webContents.isDestroyed()) authTab.webContents.close();

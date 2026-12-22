@@ -205,6 +205,7 @@ export default class MenuBuilder {
         separator,
         this.action('Show / Hide Space Sidebar', 'sidebar'),
         this.action('Show / Hide Assistant', 'ai-sidebar'),
+        this.action('Devices', 'devices-panel'),
         this.action('Show / Hide Panels', 'panels-sidebar'),
         this.action('Show / Hide Developer', 'developer-sidebar'),
         this.action('Show / Hide Activity', 'activity-sidebar'),

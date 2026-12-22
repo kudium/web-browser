@@ -1,3 +1,4 @@
+import {deviceTools} from './devices';
 import type { AICapabilityOutcome } from './aiCapabilityContracts';
 import type { AIThinking } from './aiThinking';
 import { AI_PROVIDERS } from './aiProviders';
@@ -114,6 +115,7 @@ export const AI_WORKSPACE_TOOLS = [
   'reset_config',
   'get_config_history',
   'get_preferences',
+  ...deviceTools,
   'set_preferences',
 ] as const;
 export type AIWorkspaceTool = (typeof AI_WORKSPACE_TOOLS)[number];
@@ -129,6 +131,7 @@ export const AI_TOOLS = [
   'read_hook_api',
   'read_global_hooks',
   'save_global_hook',
+  'hook_session',
   'test_hook',
   'read_site_hooks',
   'configure_site_hooks',

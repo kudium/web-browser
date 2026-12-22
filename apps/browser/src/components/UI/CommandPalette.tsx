@@ -1,3 +1,5 @@
+import {isDeviceLink} from '../../browser/devices';
+import {Smartphone} from 'lucide-react';
 import { matchNavigationTabs, isNavigationAddress } from '../../utils/navigationSuggestions';
 import { isQuickTab, quickTabSource } from '../../utils/quickTabs';
 import { suggestSearchGroups } from '../../utils/spaceGroupSearch';
@@ -181,7 +183,7 @@ export function CommandPalette({
   const close = () => onOpenChange(false);
   const navigate = (value: string, createGroup = openInNewGroup, newTab = false) => {
     try {
-      if (parseTabReference(value.trim())) {
+      if (isDeviceLink(value.trim()) || parseTabReference(value.trim())) {
         browser.command({ id: '', action: 'open-reference', url: new URL(value.trim()).href });
         close();
         return;
@@ -355,7 +357,9 @@ export function CommandPalette({
   };
   let primary: CommandResult[] = [];
   const reference = parseTabReference(query.trim());
-  if (reference) {
+  if (isDeviceLink(query.trim())) {
+    primary = [{id:'devices', title:'Open Devices', detail:'Phone controls', icon:<Smartphone size={18}/>, run:()=>navigate(query,false)}];
+  } else if (reference) {
     const target = resolveTabReference(query.trim(), apps);
     primary = [{
       id: 'focus-reference',

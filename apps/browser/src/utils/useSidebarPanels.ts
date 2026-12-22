@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { browser } from '../browser/client';
 import {
   EMPTY_SIDEBAR_PANELS,
-  RECENT_TABS_PANEL_ID,
+  rememberedBuiltinPanel,
   SIDEBAR_PANEL_SELECTION_KEY,
   SidebarPanelState,
 } from '../browser/sidebarPanels';
@@ -18,7 +18,7 @@ export function useSidebarPanels(active = false) {
     try {
       // Independent layouts restore only their saved open IDs in the workspace.
       if (state.openedPanels && localStorage.getItem('kudium-sidebar-layout')) return;
-      if (localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY) === RECENT_TABS_PANEL_ID) return;
+      if (rememberedBuiltinPanel() || state.automaticHook) return;
       const panel = state.panels.find((entry) => entry.id === state.activeId);
       if (panel) {
         restored.current = true;

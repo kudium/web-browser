@@ -24,6 +24,7 @@ import { extensionPrivacy } from './extensionPrivacy';
 import { browserUserAgent } from './browserIdentity';
 import { browserProtection, applyProtectionStyles } from './browserProtection';
 import { getSiteSettings } from './siteSettings';
+import { attachExtensionFiltering } from './extensionFiltering';
 import { addRequestRule } from './requestRules';
 import { secureResponse } from './secureNavigation';
 import { addRequestHeaderRule } from './requestHeaderRules';
@@ -228,7 +229,6 @@ export function applyAdvancedContents(
   }
   if (!attached.has(target) && target.webRequest) {
     attached.add(target);
-    // These native hooks coexist with Chromium extension request listeners.
     addRequestRule(target, (details) => {
       const settings = configurations.get(target)!;
       const page = pageURL(details);
@@ -243,6 +243,7 @@ export function applyAdvancedContents(
         getSiteSettings(profiles.get(target) || '', origin(page)).adBlocking !== false &&
         browserProtection().block(details.url,page,details.resourceType,details.webContentsId ?? -1));
     });
+    attachExtensionFiltering(target);
     addRequestHeaderRule(target, (details, headers) => {
       const settings = configurations.get(target)!;
       const page = pageURL(details);

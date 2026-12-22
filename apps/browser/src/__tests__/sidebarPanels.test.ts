@@ -640,3 +640,63 @@ test('tab-specific documents follow their logical extension panel while unrelate
   expect(views[0].getVisible()).toBe(true);
   expect(views[1].getVisible()).toBe(true);
 });
+
+test('automatic hook refreshes stay behind the chosen page output until a manual run', () => {
+  const { host, createView } = fixture(true);
+  host.setSession(undefined, 'work', 'tab');
+  for (const id of ['first', 'second'])
+    host.register({
+      info: { id, kind: 'hook', title: id, sourceId: 'tab' },
+      contentKey: 'a',
+      groupId: 'work',
+      createView,
+    });
+  host.activate('first', true, 'work');
+  expect(host.state()).toMatchObject({
+    activeId: 'first',
+    openRequest: 1,
+    automaticHook: true,
+  });
+  host.activate('second');
+  host.activate('first', true, 'work');
+  host.activate('second', true, 'work');
+  expect(host.state()).toMatchObject({ activeId: 'second', openRequest: 2 });
+  host.activate('first', true, 'work', true, true);
+  expect(host.state()).toMatchObject({ activeId: 'first', openRequest: 3 });
+  expect(host.state().automaticHook).toBeFalsy();
+});
+test('a matching hook arriving late on a new tab restores silently, respecting later tab-specific choices', () => {
+  const { host, createView } = fixture(true);
+  const add = (sourceId: string, hookOutputKey: string) =>
+    host.register({
+      info: {
+        id: sourceId + hookOutputKey,
+        title: hookOutputKey,
+        kind: 'hook',
+        sourceId,
+      },
+      hookOutputKey,
+      contentKey: 'v1',
+      groupId: 'work',
+      createView,
+      available: () => host.activeSourceId === sourceId,
+    });
+  host.setSession(undefined, 'work', 'a');
+  add('a', 'reader');
+  host.activate('areader');
+  host.setSession(undefined, 'work', 'b');
+  add('b', 'other');
+  host.activate('bother', true, 'work');
+  const before = host.state().openRequest;
+  add('b', 'reader');
+  host.activate('breader', true, 'work');
+  expect(host.state().activeId).toBe('breader');
+  expect(host.state().openedPanels?.[0].id).toBe('breader');
+  expect(host.state().openRequest).toBe(before);
+  host.activate('bother');
+  host.setSession(undefined, 'work', 'a');
+  expect(host.state().openedPanels?.[0].id).toBe('areader');
+  host.setSession(undefined, 'work', 'b');
+  host.activate('breader', true, 'work');
+  expect(host.state().openedPanels?.[0].id).toBe('bother');
+});

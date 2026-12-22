@@ -14,7 +14,8 @@ module.exports = async function verifyVirtualWebAuthn(
     'Use only disposable platform or USB fixtures',
   );
   const rpId = new URL(origin).hostname;
-  await web.loadURL(origin + '/webauthn');
+  const extension = new URL(origin).protocol === 'chrome-extension:';
+  await web.loadURL(origin + (extension ? '/webauthn.html' : '/webauthn'));
   web.debugger.attach('1.3');
   let authenticatorId;
   let stage = 'setup';
@@ -111,7 +112,10 @@ module.exports = async function verifyVirtualWebAuthn(
     const data = Buffer.from(assertion.authenticatorData, 'base64');
     assert.deepEqual(
       data.subarray(0, 32),
-      crypto.createHash('sha256').update(rpId).digest(),
+      crypto
+        .createHash('sha256')
+        .update(extension ? origin : rpId)
+        .digest(),
     );
     assert.equal(data[32] & 5, 5, 'User presence and verification are signed');
     const signed = Buffer.concat([
@@ -147,6 +151,30 @@ module.exports = async function verifyVirtualWebAuthn(
       ),
       'AbortError',
     );
+    if (extension) {
+      stage = 'extension relying party isolation';
+      for (const foreign of ['example.org', 'a'.repeat(32)]) {
+        assert.notEqual(foreign, rpId);
+        for (const operation of ['create', 'get']) {
+          assert.equal(
+            await web.executeJavaScript(
+              `(async () => {
+                const id = ${JSON.stringify(foreign)};
+                const challenge = crypto.getRandomValues(new Uint8Array(32));
+                const publicKey = ${JSON.stringify(operation)} === 'create'
+                  ? {challenge, rp:{id,name:'Wrong RP'}, user:{id:new Uint8Array([1]),name:'test',displayName:'test'},
+                    pubKeyCredParams:[{type:'public-key',alg:-7}],timeout:3000}
+                  : {challenge,rpId:id,timeout:3000};
+                return navigator.credentials.${operation}({publicKey}).then(() => 'accepted', e => e.name);
+              })()`,
+              true,
+            ),
+            'SecurityError',
+          );
+        }
+      }
+      return;
+    }
     stage = 'cross-origin iframe policy';
     const childServer = http.createServer((_request, response) => {
       response.setHeader('Content-Type', 'text/html');

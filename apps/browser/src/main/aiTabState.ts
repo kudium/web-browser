@@ -33,14 +33,18 @@ export function createAITabState(access: AITabStateAccess) {
     error.message = `${error.message} ${AI_STILL_LOADING_HINT}`;
     return error;
   };
+  const tabLocation = (tab: IApp) => {
+    const contents = access.contents(tab.id);
+    const title = isGroupLocked(tab) ? '' : tab.customName || (contents && !contents.isDestroyed() ? contents.getTitle() : '') || tab.name;
+    const first = access.tabs().find((item) => !item.archived && groupKey(item) === groupKey(tab) && (item.spaceId || 'default') === (tab.spaceId || 'default'));
+    return { title, group: first?.sessionName || first?.name || '' };
+  };
   /** A Markdown link that brings the user to this tab. Locked groups never show the page title. */
   const aiTabLink = (tabId: string | undefined) => {
     const tab = tabId ? access.tabs().find(item => item.id === tabId && !item.archived) : undefined;
     if (!tab) return undefined;
-    const contents = access.contents(tab.id);
-    const title = isGroupLocked(tab) ? '' : tab.customName || (contents && !contents.isDestroyed() ? contents.getTitle() : '') || tab.name;
-    const first = access.tabs().find((item) => !item.archived && groupKey(item) === groupKey(tab) && (item.spaceId || 'default') === (tab.spaceId || 'default'));
-    return tabLinkMarkdown(tab, title, first?.sessionName || first?.name || '');
+    const { title, group } = tabLocation(tab);
+    return tabLinkMarkdown(tab, title, group);
   };
-  return { tabLoadState, withLoadingHint, aiTabLink };
+  return { tabLoadState, withLoadingHint, aiTabLink, tabLocation };
 }

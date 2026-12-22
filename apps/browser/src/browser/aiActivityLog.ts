@@ -1,3 +1,4 @@
+import {deviceTools} from './devices';
 /** Metadata by default; optional debug inputs are redacted in the main process. */
 export interface AIActivityLogEntry {
   id: number;
@@ -47,6 +48,7 @@ export const AI_ACTIVITY_ALLOWANCE_LABELS: Record<AIActivityAllowance, string> =
 };
 /** Changes that matter if they happened without the person seeing a prompt. */
 export const AI_SENSITIVE_ACTIVITY = new Set([
+  ...deviceTools,
   'type', 'fill_form', 'fill_saved_login', 'fill_personal_data', 'attach_personal_document',
   'upload_files', 'upload_chat_attachment', 'download_file', 'evaluate', 'run_script', 'act',
   'project_terminal', 'project_files', 'project_scripts', 'close_tab', 'set_preferences', 'update_config', 'reset_config', 'update_todo',

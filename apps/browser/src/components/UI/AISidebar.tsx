@@ -88,6 +88,7 @@ import {
   AI_CONTEXT_LIMIT,
   AIContextAttachment,
   AIContextReference,
+  hookReference,
   validateAIContext,
 } from '../../browser/aiContext';
 import { AppIcon } from './AppIcon/AppIcon';
@@ -97,6 +98,9 @@ import { parseCollectionReference } from '../../browser/tabReferences';
 import { eventBus } from '../../utils/EventBus';
 import { EVENT_KEY } from '../../utils/constant';
 import { AIReferencePicker } from './AIReferencePicker';
+import { useHookSuggestions } from './useHookSuggestions';
+import type { AIHookHint } from '../../browser/hookSession';
+import { AIQuickPrompts, usePageHookHints } from './AIQuickPrompts';
 import { AIMessage } from './AIMessage';
 import { AIUsageDetails } from './AIUsageDetails';
 import { AIExecutionDetails } from './AIExecutionDetails';
@@ -155,6 +159,7 @@ export function AISidebar({
   onPageWidthsChange,
   onPageResizingChange,
   onPanelDraggingChange,
+  deviceRequest,
   recentTabsSource,
 }: {
   sidebarPanels?: SidebarPanelState;
@@ -182,6 +187,7 @@ export function AISidebar({
   onPageWidthsChange?: (changes: SidebarPageWidths) => void;
   onPageResizingChange?: (resizing: boolean) => void;
   onPanelDraggingChange?: (dragging: boolean) => void;
+  deviceRequest?: number;
   recentTabsSource?: RecentTabsSource;
   visible?: boolean;
   promptRequest?: { text: string; token: number; append?: boolean };
@@ -443,6 +449,25 @@ export function AISidebar({
     };
   }, [showError]);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const activeContextTabId = focusedTabId || activeTabId;
+  const currentHostname = normalizeHostname(
+    allContextTabs.find((tab) => tab.id === activeContextTabId)?.url
+  );
+  const activeContextGroup = groups.find((group) =>
+    group.tabs.some((tab) => tab.id === activeContextTabId)
+  );
+  const activeContextGroupId = activeContextGroup?.id;
+  const suggestionTab = scopeReady && activeContextGroup && (groupId === null ||
+    (collectionScope ? collectionGroups?.has(activeContextGroup.id) : groupId === activeContextGroup.id))
+    ? contextTabs.find(tab => tab.id === activeContextTabId && !tab.archived &&
+      (!collectionScope || (tab.folderId === collectionScope.collection &&
+        (tab.spaceId || 'default') === collectionScope.space)))
+    : undefined;
+  const suggestionURL = suggestionTab && ((focusedTabId && focusedTabURL) || suggestionTab.url) || '';
+  const activeChatId = chatState?.selectedId;
+  const chatVisible = (visible || isAssistantPanelFloating('assistant')) && pageOpen('assistant');
+  const hookScope = JSON.stringify([activeChatId, groupId, suggestionTab?.id, suggestionURL, chatVisible]);
+  const hookHints = usePageHookHints(hookScope, chatVisible ? suggestionTab?.id : undefined, suggestionURL);
   const slash = slashDismissed
     ? null
     : /(?:^|\s)\/([^\s]*)$/u.exec(prompt.slice(0, cursor));
@@ -497,8 +522,13 @@ export function AISidebar({
     /* Incomplete path escape while typing. */
   }
   const projectFiles = useProjectFileSuggestions(projectSourceId, projectQuery);
+  const mention = /(?:^|[\s(*_])@([\p{L}\p{N}_/-]*)$/u.exec(prompt.slice(0, cursor));
+  const hookSuggestions = useHookSuggestions(
+    hookScope, slash?.[1] ?? mention?.[1], groups, suggestionTab?.id, hookHints, storedGroups
+  );
   const skillSuggestions = slash
     ? [
+        ...hookSuggestions,
         ...skillCommands(chatSkills)
           .filter(
             (skill) =>
@@ -521,10 +551,37 @@ export function AISidebar({
         })),
       ]
     : [];
-  const insertSkill = (command: string) => {
+  const attachHook = async (hook:AIHookHint) => {
+    const tabId = hook.tabId || suggestionTab?.id;
+    const group = groups.find(g=>g.tabs.some(t=>t.id===tabId));
+    const tab = group?.tabs.find(t=>t.id===tabId);
+    if(!group || !tab || !tabId) {
+      setError('The hook’s tab changed. Choose a hook again.');
+      return false;
+    }
+    const origin = hook.origin || new URL(suggestionURL).origin;
+    if (hook.tabId && !tab.url.startsWith(origin+'/') && tab.url!==origin) {
+      setError('The hook’s tab changed. Choose a hook again.');
+      return false;
+    }
+    return addContext(JSON.stringify(hookReference({tabId, groupId:group.id, origin, hookId:hook.id})));
+  };
+  const attachTypedHook = async (hook: AIHookHint, start: number) => {
+    const added = await attachHook(hook);
+    if (!added || promptValue.current !== prompt) return;
+    setPrompt(prompt.slice(0, start) + prompt.slice(cursor));
+    setCursor(start);
+    setMentionIndex(0);
+    requestAnimationFrame(() => taskInput.current?.setSelectionRange(start, start));
+  };
+  const insertSkill = (item: typeof skillSuggestions[number]) => {
     if (!slash) return;
     const start = cursor - slash[1].length - 1;
-    const item = skillSuggestions.find((entry) => entry.command === command);
+    if (item.kind === 'hook') {
+      void attachTypedHook(item.hook, start);
+      return;
+    }
+    const { command } = item;
     const folder = item?.kind === 'folder';
     const insertion =
       item?.kind === 'file' && projectGroup
@@ -542,8 +599,7 @@ export function AISidebar({
       taskInput.current?.setSelectionRange(position, position);
     });
   };
-  const mention = /(?:^|[\s(*_])@([a-z0-9-/]*)$/.exec(prompt.slice(0, cursor));
-  const suggestions = mention
+  const browserMentions = mention && mention[1].split('/').length <= 2
     ? groups
         .flatMap<{
           reference: string;
@@ -577,7 +633,7 @@ export function AISidebar({
               reference: `@${group.slug}`,
               groupId: group.id,
               name: group.name,
-              detail: `${group.tabs.length} tabs`,
+              detail: group.tabs.length === 1 ? '1 tab' : `${group.tabs.length} tabs`,
               icon: group.tabs[0]?.icon,
               kind: 'group' as const,
               id: group.id,
@@ -586,6 +642,17 @@ export function AISidebar({
         })
         .slice(0, 8)
     : [];
+  const hookMentions = mention ? hookSuggestions.map(item => ({
+    ...item,
+    reference: '@' + item.command.slice(1),
+    detail: 'Hook · @' + item.command.slice(1),
+  })) : [];
+  // Keep group and tab completion first, with room for hooks even in large workspaces.
+  const suggestions = [
+    ...browserMentions.slice(0, 3),
+    ...hookMentions,
+    ...browserMentions.slice(3),
+  ];
   const blockedMention = groups.find(
     (group) =>
       groupId !== null &&
@@ -1186,47 +1253,58 @@ export function AISidebar({
         const alreadyIncluded = contexts.some(
           (ref) =>
             (ref.kind === added.kind && ref.id === added.id) ||
-            (ref.kind === 'group' && ref.id === added.groupId)
+            (added.kind !== 'hook' && ref.kind === 'group' && ref.id === added.groupId)
         );
         const retained = contexts.filter(
-          (ref) => added.kind !== 'group' || ref.groupId !== added.id
+          (ref) => ref.kind === 'hook' || added.kind !== 'group' || ref.groupId !== added.id
         );
         if (!alreadyIncluded && retained.length >= AI_CONTEXT_LIMIT)
-          throw new Error('Attach up to 8 tabs or groups.');
+          throw new Error('Attach up to 8 tabs, groups or hooks.');
         setContexts((previous) => {
           // A group already includes its pages. Keep one reference per target.
           if (
             previous.some(
               (ref) =>
                 (ref.kind === added.kind && ref.id === added.id) ||
-                (ref.kind === 'group' && ref.id === added.groupId)
+                (added.kind !== 'hook' && ref.kind === 'group' && ref.id === added.groupId)
             )
           )
             return previous;
           const next = previous.filter(
-            (ref) => added.kind !== 'group' || ref.groupId !== added.id
+            (ref) => ref.kind === 'hook' || added.kind !== 'group' || ref.groupId !== added.id
           );
           return [...next, added];
         });
         taskInput.current?.focus();
+        return true;
       } catch (reason) {
         showError(reason as Error);
+        return false;
       } finally {
         setAttaching(false);
       }
     },
     [attaching, contexts, showError, setShowTasks]
   );
-  const insertMention = (reference: string) => {
+  const attachSuggestionTab = () => {
+    if (suggestionTab && !contexts.some(ref =>
+      (ref.kind === 'tab' && ref.id === suggestionTab.id) ||
+      (ref.kind === 'group' && ref.id === activeContextGroupId)
+    )) void addContext(JSON.stringify({kind:'tab',id:suggestionTab.id}));
+  };
+  const insertMention = (selected: typeof suggestions[number]) => {
     if (!mention) return;
     const start = cursor - mention[1].length - 1;
+    if (selected.kind === 'hook') {
+      void attachTypedHook(selected.hook, start);
+      return;
+    }
+    const { reference } = selected;
     const next = `${prompt.slice(0, start)}${reference} ${prompt.slice(
       cursor
     )}`;
     setPrompt(next);
-    const selected = suggestions.find((entry) => entry.reference === reference);
-    if (selected)
-      addContext(JSON.stringify({ kind: selected.kind, id: selected.id }));
+    addContext(JSON.stringify({ kind: selected.kind, id: selected.id }));
     setCursor(start + reference.length + 1);
     setMentionIndex(0);
     requestAnimationFrame(() => {
@@ -1272,15 +1350,6 @@ export function AISidebar({
     addContext(JSON.stringify(contextRequest.reference));
     return undefined;
   }, [contextRequest, attaching, addContext, changeScope, setPane]);
-  const activeContextTabId = focusedTabId || activeTabId;
-  const currentHostname = normalizeHostname(
-    allContextTabs.find((tab) => tab.id === activeContextTabId)?.url
-  );
-  const activeContextGroup = groups.find((group) =>
-    group.tabs.some((tab) => tab.id === activeContextTabId)
-  );
-  const activeContextGroupId = activeContextGroup?.id;
-  const activeChatId = chatState?.selectedId;
   // A tab can provide context without changing the engine's working directory.
   const engineScope = engine === 'direct' ? undefined : groupId;
   const autoContext = useRef<{ chatId: string; tabId: string } | undefined>(undefined);
@@ -1710,9 +1779,9 @@ export function AISidebar({
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}>
-      <SidebarPanels autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPanels deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
-        return { ...sidebarPanels, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
+        return { ...sidebarPanels, openRequest: opened?.id === sidebarPanels.activeId ? sidebarPanels.openRequest : 0, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
       </SidebarPanelHost>
       {sidebarPanels.panels
@@ -1724,6 +1793,7 @@ export function AISidebar({
             <SidebarPanels
               key={page}
               onOpenAutofill={() => { setAutofillRequest(request => request + 1); setPane('panels'); }}
+              onOpenDevices={deviceRequest === undefined ? undefined : () => window.dispatchEvent(new Event("kudium-open-devices"))}
               onOpenRecentTabs={recentTabsSource ? () => { setRecentTabsRequest(request => request + 1); setPane('panels'); } : undefined}
               panel={page}
               layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])}
@@ -1961,6 +2031,7 @@ export function AISidebar({
                     text={event.type === 'error' && engine !== 'direct' && aiProjectSetupError(event.text) ? 'Link a project folder to continue this chat.' : event.type === 'user' && event.responseReaction ? (event.responseDecision ? aiReactionDecisionCaption(event.responseReaction) : aiReactionCaption(event.responseReaction)) || event.text : event.text}
                     rich={event.type === 'message'}
                     onOpenLink={url => onOpenLink?.(url, groupId) ?? false}
+                    inlineSuggestions={false}
                     followUps={event.type === 'message' && !event.feedbackId}
                     reuseLabel={event.type === 'user' ? 'Edit' : 'Reply to'}
                     reaction={event.type === 'message' ? event.reaction : undefined}
@@ -2022,8 +2093,7 @@ export function AISidebar({
                       !changingChat &&
                       !attaching &&
                       !resumable &&
-                      !unavailable &&
-                      !external?.running
+                      !unavailable
                         ? (text, previous) => {
                             setPrompt((current) =>
                               previous && (current === previous || current.endsWith(`\n${previous}`))
@@ -2086,7 +2156,7 @@ export function AISidebar({
                             title={ref.name}
                             onClick={() => addReference(ref)}
                           >
-                            <Layers size={12} />
+                            {ref.kind==='hook'?<Code2 size={12}/>:<Layers size={12} />}
                             <span>{ref.name}</span>
                           </button>
                         ))}
@@ -2223,6 +2293,24 @@ export function AISidebar({
             </div>
           )}
           {<AIEngineProjectNotice breadcrumb onOpenError={showError} sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
+          {chatVisible && !prompt && !busy && !feedbackId &&
+            !attaching && !changingChat && !connecting && !resumable && !unavailable &&
+            !blockedContext && !attachments.length && (
+            <AIQuickPrompts
+              key={hookScope}
+              hooks={hookHints}
+              url={suggestionURL}
+              reply={latestReply?.type === 'message' && !latestReply.feedbackId ? latestReply.text : ''}
+              onChoose={(text, page, hook) => {
+                if (promptValue.current) return;
+                setPrompt(text);
+                setCursor(text.length);
+                if (hook) void attachHook(hook);
+                else if (page) attachSuggestionTab();
+                taskInput.current?.focus();
+              }}
+            />
+          )}
           <form
             className={`ai-composer${!feedbackId && engine !== 'direct' ? ' ai-composer-project' : ''}${feedbackId ? ' ai-composer-reply' : ''}${dragging ? ' ai-composer-dragging' : ''}`}
             onSubmit={(event) => {
@@ -2286,30 +2374,34 @@ export function AISidebar({
                   );
                   return (
                     <div
-                      className="ai-attachment ai-context-attachment"
+                      className={'ai-attachment ai-context-attachment' + (ref.kind==='hook'?' ai-hook-attachment':'')}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
                         if (ref.kind === 'group') onGroupContextMenu?.(ref.id);
-                        else onTabContextMenu?.(ref.id);
+                        else onTabContextMenu?.(ref.hook?.tabId || ref.id);
                       }}
                       key={`${ref.kind}-${ref.id}`}
                       role="listitem"
-                      aria-label={`${ref.kind === 'group' ? 'Group' : 'Tab'}: ${
+                      aria-label={`${ref.kind==='hook'?'Hook':ref.kind === 'group' ? 'Group' : 'Tab'}: ${
                         ref.name
                       }`}
                       title={`${ref.name} · ${
-                        ref.kind === 'group' ? `${ref.tabCount} tabs` : 'Tab'
+                        ref.hook ? ref.hook.origin : ref.kind === 'group' ? `${ref.tabCount} tabs` : 'Tab'
                       } · Read on demand`}
                     >
-                      {ref.kind === 'group' && item ? (
+                      {ref.hook ? <>
+                        <Code2 size={16} aria-hidden="true" />
+                        <span className="ai-hook-name"><strong dir="auto">{ref.name}</strong>
+                        <span>Hook · {new URL(ref.hook.origin).host}</span></span>
+                      </> : ref.kind === 'group' && item ? (
                         <GroupIcon item={item} tabs={contextTabs} />
                       ) : (
                         <AppIcon icon={ref.icon} title={ref.name} />
                       )}
-                      <span className="ai-attachment-type">
+                      {!ref.hook && <span className="ai-attachment-type">
                         {ref.kind === 'group' ? 'Group' : 'Tab'}
-                      </span>
+                      </span>}
                       <button
                         type="button"
                         aria-label={`Remove ${ref.name} context`}
@@ -2429,7 +2521,7 @@ export function AISidebar({
               placeholder={
                 (feedbackId && 'Reply to the question…') ||
                 (busy && 'Write a message to queue…') ||
-                'Ask anything, / for skills or files, @ for tabs…'
+                'Ask anything, @ for tabs and hooks, / for files…'
               }
               value={prompt}
               maxLength={12000}
@@ -2473,10 +2565,7 @@ export function AISidebar({
                 ) {
                   event.preventDefault();
                   if (event.key === 'Enter' || event.key === 'Tab')
-                    insertSkill(
-                      (skillSuggestions[mentionIndex] || skillSuggestions[0])
-                        .command
-                    );
+                    insertSkill(skillSuggestions[mentionIndex] || skillSuggestions[0]);
                   else
                     setMentionIndex(
                       (previous) =>
@@ -2497,10 +2586,7 @@ export function AISidebar({
                 ) {
                   event.preventDefault();
                   if (event.key === 'Enter' || event.key === 'Tab')
-                    insertMention(
-                      suggestions[mentionIndex]?.reference ||
-                        suggestions[0].reference
-                    );
+                    insertMention(suggestions[mentionIndex] || suggestions[0]);
                   else
                     setMentionIndex(
                       (previous) =>
@@ -2556,8 +2642,8 @@ export function AISidebar({
                 {slash && !projectFiles.loading && !skillSuggestions.length && (
                   <small className="ai-context-notice" role="status">
                     {slash[1]
-                      ? 'No matching skills or project files. Try a name or folder path.'
-                      : 'No skills or project files available. Enable a skill in AI settings, or choose a group with a linked project folder.'}
+                      ? 'No matching hooks, skills or project files. Try a name or folder path.'
+                      : 'No hooks, skills or project files available. Enable a skill in AI settings, or choose a group with a linked project folder.'}
                   </small>
                 )}
                 {!!skillSuggestions.length && (
@@ -2565,7 +2651,7 @@ export function AISidebar({
                     className="ai-mentions"
                     id="ai-skill-commands"
                     role="listbox"
-                    aria-label="Skills and project files"
+                    aria-label="Hooks, skills and project files"
                   >
                     {skillSuggestions.map((skill, index) => (
                       <button
@@ -2575,15 +2661,15 @@ export function AISidebar({
                         aria-selected={index === mentionIndex}
                         key={skill.id}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => insertSkill(skill.command)}
+                        onClick={() => insertSkill(skill)}
                       >
-                        {skill.kind === 'skill' ? (
+                        {skill.kind === 'hook' ? <Code2 size={14}/> : skill.kind === 'skill' ? (
                           <Sparkles size={14} />
                         ) : (
                           <FileText size={14} />
                         )}
                         <span>
-                          <strong>{skill.command}</strong>
+                          <strong>{skill.kind==='hook'?skill.name:skill.command}</strong>
                           <small>{skill.description || skill.name}</small>
                         </span>
                       </button>
@@ -2595,7 +2681,7 @@ export function AISidebar({
                     className="ai-mentions"
                     id="ai-mentions"
                     role="listbox"
-                    aria-label="Group and page references"
+                    aria-label="Group, page and hook references"
                   >
                     {suggestions.map((item, index) => (
                       <button
@@ -2603,11 +2689,14 @@ export function AISidebar({
                         role="option"
                         id={`ai-mention-${index}`}
                         aria-selected={index === mentionIndex}
-                        key={item.reference}
+                        key={item.kind + item.id}
+                        title={item.kind === 'hook' ? item.reference : undefined}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => insertMention(item.reference)}
+                        onClick={() => insertMention(item)}
                       >
-                        {item.kind === 'group' &&
+                        {item.kind === 'hook' ? (
+                          <Code2 className="ai-hook-mention-icon" size={17} aria-hidden="true" />
+                        ) : item.kind === 'group' &&
                         contextTabs.find(
                           (tab) => aiGroupId(tab) === item.id
                         ) ? (
@@ -2639,6 +2728,10 @@ export function AISidebar({
                 activeTabId={focusedTabId || activeTabId}
                 disabled={busy || attaching || unavailable || changingChat}
                 filesDisabled={attachments.length >= AI_ATTACHMENT_LIMIT}
+                key={hookScope}
+                hooks={hookHints}
+                browseHooks={window.electron.siteDeveloper?.browseHookHints}
+                onHook={hook => void attachHook(hook)}
                 onAttach={(reference) => addContext(JSON.stringify(reference))}
                 onFiles={pickAttachments}
               />}

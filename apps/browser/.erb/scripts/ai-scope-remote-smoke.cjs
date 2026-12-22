@@ -21,7 +21,10 @@ const root = fs.mkdtempSync(
 );
 app.setPath('userData', root);
 require('esbuild').buildSync({
-  entryPoints: ['src/main/ai.ts'],
+  stdin: {
+    contents: "export * from './src/main/ai'; export {linkProjectFolder} from './src/main/developerProject';",
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   platform: 'node',
   external: ['electron'],
@@ -140,7 +143,9 @@ let approval = 0,
       return view.webContents;
     },
   });
-  dialog.showMessageBox = async () => {
+  let lastReview;
+  dialog.showMessageBox = async (_owner, options) => {
+    lastReview = options;
     approval++;
     return { response: approved ? 1 : 0 };
   };
@@ -542,6 +547,8 @@ let approval = 0,
   const beforeEvery = approval;
   for (const groupId of [null, home, work])
     assert(!(await call('set_scope', { groupId })).isError);
+  assert.equal(lastReview.message, 'Allow scope-fixture to change group context?');
+  assert.equal(lastReview.detail, 'Requested group: Work');
   assert.equal(
     approval,
     beforeEvery + 3,
@@ -581,6 +588,12 @@ let approval = 0,
     'Standard cannot open unrelated local files',
   );
   await evaluate("test.permissions('full')");
+  // Unlinked groups use the managed workspace even with Full access.
+  const unlinked = await call('new_tab', { tabId: 'work-tab', url: fileURL });
+  assert(unlinked.isError && /outside the linked project/.test(unlinked.content[0].text));
+  const linkedFolder = path.join(root, 'linked-project');
+  fs.mkdirSync(linkedFolder);
+  require(path.join(root, 'ai.cjs')).linkProjectFolder(work, linkedFolder, { name: 'Work', slug: 'work' });
   const fileResult = await call('new_tab', { tabId: 'work-tab', url: fileURL });
   assert(!fileResult.isError, JSON.stringify(fileResult));
   const fileTab = data(await call('list_tabs')).find(

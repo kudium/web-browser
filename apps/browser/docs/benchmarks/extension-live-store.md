@@ -1,4 +1,4 @@
-# Chrome Web Store and uBlock acceptance — November 14, 2026
+# Chrome Web Store, uBlock Origin Lite and AdGuard acceptance, December 22, 2026
 
 Google's frontend sometimes still disables Add to Chrome and shows Switch to
 Chrome on Electron 45 / Chromium 156 despite the store-only compatibility hint.
@@ -9,11 +9,9 @@ immutable permission review, target-profile ownership and queued rollback remain
 in effect. Unregistered tabs, wrong owners and non-store/detail URLs cannot use it.
 No separate install UI or bypassed consent path was added.
 
-The live fixture passes with uBlock Origin Lite 2026.1110.1816 on macOS arm64.
-The latest run uses the native menu for installation and the existing Group Access
-menu to remove access from Account A while preserving Account B. The report records
-`installVia` and `removeVia` so native-menu coverage is distinguishable from Google's
-page-button coverage. Review answers are controlled and all profiles are disposable.
+The live fixture passes with uBlock Origin Lite 2026.1218.1630 and AdGuard AdBlocker 5.6.3.23 on macOS arm64.
+The report records the actual install and removal routes. Review answers are
+controlled and all profiles are disposable.
 
 The actual worker now starts without errors. Chromium exposes distinct `browser`
 and `chrome` objects; uBlock chooses `browser`, while the dependency originally
@@ -24,20 +22,45 @@ and absence of extension APIs on normal websites. Promise-based calls now reject
 transport/authorization failures. Callback callers receive scoped lastError that
 is removed after the callback. Native-port disconnect error details remain open.
 
-Actual filtering also passes. Six native rulesets are enabled. A controlled site
-requests a tracker domain mapped to the local fixture server. The installed profile
-redirects it to uBlock's `noop.txt`, and no tracker request reaches the server.
-An unextended regular profile and a private session reach the same endpoint and
-receive the expected body. The site uses a mapped fixture hostname because uBlock
-exempts localhost initiators. This verifies real native filtering rather than a
-simulated blocker. The result and source hashes are in `extension-live-store.json`.
+Electron 45.5.0 skips the extension URL loader when a session has webRequest
+listeners. The earlier test omitted those listeners, so a successful result
+did not establish that filtering worked in normal tabs. The fixture now applies
+production network preferences with built-in blocking disabled. Six lists are
+enabled. The tracker is redirected to uBlock's noop.txt and never reaches the
+local server. The same endpoint receives one request each from a regular group
+without the extension and a private session. A trusted-site exception allows
+the tracker, a session rule blocks a test request, and ordinary resources load.
+
+The second verified package, AdGuard, initializes its enabled lists asynchronously.
+The fixture waits for its base list before checking the local server. AdGuard
+blocked the tracker alone and with uBlock Lite active. After disabling AdGuard
+through the management menu, the request was again redirected to uBlock Lite's
+packaged resource. The check also decodes a real AdGuard service worker icon and
+checks the pixel values of a tab-specific icon set through the callback API.
+
+Kudium uses Chromium's `testMatchOutcome` in each group's extension manifest
+document for Manifest V3 extensions with declarative request permissions and
+granted host access to the page, initiator and destination. An off-thread
+index maps matched static IDs to actions. Dynamic and session actions are
+looked up in the same extension context. The adapter handles HTTP(S) blocks,
+top-level allowAllRequests exceptions and subresource redirects to extension
+files. A cancellation takes precedence over a redirect. Matching has a 500 ms
+deadline. On failure or timeout the browser's other policies remain in effect.
+
+This is partial support. Requests can pass before an extension initializes
+its lists. Hostless rules, arbitrary redirects, header edits, full frame
+inheritance, native rule counters and imperative webRequest callbacks are
+outside this adapter. Electron reported unknown native permissions and API
+binding warnings during the AdGuard run. The compatibility layer implements
+some APIs separately, and the network checks do not establish parity with Chrome.
+See `extension-live-store.json` for results and source hashes.
 
 `extension-native-host-smoke.cjs` separately launches an actual disposable native
 host and checks frame/worker one-shot messages, persistent-port ordering, UTF-8 and
 split responses, permission refusal, scoped callback errors and website containment. Its evidence is in
 `extension-native-host.json`. It does not verify any vendor's desktop pairing.
 
-The live Bitwarden fixture renders its onboarding popup and runs its worker, but
-records an unhandled startup messaging error. Its strict acceptance remains failing;
-vault sign-in, unlock, autofill, OTP, content scripts and desktop pairing are open.
-The optional live fixtures do not replace actual account tests or signed installers.
+The [extension compatibility suite](../extension-compatibility.md) also
+checks Bitwarden signed out. The startup self-message warning is reproduced
+in a native fixture. The test allows that single warning and fails on
+unexpected errors. Account and physical authenticator checks remain separate.

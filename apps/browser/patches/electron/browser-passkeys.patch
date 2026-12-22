@@ -1,11 +1,16 @@
 diff --git a/docs/api/app.md b/docs/api/app.md
-index baebb95..131f522 100644
+index 45a098c..2894bcf 100644
 --- a/docs/api/app.md
 +++ b/docs/api/app.md
-@@ -1368,6 +1368,17 @@ This API must be called after the `ready` event is emitted.
+@@ -1378,6 +1378,22 @@ This API must be called after the `ready` event is emitted.
  [doh-providers]: https://source.chromium.org/chromium/chromium/src/+/main:net/dns/public/doh_provider_entry.cc;l=31?q=%22DohProviderEntry::GetList()%22&ss=chromium%2Fchromium%2Fsrc
  [RFC8484 § 3]: https://datatracker.ietf.org/doc/html/rfc8484#section-3
  
++### `app.isExtensionWebAuthnSupported()` _macOS_
++
++Returns `boolean` indicating native WebAuthn support for enabled extensions
++using their own extension ID. Hardware availability is checked separately.
++
 +### `app.isBrowserPasskeySupported()` _macOS_
 +
 +Returns `boolean` - Whether Chromium's macOS browser passkey API is available
@@ -21,7 +26,7 @@ index baebb95..131f522 100644
  
  <!--
 diff --git a/shell/browser/api/electron_api_app.cc b/shell/browser/api/electron_api_app.cc
-index 0ba712c..4b05b75 100644
+index 614e073..d6622c1 100644
 --- a/shell/browser/api/electron_api_app.cc
 +++ b/shell/browser/api/electron_api_app.cc
 @@ -112,6 +112,7 @@
@@ -32,10 +37,12 @@ index 0ba712c..4b05b75 100644
  #include "device/fido/strings/grit/fido_strings.h"
  #include "shell/browser/electron_child_process_host_flags.h"
  #include "shell/browser/ui/cocoa/electron_bundle_mover.h"
-@@ -2124,6 +2125,8 @@ gin::ObjectTemplateBuilder App::GetObjectTemplateBuilder(v8::Isolate* isolate) {
+@@ -2121,6 +2122,10 @@ gin::ObjectTemplateBuilder App::GetObjectTemplateBuilder(v8::Isolate* isolate) {
        .SetMethod("isInApplicationsFolder", &App::IsInApplicationsFolder)
        .SetMethod("setActivationPolicy", &App::SetActivationPolicy)
        .SetMethod("configureWebAuthn", &App::ConfigureWebAuthn)
++      .SetMethod("isExtensionWebAuthnSupported",
++                 &ElectronWebAuthenticationDelegate::IsExtensionWebAuthnSupported)
 +      .SetMethod("isBrowserPasskeySupported",
 +                 &device::fido::icloud_keychain::IsSupported)
        .SetMethod("startAppShimServer", &App::StartAppShimServer)
@@ -77,18 +84,76 @@ index 4f92bbb..a02ee19 100644
        discoveries.push_back(
            std::make_unique<ElectronPlatformPasskeysDiscovery>(rfh));
 diff --git a/shell/browser/webauthn/electron_authenticator_request_delegate.cc b/shell/browser/webauthn/electron_authenticator_request_delegate.cc
-index 1e704d5..315f1ac 100644
+index 1e704d5..3687e80 100644
 --- a/shell/browser/webauthn/electron_authenticator_request_delegate.cc
 +++ b/shell/browser/webauthn/electron_authenticator_request_delegate.cc
-@@ -13,6 +13,7 @@
+@@ -13,9 +13,18 @@
  #include "components/prefs/pref_service.h"
  #include "content/public/browser/browser_thread.h"
  #include "device/fido/mac/credential_metadata.h"
 +#include "device/fido/mac/icloud_keychain.h"
++#include "electron/buildflags/buildflags.h"
  #include "shell/browser/electron_browser_context.h"
  #include "shell/browser/webauthn/electron_platform_passkeys_authenticator.h"
  #include "shell/common/electron_constants.h"
-@@ -102,7 +103,8 @@ void ElectronWebAuthenticationDelegate::
++#include "url/origin.h"
++
++#if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
++#include "extensions/browser/extension_registry.h"
++#include "extensions/common/constants.h"
++#include "extensions/common/extension.h"
++#endif
+ #endif
+ 
+ namespace electron {
+@@ -29,6 +38,46 @@ bool ElectronWebAuthenticationDelegate::SupportsResidentKeys(
+ }
+ 
+ #if BUILDFLAG(IS_MAC)
++// static
++bool ElectronWebAuthenticationDelegate::IsExtensionWebAuthnSupported() {
++  return BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS);
++}
++
++bool ElectronWebAuthenticationDelegate::
++    OverrideCallerOriginAndRelyingPartyIdValidation(
++        content::BrowserContext* browser_context,
++        const url::Origin& caller_origin,
++        const std::string& relying_party_id) {
++#if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
++  // Only an enabled extension in this session may claim its own ID.
++  // Host permissions never authorize website or other extension credentials.
++  if (caller_origin.scheme() == extensions::kExtensionScheme &&
++      caller_origin.host() == relying_party_id) {
++    auto* registry = extensions::ExtensionRegistry::Get(browser_context);
++    if (!registry)
++      return false;
++    const auto* extension =
++        registry->enabled_extensions().GetByID(relying_party_id);
++    return extension && extension->origin() == caller_origin;
++  }
++#endif
++  return false;
++}
++
++std::optional<std::string>
++ElectronWebAuthenticationDelegate::MaybeGetRelyingPartyIdOverride(
++    const std::string& claimed_relying_party_id,
++    const url::Origin& caller_origin) {
++#if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
++  // Like Chrome, namespace the credential separately from HTTPS hosts.
++  if (caller_origin.scheme() == extensions::kExtensionScheme &&
++      caller_origin.host() == claimed_relying_party_id) {
++    return caller_origin.Serialize();
++  }
++#endif
++  return std::nullopt;
++}
++
+ // static
+ std::string&
+ ElectronWebAuthenticationDelegate::touch_id_keychain_access_group() {
+@@ -102,7 +151,8 @@ void ElectronWebAuthenticationDelegate::
    // isUserVerifyingPlatformAuthenticatorAvailable() reflects the passkey
    // authenticator, not just Touch ID. Otherwise defer to the default (nullopt).
    if (IsPlatformPasskeysEnabled() &&
@@ -98,3 +163,27 @@ index 1e704d5..315f1ac 100644
      std::move(callback).Run(true);
      return;
    }
+diff --git a/shell/browser/webauthn/electron_authenticator_request_delegate.h b/shell/browser/webauthn/electron_authenticator_request_delegate.h
+index 608b1f8..4af3907 100644
+--- a/shell/browser/webauthn/electron_authenticator_request_delegate.h
++++ b/shell/browser/webauthn/electron_authenticator_request_delegate.h
+@@ -38,9 +38,19 @@ class ElectronWebAuthenticationDelegate
+   bool SupportsResidentKeys(
+       content::RenderFrameHost* render_frame_host) override;
+ #if BUILDFLAG(IS_MAC)
++  bool OverrideCallerOriginAndRelyingPartyIdValidation(
++      content::BrowserContext* browser_context,
++      const url::Origin& caller_origin,
++      const std::string& relying_party_id) override;
++  std::optional<std::string> MaybeGetRelyingPartyIdOverride(
++      const std::string& claimed_relying_party_id,
++      const url::Origin& caller_origin) override;
+   std::optional<TouchIdAuthenticatorConfig> GetTouchIdAuthenticatorConfig(
+       content::BrowserContext* browser_context) override;
+ 
++  // Extension origin support is independent of hardware availability.
++  static bool IsExtensionWebAuthnSupported();
++
+   // The default isUVPAA implementation only reports on the Touch ID platform
+   // authenticator (see content/browser/webauth/is_uvpaa.cc), so an app that
+   // enables only platform passkeys would report `false` and most sites would

@@ -3,17 +3,20 @@ import { AI_ACCESS_MODES } from '../browser/aiPermissions';
 import { RELAY_CEILINGS, RELAY_DEFAULT_CEILING } from '../browser/mcpRelay';
 import type { MCPRelayOptions } from './mcpRelay';
 import { showBrowserDialog } from './dialogs';
+import { requesterName } from './aiReview';
 import { focusMCPApproval } from './mcpApproval';
 
 /** Human connection approval chooses the relay limit, using the shared access modes. */
 export async function approveMCPRelayConsent(
   host: BrowserWindow,
   client: Parameters<MCPRelayOptions['approveConsent']>[0],
+  headerImage?: string,
 ): ReturnType<MCPRelayOptions['approveConsent']> {
   if (host.isDestroyed()) return { approved: false };
   focusMCPApproval(host);
   const answer = await showBrowserDialog(host, {
-    message: `Connect “${client.name}” to Kudium?`,
+    headerImage,
+    message: `Connect “${requesterName({ external: true, name: client.name })}” to Kudium?`,
     eyebrow: `Returns to ${client.redirectHost}`,
     icon: 'shield',
     detail: 'Change or revoke this connection in External AI settings.',

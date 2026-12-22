@@ -1,5 +1,3 @@
-import { LoaderCircle } from 'lucide-react';
-
 export function PageLoading({
   loading,
   title,
@@ -23,16 +21,5 @@ export function PageLoading({
         </>
       )}
     </div>
-  );
-}
-export function LoadingIcon() {
-  return (
-    <span
-      className="app-icon tab-loading-icon"
-      title="Loading page"
-      aria-label="Loading page"
-    >
-      <LoaderCircle className="loading-spinner" size={18} aria-hidden="true" />
-    </span>
   );
 }

@@ -280,3 +280,14 @@ it('uses one approval action with accessible, escaped descriptions for shared ac
   expect(doc.querySelector('actions')).toBeNull();
   expect(doc.querySelector('h1 script')).toBeNull();
 });
+
+it('renders only inline PNG header images on AI reviews', () => {
+  const options = { message: 'Apply changes?', eyebrow: 'Test <AI>' };
+  const png = 'data:image/png;base64,AAAA';
+  const html = dialogDocument({ ...options, headerImage: png });
+  expect(html).toContain(`<img src="${png}"`);
+  expect(html).toContain('Test &lt;AI&gt;');
+  for (const headerImage of ['https://example.org/a.png', 'data:image/svg+xml,<svg>', png + '" onload="bad']) {
+    expect(dialogDocument({ ...options, headerImage })).not.toContain('<img');
+  }
+});

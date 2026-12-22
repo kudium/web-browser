@@ -3,7 +3,7 @@ import { isQuickProfile, quickGroupId } from '../utils/quickTabs';
 import { handleExternalAppLink } from './externalAppLinks';
 import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
 import {registerHookVisualWindow} from './hookVisuals';
-import { WebsiteFullscreen } from './websiteFullscreen';
+import { WebsiteFullscreen, websiteFullscreenPreferences } from './websiteFullscreen';
 import { refreshNativeDecorationsForWindow } from './hookNativeDecorations';
 import { observeSidebarHoverEdge } from './sidebarHoverEdge';
 import { TabThumbnailCache, captureTabThumbnail } from './tabThumbnails';
@@ -136,7 +136,7 @@ import { registerShortcutHintInput } from './shortcutHintInput';
 import { nativeMenuLabels } from '../browser/menuLabels';
 import { excludedFromSleep } from '../browser/sleepingTabs';
 import { retainTabHistory, showsBrowserStartPage, tabResumeURL } from '../browser/tabDefaults';
-import { inspectDiscardCandidate } from './tabDiscard';
+import { inspectDiscardCandidate, liveDiscardContents } from './tabDiscard';
 import { registerTaskSource } from './taskManager';
 import type { BrowserTask } from '../browser/taskManager';
 import { newPageTab } from '../utils/tabMetadata';
@@ -357,8 +357,11 @@ export function registerElectronBrowser(
         host.webContents.send('browser-shortcut', 'tab-switcher-commit');
         return;
       }
-      if (input.type === 'keyDown' && input.key === 'Escape') {
-        host.webContents.send('browser-shortcut', 'tab-switcher-cancel');
+      if (input.key === 'Escape') {
+        // Chromium can consume keyDown while leaving HTML fullscreen.
+        if ((input.type === 'keyDown' || input.type === 'keyUp') && fullscreen.active(host))
+          fullscreen.exit(host);
+        if (input.type === 'keyDown') host.webContents.send('browser-shortcut', 'tab-switcher-cancel');
       }
 
       if (
@@ -604,7 +607,10 @@ export function registerElectronBrowser(
     const initialLoading = !loaded.has(id) && !failure;
     const showing = visible.has(id) && !suspended && !failure && !initialLoading &&
       !showsBrowserStartPage(configurations.get(id), {url:contents.getURL(),loading:contents.isLoadingMainFrame(),initialLoading});
-    if (view.getVisible() !== showing) view.setVisible(showing);
+    // Media and loading events still publish during fullscreen. Save normal
+    // visibility for exit without showing another tab over the video.
+    if (!fullscreen.retain(hostFor(id), view, undefined, showing) && view.getVisible() !== showing)
+      view.setVisible(showing);
     const origin = siteOrigin(contents.getURL());
     const profile = loginProfileKey(configurations.get(id) || ({} as IApp));
     const state: BrowserState = {
@@ -639,7 +645,7 @@ export function registerElectronBrowser(
         profile: profilePartition(loginProfileKey(
           configurations.get(id) || ({} as IApp)
         )),
-        tab: String(contents.id),
+        tab: contents.id,
       },
       discarded: false,
       // Late advertising/embedded frame navigation must not make a loaded
@@ -671,14 +677,29 @@ export function registerElectronBrowser(
       return false;
     }
   };
+  const detachTabView = (id: string, view: WebContentsView) => {
+    // Drop ownership before notifying any observers that can trigger a layout.
+    views.delete(id);
+    removeView(view);
+    hiddenSince.delete(id);
+    edited.delete(id);
+    sidebarMediaSessions.get(id)?.dispose();
+    sidebarMediaSessions.delete(id);
+    playingMedia.delete(id);
+    pictureInPicture.get(id)?.dispose();
+    pictureInPicture.delete(id);
+    loaded.delete(id);
+    faviconResolver.cancel(id);
+  };
   const close = (id: string) => {
     invalidateThumbnail(id);
     hideLinkPreview(id);
     websiteTabRecovery.close(id, configurations.get(id)?.restorationId);
     const view = views.get(id);
     if (view) {
+      aiNewTabs.fail(id, new Error('New tab closed during initialization.'));
       fullscreen.exitContents(view.webContents);
-      removeView(view);
+      detachTabView(id, view);
       retiringTabs.add(view.webContents.id);
       getExtensionProfile(
         loginProfileKey(configurations.get(id) || ({} as IApp))
@@ -687,15 +708,8 @@ export function registerElectronBrowser(
       view.webContents.close({
         waitForBeforeUnload: approvedAIClose.has(view.webContents),
       });
-      views.delete(id);
-      faviconResolver.cancel(id);
-      icons.delete(id);
-      sidebarMediaSessions.get(id)?.dispose();
-      sidebarMediaSessions.delete(id);
-      playingMedia.delete(id);
-      pictureInPicture.get(id)?.dispose();
-      pictureInPicture.delete(id);
     }
+    icons.delete(id);
     configurations.delete(id);
     hiddenSince.delete(id);
     edited.delete(id);
@@ -898,6 +912,7 @@ export function registerElectronBrowser(
           adopted?.view ||
           new WebContentsView({
             webPreferences: {
+              ...websiteFullscreenPreferences,
               ...(!privateMode && !extensionDocumentId(item.url) && { preload: siteDeveloperPreload() }),
               ...(privateMode
                 ? { session: window.webContents.session }
@@ -1010,21 +1025,29 @@ export function registerElectronBrowser(
         if ((adopted || item.restorationId) && !contents.isLoadingMainFrame())
           loaded.add(item.id);
         contents.once('destroyed', () => {
+          // A late destruction must never detach a replacement with the same ID.
+          if (views.get(item.id) !== browserView) return;
           aiNewTabs.fail(
             item.id,
             new Error('New tab closed during initialization.')
           );
-          if (adopted && !retiringTabs.has(contents.id)) {
-            // A website may destroy its renderer before the archive IPC arrives.
-            // Retire its native view now; never access a destroyed view's contents.
-            views.delete(item.id);
-            if (!window.isDestroyed()) {
-              removeView(browserView);
-              window.webContents.send('browser-tab-request', {
-                action: 'close',
-                id: item.id,
-              });
-            }
+          // Intentional unload has its own listener that retains navigation history.
+          if (retiringTabs.has(contents.id) || disposed) return;
+          // Electron can destroy an ordinary tab independently of close/unload.
+          // Leaving its view in the map aborts the next layout at windows.place().
+          detachTabView(item.id, browserView);
+          if (window.isDestroyed()) return;
+          if (adopted) {
+            window.webContents.send('browser-tab-request', {
+              action: 'close',
+              id: item.id,
+            });
+          } else {
+            resetUnloadedHistory(
+              item.id,
+              configurations.get(item.id) || item,
+              lastStates.get(item.id)
+            );
           }
         });
         if (adopted)
@@ -1213,6 +1236,7 @@ export function registerElectronBrowser(
                 ...options,
                 webPreferences: {
                   ...options.webPreferences,
+                  ...websiteFullscreenPreferences,
                   focusOnNavigation: false,
                   session: contents.session,
                   sandbox: true,
@@ -1912,17 +1936,7 @@ export function registerElectronBrowser(
       contents.removeListener('will-prevent-unload', prevented);
       retiringTabs.delete(contents.id);
       if (views.get(id) !== view) return;
-      pictureInPicture.get(id)?.dispose();
-      pictureInPicture.delete(id);
-      views.delete(id);
-      removeView(view);
-      hiddenSince.delete(id);
-      edited.delete(id);
-      sidebarMediaSessions.get(id)?.dispose();
-      sidebarMediaSessions.delete(id);
-      playingMedia.delete(id);
-      loaded.delete(id);
-      faviconResolver.cancel(id);
+      detachTabView(id, view);
       const current = configurations.get(id) || item;
       if (!retainTabHistory(current, manual)) {
         resetUnloadedHistory(id, current, state);
@@ -2779,11 +2793,12 @@ export function registerElectronBrowser(
     const activeGroups = () => new Set([...configurations.values()].filter(item => visible.has(item.id) || focusedId === item.id).map(key));
     const eligible = (id: string, view: WebContentsView) => {
       const item = configurations.get(id);
-      const contents = view.webContents;
+      const contents = liveDiscardContents(view);
+      if (!contents) return false;
       const permissions = lastStates.get(id)?.siteSettings?.permissions || {};
       return !!item && !activeGroups().has(key(item)) && !visible.has(id) && !windows?.visibleElsewhere(window, id) &&
         !isGroupLocked(item) && !edited.has(id) && !playingMedia.has(id) && !pictureInPicture.get(id)?.state.active &&
-        !contents.isDestroyed() && !contents.isLoading() && !contents.isCurrentlyAudible() && !contents.isDevToolsOpened() && !pageDevTools.mode(contents) &&
+        !contents.isLoading() && !contents.isCurrentlyAudible() && !contents.isDevToolsOpened() && !pageDevTools.mode(contents) &&
         !hasActiveDownloads(contents.session) && !['media', 'camera', 'microphone', 'display-capture'].some(permission => permissions[permission] === 'allow');
     };
     try {
@@ -2828,10 +2843,10 @@ export function registerElectronBrowser(
     if (!preferences.discardInactiveTabs) return;
     const threshold = preferences.discardAfterMinutes * 60000;
     if (!Number.isFinite(threshold) || threshold < 60000) return;
-    checkingIdle = true;
     const candidate = [...views].find(([id, view]) => {
       const hidden = hiddenSince.get(id);
-      const contents = view.webContents;
+      const contents = liveDiscardContents(view);
+      if (!contents) return false;
       return (
         hidden !== undefined &&
         Date.now() - hidden >= threshold &&
@@ -2851,19 +2866,16 @@ export function registerElectronBrowser(
         !edited.has(id) &&
         !playingMedia.has(id) &&
         !pictureInPicture.get(id)?.state.active &&
-        !contents.isDestroyed() &&
         !contents.isLoading() &&
         !contents.isCurrentlyAudible() &&
         !hasActiveDownloads(contents.session) &&
         !contents.isDevToolsOpened() && !pageDevTools.mode(contents)
       );
     });
-    if (!candidate) {
-      checkingIdle = false;
-      return;
-    }
+    if (!candidate) return;
     const [id, view] = candidate;
-    const contents = view.webContents;
+    const contents = liveDiscardContents(view);
+    if (!contents) return;
     const state = lastStates.get(id);
     const inspectedUrl = contents.getURL();
     const candidateHiddenSince = hiddenSince.get(id);
@@ -2874,9 +2886,9 @@ export function registerElectronBrowser(
       )
     ) {
       hiddenSince.set(id, Date.now());
-      checkingIdle = false;
       return;
     }
+    checkingIdle = true;
     // eslint-disable-next-line no-void
     void inspectDiscardCandidate(contents)
       .then((scroll) => {
@@ -2889,7 +2901,7 @@ export function registerElectronBrowser(
           edited.has(id) ||
           playingMedia.has(id) ||
           pictureInPicture.get(id)?.state.active ||
-          contents.isDestroyed() ||
+          liveDiscardContents(view) !== contents ||
           contents.isCurrentlyAudible() ||
           contents.isLoading() ||
           hasActiveDownloads(contents.session) ||
@@ -2934,6 +2946,7 @@ export function registerElectronBrowser(
           (item) => !isGroupLocked(item) && !removals.blocks(item)
         ),
       focused: () => focusedId,
+      cachedFavicon: (contents, url) => faviconResolver.cached(contents, url),
       onActivityLayoutChanged: (listener) => {
         activityLayoutChanges.on('change', listener);
         return () => { activityLayoutChanges.removeListener('change', listener); };

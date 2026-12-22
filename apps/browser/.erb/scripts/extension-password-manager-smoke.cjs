@@ -35,7 +35,7 @@ app
   .then(async () => {
     const id = 'nngceckbapebfimnlniiiahkandclblb';
     const dir =
-      process.argv[2] ||
+      (process.argv.includes(__filename) && process.argv[process.argv.indexOf(__filename) + 1]) ||
       (await downloadExtension(id, path.join(root, 'packages')));
     const manifest = JSON.parse(
       fs.readFileSync(path.join(dir, 'manifest.json'))
@@ -126,7 +126,7 @@ app
     // native comparison proves sender exclusion has identical behavior without
     // our adapter. Keep the warning visible and fail on every other error.
     const startupMessage = 'Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist.';
-    const nativeComparison = JSON.parse(fs.readFileSync('docs/benchmarks/extension-runtime-messaging.json', 'utf8'));
+    const nativeComparison = JSON.parse(fs.readFileSync(path.join(process.env.KUDIUM_EXTENSION_REPORT_DIR || 'docs/benchmarks', 'extension-runtime-messaging.json'), 'utf8'));
     assert.equal(nativeComparison.runtime.electron, process.versions.electron, 'Native comparison must use the same Electron runtime');
     assert.deepEqual(nativeComparison.results.map((result) => result.mode), ['native', 'adapter']);
     assert(nativeComparison.results.every((result) => result.startup.message === 'Could not establish connection. Receiving end does not exist.'));
@@ -166,7 +166,7 @@ app
         .digest('hex'),
     };
     fs.writeFileSync(
-      'docs/benchmarks/extension-password-manager.json',
+      path.join(process.env.KUDIUM_EXTENSION_REPORT_DIR || 'docs/benchmarks', 'extension-password-manager.json'),
       JSON.stringify(report, null, 2) + '\n'
     );
     assert.deepEqual(unexpectedErrors, [], 'Worker must initialize without unexpected errors');

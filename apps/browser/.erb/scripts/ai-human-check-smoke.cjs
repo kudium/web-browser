@@ -17,13 +17,15 @@ const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/cli
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-human-check-'));
 app.setPath('userData', root);
+fs.mkdirSync(path.join(root, 'assets'));
+fs.copyFileSync('assets/app-icon.png', path.join(root, 'assets/app-icon.png'));
 require('esbuild').buildSync({
   entryPoints: ['src/main/ai.ts'],
   bundle: true,
   minify: true,
   platform: 'node',
   external: ['electron'],
-  outfile: path.join(root, 'ai.cjs'),
+  outfile: path.join(root, 'src/main/ai.cjs'),
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
@@ -87,9 +89,17 @@ const pages = {
   view.setBounds({ x: 0, y: 0, width: 800, height: 500 });
   await view.webContents.loadURL(`${base}/plain`);
   const tabs = [{ id: 'manual', name: 'Manual', url: base, sessionId: 'shop', sessionName: 'Shopping' }, { id: 'first', name: 'Shop', url: `${base}/plain`, sessionId: 'shop', sessionName: 'Shopping' }];
-  const ai = require(path.join(root, 'ai.cjs'));
+  const ai = require(path.join(root, 'src/main/ai.cjs'));
   await ai.initializeLocalStorage();
+  const logo = electron.nativeImage.createFromPath(path.resolve('assets/app-icon.png'));
+  const favicon = logo.resize({width: 32}).toDataURL();
+  let cachedIcon = '';
   ai.registerAI(host, {
+    cachedFavicon: (contents, origin) => {
+      assert.equal(contents, view.webContents);
+      assert.equal(origin, base);
+      return cachedIcon;
+    },
     tabs: () => tabs,
     focused: () => 'manual',
     contents: (id) => (id === 'first' ? view.webContents : undefined),
@@ -101,10 +111,14 @@ const pages = {
   const client = new Client({ name: 'human-check-smoke', version: '1' }, { capabilities: {} });
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
   const approvals = [];
+  const transactions = [];
   let declineTransaction = false;
   dialog.showMessageBox = async (_host, options) => {
     approvals.push(options.message);
-    if (declineTransaction && /irreversible/.test(options.message)) return { response: 0 };
+    if (options.buttons?.includes('Allow once')) {
+      transactions.push(options);
+      if (declineTransaction) return { response: 0 };
+    }
     return { response: 1 };
   };
   const call = require('./ai-smoke-call.cjs')(client, 'first');
@@ -240,13 +254,34 @@ const pages = {
   await evaluate("test.permissions('full')");
   await view.webContents.loadURL(base + '/plain');
   await view.webContents.executeJavaScript("document.querySelector('button').textContent='Confirm transfer'");
-  const before = approvals.length;
-  for (let i = 0; i < 2; i++) decode(await call('click', {selector:'text=Confirm transfer'}));
-  assert.equal(approvals.slice(before).filter(message => /irreversible/.test(message)).length, 2);
+  const before = transactions.length;
+  decode(await call('click', {selector:'text=Confirm transfer'}));
+  const standalone = transactions.at(-1);
+  assert.equal(standalone.message, 'human-check-smoke wants to click “Confirm transfer”');
+  assert(standalone.icon.toPNG().equals(logo.toPNG()));
+  cachedIcon = favicon;
+  decode(await call('click', {selector:'text=Confirm transfer', intent:'Complete the transfer'}));
+  assert.equal(transactions.length - before, 2);
+  const review = transactions.at(-1);
+  assert.equal(review.message, 'human-check-smoke wants to complete the transfer');
+  assert(review.icon.toPNG().equals(electron.nativeImage.createFromDataURL(favicon).toPNG()));
+  assert.match(review.detail, /^Tab group: Shopping\nTab: Plain\n\nAction: Click “Confirm transfer”/);
+  assert.match(review.detail, /may be irreversible/);
+  assert(review.detail.includes('Website: ' + base));
+  assert.deepEqual(review.buttons, ['Cancel', 'Allow once']);
+  assert.equal(review.defaultId, 0);
+  assert.equal(review.cancelId, 0);
   declineTransaction = true;
   await view.webContents.executeJavaScript("document.querySelector('button').onclick=()=>{document.title='Executed'}; void 0");
-  const rejected = await call('click', {selector:'text=Confirm transfer'});
-  assert(rejected.isError && /declined/.test(rejected.content[0].text), JSON.stringify(rejected));
+  cachedIcon = 'data:image/png;base64,AAAA';
+  const rejected = await call('act', {
+    intent: 'Review the payment',
+    steps: [{tool:'click', args:{tabId:'first', selector:'text=Confirm transfer'}}],
+  });
+  const denied = transactions.at(-1);
+  assert.equal(denied.message, 'human-check-smoke’s stated goal: Review the payment');
+  assert(denied.icon.toPNG().equals(logo.toPNG()));
+  assert(/declined/.test(rejected.content[0].text), JSON.stringify(rejected));
   assert.equal(view.webContents.getTitle(), 'Plain');
   declineTransaction = false;
   results.finance = 'separate approvals in Full access, declined action did not run';

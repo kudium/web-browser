@@ -292,7 +292,7 @@ function credentialTypes() {
     (globalThis as any)[name] = class {};
 }
 
-it('signs in with the answer from a phone after the native call finds nothing', async () => {
+it('offers the phone before a native prompt for synced credentials', async () => {
   credentialTypes();
   const s = setup({ phones: 'kudium' });
   s.get.mockRejectedValue(refused());
@@ -305,6 +305,8 @@ it('signs in with the answer from a phone after the native call finds nothing', 
     }),
   );
   await flush();
+  expect(s.get).not.toHaveBeenCalled();
+  expect(s.ask.mock.calls[0][0].choose).toBe(true);
   expect(s.ask.mock.calls[0][0].request).toEqual({
     operation: 'get',
     challenge: 'AQI',
@@ -432,4 +434,45 @@ it('advertises phone passkeys when Kudium can complete them', async () => {
     hybridTransport: true,
     passkeyPlatformAuthenticator: true,
   });
+});
+
+
+it('defers native sign-in until chosen and passes the original options exactly once', async () => {
+  const s = setup({ phones: 'kudium' });
+  const options = publicKey();
+  const credential = { type: 'public-key' };
+  s.get.mockResolvedValue(credential);
+  const result = navigator.credentials.get(options);
+  await flush();
+  expect(s.get).not.toHaveBeenCalled();
+  expect(s.ask.mock.calls[0][0]).toMatchObject({ choose: true, request: { allow: [] } });
+  s.answer('native');
+  expect(await result).toBe(credential);
+  expect(s.get).toHaveBeenCalledTimes(1);
+  expect(s.get.mock.calls[0][0]).toBe(options);
+  expect(s.ask).toHaveBeenCalledTimes(1);
+});
+
+it('cancel and website abort both close the chooser without launching native sign-in', async () => {
+  const s = setup({ phones: 'kudium' });
+  const first = navigator.credentials.get(publicKey());
+  await flush();
+  s.answer();
+  await expect(first).rejects.toMatchObject({ name: 'NotAllowedError' });
+  const abort = new AbortController();
+  const second = navigator.credentials.get({ ...publicKey(), signal: abort.signal });
+  await flush();
+  abort.abort();
+  await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+  s.answer('native');
+  await flush();
+  expect(s.get).not.toHaveBeenCalled();
+  expect(s.release.mock.calls).toEqual([[1], [2]]);
+});
+
+it.each(['silent', 'immediate'])('keeps %s requests out of the QR picker', async mediation => {
+  const s = setup({ phones: 'kudium' });
+  s.get.mockRejectedValue(refused());
+  await expect(navigator.credentials.get({ ...publicKey(), mediation })).rejects.toMatchObject({ name: 'NotAllowedError' });
+  expect(s.ask).not.toHaveBeenCalled();
 });

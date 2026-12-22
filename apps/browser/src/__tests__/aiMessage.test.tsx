@@ -371,3 +371,16 @@ it('uses the exact encoded tab, group and space when clicking a saved handoff', 
     window.removeEventListener('kudiumbrowser-open-tab-reference', open);
   }
 });
+
+it('opens Devices from a navigation-only link in a reply', () => {
+  const reveal = jest.fn();
+  window.addEventListener('kudium-open-devices', reveal);
+  try {
+    render(<AIMessage text="[Open Devices](kudium://devices)" />);
+    fireEvent.click(screen.getByRole('link', { name: 'Open Devices' }));
+    expect(reveal).toHaveBeenCalledTimes(1);
+    expect(renderAIMessage('[Connect](kudium://devices?connect=1)')).not.toContain('href=');
+  } finally {
+    window.removeEventListener('kudium-open-devices', reveal);
+  }
+});

@@ -1,0 +1,174 @@
+# Devices
+
+Open **Panels → Devices**, use **Command + Option + Shift + P** on macOS, or open
+[Devices](kudium://devices). The link only reveals the panel. Pin or float it
+with the existing panel controls.
+
+## First connection
+
+1. In **Preferences → Devices**, enable **Connect phones**. Set any AI access you
+   do not want to **Deny**. Manual controls work with both assistants denied.
+2. Open Devices. The enabled panel automatically looks for connected phones
+   and installed virtual devices on this Mac. Use the refresh icon to rescan.
+   If the list is empty, the setup guide appears. Otherwise choose **Setup help**.
+   Under **Prepare your Mac**,
+   follow the download links for any missing tools. Kudium checks Homebrew,
+   /usr/local/bin and ~/.local/bin for Node.js 22.12 or newer. Choose **Install
+   helper** and confirm the installation. **Check again** refreshes the status.
+   For manual installation, expand **Use Terminal**. Choose **Run in Terminal**
+   and press Return after reviewing the command, or use **Copy command**.
+   Control-C cancels before execution.
+
+   ~~~sh
+   npm install --ignore-scripts --save-exact --prefix "$HOME/.kudium/tools" agent-device@0.22.0
+   ~~~
+
+3. Select a stopped iOS simulator or Android emulator to **Start** it. Once
+   it shows **Running**, select it again to **Open** it. Create missing virtual
+   devices in Xcode or Android Studio. No USB pairing or iPhone signing is
+   required for virtual devices. Hover over a running virtual device or focus
+   it with the keyboard for **Stop**. When several are running, **Stop all virtual
+   devices** targets only the listed running virtual devices. Review the
+   confirmation before stopping devices used by other apps. Cloud devices
+   are outside this local list. Assistants only see running devices and
+   cannot start or shut down virtual devices.
+
+   For physical Android devices, install Android SDK Platform Tools and enable USB debugging.
+   Unlock the phone and approve your Mac's USB debugging prompt. For iPhone,
+   install Xcode, trust your Mac, enable Developer Mode and configure a signed
+   XCTest runner for the device. See the [agent-device documentation](https://agent-device.dev/docs/quick-start).
+   Screenshots can work even when XCTest controls are unavailable. If Apple
+   developer tools are disabled on the Mac, choose **Run in Terminal** under
+   **Apple developer tools** and review the Mac-wide change before pressing
+   Return. This lets administrators and members of the developer group use
+   debugging tools without repeated authentication. Enter your password only
+   in Terminal, then choose **Check again**. This is separate from Developer
+   Mode on the iPhone. For a dedicated runner, store the Xcode team ID and
+   app bundle identifier as `teamId` and `bundleId` in
+   `~/.kudium/tools/ios-runner.json`. Disconnect and scan again after changing
+   them so the helper starts with the new settings. Launch overrides take priority via
+   `AGENT_DEVICE_IOS_TEAM_ID` and `AGENT_DEVICE_IOS_BUNDLE_ID` in Kudium’s launch environment.
+4. Select a connected phone or a running virtual device to open it. This opens
+   Settings. Release any other automation session controlling that device first.
+   On a manual iPhone connection with signing configured, Kudium starts
+   preparing XCTest after the first preview. Keep the phone unlocked and
+   check for an automation prompt. Allow Camera access when macOS asks
+   to enable the live preview.
+   The USB preview uses Apple's video capture framework for the selected
+   screen, with no audio or recording. It keeps the newest frame and can
+   refresh during gestures. If the video source is ambiguous, permission
+   is denied, or delivery stops, Kudium falls back to individual screenshots.
+   On macOS, booted iOS simulators stream from Xcode's display surface and
+   Android emulators stream changed frames from the SDK's authenticated local
+   gRPC endpoint. Kudium requests a private shared-memory surface, copies the
+   latest frame into the native encoder and discards superseded updates. If the
+   SDK or helper cannot start this path, Kudium retries with the SDK's PNG
+   stream. Neither virtual source needs camera permission. Xcode's
+   private simulator interfaces can change. If a stream is unavailable or
+   fails, Kudium falls back to screenshots. Physical Android devices use
+   screenshots. Still capture and AI review use separate images. Hiding
+   Devices stops the connection.
+
+The simulator follows Xcode display notifications. The USB video source runs
+at the rate macOS supplies. All live sources send binary frames through one
+preview path. The renderer keeps only the latest waiting frame during decoding.
+The actual update rate depends on the source and screen activity.
+
+Permission and screenshot reviews float over the device. The preview pauses
+and the controls stay in place while you review the request. Scroll within
+long requests to inspect the details. With focus in the review, Escape
+declines it. Temporary preview errors also float above the device.
+
+Devices remembers the last device you chose to open locally using a hashed
+identifier. A unique match moves to the top of the list. You still choose when
+to open it. Remembering a device grants no assistant permissions.
+
+Use the cube and square at the top of the right-hand controls to switch
+between **3D view** and **Flat view**. Flat view removes the frame and fits
+the complete screen without cropping or stretching it. Kudium remembers the
+style across sessions. The controls scroll separately in short panels.
+
+Click to tap and drag across the live screen to swipe at any zoom level.
+At 100% or smaller you can also swipe with the mouse wheel or trackpad.
+The touch indicator follows your pointer locally. It confirms the preview received your press.
+Drag gestures dispatch to the phone on release. Use the minus
+and plus buttons to zoom from 50% to 300%.
+At 100% the whole phone fits the panel. Shift-drag or scroll to pan when enlarged.
+Choose **Fit to panel** to reset the view. Zoom changes only the preview and
+never changes a saved screenshot. Back is Android-only. Protected screens, unavailable
+accessibility data, unsupported system gestures and device signing requirements
+can limit control. If a screen cannot be read safely, continue on the phone.
+
+## Type from your Mac
+
+Click an editable field in the live preview. A blue outline means the preview
+has Mac keyboard focus. Check that the phone shows the expected insertion
+point, then type or paste a single line (up to 1,024 characters per batch).
+Return sends the phone’s Enter action, which may submit a form. Escape or
+clicking away drops any unsent text. Backspace edits unsent text. To delete text already on the phone,
+use its on-screen keyboard. Enter passwords, payment details and verification codes on the phone.
+
+## AI access
+
+Keep Devices visible while using chat or an authorized external MCP client.
+Each assistant and action defaults to **Ask every time**. Choose **Always allow**
+for the assistant and each relevant action to skip prompts. **Deny** takes
+priority. Listing phones uses the assistant setting alone. Sharing screenshots
+also requires both Screen inspection and Screenshots. External AI applies to
+all paired MCP clients. Review images and labels carefully when prompted.
+An unanswered request expires after one minute. **Allow once** applies only to
+that request. For control inspection, taps or scrolling and swiping, select
+the checkbox to allow that specific capability in the named app for this
+connection and assistant. Pause, takeover, disconnect and preference changes
+clear these grants. They never authorize typing, screenshots or another app. Only one assistant can own the phone.
+Use **Take over** or interact with the device preview to stop the assistant.
+This cancels pending work and pauses new AI requests until **Resume**.
+An action already delivered to the device may finish.
+
+The assistant can open an installed app, inspect controls, tap, scroll,
+enter ordinary text, long press, swipe and drag. Back is available on Android.
+For example, ask it to open a test app, navigate its onboarding screens and
+report where it gets stuck. Stay in a supervised chat with Devices visible.
+
+For AI clients, use `list_devices` to select a device by platform and kind.
+Use `device_snapshot` to get current references. `device_long_press` takes
+one reference. `device_swipe` and `device_drag` take `deviceRef` and
+`deviceEndRef` from the same screen. Both gestures move between the centers
+of visible controls. The destination must differ from the starting point.
+After each interaction, use the returned observation or request a new snapshot
+before continuing. Automatic observations require **Always allow** for the
+assistant, Interaction and Screen inspection. Screenshots remain separate.
+If an action completed but its result could not be read, check with the user
+before continuing. Never repeat an action just because observation failed.
+
+Use your phone directly for authentication, payments and sensitive information.
+Automatic detection of sensitive screens is best effort. Shared content goes
+to the requesting assistant. Phone settings are separate from AI-editable
+browser configuration. Changing access, closing the panel or hiding the host
+ends the connection. Disconnection stops Kudium's helper. It does not revoke
+USB trust on the phone.
+
+## Verification
+
+Run the device manager tests and production-style Electron fixture from apps/browser.
+
+~~~sh
+node .erb/scripts/build-device-stream.cjs
+node_modules/.bin/jest --runInBand --runTestsByPath src/__tests__/devices.test.ts src/__tests__/devicePreview.test.ts
+node .erb/scripts/background-electron.cjs devices-smoke.cjs
+~~~
+
+To measure live frames on a nonprivate test screen, start exactly one virtual
+device of the requested kind and scroll during the nine-second sample. The
+benchmark reports receiver timings without saving images.
+
+~~~sh
+node .erb/scripts/background-electron.cjs virtual-stream-smoke.cjs simulator
+node .erb/scripts/background-electron.cjs virtual-stream-smoke.cjs emulator
+~~~
+
+The devices-smoke fixture uses synthetic screens, checks main-process authorization and leaves
+physical devices untouched. Before release, verify both physical platforms with
+a disposable test app. Check discovery, target selection, capture, coordinate
+mapping in both orientations, a reviewed tap, revocation during review, unplug
+and reconnection. Confirm a second controller cannot act until takeover.

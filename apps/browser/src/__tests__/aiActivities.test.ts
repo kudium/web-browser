@@ -1,4 +1,4 @@
-import { updateAIActivities } from '../browser/aiActivities';
+import { activeAIByTab, updateAIActivities } from '../browser/aiActivities';
 
 it('finishing one controller preserves other external and built-in tabs', () => {
   let activities = updateAIActivities(
@@ -143,4 +143,22 @@ it('terminal events clear the correct agent even if an activity clear was missed
     ),
   ).toEqual({ two });
   expect(one.workingTabIds).toEqual(['a']);
+});
+
+it('tracks concurrent active targets without animating earlier or paused tabs', () => {
+  const one = { agentId:'one', agentName:'One', activeTabId:'b', workingTabIds:['a','b'] };
+  const two = { agentId:'two', agentName:'Two', activeTabId:'c', workingTabIds:['c'] };
+  const previous = { one, two };
+  expect([...activeAIByTab(previous).keys()]).toEqual(['b','c']);
+  expect(activeAIByTab({ one, two: { ...two, activeTabId:'b' }, duplicate:one }).get('b')).toBe('AI working: One, Two');
+  const waiting = updateAIActivities(previous, {type:'feedback', agentId:'one', text:'', feedbackId:'q'});
+  expect([...activeAIByTab(waiting).keys()]).toEqual(['c']);
+  const repeated = updateAIActivities(previous, {
+    type:'activity', text:'next action', agentId:'two', active:true, tabId:'c', workingTabIds:['c'],
+  });
+  expect(repeated).toBe(previous);
+  const moved = updateAIActivities(previous, {
+    type:'activity', text:'', agentId:'one', active:true, tabId:'a', workingTabIds:['a','b'],
+  });
+  expect([...activeAIByTab(moved).keys()]).toEqual(['a','c']);
 });

@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Button } from '@radix-ui/themes';
 import type { IApp } from '../../types';
 import { AppIcon } from './AppIcon/AppIcon';
+import { TabActivityRing, type TabActivity } from './TabActivityRing';
 import { IconPicker } from './IconPicker';
 
 export type TabAppearance = Pick<
@@ -9,15 +11,25 @@ export type TabAppearance = Pick<
 >;
 export function TabIcon({
   tab,
+  activity,
 }: {
+  activity?: TabActivity;
   tab: Pick<IApp, 'icon' | 'name' | 'customIconEmoji' | 'customIconImage'> & Partial<Pick<IApp, 'url'>>;
 }) {
+  // Keep only a departing Aurora mounted for the short opacity transition.
+  // A new activity always takes precedence, including a request for attention.
+  const [aurora, setAurora] = useState(activity === 'ai');
+  if (activity && aurora !== (activity === 'ai')) setAurora(activity === 'ai');
+  const ring = activity || aurora ? (
+    <TabActivityRing activity={activity ?? 'ai'} onExit={activity ? undefined : () => setAurora(false)} />
+  ) : null;
   return tab.customIconEmoji ? (
-    <span className="app-icon session-symbol" aria-hidden="true">
+    <span className="app-icon session-symbol" aria-hidden={activity ? undefined : true}>
+      {ring}
       {tab.customIconEmoji}
     </span>
   ) : (
-    <AppIcon icon={tab.customIconImage || tab.icon} title={tab.name} url={tab.url} />
+    <AppIcon icon={tab.customIconImage || tab.icon} title={tab.name} url={tab.url}>{ring}</AppIcon>
   );
 }
 export function TabIconPicker({

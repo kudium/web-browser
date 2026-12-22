@@ -1,3 +1,4 @@
+import { DevicesPanel } from './DevicesPanel';
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
 import {
   useLayoutEffect,
@@ -15,11 +16,13 @@ import {
   CircleAlert,
   ArrowUpRight,
   History,
+  Smartphone,
   KeyRound,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
 import {
   RECENT_TABS_PANEL_ID,
+  rememberedBuiltinPanel,
   SIDEBAR_PANEL_SELECTION_KEY,
 } from '../../browser/sidebarPanels';
 import { RecentTabsPanel, type RecentTabsSource } from './RecentTabsPanel';
@@ -56,6 +59,8 @@ export function SidebarPanels({
   panel,
   recentTabs,
   renderAutofill,
+  deviceRequest,
+  onOpenDevices,
   onOpenAutofill,
   onOpenRecentTabs,
   autofillRequest = 0,
@@ -72,6 +77,8 @@ export function SidebarPanels({
     active: boolean,
   ) => ReactNode;
   /** Native columns reveal built-in content in the existing React panel host. */
+  deviceRequest?: number;
+  onOpenDevices?: () => void;
   onOpenAutofill?: () => void;
   onOpenRecentTabs?: () => void;
   autofillRequest?: number;
@@ -99,42 +106,67 @@ export function SidebarPanels({
     }
   });
   const [autofillVisited, setAutofillVisited] = useState(autofillSelected);
-  const lastAutofillRequest = useRef(0);
-  const lastRecentTabsRequest = useRef(0);
+  const hasDevices = deviceRequest !== undefined || !!onOpenDevices;
+  const [devicesSelected, setDevicesSelected] = useState(() => {
+    try { return deviceRequest !== undefined && localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY) === 'devices'; }
+    catch { return false; }
+  });
+  const showDevices = deviceRequest !== undefined && devicesSelected;
+  // Request counters outlive the host. A remount must not replay old clicks
+  // in effect order over the preference recorded by the most recent choice.
+  const [restoreSelection] = useState(() => {
+    try { return !!localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY); }
+    catch { return false; }
+  });
+  const lastDeviceRequest = useRef(restoreSelection ? deviceRequest ?? 0 : 0);
+  useEffect(() => {
+    if (!deviceRequest || deviceRequest <= lastDeviceRequest.current) return;
+    lastDeviceRequest.current = deviceRequest;
+    setDevicesSelected(true);
+    setAutofillSelected(false);
+    setRecentSelected(false);
+  }, [deviceRequest]);
+  useEffect(() => {
+    if (showDevices) {
+      try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, 'devices'); } catch { /* Optional preference. */ }
+    }
+  }, [showDevices]);
+  const lastAutofillRequest = useRef(restoreSelection ? autofillRequest : 0);
+  const lastRecentTabsRequest = useRef(restoreSelection ? recentTabsRequest : 0);
   useEffect(() => {
     if (autofillRequest <= lastAutofillRequest.current) return;
     lastAutofillRequest.current = autofillRequest;
+    setDevicesSelected(false);
     setAutofillSelected(true);
+    setRecentSelected(false);
+    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, 'autofill'); } catch { /* Optional preference. */ }
     setAutofillVisited(true);
   }, [autofillRequest]);
   useEffect(() => {
     if (!recentTabs || recentTabsRequest <= lastRecentTabsRequest.current) return;
     lastRecentTabsRequest.current = recentTabsRequest;
+    setDevicesSelected(false);
     setAutofillSelected(false);
     setRecentSelected(true);
+    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID); } catch { /* Optional preference. */ }
   }, [recentTabsRequest, recentTabs]);
   const hasAutofill = !!renderAutofill || !!onOpenAutofill;
   const hasRecent = !!recentTabs || !!onOpenRecentTabs;
   const showAutofill = !!renderAutofill && autofillSelected;
-  const hasRecentTabs = !!recentTabs;
-  useEffect(() => {
-    if (!hasRecentTabs || !recentSelected) return;
-    try {
-      localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, RECENT_TABS_PANEL_ID);
-    } catch {
-      /* Optional preference. */
-    }
-  }, [hasRecentTabs, recentSelected]);
   const showRecent =
-    !showAutofill && !!recentTabs && (recentSelected || !state.activeId);
+    !showDevices && !showAutofill && !!recentTabs && (recentSelected || !state.activeId);
   const nativeRequest = useRef(state.openRequest);
   useEffect(() => {
-    if (state.openRequest > nativeRequest.current && state.activeId) {
+    if (state.openRequest <= nativeRequest.current) return;
+    nativeRequest.current = state.openRequest;
+    if (state.automaticHook && rememberedBuiltinPanel()) return;
+    if (state.activeId) {
       if (hostPlacement?.floating) hostPlacement.toggle();
+      setDevicesSelected(false);
       setRecentSelected(false);
       setAutofillSelected(false);
       const choice = state.panels.find((panel) => panel.id === state.activeId);
-      if (recentTabs && choice) {
+      if (recentTabs && choice && !state.automaticHook) {
         try {
           localStorage.setItem(
             SIDEBAR_PANEL_SELECTION_KEY,
@@ -145,8 +177,8 @@ export function SidebarPanels({
         }
       }
     }
-    nativeRequest.current = state.openRequest;
   }, [
+    state.automaticHook,
     state.openRequest,
     state.activeId,
     state.panels,
@@ -254,6 +286,7 @@ export function SidebarPanels({
       const rect = element?.getBoundingClientRect();
       let bounds =
         active &&
+        !showDevices &&
         !showRecent &&
         !showAutofill &&
         !state.floating &&
@@ -349,6 +382,7 @@ export function SidebarPanels({
     };
   }, [
     active,
+    showDevices,
     showRecent,
     showAutofill,
     state.activeId,
@@ -363,9 +397,27 @@ export function SidebarPanels({
     layoutUpdate.current?.();
   }, [state.panels]);
   const selectPanel = (id: string) => {
+    if (id === 'devices' && hasDevices) {
+      if (deviceRequest === undefined) onOpenDevices?.();
+      else {
+        setRecentSelected(false);
+        setAutofillSelected(false);
+        setDevicesSelected(true);
+      }
+      return;
+    }
+    const independent = recentTabs && state.openedPanels && state.panels.some(
+      choice => choice.id === id && !(choice.kind === 'hook' && choice.sourceId),
+    );
+    if (independent) {
+      void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
+      return;
+    }
+    if (!id.startsWith('global-choice:')) setDevicesSelected(false);
     if (id === 'autofill' && hasAutofill) {
       if (renderAutofill) {
         setAutofillSelected(true);
+        setRecentSelected(false);
         setAutofillVisited(true);
       } else onOpenAutofill?.();
       try {
@@ -429,6 +481,7 @@ export function SidebarPanels({
     void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
   };
   const choices = [
+    ...(hasDevices ? [{ id: 'devices', key: 'devices', title: 'Devices' }] : []),
     ...(hasAutofill
       ? [{ id: 'autofill', key: 'autofill', title: 'Autofill' }]
       : []),
@@ -448,7 +501,7 @@ export function SidebarPanels({
     })),
   ];
   const pins = usePanelPins();
-  const selectedPanel = showAutofill
+  const selectedPanel = showDevices ? 'devices' : showAutofill
     ? 'autofill'
     : showRecent
       ? RECENT_TABS_PANEL_ID
@@ -465,7 +518,7 @@ export function SidebarPanels({
     <GroupPicker
       label="Sidebar panel"
       unselectedLabel={
-        showAutofill
+        showDevices ? 'Devices' : showAutofill
           ? 'Autofill'
           : showRecent
             ? 'Recent tabs'
@@ -481,7 +534,7 @@ export function SidebarPanels({
             onClick={() => setPickerTab('active')}
           >
             Active (
-            {state.panels.length + Number(hasRecent) + Number(hasAutofill)})
+            {state.panels.length + Number(hasRecent) + Number(hasAutofill) + Number(hasDevices)})
           </button>
           <button
             type="button"
@@ -496,6 +549,10 @@ export function SidebarPanels({
       options={
         pickerTab === 'active'
           ? [
+              ...(hasDevices ? [{
+                id: 'devices', name: 'Devices', detail: 'Connect an Android phone or iPhone',
+                leadingIcon: <Smartphone size={14} />,
+              }] : []),
               ...(hasAutofill
                 ? [
                     {
@@ -595,15 +652,9 @@ export function SidebarPanels({
             .sidebarPanels({ action: 'manage', id: panel.id })
             .catch(() => {});
       }}
-      value={
-        showAutofill
-          ? 'autofill'
-          : showRecent
-            ? RECENT_TABS_PANEL_ID
-            : state.activeId || ''
-      }
+      value={selectedPanel}
       disabled={
-        !hasAutofill && !hasRecent && !state.panels.length && !currentPage
+        !hasDevices && !hasAutofill && !hasRecent && !state.panels.length && !currentPage
       }
       triggerClassName="sidebar-feature-panel-picker"
       onChange={selectPanel}
@@ -619,17 +670,17 @@ export function SidebarPanels({
         <AssistantPageHeader
           edgeToEdge
           closeAction={
-            showRecent && hostPlacement
+            (showRecent || showDevices) && hostPlacement
               ? undefined
               : { label: 'Close sidebar panel', onClick: onClose }
           }
           windowAction={
-            showRecent && hostPlacement
+            (showRecent || showDevices) && hostPlacement
               ? undefined
               : {
                   floating: Boolean(state.floating),
                   disabled:
-                    showRecent || !state.activeId || Boolean(state.error),
+                    showDevices || showRecent || !state.activeId || Boolean(state.error),
                   onToggle: () => {
                     void browser
                       .sidebarPanels({
@@ -641,7 +692,7 @@ export function SidebarPanels({
                 }
           }
         >
-          {!showRecent && (state.canGoBack || state.canGoForward) && (
+          {!showDevices && !showRecent && (state.canGoBack || state.canGoForward) && (
             <>
               <ChromeIconButton
                 icon={ChevronLeft}
@@ -666,7 +717,7 @@ export function SidebarPanels({
             </>
           )}
           {panelPicker}
-          <GroupPicker
+          {!showDevices && <GroupPicker
             label="Panel tab group"
             value={state.targetGroup || ''}
             disabled={!state.targets?.length}
@@ -695,10 +746,11 @@ export function SidebarPanels({
                 .sidebarPanels({ action: 'target', groupId })
                 .catch(() => {});
             }}
-          />
+          />}
         </AssistantPageHeader>
       )}
       {!showAutofill && pinnedTabs}
+      {showDevices && (active || !!hostPlacement?.floating) && hostVisible && <DevicesPanel />}
       {autofillVisited && renderAutofill && (
         <div hidden={!showAutofill} className="sidebar-feature-react-content">
           {renderAutofill(
@@ -733,7 +785,7 @@ export function SidebarPanels({
           groupId={state.targetGroup}
         />
       )}
-      {showAutofill || showRecent ? null : state.error ? (
+      {showDevices || showAutofill || showRecent ? null : state.error ? (
         <div role="alert">
           <EmptyState
             icon={<CircleAlert size={24} />}
@@ -805,7 +857,7 @@ export function SidebarPanels({
       )}
       <div
         className="sidebar-feature-content"
-        hidden={showRecent || showAutofill}
+        hidden={showDevices || showRecent || showAutofill}
         ref={slot}
         style={{ position: 'relative' }}
       >

@@ -61,9 +61,12 @@ const globalEditorWindows = new Map<string, BrowserWindow>();
 let registered = false;
 let publish:
   ((data: unknown) => Promise<{ id: string; version: number }>) | undefined;
-let accountStatus: (() => { signedIn: boolean; email?: string }) | undefined;
+let uploadImage:((bytes:Buffer,signal:AbortSignal)=>Promise<string>)|undefined;
+export function setHookImageUploader(upload:typeof uploadImage){uploadImage=upload}
+export function hookPublisher(){return {account:accountStatus?.(),publish,uploadImage}}
+let accountStatus: (() => { signedIn: boolean; email?: string; accountId?:string }) | undefined;
 export function setHookAccountStatus(
-  status: () => { signedIn: boolean; email?: string },
+  status: () => { signedIn: boolean; email?: string; accountId?:string },
 ) {
   accountStatus = status;
 }
@@ -433,7 +436,7 @@ export function registerHookMarketplace(
       }
       if (input.action === 'preview') return preview(event.sender, input.url);
       if (input.action === 'account-status')
-        return accountStatus?.() || { signedIn: false };
+        {const account=accountStatus?.();return {signedIn:account?.signedIn??false,email:account?.email};}
       if (input.action === 'account-preferences' || input.action === 'global-preferences') {
         const owner = BrowserWindow.fromWebContents(event.sender);
         if (!owner) throw new Error('The hook window is unavailable.');

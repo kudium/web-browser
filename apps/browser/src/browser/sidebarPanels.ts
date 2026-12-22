@@ -1,5 +1,11 @@
 export const RECENT_TABS_PANEL_ID = 'builtin:recent-tabs';
 export const SIDEBAR_PANEL_SELECTION_KEY = 'kudium-sidebar-panel-selection';
+export function rememberedBuiltinPanel() {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_PANEL_SELECTION_KEY);
+    return saved === RECENT_TABS_PANEL_ID || saved === 'devices' || saved === 'autofill';
+  } catch { return false; }
+}
 export interface SidebarPanelInfo {
   id: string;
   title: string;
@@ -50,6 +56,8 @@ export interface SidebarPanelState {
   canGoBack?: boolean;
   canGoForward?: boolean;
   openRequest: number;
+  /** An automatic page update must not replace an explicit built-in selection. */
+  automaticHook?: boolean;
   error?: string;
   floating?: boolean;
   targets?: SidebarPanelTarget[];

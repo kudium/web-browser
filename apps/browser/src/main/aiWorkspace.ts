@@ -45,6 +45,7 @@ export const AI_PREFERENCES_HIDDEN: (keyof BrowserPreferences)[] = [
 
 export interface AIWorkspaceContext {
   host: BrowserWindow;
+  reviewDialog?: typeof showBrowserDialog;
   signal: AbortSignal;
   name: AIWorkspaceTool;
   args: Record<string, unknown>;
@@ -103,7 +104,7 @@ async function review(
   technicalDetail?: string,
   technicalDetailLabel = 'Review manifest'
 ) {
-  const answer = await showBrowserDialog(context.host, {
+  const answer = await (context.reviewDialog ?? showBrowserDialog)(context.host, {
     type: 'question',
     signal: context.signal,
     title: 'Workspace configuration',

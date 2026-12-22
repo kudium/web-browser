@@ -44,6 +44,15 @@ module.exports = async ({ main, evaluate, out, url }) => {
       !view.webContents.isDestroyed() && view.webContents.getURL().split('#')[0] === target.url);
   };
   const samples = [];
+  const browseSpace = async (space, id) => {
+    const page = viewFor(id);
+    const start = performance.now();
+    const button = `document.querySelector('[data-footer-space="${space.id}"]')`;
+    await evaluate(main, `${button}.click();undefined`);
+    await until(() => evaluate(main, `${button}.getAttribute('aria-pressed')==='true'`));
+    assert(page.getVisible() && page === viewFor(id), 'Space navigation must retain the visible native page');
+    samples.push({ kind: 'large-space', id, chromeMs: performance.now() - start });
+  };
   const select = async (expression, id, kind, deadline = 10000) => {
     const start = performance.now();
     const chromeMs = await evaluate(main, `new Promise((resolve,reject)=>{const start=performance.now();const button=${expression};if(!button){reject(new Error('Missing switch target'));return;}button.click();function ready(){if(document.querySelector('[data-tab-motion="horizontal-${id}"]')?.classList.contains('active'))resolve(performance.now()-start);else if(performance.now()-start>10000)reject(new Error('Chrome selection deadline'));else requestAnimationFrame(ready);}requestAnimationFrame(ready);})`);
@@ -76,16 +85,18 @@ module.exports = async ({ main, evaluate, out, url }) => {
   main.webContents.debugger.attach('1.3');
   await main.webContents.debugger.sendCommand('Profiler.enable');
   await main.webContents.debugger.sendCommand('Profiler.start');
+  let current = 'heavy-2';
   for (let index = 0; index < 20; index++) {
     const s = index % 10;
     const space = spaces[s];
-    await select(`document.querySelector('[data-footer-space="${space.id}"]')`, index < 10 ? (s ? `s${s}-g0-t0` : 'heavy-2') : `s${s}-g19-t0`, 'large-space');
-    await select(group(`Group ${s} ${index < 10 ? 19 : 0}`), `s${s}-g${index < 10 ? 19 : 0}-t0`, index < 10 ? 'large-group-cold' : 'large-group-warm');
+    await browseSpace(space, current);
+    current = `s${s}-g19-t0`;
+    await select(group(`Group ${s} 19`), current, index < 10 ? 'large-group-cold' : 'large-group-warm');
   }
   const { profile } = await main.webContents.debugger.sendCommand('Profiler.stop');
   fs.writeFileSync(path.join(out, 'switching-renderer.cpuprofile'), JSON.stringify(profile));
   main.webContents.debugger.detach();
-  await select(`document.querySelector('[data-footer-space="default"]')`, 's0-g0-t0', 'return');
+  await browseSpace(spaces[0], current);
   for (const item of special.filter(item => item.kind === 'remote')) await select(group(item.id), item.id, 'remote', 15000);
   const summary = {};
   for (const kind of new Set(samples.map(sample => sample.kind))) {

@@ -46,7 +46,7 @@ checks. Account selection is canceled when the requesting document or an ancesto
 replaced, the owning page closes, or its renderer crashes. Same-document changes
 and unrelated iframe loads retain the picker.
 
-Stock Electron 45.0.0 has an Associated Domains authenticator intended for apps
+Stock Electron 45.5.0 has an Associated Domains authenticator intended for apps
 whose domains explicitly associate with them. It is insufficient for a browser.
 We deliberately do not enable that authenticator in stock Electron.
 
@@ -68,6 +68,56 @@ security-key PIN entry. PIN-required keys cannot be promised to work.
 Electron does not expose Chromium's phone (hybrid) transport. On macOS, Kudium
 implements it separately; see **Phone passkeys** below. Bitwarden uses its own
 vault and does not grant access to Apple's iCloud Keychain.
+
+## Extension Touch ID on Mac
+
+Trust Wallet 26.50.0 requests a resident WebAuthn credential with its extension
+ID as the relying party. The native patch checks the enabled extension in the
+requesting session and requires an exact origin and ID match. Like Chrome, it
+stores the relying party as the serialized `chrome-extension://<id>` origin.
+Host permissions do not authorize credentials for websites or other extensions.
+
+The Mac preload leaves Chromium's hardware detection intact when the runtime
+reports `app.isExtensionWebAuthnSupported()`. Unpatched Electron 45 keeps the
+password fallback. Kudium does not intercept credential creation or sign-in.
+Local Touch ID still requires the signed Keychain group described above.
+The separate iCloud browser entitlement is unnecessary for local Touch ID.
+
+### Why a native prompt alone cannot unlock the wallet
+
+On Castlabs ECS 45.5.0+wvcus, a disposable Manifest V3 extension with no
+Kudium preloads reported a secure context. Both WebAuthn creation and assertion
+failed with `SecurityError` for the extension's own ID using virtual internal
+and USB authenticators. Neither Electron selection event fired. The same runtime
+passed the localhost registration and signed assertion tests in
+`webauthn-transports-smoke.cjs`. Electron rejected the `webAuthenticationProxy`
+permission and did not expose the API.
+
+Chromium [validates the origin and RP ID](https://github.com/chromium/chromium/blob/156.0.8078.109/content/browser/webauth/webauth_request_security_checker_impl.cc#L185-L205)
+before [creating the request delegate](https://github.com/chromium/chromium/blob/156.0.8078.109/content/browser/webauth/authenticator_common_impl.cc#L1220-L1235).
+Electron's `systemPreferences.promptTouchID()` can confirm local user presence
+but cannot supply a WebAuthn credential or signed assertion. A standalone
+Keychain prompt cannot resolve this origin rejection. Keep password unlock
+available while waiting for a compatible prebuilt runtime.
+
+### Verifying extension support
+
+The runtime build and verification probes use a disposable extension with broad
+host permissions and a virtual platform authenticator. They require a valid
+signed assertion for the extension origin and rejection of foreign RP IDs.
+After verifying a distribution, run this from `apps/browser` to test the actual
+Chrome Web Store extension with a disposable wallet and virtual authenticator.
+
+```sh
+ELECTRON_OVERRIDE_DIST_PATH=/absolute/path/to/verified/dist \
+  node .erb/scripts/background-electron.cjs trust-wallet-smoke.cjs --require-extension-webauthn
+```
+
+Before shipping, verify enrollment, cancellation, lock, restart and fingerprint
+unlock on a signed Mac build with a disposable wallet. Never reset a user's
+wallet for testing. The public Castlabs ECS runtime does not include this patch.
+A compatible ECS build and verified protected-media signing are required for
+the normal installer pipeline.
 
 ## Website requests and feedback
 
@@ -128,9 +178,18 @@ physical Touch ID ceremony. Set `KUDIUM_PASSKEY_FEEDBACK_EVIDENCE` to retain ima
 
 ## Phone passkeys
 
-On macOS, **Use your phone** shows a QR code for passkeys kept on an iPhone or
-Android phone, including Google Password Manager. It needs Bluetooth and internet
-on both devices. It does not need Apple's browser credential approval or a patched
+On macOS, choose **Sign in with a passkey** on the website, then **Scan QR Code**
+in Kudium. Scan with the camera on the iPhone or Android device that holds the
+passkey and approve the sign-in there. Both devices need Bluetooth and internet.
+Bitwarden is optional. An installed password manager may handle a request before
+Kudium receives it.
+
+For eligible interactive sign-ins, the browser offers the QR code before
+starting native authentication. A request without a credential list can use
+a phone, as can credentials listing both internal and hybrid transports.
+Selecting the native option continues the original request. Background
+conditional autofill stays silent. Phone-only requests omit the native option.
+The phone flow supports Google Password Manager. It does not need Apple's browser credential approval or a patched
 Electron, so the protected-video runtime is unchanged. Linux has no helper yet.
 
 `src/main/phonePasskeys/` implements the CTAP 2.2 hybrid transport:
@@ -150,7 +209,7 @@ PRF and other extensions are not supported. The relay connection may not follow 
 configured proxy.
 
 macOS asks for Bluetooth permission on first use. Run
-`node_modules/.bin/electron .erb/scripts/phone-passkey-smoke.cjs` with
+`node .erb/scripts/background-electron.cjs phone-passkey-smoke.cjs` with
 `ELECTRON_RUN_AS_NODE` unset to go from a page, through the displayed QR code, to a
 verified signature using a simulated phone. `KUDIUM_PHONE_PASSKEY_RELAY=live` uses
 Google's real relay with random test data. Bluetooth is simulated in both, so
@@ -235,18 +294,17 @@ npm run runtime:verify -- --arch x64
 Preparation checks Xcode, Node, Python and Rosetta; fetches a full Electron source
 checkout and pinned depot_tools; applies the patch; and writes separate arm64/x64
 release GN configurations. Inputs are recorded in
-`patches/electron/runtime-inputs.json`: Electron `45.0.0` commit
-`54f961b44b83e4ece81065ab60a182fd0c38c01e`, Chromium `156.0.8078.48`,
-Node `v24.22.0` and native module ABI `150`. Electron source version verification
+`patches/electron/runtime-inputs.json`: Electron `45.5.0` commit
+`432a0b266147fa71bca3bbc1300746c9ace2340b`, Chromium `156.0.8078.109`,
+Node `v24.22.3` and native module ABI `150`. Electron source version verification
 uses its Git commit/tag and DEPS, since its source package.json deliberately says
 `0.0.0-development`.
 
-Default workspace: `release-artifacts/electron-runtime/45.0.0/`, ignored by Git.
+Default workspace: `release-artifacts/electron-runtime/45.5.0/`, ignored by Git.
 Preparation uses little disk space; dependency sync and compilation each require
 100 GiB free before they start. This is a conservative local guard, not a measured
 guarantee of total build size. Reserve ample additional capacity for two target
-architectures. The current Mac has roughly 11 GiB free, so only source
-preparation has completed. No large dependency sync or compilation was started.
+architectures.
 
 Use the same whitespace-free `--root` path on every command when building on a
 larger APFS volume, for example:
@@ -282,13 +340,11 @@ node .erb/scripts/patch-browser-passkeys.cjs /path/to/src/electron --check
 node .erb/scripts/patch-browser-passkeys.cjs /path/to/src/electron --apply
 ```
 
-Build Electron for each target architecture using its source-build workflow,
-then pass the extracted custom distribution to electron-builder via
-`--config.electronDist=/absolute/path/to/distribution`. Development must launch
-that distribution's Electron executable too; `npm install` supplies stock Electron.
-Do not publish a stock-runtime build as supporting system passkeys.
+Build Electron for each target architecture using its source-build workflow.
+Use the verified distribution for development probes. Installer builds enforce
+the pinned ECS runtime and reject a plain Electron distribution.
 
-The signed app must use the approved browser entitlement configuration in
+For iCloud, the signed app must use the approved browser entitlement configuration in
 `.erb/scripts/approved-browser-signing.cjs`, including the provisioning profile
 authorizing `com.apple.developer.web-browser.public-key-credential`. The base
 packaging configuration does not carry that entitlement. Adding it to a plist
@@ -300,7 +356,7 @@ changing publication tooling. Current release tooling does not select a custom
 Electron distribution; integrating the verified distributions for both
 architectures into the release path is required before publication.
 
-Preparation evidence and limits are recorded in
+Historical Electron 45.0.0 preparation evidence and limits are recorded in
 `docs/benchmarks/electron-runtime-preparation.json`. The patch also wires
 `isUserVerifyingPlatformAuthenticatorAvailable()` to Chromium's browser discovery
 availability. Discovery requires a local native window; app-shim stand-in windows

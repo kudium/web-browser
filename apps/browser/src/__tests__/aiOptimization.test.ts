@@ -119,6 +119,7 @@ test('preloads narrow workflows from user intent without executing them', () => 
   ]) {
     const catalog = new AIToolCatalog();
     expect(catalog.preloadIntent(prompt)).toEqual([
+      'hook_session',
       'read_site_hooks',
       'configure_site_hooks',
       'read_hook_api',
@@ -127,6 +128,7 @@ test('preloads narrow workflows from user intent without executing them', () => 
     expect(catalog.has('find_hook_personal_data')).toBe(false);
     expect(catalog.guidance()).toContain('10 seconds');
     expect(catalog.discover({ query: prompt }).loaded).toEqual([
+      'hook_session',
       'read_site_hooks',
       'configure_site_hooks',
       'read_hook_api',

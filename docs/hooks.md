@@ -1,5 +1,37 @@
 # Using page hooks
 
+## Live editing with AI
+
+Keep the page selected and ask Kudium AI or a connected MCP assistant to preview
+a change to a named site hook. For example, “Preview a quieter playlist with the
+current episode highlighted. Keep playback running.” Approve the session in
+Kudium. Use **Pick element** to point at a control, then describe the change.
+**Original** and **Preview** compare the saved hook with the current draft.
+Undo and redo retain up to 20 edits. A new edit after undo replaces the redo history.
+
+CSS changes can keep the running script and player intact. The browser asks before
+running changed JavaScript or styles that load resources. Use the isolated hook
+test for before-load changes. Scripts should register cleanup with
+`context.onCleanup`. Stop discards unsaved changes, but cannot reverse network
+requests or arbitrary changes a script made to the page. Navigation, a scope
+change or 30 minutes of inactivity ends the session. **Save** reviews the diff
+and applies it to the site's shared login profile.
+
+Capture a page with the camera or ask the assistant for a panel, combined view
+or comparison. For a comparison, capture Original first, then restore Preview.
+Review for private details before sharing. Ask for a crop, redaction or retake
+as needed. The camera keeps images in memory for the session. An assistant
+capture shares a smaller image only after approval.
+
+Ask the assistant to prepare a listing after saving. Review the publisher,
+source, license and images in Kudium. The default is your connected browser
+account. To use another account, sign into the marketplace in this tab group
+and specify its email. The browser checks that login separately. Confirm the
+rights declaration and publication to send the package. A submission may still
+be awaiting approval.
+
+## Developer tools
+
 Open a page’s Developer tools and choose **Presets** to enable an enhancement.
 Each preset becomes its own named hook. Re-enabling it preserves any code edits.
 Color presets accept a hex color; visual effects can vary by website.

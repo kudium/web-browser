@@ -31,5 +31,5 @@
     }
   ],
   "scope": "Minimal extension reproduces Bitwarden startup self-message behavior; native comparison has no ElectronChromeExtensions adapter. No vault operations tested.",
-  "probeSha256": "c198537f2d8c2dc4b09453b4512707412fa0e25515b3d908a7258dece1f78c6e"
+  "probeSha256": "185e8d150a10876a5b1728a461559e3d80015ca442bef55e1aee2af8614abb73"
 }

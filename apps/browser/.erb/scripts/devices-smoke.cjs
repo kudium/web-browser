@@ -1,0 +1,829 @@
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs'),
+  path = require('node:path'),
+  os = require('node:os'),
+  assert = require('node:assert/strict');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-phone-'));
+app.setPath('userData', path.join(root, 'profile'));
+const out = path.resolve('release', 'local-devices-' + Date.now());
+fs.mkdirSync(out, { recursive: true });
+app.once('will-quit', () => fs.rmSync(root, { recursive: true, force: true }));
+const fixture = String.raw`
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {Theme} from '@radix-ui/themes';
+import {SidebarPanels} from './src/components/UI/SidebarPanels';
+import {DeviceSettings} from './src/components/UI/DevicesPanel';
+import {deviceDefaults} from './src/browser/devices';
+import {EMPTY_SIDEBAR_PANELS} from './src/browser/sidebarPanels';
+import './src/renderer/index.css';
+const phone=window.phone={choiceKey:'test-virtual',kind:'emulator',name:'Pixel 9',id:'fixture',platform:'android'};
+const canvas=document.createElement('canvas');canvas.width=320;canvas.height=640;
+const ctx=canvas.getContext('2d');ctx.fillStyle='#f3f5fa';ctx.fillRect(0,0,320,640);ctx.fillStyle='#263751';ctx.font='24px system-ui';ctx.fillText('Settings',24,65);ctx.font='16px system-ui';['Network and internet','Connected devices','Apps','Notifications','Battery'].forEach((text,i)=>ctx.fillText(text,24,134+i*54));
+const image=canvas.toDataURL('image/jpeg').split(',')[1];
+const changes=new Set();
+let state={prefs:deviceDefaults,phones:[]};
+window.electron={platform:'darwin',browser:{tooltip:async()=>{},devices:async r=>{
+if(r.action==='preferences'){state={...state,prefs:r.prefs};changes.forEach(cb=>cb())}
+if(r.action==='check-setup')return {...state,setup:{node:true,npm:true,helper:!!window.ready,android:!!window.ready,xcode:true,developerTools:!!window.devReady}}
+if(r.action==='install-helper'){window.ready=true;return {...state,setup:{node:true,npm:true,helper:true,android:true,xcode:true,developerTools:!!window.devReady}}}
+if(r.action==='setup-terminal'){window.setupCommand=r.command;await new Promise(resolve=>setTimeout(resolve,230));if(window.failTerminal)throw Error('fixture');return state}
+if(r.action==='scan'){window.scans=(window.scans||0)+1;if(!window.ready)return state;await new Promise(res=>setTimeout(res,400));window.stage('list')}
+if(r.action==='boot'||r.action==='shutdown'){
+window.power=r;await new Promise(res=>setTimeout(res,260));window.booted=r.action==='boot';window.stage('list')
+}
+if(r.action==='connect'){window.connectionCount=(window.connectionCount||0)+1;window.stage('connected')}
+if(r.action==='swipe'){window.swipes.push(r);if(window.holdSwipe) await new Promise(resolve=>window.releaseSwipe=resolve)}
+if(r.action==='keyboard'){window.typed.push(r.input)}
+if(r.action==='tap'){window.tap=r;if(window.holdTap)await new Promise(resolve=>window.releaseTap=resolve);if(window.failTap)throw Error("Phone tap failed");window.tapAt=performance.now();window.nextDelay=null}
+if(r.action==='frame'&&window.nextDelay===null)window.nextDelay=performance.now()-window.tapAt;
+if(r.action==='frame' && window.videoTest){
+  const jpeg=await window.videoTest();
+  if(jpeg)return {...state,frame:jpeg,streaming:true};
+}
+if(r.action==='capture')return {...state,image};
+if(r.action==='frame'&&window.failFrame){window.failFrame=false;throw Error('Frame failed')}
+if(r.action==='review'){window.lastReview=r;window.stage('connected')}
+if(r.action==='home'&&window.failHome)throw Error('Home is unavailable. Try again.');
+return r.action==='frame'?{...state,image:window.testImage||image}:state;
+},onDevices:cb=>{changes.add(cb);return ()=>changes.delete(cb)},onPreferences:()=>()=>{},sidebarPanels:async()=>EMPTY_SIDEBAR_PANELS},ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}}};
+window.stage=s=>{state={prefs:{...deviceDefaults,enabled:s!=='off'},phones:['list','connected','pending','share','acting'].includes(s)?[phone,{name:'iPhone 17',osVersion:'27.0',kind:'simulator',platform:'ios',stopped:!window.booted,id:'stopped'},{name:'iPhone 14',osVersion:'26.1',kind:'simulator',platform:'ios',id:'running'},{name:'Android phone',platform:'android',kind:'device',id:'usb'}]:[],connected:['connected','pending','share','acting'].includes(s)?phone:undefined,acting:s==='acting',controller:s==='pending'||s==='acting'?'External AI · Assistant':undefined,pending:s==='share'?{id:'2',who:'Kudium AI',detail:'Share this image of Pixel 9?',image}:s==='pending'?{id:'1',who:'External AI · Assistant',detail:'Tap Apps on Pixel 9?',rememberLabel:'Tap controls in com.android.settings for this session'}:undefined,error:s==='error'?'The swipe was outside the active window. Wait for the screen to settle, then swipe inside the visible app.':undefined};changes.forEach(cb=>cb())};
+const root=createRoot(document.querySelector('#root'));
+window.render=(appearance,settings=false)=>root.render(<Theme appearance={appearance}><div style={{paddingInline:18,display:'flex',flexDirection:'column',height:'100vh',background:'var(--color-background)'}}>{settings?<DeviceSettings/>:<SidebarPanels active deviceRequest={1} state={window.panelState||EMPTY_SIDEBAR_PANELS} onClose={()=>{}}/>}</div></Theme>);
+window.render('light');
+`;
+require('esbuild').buildSync({
+  stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: fixture },
+  bundle: true,
+  platform: 'browser',
+  external: ['electron'],
+  loader: { '.png': 'dataurl' },
+  outfile: path.join(root, 'renderer.js'),
+  define: { 'process.env.NODE_ENV': '"production"' },
+  jsx: 'automatic',
+});
+fs.writeFileSync(
+  path.join(root, 'index.html'),
+  '<meta charset=utf-8><link rel=stylesheet href=renderer.css><div id=root></div><script src=renderer.js></script>',
+);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+(async () => {
+  await app.whenReady();
+  const win = new BrowserWindow({
+    show: true,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false,
+      backgroundThrottling: false,
+    },
+  });
+  const run = (code) => win.webContents.executeJavaScript(code);
+  win.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) console.log(msg.slice(0, 300));
+  });
+  await win.loadFile(path.join(root, 'index.html'));
+  await wait(300);
+  console.log(out);
+  for (const theme of ['light', 'dark'])
+    for (const width of [360, 248]) {
+      win.setContentSize(width, 650);
+      const shot = async (name) => {
+        await wait(110);
+        assert.ok(
+          await run(
+            '!!document.querySelector(".phone-panel,.preference-card")',
+          ),
+        );
+        assert.ok(
+          await run(
+            '[...document.querySelectorAll(".phone-panel,.preference-card")].every(el=>el.scrollWidth<=el.clientWidth+1)',
+          ),
+        );
+        fs.writeFileSync(
+          path.join(out, [theme, width, name].join('-') + '.png'),
+          (await win.webContents.capturePage()).toPNG(),
+        );
+      };
+      await run("localStorage.removeItem('kudium-devices-last-choice')");
+      await run("render('" + theme + "');stage('off')");
+      await shot('off');
+      await run("window.devReady=false;window.ready=false;stage('ready')");
+      await wait(160);
+      const debug = win.webContents.debugger;
+      if (!debug.isAttached()) debug.attach();
+      await debug.sendCommand('DOM.enable');
+      await debug.sendCommand('CSS.enable');
+      const force = async (selector, forcedPseudoClasses) => {
+        const { root } = await debug.sendCommand('DOM.getDocument');
+        const { nodeId } = await debug.sendCommand('DOM.querySelector', {
+          nodeId: root.nodeId,
+          selector,
+        });
+        assert.ok(nodeId);
+        await debug.sendCommand('CSS.forcePseudoState', {
+          nodeId,
+          forcedPseudoClasses,
+        });
+      };
+      await force('.phone-tool button', ['hover']);
+      await shot('android');
+      assert.ok(await run('document.querySelector(".phone-find").disabled'));
+      await force('.phone-tool button', []);
+      await run('document.querySelector(".phone-setup summary").click()');
+      await run('document.querySelector(".phone-setup summary").focus()');
+      await force('.phone-setup summary', ['focus-visible']);
+      await shot('terminal');
+      assert.ok(
+        await run(
+          'document.activeElement===document.querySelector(".phone-setup summary")',
+        ),
+      );
+      await force('.phone-setup summary', []);
+      await run('document.querySelector(".phone-tool button").click()');
+      await shot('ready');
+      await run(
+        '[...document.querySelectorAll(".phone-setup button")].find(el=>el.textContent.includes("iPhone")).click()',
+      );
+      await wait(100);
+      const button = '.phone-command button';
+      await force(button, ['hover']);
+      await shot('ios');
+      await run('document.querySelector(".phone-command button").focus()');
+      await force(button, ['focus-visible']);
+      await shot('ios-focus');
+      assert.notEqual(
+        await run(
+          'getComputedStyle(document.querySelector(".phone-command button")).boxShadow',
+        ),
+        'none',
+      );
+      await run(
+        'window.failTerminal=true;document.querySelector(".phone-command button").click()',
+      );
+      await wait(30);
+      assert.ok(
+        await run('document.querySelector(".phone-command button").disabled'),
+      );
+      await wait(240);
+      assert.equal(await run('window.setupCommand'), 'developerTools');
+      await shot('terminal-error');
+      await run(
+        'window.failTerminal=false;document.querySelector(".phone-command button").click()',
+      );
+      await wait(270);
+      assert.ok(
+        await run('!!document.querySelector(".phone-command [role=status]")'),
+      );
+      await run(
+        'window.devReady=true;[...document.querySelectorAll(".phone-setup button")].find(el=>el.textContent.includes("Check again")).click()',
+      );
+      await wait(80);
+      assert.ok(await run('!document.querySelector(".phone-command")'));
+      assert.ok(
+        await run(
+          'document.querySelector(".phone-setup").textContent.includes("XCTest")',
+        ),
+      );
+      await run(
+        `document.querySelector('.phone-virtual-help summary').click()`,
+      );
+      await wait(90);
+      assert(
+        await run(
+          'document.querySelector(".phone-setup").textContent.includes("Set up a virtual device")',
+        ),
+      );
+      await force('.phone-find', ['hover']);
+      await shot('virtual');
+      await force('.phone-find', ['focus-visible']);
+      await shot('virtual-focus');
+      await force('.phone-find', []);
+      await run('document.querySelector(".phone-find").click()');
+      await shot('loading');
+      await wait(380);
+      await shot('list');
+      assert(
+        await run(
+          `!!document.querySelector('[aria-label^="Start iPhone 17"]')`,
+        ),
+      );
+      await run(
+        `document.querySelector('[aria-label^="Start iPhone 17"]').click()`,
+      );
+      await shot('starting');
+      assert(
+        await run(
+          `power.action==='boot' && power.id==='stopped' && document.querySelector('.phone-connect').textContent.includes('Starting…')`,
+        ),
+      );
+      await wait(240);
+      await run(
+        `document.querySelector('[aria-label="Stop iPhone 17"]').click()`,
+      );
+      await wait(310);
+      assert(
+        await run(
+          `power.action==='shutdown' && power.ids.join(',')==='stopped'`,
+        ),
+      );
+      await force('.device-choice:has([aria-label="Open Pixel 9"])', ['hover']);
+      await shot('device-hover');
+      await force('.device-choice:has([aria-label="Open Pixel 9"])', []);
+      await run(
+        `document.querySelector('[aria-label="Stop Pixel 9"]').focus()`,
+      );
+      await force('[aria-label="Stop Pixel 9"]', ['focus-visible']);
+      await shot('device-focus');
+      await force('[aria-label="Stop Pixel 9"]', []);
+      await run(
+        `document.querySelector('[aria-label="Open Pixel 9"]').click()`,
+      );
+      await wait(100);
+      await shot('connected');
+      await run(`window.originalDisplay=document.querySelector('.phone-screen');
+        window.panelState={panels:[{id:'auto',kind:'hook',sourceId:'tab',title:'Page output'}],
+          activeId:'auto',automaticHook:true,openRequest:1};render('${theme}')`);
+      await wait(80);
+      assert(
+        await run(
+          '!!window.originalDisplay && window.originalDisplay===document.querySelector(".phone-screen")',
+        ),
+        'Automatic hook output must keep the connected preview mounted',
+      );
+      await run(`window.panelState=null;render('${theme}')`);
+      await wait(80);
+      assert.equal(
+        await run("localStorage.getItem('kudium-devices-last-choice')"),
+        'test-virtual',
+      );
+      const point = await run(
+        `(()=>{window.tap=null;window.swipes=[];const img=document.querySelector('.phone-screen img'),rect=img.getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2),cursor:getComputedStyle(img).cursor}})()`,
+      );
+      assert.equal(point.cursor, 'default');
+      await run('window.holdSwipe=true');
+      for (const [type, dy] of [
+        ['mouseDown', 30],
+        ['mouseMove', -30],
+        ['mouseUp', -30],
+      ]) {
+        win.webContents.sendInputEvent({
+          type,
+          x: point.x,
+          y: point.y + dy,
+          button: 'left',
+          clickCount: 1,
+          modifiers: type === 'mouseUp' ? [] : ['leftButtonDown'],
+        });
+        await wait(20);
+        if (type === 'mouseDown') {
+          assert(
+            await run('!!document.querySelector(".phone-contact.pressed")'),
+            'Local feedback starts on press',
+          );
+          await shot('contact');
+        }
+        if (type === 'mouseUp')
+          assert(
+            await run('!document.querySelector(".phone-contact.pressed")'),
+            'Feedback clears on release',
+          );
+      }
+      assert(
+        await run(
+          '!window.tap && swipes.length===1 && swipes[0].y>swipes[0].endY',
+        ),
+        'drag should send one upward swipe without a tap',
+      );
+      await run(
+        `for(let i=0;i<8;i++)document.querySelector('.phone-screen img').dispatchEvent(new WheelEvent('wheel',{deltaY:10,bubbles:true}));true`,
+      );
+      assert.equal(await run('swipes.length'), 1);
+      await run('window.holdSwipe=false;window.releaseSwipe()');
+      await wait(40);
+      assert(
+        await run('swipes.length===2 && swipes[1].y>swipes[1].endY'),
+        'wheel momentum should produce one swipe',
+      );
+      await run('window.holdTap=true;window.typed=[]');
+      for (const type of ['mouseDown', 'mouseUp']) {
+        win.webContents.sendInputEvent({
+          type,
+          x: point.x,
+          y: point.y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await wait(25);
+      }
+      assert(
+        await run(
+          'Math.abs(tap.x-.5)<.015 && Math.abs(tap.y-.5)<.015 && swipes.length===2',
+        ),
+        'click should send a single tap after a drag',
+      );
+      assert(await run('document.activeElement.matches(".phone-keyboard")'));
+      await run(
+        `window.typePhone=value=>{const t=document.querySelector('.phone-keyboard');t.value=value;t.dispatchEvent(new InputEvent('input',{bubbles:true,data:value}));};typePhone('wi')`,
+      );
+      await win.webContents.insertText('fi');
+      await wait(125);
+      assert.equal(await run('typed.length'), 0);
+      await run('window.holdTap=false;window.releaseTap()');
+      await wait(45);
+      assert.equal(await run('JSON.stringify(typed)'), '[{"text":"wifi"}]');
+      await shot('typing');
+      await run(
+        `typePhone('discard');document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`,
+      );
+      await wait(140);
+      assert.equal(await run('typed.length'), 1);
+      await run(
+        `window.failTap=true;document.querySelector('.phone-screen img').click();typePhone('discard');window.failTap=false`,
+      );
+      await wait(140);
+      assert.equal(await run('typed.length'), 1);
+      assert(await run('!document.activeElement.matches(".phone-keyboard")'));
+      await run("document.querySelector('.phone-screen img').click()");
+      await wait(20);
+      await run('document.activeElement.blur()');
+      await force('.phone-screen img', ['hover']);
+      await shot('input-hover');
+      await force('.phone-screen img', []);
+      const control = (label) =>
+        run(`document.querySelector('[aria-label="${label}"]').click()`);
+      const fit = () =>
+        run(
+          `(()=>{const v=document.querySelector('.phone-screen');return v.scrollHeight<=v.clientHeight+1 && v.scrollWidth<=v.clientWidth+1})()`,
+        );
+      assert(await fit());
+      const displayHeight = () =>
+        run(
+          "document.querySelector('.phone-screen img').getBoundingClientRect().height",
+        );
+      const framed = await displayHeight();
+      await force('[aria-label="Flat view"]', ['hover']);
+      await shot('style-hover');
+      await force('[aria-label="Flat view"]', []);
+      await control('Flat view');
+      await shot('flat');
+      assert(await fit());
+      assert((await displayHeight()) > framed);
+      assert(
+        await run(`localStorage.getItem('kudium-device-preview-view')==='flat' &&
+        document.querySelector('.phone-controls').getBoundingClientRect().left >=
+        document.querySelector('.phone-screen').getBoundingClientRect().right &&
+        document.querySelector('[aria-label="Flat view"]').getAttribute('aria-pressed')==='true'`),
+      );
+      await control('Zoom in');
+      await wait(60);
+      assert(!(await fit()));
+      await control('Fit to panel');
+      await wait(60);
+      assert(await fit());
+      await control('3D view');
+      await wait(50);
+      assert(Math.abs((await displayHeight()) - framed) < 1);
+      await force('[aria-label="Zoom in"]', ['hover']);
+      await shot('zoom-hover');
+      await force('[aria-label="Zoom in"]', []);
+      await control('Zoom in');
+      await wait(50);
+      await control('Zoom in');
+      await shot('zoomed');
+      assert.equal(
+        await run('document.querySelector(".phone-zoom output").value'),
+        '150%',
+      );
+      assert(!(await fit()));
+      await run(
+        `(()=>{const i=document.querySelector('.phone-screen img'),r=i.getBoundingClientRect();i.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+r.width*0.4,clientY:r.top+r.height*0.6}))})()`,
+      );
+      assert(await run('Math.abs(tap.x-.4)<.01 && Math.abs(tap.y-.6)<.01'));
+      await wait(70);
+      assert(
+        await run('window.nextDelay!==null && window.nextDelay<65'),
+        'A tap should refresh immediately',
+      );
+      if (width === 360) {
+        const before = await run(
+          `(()=>{window.tap=null;const v=document.querySelector('.phone-screen'),r=v.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),top:v.scrollTop}})()`,
+        );
+        for (const shift of [false, true]) {
+          for (const [type, dy] of [
+            ['mouseDown', 0],
+            ['mouseMove', -50],
+            ['mouseUp', -50],
+          ]) {
+            win.webContents.sendInputEvent({
+              type,
+              x: before.x,
+              y: before.y + dy,
+              button: 'left',
+              clickCount: 1,
+              modifiers: shift
+                ? ['leftButtonDown', 'shift']
+                : ['leftButtonDown'],
+            });
+            await wait(45);
+          }
+          if (!shift)
+            assert(
+              await run(
+                'swipes.length===3 && !window.tap && swipes[2].y>swipes[2].endY',
+              ),
+              'Zoomed drag must swipe the phone',
+            );
+        }
+        assert(
+          await run(
+            'swipes.length===3 && !window.tap && document.querySelector(".phone-screen").scrollTop > ' +
+              before.top,
+          ),
+          'Shift-drag must pan without tapping the phone',
+        );
+      }
+      await control('Zoom out');
+      await wait(50);
+      assert.equal(
+        await run('document.querySelector(".phone-zoom output").value'),
+        '125%',
+      );
+      await control('Fit to panel');
+      await wait(60);
+      assert(await fit());
+      await run(`document.querySelector('[aria-label="Zoom out"]').focus()`);
+      await force('[aria-label="Zoom out"]', ['focus-visible']);
+      await shot('zoom-focus');
+      await force('[aria-label="Zoom out"]', []);
+      await control('Capture screenshot');
+      await shot('captured');
+      await run(`document.querySelector('.phone-actions button').click()`);
+      await wait(90);
+      await force('footer button', ['hover']);
+      await shot('hover');
+      await force('footer button', []);
+      await control('Flat view');
+      await wait(60);
+      await run("stage('acting')");
+      await wait(100);
+      await force('[aria-label="Take over"]', ['hover']);
+      await shot('takeover');
+      await force('[aria-label="Take over"]', []);
+      const bounds = () =>
+        run(`['.phone-glass img','.phone-controls','.phone-bar'].map(selector=>{
+        const r=document.querySelector(selector).getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height];
+      })`);
+      const baseline = await bounds();
+      await run(
+        "window.livePreview=document.querySelector('.phone-glass img');stage('pending')",
+      );
+      await wait(90);
+      await run('document.querySelector(".phone-review button").focus()');
+      await force('.phone-review button', ['focus-visible']);
+      await shot('pending');
+      assert.deepEqual(await bounds(), baseline);
+      assert(await run("document.querySelector('.phone-panel').inert"));
+      assert.equal(
+        await run('getComputedStyle(document.activeElement).outlineStyle'),
+        'solid',
+      );
+      assert.ok(
+        await run(
+          'document.activeElement===document.querySelector(".phone-review button")',
+        ),
+      );
+      await run("document.querySelector('.phone-grant input').click()");
+      assert(
+        await run(
+          "document.querySelector('.phone-review footer').textContent.includes('Allow for session')",
+        ),
+      );
+      await shot('remember');
+      await run("stage('share')");
+      await shot('share');
+      assert.deepEqual(await bounds(), baseline);
+      assert(
+        await run(
+          "window.livePreview===document.querySelector('.phone-glass img')",
+        ),
+      );
+      assert(
+        await run(`(()=>{
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const host=rect('.phone-host'), review=rect('.phone-review'), footer=rect('.phone-review footer');
+        return review.left>=host.left && review.right<=host.right && review.bottom<=host.bottom && footer.bottom<=review.bottom;
+      })()`),
+      );
+      assert.ok(
+        await run('document.querySelector(".phone-review img").height>80'),
+      );
+      await run(
+        `document.querySelector('.phone-review > div').prepend('Review this request. '.repeat(250))`,
+      );
+      await force('.phone-review footer button:last-child', ['hover']);
+      await shot('long');
+      assert(
+        await run(`(()=>{
+        const body=document.querySelector('.phone-review > div');
+        const footer=document.querySelector('.phone-review footer').getBoundingClientRect();
+        return body.scrollHeight>body.clientHeight && footer.bottom<=document.querySelector('.phone-host').getBoundingClientRect().bottom;
+      })()`),
+      );
+      await run(
+        `document.querySelector('.phone-review button').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`,
+      );
+      await wait(150);
+      assert.deepEqual(await bounds(), baseline);
+      assert(await run("!document.querySelector('.phone-panel').inert"));
+      assert.equal(await run('window.lastReview.allow'), false);
+      await run('window.failHome=true');
+      await control('Home');
+      await shot('notice');
+      assert.deepEqual(await bounds(), baseline);
+      await control('Dismiss message');
+      await run('window.failHome=false');
+      assert(
+        await run("!!document.querySelector('.phone-preview[data-flat]')"),
+      );
+      const before = await run('swipes.length');
+      await run(`(async()=>{for (const [time,delta] of [[0,20],[60,20],[115,20],[180,20],[192,-20]]) {
+        const e=new WheelEvent('wheel',{deltaY:delta,bubbles:true});
+        Object.defineProperty(e,'timeStamp',{value:performance.now()+time+1000});
+        document.querySelector('.phone-screen img').dispatchEvent(e);
+        await Promise.resolve();
+      }})()`);
+      await wait(60);
+      assert.equal(await run('swipes.length'), before + 3);
+      await control('3D view');
+      await run("stage('error')");
+      await shot('error');
+      if (width === 360) win.setContentSize(720, 760);
+      await run("stage('ready');render('" + theme + "',true)");
+      await shot('settings');
+      const selector = '[role=combobox][aria-label="Kudium AI"]';
+      await run(
+        'document.querySelector(' + JSON.stringify(selector) + ').focus()',
+      );
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+      await wait(180);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+      await force('[role=option]:nth-child(2)', ['hover']);
+      await shot('choices');
+      await run(
+        '[...document.querySelectorAll("[role=option]")].find(option=>option.textContent==="Always allow").click()',
+      );
+      await wait(100);
+      assert.equal(
+        await run(
+          'document.querySelector(' +
+            JSON.stringify(selector) +
+            ').textContent',
+        ),
+        'Always allow',
+      );
+      await shot('allowed');
+      win.setContentSize(width, 760);
+      await run(
+        `window.priorConnections=connectionCount;window.priorScans=scans;phone.id='rediscovered';stage('ready');render('${theme}')`,
+      );
+      await wait(650);
+      assert.equal(await run('scans-priorScans'), 1);
+      assert.equal(await run('connectionCount-priorConnections'), 0);
+      assert(
+        await run(
+          'document.querySelector(".device-choice[data-last]").textContent.includes("Pixel 9")',
+        ),
+      );
+      await run("phone.choiceKey='different';phone.id='other';stage('list')");
+      await wait(90);
+      assert(await run('!document.querySelector(".device-choice[data-last]")'));
+      await shot('unavailable');
+      await run(
+        "phone.id='fixture';phone.choiceKey='test-virtual';stage('off')",
+      );
+      await wait(60);
+    }
+  win.setContentSize(550, 825);
+  await run(`window.testImage=(()=>{
+    const c=document.createElement('canvas');c.width=440;c.height=956;
+    const ctx=c.getContext('2d');ctx.fillStyle='#070709';ctx.fillRect(0,0,440,956);
+    ctx.fillStyle='white';ctx.font='600 17px system-ui';ctx.fillText('9:41',48,37);ctx.fillText('5G   85%',316,37);
+    ctx.font='bold 36px system-ui';ctx.fillText('Settings',24,135);
+    for (const [i,name] of ['Wi-Fi','Bluetooth','Cellular','Battery','General','Accessibility'].entries()){
+      ctx.fillStyle='#202024';ctx.beginPath();ctx.roundRect(22,165+i*62,396,60,16);ctx.fill();
+      ctx.fillStyle='white';ctx.font='18px system-ui';ctx.fillText(name,45,202+i*62);
+    }
+    ctx.fillStyle='white';ctx.beginPath();ctx.roundRect(142,941,156,5,3);ctx.fill();return c.toDataURL('image/jpeg').split(',')[1];
+  })();phone.platform="ios";phone.kind="simulator";phone.name="iPhone 17 Pro Max";window.failFrame=true;render('dark');stage('connected')`);
+  await wait(120);
+  await run(`stage('connected')`);
+  await wait(120);
+  assert(await run(`!!document.querySelector('.phone-notice[role=status]')`));
+  await wait(950);
+  assert(await run(`!document.querySelector('.phone-notice[role=status]')`));
+  for (const appearance of ['dark', 'light']) {
+    await run(`render('${appearance}')`);
+    await wait(150);
+    fs.writeFileSync(
+      path.join(out, appearance + '-iphone.png'),
+      (await win.webContents.capturePage()).toPNG(),
+    );
+  }
+  await run(`document.querySelector('[aria-label="Flat view"]').click()`);
+  await wait(120);
+  fs.writeFileSync(
+    path.join(out, 'light-iphone-flat.png'),
+    (await win.webContents.capturePage()).toPNG(),
+  );
+  win.setContentSize(360, 380);
+  await wait(150);
+  assert(
+    await run(`(()=>{const rail=document.querySelector('.phone-controls');
+    const button=rail.querySelector('[aria-label="Capture screenshot"]');button.focus();
+    return rail.scrollHeight>rail.clientHeight && button.getBoundingClientRect().bottom<=rail.getBoundingClientRect().bottom+1;})()`),
+  );
+  await run(`window.portraitImage=window.testImage;
+    const landscape=document.createElement('canvas'); landscape.width=956;landscape.height=440;
+    landscape.getContext('2d').fillRect(0,0,956,440);window.testImage=landscape.toDataURL('image/png').split(',')[1];true`);
+  await wait(550);
+  assert(
+    await run(`(()=>{const screen=document.querySelector('.phone-screen');
+    const img=screen.querySelector('img');return img.naturalWidth===956 &&
+      Math.abs(img.width-screen.clientWidth)<=1 && img.height<=screen.clientHeight;})()`),
+  );
+  await run('window.testImage=window.portraitImage;true');
+  win.setContentSize(550, 825);
+  await wait(500);
+  if (process.platform === 'darwin') {
+    const streamEntry = path.join(root, 'video.cjs');
+    require('esbuild').buildSync({
+      entryPoints: ['src/main/deviceStream.ts'],
+      platform: 'node',
+      bundle: true,
+      external: ['electron'],
+      outfile: streamEntry,
+    });
+    const { DeviceStream } = require(streamEntry);
+    const { ipcMain } = require('electron');
+    const child = require('node:child_process').spawn(
+      path.resolve('assets/native/kudiumbrowser-device-stream'),
+      ['--fixture'],
+      { stdio: ['pipe', 'pipe', 'ignore'] },
+    );
+    const video = new DeviceStream(child);
+    const signal = AbortSignal.timeout(8000);
+    ipcMain.handle('test-video', async () => {
+      const current = await video.read(signal);
+      return current && Uint8Array.from(current.bytes).buffer;
+    });
+    try {
+      await run(`window.videoTest=()=>require('electron').ipcRenderer.invoke('test-video');
+        window.decoded=[];
+        document.querySelector('.phone-screen img').addEventListener('load',e=>{
+          if(e.target.naturalHeight>=1280)window.decoded.push(performance.now());
+        });true`);
+      await new Promise((resolve, reject) => {
+        child.once('exit', resolve);
+        signal.addEventListener(
+          'abort',
+          () => reject(Error('Fixture stalled')),
+          { once: true },
+        );
+      });
+      const decoded = await run('window.decoded');
+      console.log(
+        'Synthetic USB video decoded',
+        decoded.length,
+        'frames at',
+        Math.round(
+          (1000 * (decoded.length - 1)) / (decoded.at(-1) - decoded[0]),
+        ),
+        'fps',
+      );
+      assert(decoded.length > 90);
+      await wait(550);
+      assert(
+        await run(
+          'document.querySelector(".phone-screen img").naturalHeight===956',
+        ),
+        'Preview should resume screenshot fallback',
+      );
+    } finally {
+      video.stop();
+      ipcMain.removeHandler('test-video');
+      await run('window.videoTest=undefined');
+    }
+  }
+  // Exercise real sender validation and the settings boundary without a phone.
+  const entry = path.join(root, 'service.cjs');
+  require('esbuild').buildSync({
+    entryPoints: ['src/main/devices.ts'],
+    platform: 'node',
+    bundle: true,
+    external: ['electron'],
+    outfile: entry,
+  });
+  const service = require(entry);
+  const page = path.join(root, 'test shell.html');
+  fs.writeFileSync(page, '<!doctype html><body>Local IPC fixture</body>');
+  const shell = new BrowserWindow({
+    show: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
+  });
+  const settings = new BrowserWindow({
+    show: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
+  });
+  for (const [host, view] of [
+    [shell, 'main'],
+    [settings, 'settings'],
+  ]) {
+    const url = 'file://' + page + '?view=' + view;
+    service.registerDeviceWindow(host, view, url);
+    await host.loadURL(url + '#devices');
+  }
+  const invoke = (host, request) =>
+    host.webContents.executeJavaScript(
+      'require("electron").ipcRenderer.invoke("devices",' +
+        JSON.stringify(request) +
+        ').catch(error=>({error:error.message}))',
+    );
+  assert.match((await invoke(win, { action: 'state' })).error, /Unavailable/);
+  const initial = await invoke(shell, { action: 'show' });
+  assert.equal(initial.prefs.enabled, false);
+  const legacy = {
+    enabled: true,
+    external: false,
+    internal: true,
+    interact: true,
+    inspect: true,
+    screenshots: true,
+  };
+  const migrated = await invoke(settings, {
+    action: 'preferences',
+    prefs: legacy,
+  });
+  assert.equal(migrated.prefs.external, 'deny');
+  assert.equal(migrated.prefs.internal, 'ask');
+  const stored = { ...initial.prefs, enabled: true, internal: 'allow' };
+  await invoke(settings, { action: 'preferences', prefs: stored });
+  assert.deepEqual(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(app.getPath('userData'), 'device-permissions.json'),
+        'utf8',
+      ),
+    ),
+    stored,
+  );
+  const enable = {
+    action: 'preferences',
+    prefs: { ...initial.prefs, enabled: true },
+  };
+  assert.match((await invoke(shell, enable)).error, /Use Preferences/);
+  assert.equal((await invoke(settings, enable)).prefs.enabled, true);
+  assert.equal((await invoke(shell, { action: 'state' })).prefs.enabled, true);
+  assert.match(
+    (await invoke(settings, { action: 'show' })).error,
+    /Devices panel/,
+  );
+  const checked = await invoke(shell, { action: 'check-setup' });
+  assert.equal(typeof checked.setup?.helper, 'boolean');
+  console.log('Installed tools', checked.setup);
+  const controller = new AbortController();
+  const request = service
+    .devices()
+    .tool(
+      shell.webContents.id,
+      { external: true, name: 'Fixture', id: 'fixture' },
+      'list_devices',
+      {},
+      controller.signal,
+    )
+    .then(
+      () => false,
+      () => true,
+    );
+  await wait(40);
+  assert.equal(
+    (await invoke(shell, { action: 'state' })).pending.who,
+    'External AI · Fixture',
+  );
+  assert.equal(
+    (await invoke(settings, { action: 'state' })).pending,
+    undefined,
+  );
+  await invoke(shell, { action: 'hide' });
+  assert.equal(await request, true);
+  assert.equal((await invoke(shell, { action: 'state' })).pending, undefined);
+  console.log(
+    'Verified preferences, IPC isolation and pending request cancellation.',
+  );
+  app.quit();
+})().catch((e) => {
+  console.error(e);
+  app.exit(1);
+});

@@ -30,6 +30,7 @@ npm-debug.log.*
 
 assets/native/kudiumbrowser-password-auth
 assets/native/kudiumbrowser-passkey-nearby
+assets/native/kudiumbrowser-device-stream
 
 assets/native/kudium-space-gestures.node
 .erb/space-gesture-smoke-*/

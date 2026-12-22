@@ -172,6 +172,11 @@ existing Panels area rather than appending a column for every output. The shared
 picker selects among the current page's panels; each tab retains its native views
 and last selection. Switching tabs restores the cached view and the area's saved
 width and dock, while unrelated extension and app columns keep their identities.
+An explicit built-in selection (Devices, Autofill or Recent tabs) stays selected
+when hooks publish or an extension opens another column. For page outputs, a
+tab's own selection takes priority. On a new tab the last chosen matching hook
+output can arrive late and replace the initial default without requesting focus.
+Explicit picker choices and manual hook runs can still switch the selection.
 Background page output may update its cache but cannot reveal or expand the area.
 Closing or unloading a source tab releases its panels through the existing page
 lifecycle.

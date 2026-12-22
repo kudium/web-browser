@@ -51,6 +51,7 @@ function launch(after: string, before = '', hooks: any[] = [], css = '') {
     invoke,
     removeInsertedCSS,
     insertCSS,
+    live:(hook:unknown,cssOnly:boolean)=>(listeners.get('site-developer-live') as any)(null,{token:'run-1',id:'live',hook,cssOnly}),
     osChange: (request: unknown) => (listeners.get('site-developer-os-change') as any)?.(null,request),
     toastAction: (request: unknown) => (listeners.get('site-developer-toast-action') as any)?.(null,request),
     panelAction: (request: unknown) => (listeners.get('site-developer-panel-action') as any)?.(null,request),
@@ -273,4 +274,24 @@ it('routes idle APIs through the private hook output channel and cancels on Stop
   const reloadRequest=requests[1][1] as {input:{requestId:string}};
   runtime.stop();
   expect(runtime.invoke).toHaveBeenCalledWith('site-developer-output',expect.objectContaining({kind:'page-idle-cancel',input:{requestId:reloadRequest.input.requestId}}));
+});
+
+it('replaces just the selected hook, retaining active callbacks on CSS edits', async()=>{
+ const hook={id:'live',name:'Live',before:'',after:'document.body.dataset.active="first";onCleanup(()=>delete document.body.dataset.active)',css:'body{color:red}'};
+ const page=launch('document.body.dataset.other="kept";onCleanup(()=>delete document.body.dataset.other)','',[hook]);
+ await flush();
+ page.live({...hook,css:'body{color:blue}'},true);
+ await flush();
+ expect(page.removeInsertedCSS).toHaveBeenCalledTimes(1);
+ expect(page.insertCSS).toHaveBeenCalledWith('body{color:blue}');
+ expect(document.body.dataset.active).toBe('first');
+ page.live({...hook,after:'document.body.dataset.active="second";onCleanup(()=>delete document.body.dataset.active)'},false);
+ await flush();
+ expect(document.body.dataset.active).toBe('second');
+ page.live(undefined,false);
+ await flush();
+ expect(document.body.dataset.active).toBeUndefined();
+ expect(document.body.dataset.other).toBe('kept');
+ page.stop();
+ expect(document.body.dataset.other).toBeUndefined();
 });

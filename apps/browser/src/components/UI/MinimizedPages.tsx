@@ -1,3 +1,4 @@
+import { activityDescription, type TabActivity } from './TabActivityRing';
 import { useLayoutEffect, useRef } from 'react';
 import type { IApp } from '../../types';
 import type { TabThumbnail as Thumbnail } from '../../browser/tabThumbnails';
@@ -12,6 +13,8 @@ import { TabThumbnail } from './TabThumbnail';
 
 export interface MinimizedPageItem {
   tab: IApp;
+  activity?: TabActivity;
+  aiLabel?: string;
   title: string;
   url: string;
   thumbnail?: Thumbnail;
@@ -55,7 +58,7 @@ export function MinimizedPages({
   };
   return (
     <div className="minimized-pages" role="group" aria-label="Minimized pages">
-      {items.map(({ tab, title, url, thumbnail }) => (
+      {items.map(({ tab, title, url, thumbnail, activity, aiLabel }) => (
         <button
           key={tab.id}
           type="button"
@@ -63,7 +66,8 @@ export function MinimizedPages({
           data-minimized-page={tab.id}
           data-flying={flying === tab.id || undefined}
           aria-label={`Restore ${title}`}
-          title={title}
+          aria-describedby={activityDescription(activity)}
+          title={aiLabel ? `${title}\n${aiLabel}` : title}
           onClick={() => onAction(tab, 'restore')}
           onContextMenu={(event) => {
             event.preventDefault();
@@ -72,7 +76,7 @@ export function MinimizedPages({
         >
           <TabThumbnail tab={tab} url={url} thumbnail={thumbnail} />
           <span className="minimized-page-badge" aria-hidden="true">
-            <TabIcon tab={tab} />
+            <TabIcon tab={tab} activity={activity} />
           </span>
         </button>
       ))}

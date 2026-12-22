@@ -8,7 +8,7 @@ import {
 } from 'electron';
 import fs from 'fs';
 import path from 'path';
-import { setHookPublisher, setHookAccountStatus } from '../hookMarketplace';
+import { setHookImageUploader, setHookPublisher, setHookAccountStatus } from '../hookMarketplace';
 import { registerAccountRelay, notifyAccountRelayChanged } from '../accountRelay';
 import {
   authenticatePersonalData,
@@ -92,6 +92,7 @@ export function registerAccountSync(
     }
     return client;
   };
+  setHookImageUploader((bytes,signal)=>get().uploadHookImage(bytes,signal));
   setHookPublisher((data) => get().publishHook(data));
   const releaseAccountRelay = registerAccountRelay(() => get().createRelayDevice(), () => {
     if (!safeStorage.isEncryptionAvailable()) return { available: false, signedIn: false, reason: 'Secure storage is unavailable. Resolve storage recovery in Preferences before connecting your account.' };
@@ -106,7 +107,7 @@ export function registerAccountSync(
   });
   setHookAccountStatus(() => {
     const status = get().status();
-    return { signedIn: get().isAccountConnected(), email: status.email };
+    return { signedIn: get().isAccountConnected(), email: status.email, accountId:get().hookAccountId() };
   });
   ipcMain.handle(
     'account-sync',

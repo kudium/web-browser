@@ -259,7 +259,7 @@ export class AIToolCatalog {
       loaded: names,
       ...(this.guidance() ? { workflowGuide: this.guidance() } : {}),
       ...(names.some((name) =>
-        ['configure_site_hooks', 'save_global_hook', 'test_hook'].includes(
+        ['hook_session','configure_site_hooks', 'save_global_hook', 'test_hook'].includes(
           name,
         ),
       )
