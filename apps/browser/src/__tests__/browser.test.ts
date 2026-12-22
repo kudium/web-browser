@@ -50,6 +50,7 @@ jest.mock('../main/dialogs', () => ({
 }));
 
 jest.mock('../main/tabDiscard', () => ({
+  ...jest.requireActual('../main/tabDiscard'),
   inspectDiscardCandidate: jest.fn().mockResolvedValue({ x: 10, y: 20 }),
 }));
 
