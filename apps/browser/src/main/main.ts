@@ -559,7 +559,7 @@ else {
   app.on('second-instance', (_event, argv) => {
     argv
       .map(value => localPathURL(value) && browserDocumentPath(value) ? localPathURL(value)! : value)
-      .filter((value) => /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
+      .filter((value) => isDeviceLink(value) || /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
       .forEach(openExternalLink);
     const host = activeWindows.main;
     if (host?.isMinimized()) host.restore();
@@ -568,7 +568,7 @@ else {
   });
   process.argv
     .map(value => localPathURL(value) && browserDocumentPath(value) ? localPathURL(value)! : value)
-    .filter((value) => /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
+    .filter((value) => isDeviceLink(value) || /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
     .forEach(openExternalLink);
 }
 
