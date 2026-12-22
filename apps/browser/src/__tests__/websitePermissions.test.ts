@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { systemPreferences, shell } from 'electron';
 import { showBrowserDialog } from '../main/dialogs';
 import { getBrowserPreferences } from '../main/preferences';
 import { getSiteSettings, updateSiteSettings } from '../main/siteSettings';
@@ -17,7 +18,10 @@ jest.mock('../main/siteSettings', () => ({
   getSiteSettings: jest.fn(),
   updateSiteSettings: jest.fn(),
 }));
-jest.mock('electron', () => ({ app: {} }));
+jest.mock('electron', () => ({
+  app: {}, shell: {openExternal: jest.fn()},
+  systemPreferences: { getMediaAccessStatus: jest.fn(() => 'granted'), askForMediaAccess: jest.fn() },
+}));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -292,7 +296,7 @@ it('a microphone approval does not grant camera access', async () => {
   });
   (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1, checkboxChecked: true });
   const callback = jest.fn();
-  await websitePermissionHandler({} as any, 'profile')(
+  await websitePermissionHandler({ isDestroyed: () => false } as any, 'profile')(
     requester as any,
     'media',
     callback,
@@ -451,4 +455,71 @@ it('shares dialog failure with all duplicate requests without keeping a pending 
   (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 0 });
   await handler(requester as any, 'geolocation', jest.fn(), { requestingUrl: 'https://example.com' } as any);
   expect(showBrowserDialog).toHaveBeenCalledTimes(2);
+});
+
+describe('Mac website capture permissions', () => {
+  const platform = process.platform;
+  const host = { isDestroyed: () => false } as Electron.BrowserWindow;
+  const origin = 'https://meet.example';
+  const request = (types: string[]) => {
+    const web = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as Electron.WebContents;
+    const callback = jest.fn();
+    const done = websitePermissionHandler(host, 'test')(web, 'media', callback,
+      { requestingUrl: origin, securityOrigin: origin, isMainFrame: true, mediaTypes: types } as any);
+    return { web, callback, done };
+  };
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue('not-determined');
+    (systemPreferences.askForMediaAccess as jest.Mock).mockResolvedValue(true);
+    (showBrowserDialog as jest.Mock).mockResolvedValue({ response: 1 });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue('granted');
+  });
+  it('asks for both devices after site consent and survives unrelated iframe navigation', async () => {
+    const { web, callback, done } = request(['audio','video']);
+    web.emit('did-start-navigation', { isMainFrame: false }, origin, false);
+    await done;
+    expect(callback).toHaveBeenCalledWith(true);
+    expect((systemPreferences.askForMediaAccess as jest.Mock).mock.calls).toEqual([['microphone'], ['camera']]);
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue('granted');
+    const allowed = () => websitePermissionCheckHandler('test')(web, 'media', origin, { isMainFrame: true, mediaType: 'video' });
+    web.emit('did-start-navigation', { isMainFrame: false }, origin, false);
+    expect(allowed()).toBe(true);
+    web.emit('did-start-navigation', { isMainFrame: true }, origin, false);
+    expect(allowed()).toBe(false);
+  });
+  it('checks macOS even for a saved site grant, and opens settings only by choice', async () => {
+    (getSiteSettings as jest.Mock).mockReturnValue({ permissions: { camera: 'allow' } });
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue('denied');
+    (showBrowserDialog as jest.Mock).mockResolvedValueOnce({ response: 0 });
+    const denied = request(['video']);
+    await denied.done;
+    expect(denied.callback).toHaveBeenCalledWith(false);
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    await request(['video']).done;
+    expect(shell.openExternal).toHaveBeenCalledWith('x-apple.systempreferences:com.apple.preference.security?Privacy_Camera');
+    expect(updateSiteSettings).not.toHaveBeenCalled();
+  });
+  it('does not prompt macOS after a site denial', async () => {
+    (showBrowserDialog as jest.Mock).mockResolvedValueOnce({ response: 0 });
+    const result = request(['video']);
+    await result.done;
+    expect(result.callback).toHaveBeenCalledWith(false);
+    expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled();
+  });
+  it('cancels a pending OS decision on top-level navigation without granting the next device', async () => {
+    (getSiteSettings as jest.Mock).mockReturnValue({permissions:{media:'allow'}});
+    let resolve!: (allowed: boolean) => void;
+    (systemPreferences.askForMediaAccess as jest.Mock).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const { web, callback, done } = request(['video','audio']);
+    web.emit('did-start-navigation', { isMainFrame: true }, origin, false);
+    resolve(true);
+    await done;
+    expect(callback.mock.calls).toEqual([[false]]);
+    expect(systemPreferences.askForMediaAccess).toHaveBeenCalledTimes(1);
+    expect(updateSiteSettings).not.toHaveBeenCalled();
+  });
 });

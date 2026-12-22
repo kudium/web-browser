@@ -1,5 +1,6 @@
 import type { BrowserWindow, Extension, Session, WebContents } from 'electron';
 import type { ElectronChromeExtensions } from 'electron-chrome-extensions';
+import { coversHostPattern } from './extensionHostPermissions';
 import { extensionWorkspaceGroups } from './extensionWorkspaceGroups';
 import type { WorkspaceChromeGroup as Group } from './extensionWorkspaceGroups';
 
@@ -10,6 +11,7 @@ interface Event {
 interface Context {
   session: Session;
   router: {
+    handlers?: Map<string, { callback: (event: Event, options?: any) => any }>;
     apiHandler(): (
       name: string,
       callback: (...args: any[]) => any,
@@ -77,6 +79,18 @@ export function attachExtensionBrowserAPIs(api: ElectronChromeExtensions) {
   if (!ctx?.store?.tabs || !ctx.router?.apiHandler)
     throw new Error('Extension browser APIs need dependency review');
   const handle = ctx.router.apiHandler();
+  const contains = ctx.router.handlers?.get('permissions.contains');
+  const getAll = ctx.router.handlers?.get('permissions.getAll');
+  if (contains && getAll) {
+    const original = contains.callback;
+    contains.callback = (event, query) => {
+      if (!Array.isArray(query?.origins)) return original(event, query);
+      const grants: string[] = getAll.callback(event).origins;
+      const origins = query.origins.map((pattern: unknown) =>
+        typeof pattern === 'string' ? grants.find(grant => coversHostPattern(grant, pattern)) ?? pattern : pattern);
+      return original(event, { ...query, origins });
+    };
+  }
   const groupEvent = (name: string, info: Group) => {
     for (const extension of ctx.session.extensions.getAllExtensions())
       if (extension.manifest.permissions?.includes('tabGroups'))

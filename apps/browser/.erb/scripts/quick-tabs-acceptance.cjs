@@ -80,7 +80,24 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   assert.equal(await chip(), 'Quick tabs');
   // The empty bar suggests websites from the user's other groups instead of a blank strip.
   await until(`document.querySelector('.command-dialog')?.textContent.includes('Frequently visited')`, 'frequent websites');
+  await wait(250);
+  const paletteBounds = () => run(`(() => {
+    const dialog = document.querySelector('.command-dialog');
+    const { top, height } = dialog.getBoundingClientRect();
+    return [top, height, dialog.querySelector('input').getBoundingClientRect().top,
+      dialog.querySelector('footer').getBoundingClientRect().bottom];
+  })()`);
+  const initialBounds = await paletteBounds();
   await shot('palette-light');
+  main.webContents.insertText('https://example.invalid/quick-tabs');
+  await until(`document.querySelectorAll('.command-dialog .command-result').length === 1`, 'single address result');
+  assert.deepEqual(await paletteBounds(), initialBounds, 'Typing keeps the Quick tabs dialog still');
+  await hover('.command-dialog .command-result');
+  await shot('palette-address-light');
+  await run(`document.querySelector('.command-dialog input').select()`);
+  for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode: 'Backspace' });
+  await until(`document.querySelector('.command-dialog')?.textContent.includes('Frequently visited')`, 'clear address');
+  assert.deepEqual(await paletteBounds(), initialBounds, 'Clearing keeps the Quick tabs dialog still');
   for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode: 'Backspace' });
   await until(`!document.querySelector('.command-dialog .command-search-scope')`, 'Back clears Quick tabs');
   main.webContents.insertText('quick'); await wait(250);

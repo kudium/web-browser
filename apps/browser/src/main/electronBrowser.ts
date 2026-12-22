@@ -248,6 +248,11 @@ export function registerElectronBrowser(
   const backgroundTabs = new Set<string>();
   let pageArea: Electron.Rectangle | undefined;
   const views = new Map<string, WebContentsView>();
+  // A WebContents survives navigation. Delayed actions belong to the page
+  // that started them, even if the user returns to the same URL.
+  const navigationRevisions = new WeakMap<WebContents, number>();
+  const advanceNavigation = (contents: WebContents) =>
+    navigationRevisions.set(contents, (navigationRevisions.get(contents) ?? 0) + 1);
   const fullscreen = new WebsiteFullscreen((owner, active, contents) => {
     refreshSidebarPanelVisibility(owner);
     refreshNativeDecorationsForWindow(owner);
@@ -836,6 +841,7 @@ export function registerElectronBrowser(
         controller.visibilityChanged(visible.has(id), getBrowserPreferences().automaticPictureInPicture).catch(() => {});
     });
     if (!suspended) pipVisible = new Set(visible);
+    const observedURLs = new Set(layout.observedURLTabIds);
     layout.apps.forEach((item) => {
       if (removals.blocks(item)) {
         configurations.set(item.id, configurations.get(item.id) || item);
@@ -1674,7 +1680,10 @@ export function registerElectronBrowser(
             });
         };
         contents.on('did-start-navigation', (_, _url, inPlace, mainFrame) => {
-          if (mainFrame) contextMenuRevision++;
+          if (mainFrame) {
+            contextMenuRevision++;
+            advanceNavigation(contents);
+          }
           if (mainFrame && !inPlace) declaredFavicons = [];
         });
         contents.on('page-favicon-updated', (_, urls: string[]) => {
@@ -1711,6 +1720,12 @@ export function registerElectronBrowser(
               }
               if (aiNewTabs.ready(item.id, contents)) return null;
               tabWaiters.get(item.id)?.(contents);
+              // A typed address, another navigation or Stop can win the race
+              // with extension and network initialization.
+              if (navigationRevisions.has(contents)) {
+                sleeping.delete(item.id);
+                return null;
+              }
               const current = configurations.get(item.id) || item;
               const saved = sleeping.get(item.id);
               if (
@@ -1738,6 +1753,9 @@ export function registerElectronBrowser(
           });
       } else if (
         previous?.url !== item.url &&
+        // Replaying a delayed history update here can make the page reload
+        // and publish the same sequence indefinitely. Keep explicit edits.
+        !observedURLs.has(item.id) &&
         // Saved addresses trail the live page. A late "blank" must not unload it.
         item.url !== 'about:blank' &&
         view.webContents.getURL() !== item.url
@@ -2291,6 +2309,10 @@ export function registerElectronBrowser(
       return;
     }
     if (!contents || contents.isDestroyed()) return;
+    const revision = navigationRevisions.get(contents);
+    const stillOnPage = () => !contents.isDestroyed() &&
+      views.get(request.id)?.webContents === contents &&
+      navigationRevisions.get(contents) === revision;
     switch (request.action) {
       case 'toggle-ad-blocking': {
         const origin = siteOrigin(contents.getURL());
@@ -2340,10 +2362,7 @@ export function registerElectronBrowser(
         const url = failures.get(request.id)?.url || contents.getURL();
         clearPageCookies(contents.session, url)
           .then(() => {
-            if (
-              !contents.isDestroyed() &&
-              views.get(request.id)?.webContents === contents
-            )
+            if (stillOnPage())
               command(event, { id: request.id, action: 'reload-ignore-cache' });
             return undefined;
           })
@@ -2394,6 +2413,7 @@ export function registerElectronBrowser(
         break;
       }
       case 'stop':
+        advanceNavigation(contents);
         contents.stop();
         if (!loaded.has(request.id)) {
           failures.set(request.id, {
@@ -2432,6 +2452,7 @@ export function registerElectronBrowser(
                 publish(id, view);
               }
             });
+            if (!stillOnPage()) return;
             if (request.reloadAfterSave) contents.reload();
             else if (request.run && request.developer?.enabled) {
               if (typeof request.hookId === 'string')
@@ -2720,8 +2741,7 @@ export function registerElectronBrowser(
           !window.isDestroyed() &&
           event.sender === window.webContents &&
           event.senderFrame === window.webContents.mainFrame &&
-          views.get(request.id)?.webContents === contents &&
-          !contents.isDestroyed();
+          stillOnPage();
         showBrowserDialog(window, {
           message: 'Clear cookies and site data for this session?',
           detail: 'You will be signed out of all tabs in this session.',

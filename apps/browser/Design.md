@@ -103,8 +103,12 @@ Sidebar Layout submenu. Overrides are local to each space in
 `kudium-space-layouts`. Use Preferences clears an override.
 Group View reuses the existing collection tree on the left and the selected
 group's nested tab rows on the right. Favorites and Quick Tabs are navigation
-choices only. Keep the full search and focus views and preserve the underlying
-group display modes. Below 336px of available space use an icon rail. Wider
+choices only. Opening a favorite tab keeps the Favorites list mounted. Show tab
+in group reveals its parent group instead. Keep the full search and focus views and preserve the underlying
+group display modes. The expanded first column shows each group’s Folder or Stack
+icon. Only the collapsed rail forces stacks. Sidebar stacks use the Favorites
+grid with up to four distinct tab icons, a centered single icon and precedence
+for custom group images or emoji. Below 336px of available space use an icon rail. Wider
 layouts have a per-space collapse button. Check with
 `node .erb/scripts/background-electron.cjs browser-ui-smoke.cjs --space-sidebar-only --group-view`.
 The browser-preferences.json file and the reviewed
@@ -323,7 +327,10 @@ section; quick tabs stay reachable from the tab strip.
   group. No blank tab is made. With nothing typed, the bar suggests up to three
   recent searches and six frequently visited websites from the user's unlocked
   groups; typed suggestions draw on the same history. Once quick tabs are open,
-  the bar lists them first like any group's tabs. An empty result list is hidden instead of leaving a blank strip. The heading text starts at the row icons, and its
+  the bar lists them first like any group's tabs. The shared command dialog keeps its
+  height while typing, clearing and loading suggestions. Reserve 456px or the
+  available viewport height less 48px, whichever is smaller. Scroll the results
+  between the fixed field and footer. The heading text starts at the row icons, and its
   + lines up with the row actions.
 - Each space's quick tabs behave like one group. They are kept on this Mac in
   their own `kudiumbrowser-quick-tabs` list (`src/utils/quickTabs.ts`, merged by

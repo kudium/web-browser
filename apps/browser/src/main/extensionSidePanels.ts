@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { attachPanelContextMenu } from './shellContextMenu';
 import { sidebarPanelsFor, sidebarPanelHostFor } from './sidebarPanels';
+import { extensionDocumentId } from './extensionDocumentId';
 import { extensionPanelDefaults } from './extensionPanelDefaults';
 
 const panelOpeners = new WeakMap<
@@ -1026,7 +1027,31 @@ export function attachExtensionSidePanels(
   });
   ctx.store.on('active-tab-changed', refresh);
   ctx.store.on('window-added', refresh);
-  ctx.store.on('tab-added', refresh);
+  // Full-page onboarding runs in a regular tab. Only trusted native input in
+  // the active extension document counts for that extension and owning window.
+  const observedTabs = new WeakSet<WebContents>();
+  ctx.store.on('tab-added', (tab: WebContents) => {
+    refresh();
+    if (tab.session !== ctx.session || !tab.on || observedTabs.has(tab)) return;
+    observedTabs.add(tab);
+    let extensionId = extensionDocumentId(tab.getURL());
+    tab.on('did-navigate', (_, url) => {
+      extensionId = extensionDocumentId(url);
+    });
+    const record = () => {
+      if (!extensionId) return;
+      const owner = ctx.store.tabToWindow.get(tab);
+      if (
+        owner && !owner.isDestroyed() &&
+        ctx.store.getActiveTabFromWindow(owner) === tab &&
+        extensionDocumentId(tab.getURL()) === extensionId &&
+        ctx.session.extensions.getExtension(extensionId)
+      )
+        gestures.set(`${extensionId}:${owner.id}`, Date.now());
+    };
+    tab.on('before-mouse-event', (_, input) => { if (input.type === 'mouseDown') record(); });
+    tab.on('before-input-event', (_, input) => { if (input.type === 'keyDown') record(); });
+  });
   ctx.store.on('tab-removed', (tabId: number) => {
     for (const tabs of tabOptions.values()) tabs.delete(tabId);
     refresh();

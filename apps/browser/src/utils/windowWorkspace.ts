@@ -33,12 +33,18 @@ export const windowWorkspace = {
         )
       : tabs;
   },
-  save(saved: IApp[], next: IApp[]) {
+  save(saved: IApp[], next: IApp[], observedURLTabId?: string) {
     if (!state) return next;
     if (state.kind === 'temporary') {
+      // A detached window sends the entire list even for a title change.
+      // Only intentional address edits should move an existing live page.
+      const prior = new Map(state.tabs.map(tab => [tab.id, tab.url]));
+      const editedURLTabIds = next.filter(tab => tab.id !== observedURLTabId &&
+        prior.has(tab.id) && prior.get(tab.id) !== tab.url).map(tab => tab.id);
       windowWorkspace.update({ ...state, tabs: next });
       window.electron.browser
-        .windowRequest({ action: 'temporary-tabs', tabs: next })
+        .windowRequest({ action: 'temporary-tabs', tabs: next,
+          ...(editedURLTabIds.length && { editedURLTabIds }) })
         .catch(() => {});
       return saved;
     }

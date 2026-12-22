@@ -108,6 +108,11 @@ export const AI_WORKSPACE_TOOLS = [
   'get_workspace_config',
   'apply_workspace_config',
   'setup_project',
+  'get_config_schema',
+  'get_config',
+  'update_config',
+  'reset_config',
+  'get_config_history',
   'get_preferences',
   'set_preferences',
 ] as const;

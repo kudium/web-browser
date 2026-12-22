@@ -182,10 +182,12 @@ it('validates and persists explicit extension pin order, including hide-all and 
 });
 jest.mock('fs', () => {
   let saved = '{}';
+  const history = new Map<string, string>();
   return {
-    readFileSync: () => saved,
-    writeFileSync: (_file: string, value: string) => {
-      saved = value;
+    readFileSync: (file: string) => file.endsWith('browser-config-history.json') ? history.get(file) ?? '[]' : saved,
+    writeFileSync: (file: string, value: string) => {
+      if (file.endsWith('browser-config-history.json.tmp')) history.set(file.slice(0, -4), value);
+      else saved = value;
     },
     mkdirSync: jest.fn(),
     renameSync: jest.fn(),

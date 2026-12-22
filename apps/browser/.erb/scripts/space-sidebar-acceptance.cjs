@@ -12,16 +12,20 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const svg = (color, mark) => 'data:image/svg+xml;base64,' + Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="8" fill="${color}"/><text x="16" y="22" font-size="17" font-family="Helvetica" font-weight="700" text-anchor="middle" fill="white">${mark}</text></svg>`).toString('base64');
   const icons = { red: svg('#e1306c', 'I'), blue: svg('#1877f2', 'f'), dark: svg('#222', 'X'), green: svg('#12a594', 'M'), amber: svg('#f5a623', 'S'), ghost: svg('#333', '☺') };
   const group = (id, name, list, extra = {}) => list.map(([title, icon], index) => ({ id: `${id}-${index}`, sessionId: id, sessionName: name, name: title, icon, url: `${url}/home?${id}=${index}`, spaceId: 'default', pinned: true, groupDisplay: 'folder', ...extra }));
+  const groupView = process.argv.includes('--group-view');
   const tabs = [
     ...group('social', 'Social', [['I', icons.red], ['F', icons.blue], ['X', icons.dark], ['M', icons.green], ['S', icons.amber]], { favorite: true }),
     ...group('pair', 'Pair', [['I', icons.red], ['F', icons.blue]], { favorite: true }),
     ...group('hocasa', 'Hocasa', [['Muse', icons.ghost]], { favorite: true }),
     ...group('studio', 'Studio', [['Muse', icons.ghost]], { favorite: true }),
     ...group('plain', 'Plain', [['Solo', icons.amber]], { favorite: true }),
-    ...group('dev', 'Dev', [['Docs', icons.blue]]),
+    ...group('dev', 'Dev', groupView ? [['Docs', icons.blue], ['Code', icons.amber]] : [['Docs', icons.blue]],
+      groupView ? { groupDisplay: 'stack' } : {}),
+    ...(groupView ? group('design', 'Design', [['One', icons.blue], ['Two', icons.red], ['Three', icons.amber],
+      ['Four', icons.green], ['Five', icons.dark]], { groupDisplay: 'stack' }) : []),
     ...group('services', 'Services', [['Docs', icons.dark]], { folderId: 'trust' }),
     ...group('mail', 'Mail', [['Temp Mail - Disposable Temporary Email', icons.green], ['Temp Mail - Free Temp Email with inbox', icons.blue], ['Receive SMS online', icons.amber]]),
-  ].map((tab) => ({ ...tab, customName: undefined, sessionChromeCollapsed: !['mail'].includes(tab.sessionId) }));
+  ].map((tab) => ({ ...tab, ...(groupView && ['dev-1', 'mail-2'].includes(tab.id) && { tabFavorite: true }), customName: undefined, sessionChromeCollapsed: !['mail'].includes(tab.sessionId) }));
   const spaces = [{ id: 'default', name: 'Personal', color: 'iris', selectedAppId: 'mail-0', folders: [{ id: 'trust', name: 'KudiTrust' }] }, { id: 'work', name: 'Work projects', color: 'green', folders: [] }];
   await run(`window.electron.browser.preferences('update',{setupCompleted:true,addressBarPlacement:'page',favoritesLayout:'icons',showSpaceSuggestions:false,hoverTabPreviews:false,smartTabLabels:true})`);
   await run(`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','mail-0');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-active-space','default');localStorage.setItem('kudiumbrowser-sidebar-visible-mode','expanded');localStorage.setItem('kudiumbrowser-sidebar-width','320');localStorage.setItem('kudiumbrowser-collapsed-folders','[]');undefined`);
@@ -31,16 +35,32 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const hover = async (selector) => { const point = await at(selector); for (const step of [3, 0]) { main.webContents.sendInputEvent({ type: 'mouseMove', x: point.x + step, y: point.y }); await wait(160); } await wait(160); };
   const click = async (selector) => { const point = await at(selector); main.webContents.sendInputEvent({ type: 'mouseMove', ...point }); for (const type of ['mouseDown', 'mouseUp']) main.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...point }); await wait(220); };
 
-  if (process.argv.includes('--group-view')) {
-    await run(`localStorage.setItem('user_apps',JSON.stringify(JSON.parse(localStorage.getItem('user_apps')).map(tab =>
+  if (groupView) {
+    const checkGroupIcons = async (collapsed) => {
+      for (const name of ['Mail', 'Services']) {
+        const icon = '.favorites-column .sidebar-app[aria-label="' + name + '"] .group-icon-slot';
+        await until(`!!document.querySelector('${icon}${collapsed ? '.compact-group-stack' : ' > svg'}')`, name + ' group icon');
+      }
+      const counts = await run(`[...document.querySelectorAll('.favorites-column .sidebar-stack')].map(tile => {
+        const box = tile.getBoundingClientRect();
+        const icons = [...tile.children].map(icon => icon.getBoundingClientRect());
+        if (getComputedStyle(tile).display !== 'grid' || icons.some(icon => !icon.width ||
+          icon.left < box.left || icon.right > box.right || icon.top < box.top || icon.bottom > box.bottom)) return -1;
+        return icons.length;
+      }).sort()`);
+      assert.deepEqual(counts, collapsed ? [1, 2, 3, 4] : [2, 4]);
+      assert.equal(await run(`document.querySelectorAll('.favorites-column .sidebar-group-tab').length`), 0);
+    };
+    await run(`localStorage.setItem('kudiumbrowser-sidebar-width','420');
+      localStorage.setItem('user_apps',JSON.stringify(JSON.parse(localStorage.getItem('user_apps')).map(tab =>
       ['mail','dev'].includes(tab.sessionId) ? {...tab,sessionProfileId:'fixture'} : tab)));
       window.electron.browser.preferences('update',{favoritesLayout:'groups'})`);
     for (const theme of ['light', 'dark']) {
       await appearance(theme);
       await until("document.querySelectorAll('.group-view-tabs .sidebar-group-tab').length===3", 'active group');
-      assert.equal(await run("document.querySelectorAll('.favorites-column .sidebar-group-tab').length"), 0);
+      await checkGroupIcons(false);
       await shot('groups-' + theme);
-      await hover('.sidebar-app[aria-label="Mail"]');
+      await hover('.sidebar-app[aria-label="Design"]');
       await shot('row-' + theme);
       await click('[data-sidebar-tab-id="mail-1"]');
       await hover('.group-view-tabs .sidebar-group-tab');
@@ -50,16 +70,33 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await click('.sidebar-app[aria-label="Mail"]');
       await until("!!document.querySelector('.group-view-tabs .active [data-sidebar-tab-id=mail-1]')", 'remembered tab');
       await click('.group-view-system [title="Favorites"]');
-      await until("document.querySelectorAll('.group-view-tabs .favorite-row').length===5", 'favorites');
+      await until("document.querySelectorAll('.group-view-tabs .favorite-row').length===7", 'favorites');
+      await run("window.favoritePane=document.querySelector('.group-view-tabs');undefined");
+      for (const id of ['dev-1', 'mail-2']) {
+        const shortcut = `[data-favorite-tab-id="${id}"]`;
+        await click(shortcut);
+        assert(await run(`window.favoritePane===document.querySelector('.group-view-tabs') &&
+          !!document.querySelector('${shortcut}[aria-current="page"]')`), 'A favorite shortcut keeps the Favorites pane mounted');
+      }
       await shot('favorites-' + theme);
+      await hover('[data-favorite-tab-id="mail-2"]');
+      await click('.favorite-row:has([data-favorite-tab-id="mail-2"]) .favorite-reveal');
+      await until("!!document.querySelector('.group-view-tabs .active [data-sidebar-tab-id=mail-2]')", 'explicitly reveal the favorite in its group');
       await click('.group-view-system [title="Quick Tabs"]');
       await until("!!document.querySelector('.group-view-tabs .quick-tabs')", 'quick tabs');
       await shot('quick-' + theme);
       await click('.sidebar-app[aria-label="Mail"]');
       await click('.group-rail-toggle');
       await until("document.querySelector('.favorites-column').offsetWidth < 60", 'rail');
+      await checkGroupIcons(true);
       await shot('rail-' + theme);
       await click('.group-rail-toggle');
+      await checkGroupIcons(false);
+      await run(`document.querySelector('.favorites-column [aria-label="New tab in Design"]').focus();undefined`);
+      for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode: 'Tab', modifiers: ['shift'] });
+      await until(`document.activeElement.matches('.sidebar-app[aria-label="Design"]:focus-visible')`, 'group keyboard focus');
+      await wait(150);
+      await shot('group-focus-' + theme);
       await run("document.querySelector('.group-view-tabs .sidebar-group-tab-select').focus();undefined");
       main.webContents.sendInputEvent({type:'keyDown', keyCode:'Tab'});
       main.webContents.sendInputEvent({type:'keyUp', keyCode:'Tab'});
@@ -67,8 +104,16 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await shot('focus-' + theme);
       await run("document.querySelector('.workspace').style.setProperty('--sidebar-width','290px');undefined");
       await wait(450);
+      await checkGroupIcons(true);
       await shot('narrow-' + theme);
       assert(await run("document.querySelector('.favorites-column').offsetWidth < 60"));
+      await click('.group-view-system [title="Favorites"]');
+      await run(`document.querySelector('[data-favorite-tab-id="dev-1"]').focus();undefined`);
+      for (const type of ['keyDown', 'char', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' });
+      await until(`!!document.querySelector('[data-favorite-tab-id="dev-1"][aria-current="page"]')`, 'keyboard favorite in the rail');
+      await shot('favorite-keyboard-' + theme);
+      await click('.favorites-column .sidebar-app[aria-label="Mail"]');
+      await until("document.querySelector('.group-view-title')?.textContent==='Mail'", 'leave Favorites via the group rail');
       await click('[aria-label="Sidebar layout options"]');
       const menu = nativeMenu();
       const layout = menu.items.find(item => item.label === 'Sidebar Layout').submenu;

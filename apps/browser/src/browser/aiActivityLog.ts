@@ -49,7 +49,7 @@ export const AI_ACTIVITY_ALLOWANCE_LABELS: Record<AIActivityAllowance, string> =
 export const AI_SENSITIVE_ACTIVITY = new Set([
   'type', 'fill_form', 'fill_saved_login', 'fill_personal_data', 'attach_personal_document',
   'upload_files', 'upload_chat_attachment', 'download_file', 'evaluate', 'run_script', 'act',
-  'project_terminal', 'project_files', 'project_scripts', 'close_tab', 'set_preferences', 'update_todo',
+  'project_terminal', 'project_files', 'project_scripts', 'close_tab', 'set_preferences', 'update_config', 'reset_config', 'update_todo',
   'apply_workspace_config', 'setup_project', 'configure_site_hooks', 'save_global_hook',
   'save_personal_data', 'write_clipboard', 'read_clipboard', 'handle_dialog', 'request_access', 'set_scope',
 ]);
@@ -114,6 +114,11 @@ export function aiActivitySummary(tool: string, args: Record<string, unknown> = 
     case 'hand_off': return 'Handed control to you';
     case 'request_user_feedback': return 'Asked you a question';
     case 'handle_dialog': return 'Answered a website dialog';
+    case 'get_config_schema': return 'Checked available browser settings';
+    case 'get_config': return 'Read browser settings';
+    case 'get_config_history': return 'Checked browser settings history';
+    case 'update_config':
+    case 'reset_config': return args.preview ? 'Previewed browser settings' : 'Changed browser settings';
     case 'set_preferences': return 'Changed browser settings';
     case 'write_clipboard': return 'Copied to the clipboard';
     case 'read_clipboard': return 'Read the clipboard';

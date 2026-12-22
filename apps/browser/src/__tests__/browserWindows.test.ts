@@ -144,6 +144,16 @@ it('opens complete groups and Command+N workspaces without copying tab IDs', asy
     'two',
   ]);
 });
+it('matches observed addresses to the merged URL, not just the shared tab ID', async () => {
+  const { root, windows, created } = fixture();
+  await windows.request(root, { action: 'open-group', id: 'one' });
+  const saved = { ...layout([tab('one')]), observedURLTabIds: ['one'] };
+  windows.setLayout(created[0], saved);
+  expect(windows.mergedLayout().observedURLTabIds).toEqual(['one']);
+  windows.setLayout(root, layout([tab('one', { url: 'https://example.com/edited' })]));
+  expect(windows.mergedLayout().observedURLTabIds).toEqual([]);
+});
+
 it('hands the same native view to the newly focused window', async () => {
   const { root, windows, created } = fixture();
   await windows.request(root, { action: 'open-group', id: 'one' });
@@ -480,4 +490,17 @@ it('includes docked surfaces in the same owning-tab snapshot and retains their a
     expect.objectContaining({id:'one',surface:'devtools',x:506,width:300,image:'tools'}),
   ]);
   expect(root.webContents.send).toHaveBeenCalledWith('browser-native-overlay-ready',{surface:'page',token:1});
+});
+
+it('keeps a detached page address during stale saves but applies explicit edits', async () => {
+  const { root, windows, created } = fixture();
+  await windows.request(root, { action: 'open-tab', id: 'one' });
+  const detached = created[0];
+  const saved = { ...windows.snapshot(detached).tabs[0] };
+  const live = 'https://example.com/new';
+  windows.updateState({ id: 'one', url: live } as import('../browser/contracts').BrowserState);
+  await windows.request(detached, { action: 'temporary-tabs', tabs: [saved] });
+  expect(windows.snapshot(detached).tabs[0].url).toBe(live);
+  await windows.request(detached, { action: 'temporary-tabs', tabs: [saved], editedURLTabIds: ['one'] });
+  expect(windows.snapshot(detached).tabs[0].url).toBe(saved.url);
 });

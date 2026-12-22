@@ -84,6 +84,7 @@ interface Attempt {
   timer?: ReturnType<typeof setTimeout>;
 }
 interface Page {
+  navigation: number;
   mode: () => InsecurePages;
   attempt?: Attempt;
   /** The browser is returning to HTTP after a failed upgrade. */
@@ -105,7 +106,13 @@ function clearAttempt(page: Page) {
   clearTimeout(page.attempt?.timer);
   page.attempt = undefined;
 }
-async function openHTTP(contents: WebContents, url: string, failed?: string) {
+async function openHTTP(page: Page, url: string, failed?: string, navigation = page.navigation) {
+  const { contents } = page;
+  const checkCurrent = () => {
+    if (contents.isDestroyed()) throw new Error('Tab closed.');
+    if (page.navigation !== navigation) throw new Error('Another page was opened.');
+  };
+  checkCurrent();
   // Going back must not land on the address that just failed.
   const committed = () => {
     const history = contents.navigationHistory;
@@ -138,6 +145,10 @@ async function openHTTP(contents: WebContents, url: string, failed?: string) {
       contents.on('did-start-navigation', replaced);
       contents.on('destroyed', closed);
     });
+  // The fallback may have been superseded before setImmediate ran or
+  // while we were waiting for the failed load to settle.
+  checkCurrent();
+  remember(contents.session, url);
   contents.once('did-navigate', committed);
   try {
     await contents.loadURL(url);
@@ -155,12 +166,11 @@ function returnToHTTP(page: Page, { insecure, secure }: Attempt) {
     page.ask(insecure);
     return;
   }
-  remember(contents.session, insecure);
-  const fallback = new Promise<void>((resolve, reject) => {
+  const navigation = page.navigation;
+  const fallback = new Promise<void>((resolve) => {
     // Let Chromium finish reporting the failure before loading again.
     setImmediate(() => {
-      if (contents.isDestroyed()) reject(new Error('Tab closed.'));
-      else resolve(openHTTP(contents, insecure, secure));
+      resolve(openHTTP(page, insecure, secure, navigation));
     });
   });
   page.fallback = fallback;
@@ -186,7 +196,7 @@ export function trackSecureNavigation(
   ask: (url: string) => void
 ) {
   const target = contents.session;
-  const page: Page = { mode, ask, contents };
+  const page: Page = { mode, ask, contents, navigation: 0 };
   let tracked = pages.get(target);
   if (!tracked) {
     const registered = new Map<number, Page>();
@@ -260,6 +270,7 @@ export function trackSecureNavigation(
   tracked.set(contents.id, page);
 
   contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) page.navigation++;
     if (mainFrame && !inPlace && url !== page.attempt?.insecure)
       clearAttempt(page);
   });
@@ -308,11 +319,10 @@ export function trackSecureNavigation(
     /** The user chose to open this address without encryption. */
     allow(url: string) {
       if (!insecureAddress(url)) return;
-      remember(target, url);
       const { refused } = page;
       page.refused = undefined;
       openHTTP(
-        contents,
+        page,
         url,
         refused?.insecure === url ? refused.secure : undefined
       ).catch(() => {});

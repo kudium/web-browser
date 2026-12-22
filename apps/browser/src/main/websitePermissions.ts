@@ -1,4 +1,5 @@
 import type { BrowserWindow, Session } from 'electron';
+import { mediaAvailable, requestWebsiteMedia } from './websiteMedia';
 import { externalAppProtocol } from '../browser/websitePermissions';
 import { showBrowserDialog, websitePermissionDialog } from './dialogs';
 import { getBrowserPreferences } from './preferences';
@@ -46,8 +47,9 @@ type PendingPermission = {
   resolve: () => void;
 };
 const pendingRequests = new WeakMap<object, Map<string, PendingPermission>>();
-const grantKey = (profile: string, origin: string, key: string) => JSON.stringify([profile, origin, key]);
-function rememberForDocument(requester: Parameters<RequestHandler>[0], profile: string, origin: string, keys: string[]) {
+const grantKey = (profile: string, origin: string, key: string, mainMedia = false) =>
+  (mainMedia ? 'main:' : '') + JSON.stringify([profile, origin, key]);
+function rememberForDocument(requester: Parameters<RequestHandler>[0], profile: string, origin: string, keys: string[], mainMedia: boolean) {
   let grants = documentGrants.get(requester);
   if (!grants) {
     grants = new Set();
@@ -57,11 +59,16 @@ function rememberForDocument(requester: Parameters<RequestHandler>[0], profile: 
       requester.removeListener('did-start-navigation', navigating);
       requester.removeListener('destroyed', clear);
     };
-    const navigating = (_event: unknown, _url: string, inPlace: boolean) => { if (!inPlace) clear(); };
+    const navigating = (event: { isMainFrame?: boolean }, _url: string, inPlace: boolean) => {
+      if (inPlace) return;
+      if (event.isMainFrame !== false) { clear(); return; }
+      // Meetings often navigate unrelated iframes while the call is active.
+      for (const key of grants!) if (!key.startsWith('main:')) grants!.delete(key);
+    };
     requester.on('did-start-navigation', navigating);
     requester.once('destroyed', clear);
   }
-  keys.forEach((key) => grants!.add(grantKey(profile, origin, key)));
+  keys.forEach((key) => grants!.add(grantKey(profile, origin, key, mainMedia)));
 }
 
 export function websitePermissionCheckHandler(profile: string): CheckHandler {
@@ -70,13 +77,14 @@ export function websitePermissionCheckHandler(profile: string): CheckHandler {
     if (!origin || getBrowserPreferences().permissions === 'block')
       return false;
     const permissions = getSiteSettings(profile, origin).permissions;
+    const mainMedia = permission === 'media' && details?.isMainFrame === true;
     const allowed = (key: string) => choiceFor(permissions, key) === 'allow' ||
-      (choiceFor(permissions, key) !== 'block' && !!requester && documentGrants.get(requester)?.has(grantKey(profile, origin, key)) === true);
+      (choiceFor(permissions, key) !== 'block' && !!requester && documentGrants.get(requester)?.has(grantKey(profile, origin, key, mainMedia)) === true);
     if (permission === 'media') {
       const keys = mediaKeys(
         details?.mediaType ? [details.mediaType] : undefined,
       );
-      return keys.every(allowed);
+      return keys.every(allowed) && mediaAvailable(keys);
     }
     const choice = permissions[permission];
     // Normal fullscreen, clipboard writes and storage access are silent unless blocked.
@@ -101,7 +109,9 @@ export function websitePermissionHandler(
       return;
     }
     const origin = siteOrigin(
-      details.requestingUrl || (details.isMainFrame ? requester.getURL() : ''),
+      permission === 'media' && 'securityOrigin' in details && details.securityOrigin !== undefined
+        ? details.securityOrigin
+        : details.requestingUrl || (details.isMainFrame ? requester.getURL() : ''),
     );
     if (!origin) {
       callback(false);
@@ -120,11 +130,12 @@ export function websitePermissionHandler(
       callback(false);
       return;
     }
+    const mainMedia = permission === 'media' && details.isMainFrame === true;
     const pendingKeys = keys.filter(
       (key) => (key === 'openExternal' || choiceFor(permissions, key) !== 'allow') &&
-        !documentGrants.get(requester)?.has(grantKey(profile, origin, key)),
+        !documentGrants.get(requester)?.has(grantKey(profile, origin, key, mainMedia)),
     );
-    if (!pendingKeys.length) {
+    if (!pendingKeys.length && (permission !== 'media' || mediaAvailable(keys))) {
       callback(true);
       return;
     }
@@ -134,7 +145,7 @@ export function websitePermissionHandler(
     }
     // Repeated requests from the same document share one review. External
     // one-time requests must also match the exact target, not just its scheme.
-    const requestKey = JSON.stringify([profile, origin, [...pendingKeys].sort(),
+    const requestKey = JSON.stringify([profile, origin, [...keys].sort(), details.isMainFrame,
       permission === 'openExternal' ? externalURL || '' : '']);
     let requests = pendingRequests.get(requester);
     const existing = requests?.get(requestKey);
@@ -171,7 +182,8 @@ export function websitePermissionHandler(
     const closed = () => finish(false);
     // Cancel for document navigation, including subframes. In-page changes
     // retain the same document and need not discard an outstanding decision.
-    const navigating = (_event: unknown, _url: string, inPlace: boolean) => {
+    const navigating = (event: { isMainFrame?: boolean }, _url: string, inPlace: boolean) => {
+      if (permission === 'media' && details.isMainFrame && event.isMainFrame === false) return;
       if (!inPlace) finish(false);
     };
     cleanup = () => {
@@ -181,14 +193,23 @@ export function websitePermissionHandler(
     requester.on('did-start-navigation', navigating);
     requester.once('destroyed', closed);
     try {
-      const answer = await showBrowserDialog(
+      const answer = pendingKeys.length ? await showBrowserDialog(
         window,
         { ...websitePermissionDialog(
           origin,
           pendingKeys.length === 1 ? pendingKeys[0] : permission,
         ), signal: controller.signal },
-      );
+      ) : { response: 1, checkboxChecked: false };
       if (settled) return;
+      if (permission === 'media' && answer.response === 1) {
+        const latest = getSiteSettings(profile, origin).permissions;
+        if (requester.isDestroyed() || getBrowserPreferences().permissions === 'block' ||
+            keys.some(key => choiceFor(latest, key) === 'block') ||
+            !(await requestWebsiteMedia(window, keys, controller.signal)) || settled) {
+          finish(false);
+          return;
+        }
+      }
       if (
         requester.isDestroyed() ||
         getBrowserPreferences().permissions === 'block'
@@ -218,7 +239,7 @@ export function websitePermissionHandler(
           ),
         },
       });
-      else if (allowed && permission !== 'openExternal') rememberForDocument(requester, profile, origin, unresolved);
+      else if (allowed && permission !== 'openExternal') rememberForDocument(requester, profile, origin, unresolved, mainMedia);
       finish(allowed);
     } catch {
       finish(false);

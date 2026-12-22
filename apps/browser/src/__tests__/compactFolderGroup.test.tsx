@@ -177,6 +177,8 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   context.groupView = true;
   expand.mockClear();
   view.rerender(row());
+  expect(view.container.querySelector('.group-icon-slot > svg')).not.toBeNull();
+  expect(view.container.querySelector('.compact-group-stack')).toBeNull();
   expect(view.container.querySelector('.sidebar-group-content')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Work' }));
   expect(select).toHaveBeenCalledWith(item);

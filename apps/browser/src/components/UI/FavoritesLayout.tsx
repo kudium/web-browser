@@ -3,6 +3,7 @@ import { spaceLayoutMenu, isSpaceLayout } from '../../browser/spaceLayout';
 import type { NativeMenuItem } from '../../browser/nativeUi';
 import { MoreHorizontal, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { browser } from '../../browser/client';
+import { GroupRailContext } from './GroupIcon';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import type { BrowserPreferences } from '../../browser/preferences';
 import type { WidgetColumns } from './SidebarWidgets';
@@ -69,18 +70,25 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
     return () => observer.disconnect();
   }, [automatic]);
   const list = groups || enabled && (layout === 'list' || (automatic && roomy));
+  const [collapsedGroups, setCollapsedGroups] = useState(false);
+  const firstColumn = useRef<HTMLDivElement>(null);
   const leftWidgets = useRef<HTMLDivElement>(null);
   const rightWidgets = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = container.current, left = leftWidgets.current, right = rightWidgets.current;
-    if (!list || !onWidgetColumns || !element || !left || !right) return;
+    const column = firstColumn.current;
+    if (!list || !element || !column || (!groups && !onWidgetColumns)) return;
     let placement: 'stacked' | 'both' | 'left' | 'right' = 'stacked';
     const update = () => {
       // Group View stays split even below the List layout's stacking threshold.
       // Only move the existing hosts when a column stops fitting compact cards.
-      const leftWidth = left.parentElement!.clientWidth;
+      const leftWidth = column.clientWidth;
+      if (!leftWidth) return;
+      // Match the 65px container query for both automatic and manual collapse.
+      if (groups) setCollapsedGroups(leftWidth <= 65);
+      if (!onWidgetColumns || !left || !right) return;
       const rightWidth = right.parentElement!.clientWidth;
-      if (!leftWidth || !rightWidth) return;
+      if (!rightWidth) return;
       const next = !groups && getComputedStyle(left).display === 'none'
         ? 'stacked'
         : groups && Math.min(leftWidth, rightWidth) < MIN_WIDGET_COLUMN
@@ -95,10 +103,10 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
-    if (groups) observer.observe(left.parentElement!);
+    if (groups) observer.observe(column);
     return () => {
       observer.disconnect();
-      if (placement !== 'stacked') onWidgetColumns(null);
+      if (placement !== 'stacked') onWidgetColumns?.(null);
     };
   }, [list, groups, onWidgetColumns]);
   const autoSwitch = useRef(onAutoSwitch);
@@ -141,7 +149,7 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
       style={{ '--favorites-width': `${width}px` } as CSSProperties}>
       {/* Keyboard context menu access for the empty navigation area. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions */}
-      <div className="favorites-column" role="group" tabIndex={enabled ? 0 : undefined} aria-label={groups ? 'Groups' : 'Favorites layout'}
+      <div ref={firstColumn} className="favorites-column" role="group" tabIndex={enabled ? 0 : undefined} aria-label={groups ? 'Groups' : 'Favorites layout'}
         onDragOverCapture={enabled && !groups ? dropHandlers.onDragOver : undefined}
         onDropCapture={enabled && !groups ? dropHandlers.onDrop : undefined}
         onContextMenu={event => {
@@ -162,7 +170,7 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
           <span>{groups ? 'Groups' : 'Favorites'}</span>
           <button type="button" className="chrome-icon-button workspace-row-action" aria-label={groups ? 'Sidebar layout options' : 'Favorites layout options'} aria-haspopup="menu" disabled={pending} onClick={() => void showMenu()}><MoreHorizontal size={14} /></button>
         </div>}
-        {groups ? children : favorites}
+        {groups ? <GroupRailContext.Provider value={collapsedGroups}>{children}</GroupRailContext.Provider> : favorites}
         {error && <p className="favorites-layout-error" role="alert">{error}</p>}
         {onWidgetColumns && <div ref={leftWidgets} className="widget-stack" data-column="left" />}
       </div>

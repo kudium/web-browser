@@ -12,6 +12,11 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   get_workspace_config: ['tabId'],
   apply_workspace_config: ['tabId', 'manifest'],
   setup_project: ['folder', 'manifest'],
+  get_config_schema: ['category', 'keys'],
+  get_config: ['category', 'keys'],
+  update_config: ['patch', 'undoId', 'expectedHash', 'preview', 'reason'],
+  reset_config: ['category', 'keys', 'expectedHash', 'preview', 'reason'],
+  get_config_history: ['category', 'keys', 'limit', 'entryId'],
   get_preferences: [],
   set_preferences: ['preferences', 'reason'],
   request_user_feedback: ['title', 'reason', 'suggestions', 'tabId'],
@@ -305,6 +310,12 @@ const properties: Record<string, Record<string, unknown>> = {
     maxLength: 4096,
     description: 'Absolute path of the project folder to set up.',
   },
+  category: { type: 'string', description: 'Category from get_config_schema, such as search, appearance or performance.' },
+  keys: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Specific configuration keys within the optional category.' },
+  patch: { type: 'object', description: 'Only changed keys from get_config_schema. Arrays replace entire lists. Preserve existing engines when adding one.' },
+  entryId: { type: 'string', description: 'Read before and after values for one configuration history entry.' },
+  undoId: { type: 'string', description: 'Restore a complete change by its get_config_history entry id, instead of patch.' },
+  preview: { type: 'boolean', description: 'True validates and returns before and after without applying. Applying requires reason and native review.' },
   preferences: {
     type: 'object',
     description:
@@ -848,7 +859,11 @@ export function aiToolParameters(name: AITool) {
     type: 'object' as const,
     properties: Object.fromEntries(
       AI_TOOL_FIELDS[name].map((field) => [field,
-        name === 'evaluate' && field === 'source'
+        (name === 'update_config' || name === 'reset_config') && field === 'expectedHash'
+          ? { ...properties.expectedHash, description: 'Configuration hash from get_config or preview. Reject stale edits.' }
+          : name === 'get_config_history' && field === 'limit'
+          ? { type: 'integer', minimum: 1, maximum: 50, default: 10 }
+          : name === 'evaluate' && field === 'source'
           ? {type:'string',minLength:1,maxLength:65536,description:'Async function body in the page main world. Has document, window, site globals and args. Use return for JSON data and await for asynchronous work.'}
           : name === 'evaluate' && field === 'timeoutMs'
           ? {...properties[field],default:10000}
@@ -911,6 +926,11 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
     'Apply a workspace manifest to the group after one native diff review listing tabs to open, scripts that become runnable commands, site permissions and group settings. Nothing is removed. The ai block (mode, trusted) is confirmed in a second dialog. Writes kudium.workspace.json when the folder is linked and project browser instructions are on.',
   setup_project:
     'Point Kudium at a project folder: creates or reuses the group linked to it, links the folder, opens the manifest’s tabs, registers its scripts and site permissions, and writes kudium.workspace.json, the AGENTS.md reference and a project-level .mcp.json bridge entry, all in one approved step. Pass manifest to override or replace the file in the folder. Use only when the user asks to set up or link a project.',
+  get_config_schema: 'Discover browser configuration categories, allowed values, defaults and constraints. Filter by category or keys.',
+  get_config: 'Read supported browser settings and a hash for guarded edits. Use category search for search engines and suggestions.',
+  update_config: 'Apply a partial browser settings patch or undo a history entry with undoId. Preview first with preview:true. For writes supply reason and expectedHash from the read or preview. Native approval is always required.',
+  reset_config: 'Restore browser defaults for explicit keys or one category. Use preview:true to inspect. Applying requires reason and native approval.',
+  get_config_history: 'List recent local configuration changes, newest first. Filter by category or keys. Supply entryId to inspect one change. Preview or restore a whole entry using update_config with undoId.',
   get_preferences:
     'Read browser-wide preferences (appearance, favoritesLayout: auto, icons, list or groups, tabs, shortcuts, link routing, downloads, search, permissions, performance). Account sync and advanced network settings are not returned.',
   export_audit_log:

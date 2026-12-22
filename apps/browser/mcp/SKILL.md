@@ -257,6 +257,22 @@ export_audit_log {auditSince?, auditPath?} → JSON lines of runs (agent, group,
 Schema: `kudium.workspace.schema.json` in this package. Secrets never go in the
 manifest; reference a Personal Data record by name.
 
+## Browser settings
+
+Use `get_config_schema` to discover editable keys, options and defaults. Read
+`get_config` with the same `category` or `keys` filter. For search, use
+`{"category":"search"}` and choose a `searchEngine` ID from the returned engines.
+Lists replace the entire list, so preserve other engines when adding one.
+
+Preview `update_config` with `patch`, `expectedHash` from the read, and
+`preview: true`. To apply, supply a reason, keep the hash, and omit preview.
+Changes require native review. If the hash is stale, read again before editing.
+Use `reset_config` with explicit keys or a category to restore defaults.
+Use `get_config_history` to list recent local changes or inspect an `entryId`.
+To undo a whole entry, supply its ID as `undoId` instead of a patch. Preview
+resets and undo operations the same way. Keep credentials and permission
+decisions out of configuration.
+
 ## Access review and notes
 
 When an updated browser returns `status:pending` from `request_access`, show its

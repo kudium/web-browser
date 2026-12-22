@@ -14,6 +14,9 @@ const layout = {
 };
 it('validates complete layouts before existing view state can change', () => {
   expect(isBrowserLayout(layout)).toBe(true);
+  expect(isBrowserLayout({ ...layout, observedURLTabIds: ['one'] })).toBe(true);
+  for (const observedURLTabIds of ['one', {}, ['missing'], ['one', 'one'], [null]])
+    expect(isBrowserLayout({ ...layout, observedURLTabIds })).toBe(false);
   expect(isBrowserLayout({ ...layout, sidebarHidden: true })).toBe(true);
   expect(isBrowserLayout({ ...layout, sidebarHidden: 'yes' })).toBe(false);
   expect(isBrowserLayout({ ...layout, suspended: true, sidebarSuspended: false, sidebarOverlay: true })).toBe(true);

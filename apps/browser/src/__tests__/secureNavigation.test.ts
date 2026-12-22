@@ -175,3 +175,13 @@ it('never replaces a page the user opens while returning to HTTP', async () => {
   await flush();
   expect(contents.loadURL).not.toHaveBeenCalled();
 });
+it('cancels a queued HTTP fallback when a new page starts before the next turn', async () => {
+  const { add, request } = fixture();
+  const { contents, page } = add(1);
+  request(url);
+  page.failed(-102, secure);
+  contents.emit('did-start-navigation', {}, 'https://next.example/', false, true);
+  await flush();
+  expect(contents.loadURL).not.toHaveBeenCalled();
+  expect(request(url, { id: 2 })).toEqual({ redirectURL: secure });
+});

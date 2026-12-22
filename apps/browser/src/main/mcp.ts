@@ -82,6 +82,11 @@ const descriptions: Record<MCPTool, string> = {
     'Apply a workspace manifest to the group after one native diff review (tabs to open, scripts that become runnable commands, site permissions, group settings). Nothing is removed; the ai block is confirmed separately.',
   setup_project:
     'Create or reuse the group for a project folder, link it, open the manifest’s tabs, register scripts and site permissions, and write kudium.workspace.json, the AGENTS.md reference and a project-level .mcp.json bridge entry in one approved step. Only when the user asks to set up a project.',
+  get_config_schema: aiToolDescription('get_config_schema'),
+  get_config: aiToolDescription('get_config'),
+  update_config: aiToolDescription('update_config'),
+  reset_config: aiToolDescription('reset_config'),
+  get_config_history: aiToolDescription('get_config_history'),
   get_preferences:
     'Read browser-wide preferences, including favoritesLayout (auto, icons, list or groups). Account sync and advanced network settings are not returned.',
   export_audit_log:
@@ -361,7 +366,9 @@ export function mcpArguments(
   Object.entries(args).forEach(([field, data]) => {
     if (!fields[tool].includes(field))
       throw new Error(`Unsupported argument: ${field}`);
-    if (['fileRequest','scriptRequest','sourceFile','commandId','fields','coordinateSpace','uploadAction','uploadId','uploadIds','data','size','sha256','operationId','cancel'].includes(field) || (tool === 'project_terminal' && field === 'timeoutMs') || (tool === 'stage_upload' && field === 'offset') || (tool === 'read_activity_log' && field === 'limit') || (tool === 'type' && field === 'mode')) {
+    if (['keys', 'preview', 'patch'].includes(field) || (tool === 'get_config_history' && field === 'limit')) {
+      validateHookSchema(schema[field], data, field);
+    } else if (['fileRequest','scriptRequest','sourceFile','commandId','fields','coordinateSpace','uploadAction','uploadId','uploadIds','data','size','sha256','operationId','cancel'].includes(field) || (tool === 'project_terminal' && field === 'timeoutMs') || (tool === 'stage_upload' && field === 'offset') || (tool === 'read_activity_log' && field === 'limit') || (tool === 'type' && field === 'mode')) {
       validateHookSchema(schema[field],data,field);
     } else if (field === 'shareSession' || field === 'signedIn' || field === 'disposable' || field === 'today' || field === 'show') {
       if (typeof data !== 'boolean')

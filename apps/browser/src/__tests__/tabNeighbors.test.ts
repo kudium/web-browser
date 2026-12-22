@@ -1,4 +1,4 @@
-import { insertTabAfter, nextGroupTab, nextTabAfterRemoval } from '../utils/tabNeighbors';
+import { lastArchivedTab, insertTabAfter, nextGroupTab, nextTabAfterRemoval } from '../utils/tabNeighbors';
 import { IApp } from '../types';
 
 const tab = (id: string, sessionId = 'group', archived = false): IApp => ({
@@ -75,4 +75,12 @@ it('falls back to space tabs then favorites, and leaves no selection when everyt
   expect(nextTabAfterRemoval(apps, closed, [], 'default', () => true)?.id).toBe('space');
   expect(nextTabAfterRemoval(apps, closed, [], 'default', item => item.id !== 'space')?.id).toBe('favorite');
   expect(nextTabAfterRemoval(apps, closed, [], 'default', () => false)).toBeUndefined();
+});
+
+it('reopens the latest archived child in the active space regardless of list position', () => {
+  const child = { ...tab('child', 'group', true), archivedAt: 30 };
+  const earlier = { ...tab('older', 'group', true), archivedAt: 10 };
+  const other = { ...child, id: 'other', spaceId: 'work', archivedAt: 40 };
+  expect(lastArchivedTab([child, earlier, other, tab('live')], 'default')).toBe(child);
+  expect(lastArchivedTab([tab('a','group',true), tab('b','group',true)], 'default')?.id).toBe('b');
 });

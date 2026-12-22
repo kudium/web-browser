@@ -34,3 +34,17 @@ it('shows compact folder groups as bounded icon stacks while preserving their cu
   expect(view.container.querySelector('.compact-group-stack')).toBeNull();
   expect(view.container.querySelector('svg')).not.toBeNull();
 });
+
+it('uses up to four distinct sidebar icons and respects a custom group icon', () => {
+  const item = { id: 'one', sessionId: 'work', name: 'Docs', url: 'https://example.com', icon: 'docs', groupDisplay: 'stack' as const };
+  const tabs = ['docs', 'docs', 'mail', 'chat', 'calendar', 'code'].map((icon, index) => ({
+    ...item, id: String(index), icon,
+  }));
+  const view = render(<GroupIcon item={item} tabs={tabs} sidebarStack />);
+  expect(view.container.querySelector('.sidebar-stack')?.textContent).toBe('docsmailchatcalendar');
+  view.rerender(<GroupIcon item={item} tabs={tabs} sidebarStack compact />);
+  expect(view.container.querySelector('.sidebar-stack')?.children).toHaveLength(4);
+  view.rerender(<GroupIcon item={{ ...item, sessionIconEmoji: '📚' }} tabs={tabs} sidebarStack compact />);
+  expect(view.container.querySelector('.sidebar-stack')).toBeNull();
+  expect(view.container.textContent).toBe('📚');
+});

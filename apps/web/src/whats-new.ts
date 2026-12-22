@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.65', date: '2026-12-21', title: 'Fewer unexpected reloads',
+    highlights: [
+      ['Stay on the page you opened', 'Kudium avoids replaying old addresses when a search page changes its URL, a detached tab saves its state or you navigate while a tab is starting up.'],
+      ['Keep Favorites in view', 'Opening a favorite in Group View keeps the list visible. Use Show tab in group to switch to its group. The expanded sidebar respects your Folder or Stack choice.'],
+      ['Find tabs more easily', 'Quick Tabs stays the same height as you type. Reopen Closed Tab restores the most recently closed tab in the current space.'],
+      ['Review settings with AI', 'Preview changes to search engines and other supported preferences, approve them in Kudium and undo changes from local history.'],
+      ['Camera and microphone access', 'Kudium checks Mac permissions after you allow a site and offers a shortcut to System Settings if access is blocked.'],
+      ['Trust Wallet setup', 'Trust Wallet recognizes existing website access and can open its side panel from setup. Use password unlock on Mac. Touch ID remains unavailable for this extension.'],
+    ],
+  },
+  {
     version: '1.0.64', date: '2026-12-21', title: 'Return to the right tab',
     highlights: [
       ['Pick up where AI paused', 'Click the link in a handoff to open the exact tab that needs your attention. The link stays in chat history, even if several tabs have the same page open.'],

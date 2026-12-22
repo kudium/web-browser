@@ -94,6 +94,11 @@ export function isBrowserLayout(value: unknown): value is BrowserLayout {
     })
   )
     return false;
+  const observed = value.observedURLTabIds;
+  if (observed !== undefined && (
+    !Array.isArray(observed) || observed.length > ids.size ||
+    !observed.every(id => ids.has(id)) || new Set(observed).size !== observed.length
+  )) return false;
   const visibleIds = new Set<string>();
   return (
     (value.focusedId === undefined || ids.has(value.focusedId as string)) &&

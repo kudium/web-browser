@@ -1,6 +1,16 @@
 import { IApp } from '../types';
 import { groupKey, compareGroupTabs } from './groups';
 
+/** New child tabs sit beside their opener. List order only breaks ties. */
+export function lastArchivedTab(apps: IApp[], spaceId: string) {
+  let latest: IApp | undefined;
+  for (const tab of apps) {
+    if (!tab.archived || (tab.spaceId || 'default') !== spaceId) continue;
+    if (!latest || (tab.archivedAt ?? 0) >= (latest.archivedAt ?? 0)) latest = tab;
+  }
+  return latest;
+}
+
 /** MRU stays within the active space; saved display order is only a fallback. */
 export function nextTabAfterRemoval(
   apps: IApp[],

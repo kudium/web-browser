@@ -163,7 +163,7 @@ import { resolveLinkRoute } from '../../../browser/linkRouting';
 import type { DownloadRecord } from '../../../browser/downloads';
 import type { AIContextReference } from '../../../browser/aiContext';
 import { AI_CONTEXT_MIME } from '../../../browser/aiContext';
-import { nextTabAfterRemoval, insertTabAfter } from '../../../utils/tabNeighbors';
+import { lastArchivedTab, nextTabAfterRemoval, insertTabAfter } from '../../../utils/tabNeighbors';
 import {
   validTabDefaultURL,
   savedNavigationURL,
@@ -1247,7 +1247,11 @@ export function Main() {
   }, [groupView, selected?.id, section]);
   const lastPage = useRef({ space: active.id, id: selected?.id });
   useLayoutEffect(() => {
-    if (lastPage.current.space === active.id && lastPage.current.id !== selected?.id && systemGroup[active.id]) chooseSystem();
+    // A favorite shortcut opens its existing tab without leaving the list.
+    // Group navigation and Show tab in group clear the list explicitly.
+    const current = systemGroup[active.id];
+    if (lastPage.current.space === active.id && lastPage.current.id !== selected?.id &&
+        current && !(current === 'favorites' && selected?.tabFavorite)) chooseSystem();
     lastPage.current = { space: active.id, id: selected?.id };
   }, [active.id, selected?.id]);
   const scopedGroups = resolvedScope.groups;
@@ -1530,17 +1534,21 @@ export function Main() {
     return () => observers.forEach((observer) => observer.disconnect());
   }, [selected?.id, split, activeGroupTabs.length, tabOverflowMode]);
   const select = useCallback(
-    (item: IApp, side?: PaneKey) => {
+    (item: IApp, side?: PaneKey, fromFavorites = false) => {
       if (lockedGroup(item)) {
         groupAccessAction('unlock', item)
           .then(() => {
-            if (!lockedGroup(item)) select(item, side);
+            if (!lockedGroup(item)) select(item, side, fromFavorites);
             return undefined;
           })
           .catch((error) => setMoveMessage(String(error)));
         return;
       }
       const destination = item.favorite ? active.id : item.spaceId || 'default';
+      if (fromFavorites) {
+        setSystemGroup(previous => previous[destination] === 'favorites' ? previous
+          : { ...previous, [destination]: 'favorites' });
+      }
       touchGroupActivity.current(item);
       setRestingSpaces(previous => {
         if (!previous.has(destination)) return previous;
@@ -2413,12 +2421,7 @@ export function Main() {
           });
         }
         if (action === 'reopen-tab') {
-          const closed = [...AppManager.getAll()]
-            .reverse()
-            .find(
-              (item) =>
-                item.archived && (item.spaceId || 'default') === active.id
-            );
+          const closed = lastArchivedTab(AppManager.getAll(), active.id);
           if (closed) {
             select(AppManager.restore(closed));
           }
@@ -2493,7 +2496,7 @@ export function Main() {
                 ? next.title || item.name
                 : item.sessionName,
             icon: next.icon !== undefined ? next.icon : item.icon,
-          });
+          }, { observedURLTabId: item.id });
         }
       }),
     []
@@ -2550,6 +2553,11 @@ export function Main() {
         sidebarSuspended: panelSuspended,
         focusedId: geometryOnly ? undefined : selected?.id,
         apps: geometryOnly ? [] : browserLayoutApps,
+        // Capture provenance alongside this layout. A page may already have
+        // changed its URL again by the time the main process receives it.
+        observedURLTabIds: geometryOnly ? undefined : browserLayoutApps
+          .filter(item => states[item.id]?.url === item.url)
+          .map(item => item.id),
         visible: pageSuspended
           ? []
           : ids.flatMap((id) => {
@@ -4384,7 +4392,8 @@ export function Main() {
                 <GroupIcon
                   item={item}
                   tabs={groupPreviewTabs}
-                  compact={compact || navigationRow || !!item.favorite}
+                  sidebarStack={!item.favorite}
+                  compact={compact || !!item.favorite}
                   expanded={expanded}
                 />
                 {item.favorite && !locked && favoriteMarks.has(favoriteKey(item, 'group')) && (
@@ -4506,7 +4515,7 @@ export function Main() {
           onDragStart={event => { event.stopPropagation(); closePreview(); startDrag(event, tab, 'horizontal'); }}
           onDragEnd={endWindowDrag}
           style={focusedTab?.id === tab.id ? websiteThemeStyle(spaceThemeColor) : undefined}
-          onSelect={() => { closePreview(); select(tab); }}
+          onSelect={() => { closePreview(); select(tab, undefined, groupView); }}
           onRemove={() => removeFavorite(tab, 'tab')}
           onReveal={() => revealSearchTab(tab, true)}
           onContextMenu={() => showTabContextMenu(tab.id, false)} />

@@ -109,7 +109,23 @@ function passkeyFeedbackPreload() {
     feedbackPreload,
     `
 const { contextBridge, ipcRenderer } = require('electron');
-if (window === window.top && globalThis.isSecureContext) {
+if (location.protocol === 'chrome-extension:') {
+  // Electron 45 reports Mac hardware availability even though Chromium rejects
+  // extension origins at registration. Never intercept create/get or change RP IDs.
+  if (${JSON.stringify(process.platform === 'darwin' && /^45\./.test(process.versions.electron))}) {
+    contextBridge.executeInMainWorld({ func: () => {
+      const api = globalThis.PublicKeyCredential;
+      if (!api?.isUserVerifyingPlatformAuthenticatorAvailable) return;
+      api.isUserVerifyingPlatformAuthenticatorAvailable = async () => false;
+      const capabilities = api.getClientCapabilities;
+      if (capabilities) api.getClientCapabilities = async () => ({
+        ...await capabilities.call(api),
+        userVerifyingPlatformAuthenticator: false,
+        passkeyPlatformAuthenticator: false,
+      });
+    } });
+  }
+} else if (window === window.top && globalThis.isSecureContext) {
   try {
     contextBridge.executeInMainWorld({
       func: ${adaptPasskeyRequests.toString()},
@@ -525,7 +541,7 @@ export function registerPasskeySession(target: Session) {
   target.registerPreloadScript({
     type: 'frame',
     filePath: passkeyFeedbackPreload(),
-    matches: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
+    matches: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*', 'chrome-extension://*/*'],
   });
   target.on('select-webauthn-account', (_event, details, callback) => {
     // The selection function always consumes the callback, including on errors.

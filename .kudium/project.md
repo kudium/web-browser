@@ -33,7 +33,7 @@ Kudium Browser brings website tabs, AI, linked project files and terminals into 
 
 - Clear downloads applies across filters in the current download library. It removes inactive history and deletes verified AI-managed files while keeping ordinary files. Tracked AI downloads in regular windows expire after seven days by default. Settings → Storage offers 1, 7 or 30 days. Keeping a file moves it to durable workspace Files.
 
-Quick tabs share a persistent login per space and a separate local tab list across restarts. They are never synced or archived. Private and temporary windows retain in-memory tabs and disposable logins. Auto-close supports presets, custom hours and Never. Keep, Move and Copy group actions reuse the searchable GroupPicker.
+The Quick tabs command dialog keeps its height as suggestions change and scrolls results inside the available window. Quick tabs share a persistent login per space and a separate local tab list across restarts. They are never synced or archived. Private and temporary windows retain in-memory tabs and disposable logins. Auto-close supports presets, custom hours and Never. Keep, Move and Copy group actions reuse the searchable GroupPicker.
 
 Group connection controls reuse per-login advanced preferences, so groups sharing a login share proxy and unencrypted-page policy. IP checks run only on request in a separate in-memory session without group cookies. See `apps/browser/Design.md` and `apps/browser/src/utils/groupConnection.ts`.
 
@@ -51,11 +51,17 @@ Websites can sit side by side as page panels: an ordered, resizable list of up t
 
 AI work stays in the background. It never changes the selected tab or takes keyboard focus unless the user asked to see a tab (`show: true`) or their attention is needed (hand-off, approval); other news uses a toast. Page views are created with `focusOnNavigation: false`, and only the page the user is on takes focus when it loads. See `apps/browser/docs/mcp-connector.md`.
 
-Sidebar layout defaults to Automatic, with icons in a narrow sidebar and a list when both columns fit. Preferences → Appearance sets the default. Sidebar Layout in Favorites options and space menus saves a local override per space. Group View puts collections, groups, Favorites and Quick Tabs beside the selected list. The groups column can collapse to an icon rail. Use Preferences restores the default.
+Sidebar layout defaults to Automatic, with icons in a narrow sidebar and a list when both columns fit. Preferences → Appearance sets the default. Sidebar Layout in Favorites options and space menus saves a local override per space. Group View puts collections, groups, Favorites and Quick Tabs beside the selected list. The groups column shows each group’s saved Folder or Stack style. Collapsing to the icon rail temporarily shows stacks. Sidebar stacks use the Favorites grid with up to four distinct tab icons and preserve custom group icons. Use Preferences restores the default.
 
 Sidebar widgets (updates, reading, media and suggestions) share a 6 px vertical gap. Each space remembers its widget order and column locally. Single-column mode keeps those placements. In Group View, a column narrower than 164 px temporarily moves its widgets to the wider column. Expanding restores saved positions without remounting cards.
 
 Widget drags use `liftItem` to keep the live widget mounted while it follows the pointer. Native list and tab reordering uses `useReorderPresentation` for the full item preview and a fitted opening inside the drop target. Each component still decides which moves are valid and saves its own order.
+
+Browser-wide AI configuration uses an explicit registry and the browser preference validator. Changes go through native review and the usual preference save path. Undo history is local, limited to 50 entries and 2 MiB, and excludes settings outside the registry.
+
+Website camera and microphone access requires both a site decision and macOS authorization. The background website-media smoke test uses synthetic devices. Trust Wallet compatibility tests use temporary profiles with no imported accounts. Run `node .erb/scripts/run-trust-wallet-smoke.cjs` from `apps/browser` for the two-process restart test.
+
+Tab layout synchronization distinguishes addresses reported by live pages from explicit navigation. Preserve this distinction across window merges so a delayed history update cannot reload an older document. Detached tabs keep the native page address during metadata saves unless the renderer marks an explicit edit. Pending restores and delayed refresh actions must yield to newer navigation or Stop. The background browser UI smoke tests with `--navigation-sync-only` and `--windows-only --simulate-focus` exercise these paths on loopback.
 
 ## Brand and communication
 

@@ -20,7 +20,7 @@ export type BrowserWindowRequest =
   | { action: 'cancel-drag'; token: string }
   | { action: 'commit-complete'; token: string }
   | { action: 'drop'; token: string; targetId?: string }
-  | { action: 'temporary-tabs'; tabs: IApp[] };
+  | { action: 'temporary-tabs'; tabs: IApp[]; editedURLTabIds?: string[] };
 export const WINDOW_DRAG_MIME = 'application/x-kudium-window-drag';
 export function isBrowserWindowRequest(
   value: unknown
@@ -55,7 +55,10 @@ export function isBrowserWindowRequest(
     case 'drop':
       return token() && (input.targetId === undefined || text('targetId'));
     case 'temporary-tabs':
-      return Array.isArray(input.tabs) && input.tabs.length <= 512;
+      return Array.isArray(input.tabs) && input.tabs.length <= 512 &&
+        (input.editedURLTabIds === undefined ||
+          (Array.isArray(input.editedURLTabIds) && input.editedURLTabIds.length <= input.tabs.length &&
+            input.editedURLTabIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 1024)));
     default:
       return false;
   }

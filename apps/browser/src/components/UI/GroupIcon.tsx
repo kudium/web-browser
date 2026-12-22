@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import { TabIcon } from './TabIcon';
 import { Folder, FolderOpen } from 'lucide-react';
 import { IApp } from '../../types';
@@ -19,26 +20,31 @@ export function groupIconTabs(item: IApp, tabs: IApp[], limit: number) {
 export const tabIconKey = (tab: IApp) =>
   tab.customIconEmoji || tab.customIconImage || tab.icon || tab.url;
 
+export const GroupRailContext = createContext(false);
+
 /** Shared identity for sidebar groups, pickers and group settings. */
 export function GroupIcon({
   item,
   tabs,
+  sidebarStack = false,
   compact = false,
   expanded = false,
 }: {
   item: IApp;
   tabs: IApp[];
+  sidebarStack?: boolean;
   compact?: boolean;
   expanded?: boolean;
 }) {
+  const inRail = useContext(GroupRailContext);
+  const custom = !!(item.sessionIconEmoji || item.sessionIconImage);
   const compactFolder =
-    compact && item.groupDisplay === 'folder' && !item.favorite;
+    (compact || inRail) && item.groupDisplay === 'folder' && !item.favorite;
   if (
     item.groupDisplay === 'folder' &&
     !compactFolder &&
     !item.favorite &&
-    !item.sessionIconEmoji &&
-    !item.sessionIconImage
+    !custom
   ) {
     const Icon = expanded ? FolderOpen : Folder;
     return (
@@ -47,18 +53,20 @@ export function GroupIcon({
       </span>
     );
   }
-  // Favorites tiles draw a two-by-two grid; other stacks show three.
-  const icons = groupIconTabs(item, tabs, item.favorite ? 4 : 3);
+  // Sidebar and Favorites tiles have four cells. Other surfaces use a three-icon fan.
+  const tile = sidebarStack && !custom;
+  const icons = custom ? [] : groupIconTabs(item, tabs, item.favorite || tile ? 4 : 3);
   const mixed =
-    (!compact || item.favorite || compactFolder) &&
-    !item.sessionIconEmoji &&
-    !item.sessionIconImage &&
+    (tile || !compact || item.favorite || compactFolder) &&
     icons.length > 1;
+  const classes = [
+    'group-icon-slot',
+    (mixed || tile) && 'group-icons',
+    tile && 'sidebar-stack',
+    compactFolder && (!sidebarStack || !custom) && 'compact-group-stack',
+  ].filter(Boolean).join(' ');
   return (
-    <span
-      className={`group-icon-slot${mixed ? ' group-icons' : ''}${compactFolder ? ' compact-group-stack' : ''}`}
-      aria-hidden="true"
-    >
+    <span className={classes} aria-hidden="true">
       {mixed ? icons.map((tab) => <TabIcon key={tab.id} tab={tab} />) : null}
       {!mixed && item.sessionIconEmoji && (
         <span className="app-icon session-symbol">{item.sessionIconEmoji}</span>
@@ -76,4 +84,4 @@ export function GroupIcon({
     </span>
   );
 }
-GroupIcon.defaultProps = { compact: false, expanded: false };
+GroupIcon.defaultProps = { sidebarStack: false, compact: false, expanded: false };

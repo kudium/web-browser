@@ -2,6 +2,7 @@ import { workspaceInfo, workspaceFolder, sharedFolder, changeWorkspaceOptions } 
 import { isPrivateSession } from './privateSessions';
 import { validAutofillPopupPlacement } from '../browser/autofillPopupPlacement';
 import { validateWorkspaceAppearance } from '../browser/workspaceAppearance';
+import { recordConfigChange } from './configHistory';
 import { reportStorageFailure } from './storagePressureEvents';
 import {
   app,
@@ -371,6 +372,14 @@ function persist(preferences: BrowserPreferences) {
   } catch (error) {
     reportStorageFailure(error);
     throw error;
+  }
+  // History stays local and out of renderer snapshots and account sync.
+  // A history failure must never roll back an already committed preference file.
+  try {
+    recordConfigChange(path.dirname(file), previous, snapshot);
+  } catch (error) {
+    reportStorageFailure(error);
+    console.warn('Could not save local configuration history.');
   }
   // Publish before callbacks so permission checks and reentrant reads are current.
   cachedPreferences = { file, value: snapshot, favoritesLayoutConfigured: true };

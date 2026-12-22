@@ -386,6 +386,16 @@ export class BrowserWindows {
       const parent = this.parents.get(groupKey(tab));
       return !parent || !getGroupLocks().locked(parent);
     });
+    // Match both fields. Another window can have an older copy of the same
+    // tab ID while the primary workspace is applying an explicit URL edit.
+    const observed = new Set<string>();
+    const addresses = new Map(apps.map(tab => [tab.id, tab.url]));
+    for (const { layout } of this.hosts.values()) {
+      if (!layout.observedURLTabIds?.length) continue;
+      const ids = new Set(layout.observedURLTabIds);
+      for (const tab of layout.apps)
+        if (ids.has(tab.id) && addresses.get(tab.id) === tab.url) observed.add(tab.id);
+    }
     const visible: BrowserLayout['visible'] = [];
     let focusedId: string | undefined;
     apps.forEach((tab) => {
@@ -412,7 +422,7 @@ export class BrowserWindows {
         );
       focusedId = recent?.layout.focusedId;
     }
-    return { apps, visible, focusedId, suspended: false };
+    return { apps, observedURLTabIds: [...observed], visible, focusedId, suspended: false };
   }
 
   isSidebarHidden(window: BrowserWindow) {
@@ -732,6 +742,7 @@ export class BrowserWindows {
       )
         throw new Error('Invalid temporary workspace.');
       const original = new Map(host.tabs.map((tab) => [tab.id, tab]));
+      const edited = new Set(request.editedURLTabIds);
       host.tabs = request.tabs
         .filter((tab) => !tab.archived)
         .map((tab) => {
@@ -739,7 +750,10 @@ export class BrowserWindows {
           // Tab edits cannot silently switch a temporary tab into another login profile.
           if (previous && loginProfileKey(previous) !== loginProfileKey(tab))
             throw new Error('Keep the original tab session.');
-          return { ...tab, pinned: false, favorite: false };
+          // updateState already recorded the live address. An older renderer
+          // snapshot must not rewind it, even when layout IPC arrives later.
+          const url = previous && !edited.has(tab.id) ? previous.url : tab.url;
+          return { ...tab, url, pinned: false, favorite: false };
         });
       host.groups = [...new Set(host.tabs.map(groupKey))];
       const removed = [...original.keys()].filter(

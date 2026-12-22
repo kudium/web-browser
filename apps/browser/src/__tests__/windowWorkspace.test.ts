@@ -99,3 +99,17 @@ it('commits drag-back into the full saved workspace, without truncating other gr
   expect(stored.find((item: IApp) => item.id === 'one').name).toBe('Returned');
   expect(stored.some((item: IApp) => item.id === 'other')).toBe(true);
 });
+
+it('distinguishes browser state from intentional detached tab address edits', () => {
+  const original = tab('one', 'detached');
+  windowWorkspace.update(state({ kind: 'temporary', tabs: [original] }));
+  const observed = { ...original, url: 'https://example.com/live' };
+  AppManager.update('id', original.id, observed, { observedURLTabId: original.id });
+  expect(window.electron.browser.windowRequest).toHaveBeenLastCalledWith({
+    action: 'temporary-tabs', tabs: [expect.objectContaining({ url: observed.url })],
+  });
+  AppManager.set([original]);
+  expect(window.electron.browser.windowRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+    action: 'temporary-tabs', editedURLTabIds: [original.id],
+  }));
+});

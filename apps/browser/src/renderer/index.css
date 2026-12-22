@@ -1961,16 +1961,14 @@ browser-action-list::part(action):focus-visible {
 @media (max-width:480px) { .page-capture-dialog { padding:16px; gap:12px; } .page-capture-footer > span { flex-basis:100%; } .page-capture-footer { gap:8px; } .page-capture-footer .rt-Button { font-size:12px; } }
 
 /* Command dialog: one quiet search surface, an inset list, and a fixed footer. */
-.smart-command.command-dialog { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: calc(100dvh - 48px); border-radius: 16px; }
+/* Reserve seven result rows so a centered dialog stays still as suggestions arrive. */
+.smart-command.command-dialog { padding: 0; overflow: hidden; display: flex; flex-direction: column; height: 456px; max-height: calc(100dvh - 48px); border-radius: 16px; }
 .smart-command form { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--gray-a4); flex-shrink: 0; }
 .smart-command .rt-TextFieldRoot { box-shadow: none; background: transparent; border-radius: 0; padding:0; gap:10px; height:40px; }
 .smart-command .rt-TextFieldSlot { padding:0; }
 .smart-command .rt-TextFieldRoot:focus-within { outline:none; box-shadow:none; background:transparent; }
 .smart-command .rt-TextFieldInput { font-size: 16px; }
-.smart-command .command-results { margin: 0; padding: 6px; gap: 2px; min-height: 0; max-height: 360px; }
-/* No empty strip between the field and the footer when nothing matches. */
-.smart-command .command-results:empty { display:none; }
-.smart-command form:has(+ .command-results:empty) { border-bottom:0; }
+.smart-command .command-results { flex: 1 1 0; margin: 0; padding: 6px; gap: 2px; min-height: 0; max-height: none; overflow-y: auto; }
 .smart-command .command-result { box-sizing:border-box; min-height:48px; border-radius:7px; padding:6px 10px; gap:10px; }
 .smart-command .command-result[aria-selected="true"] { background: var(--gray-a4); }
 .smart-command .command-result:focus-visible { outline:none; box-shadow:none; background-color:var(--gray-a4);  }
@@ -1986,6 +1984,7 @@ browser-action-list::part(action):focus-visible {
 .smart-command .command-footer { margin: 0; padding:7px 16px; flex-shrink:0; background:transparent; color: var(--muted-ink); }
 .smart-command .command-footer > span { margin-left:0; }
 .smart-command .rt-Kbd { background:var(--gray-a3); box-shadow:none; border:1px solid var(--gray-a4); font-size:10px; min-height:18px; border-radius:4px; }
+.smart-command .command-error { max-height:40%; overflow-y:auto; overflow-wrap:anywhere; }
 .smart-command .command-search-hint, .smart-command .command-error { margin: 0; padding: 12px 20px; flex-shrink: 0; font-size: 12px; }
 @media (max-width: 480px) {
   .smart-command form { padding:8px 12px; }
@@ -8333,9 +8332,32 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
 /* Space sidebar: quieter containers, one disclosure at a time, readable Favorites. */
 .favorites-space-layout[data-layout=icons] .favorites-grid { grid-template-columns:repeat(auto-fill, minmax(min(44px, 100%), 1fr)); justify-content:stretch; }
 .group-icons > .app-icon:nth-child(n+4) { display:none; }
-.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons { display:grid; grid-template-columns:repeat(2, 14px); grid-auto-rows:14px; gap:2px; place-content:center; flex-basis:30px; width:30px; height:30px; }
-.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons > .app-icon:nth-child(n) { position:static; display:inline-flex; width:14px; height:14px; border:0; border-radius:3.5px; box-shadow:none; font-size:11px; }
-.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons .app-icon :is(img, svg, .app-icon-fallback-mark) { width:14px; height:14px; border-radius:3.5px; font-size:8px; }
+/* Sidebar stacks share the Favorites grid within the existing row icon slot. */
+.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons {
+  --tile-icon:14px; flex-basis:30px; width:30px; height:30px;
+}
+.sidebar-app-row .sidebar-app .group-icons.sidebar-stack {
+  --tile-icon:9px; height:24px; border-radius:6px; background:var(--gray-a4);
+}
+/* Keep the same 18px advance as folder icons and the same text alignment. */
+.workspace:not(.compact-sidebar) .sidebar-apps .sidebar-app-row .group-icon-slot.sidebar-stack {
+  flex-basis:24px; width:24px; margin-inline:-3px;
+}
+.compact-sidebar .sidebar-app-row .sidebar-app .group-icons.sidebar-stack {
+  --tile-icon:11px; height:var(--compact-icon-slot);
+}
+.sidebar-app-row .sidebar-app .group-icons.sidebar-stack:has(> .app-icon:only-child) {
+  --tile-icon:16px; --tile-columns:1;
+}
+:is(.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons, .sidebar-app .sidebar-stack) {
+  display:grid; grid-template-columns:repeat(var(--tile-columns, 2), var(--tile-icon)); grid-auto-rows:var(--tile-icon); gap:2px; place-content:center;
+}
+:is(.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons, .sidebar-app .sidebar-stack) > .app-icon:nth-child(n) {
+  position:static; display:inline-flex; width:var(--tile-icon); height:var(--tile-icon); border:0; border-radius:25%; box-shadow:none; font-size:calc(var(--tile-icon) * .8);
+}
+:is(.favorites-space-layout[data-layout=icons] .favorites-grid .sidebar-app .group-icons, .sidebar-app .sidebar-stack) .app-icon :is(img, svg, .app-icon-fallback-mark) {
+  width:var(--tile-icon); height:var(--tile-icon); border-radius:25%; font-size:calc(var(--tile-icon) * .6);
+}
 /* One icon column, so list names start on the same line whatever the tile draws. */
 .favorites-space-layout[data-layout=list] .favorites-grid .sidebar-app > :is(.app-icon, .group-icon-slot, svg):first-child { flex:0 0 28px; width:28px; }
 .favorites-grid .sidebar-app { position:relative; }

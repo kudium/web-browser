@@ -790,6 +790,9 @@ export function CommandPalette({
         {searchScope && !query.trim() && (
           <p className="command-search-hint">Backspace to search everywhere.</p>
         )}
+        {!error && query.trim() && !results.length && (
+          <p className="command-search-hint" role="status">No matches found.</p>
+        )}
         {error && (
           <Text className="command-error" color="red" role="alert">
             {error}

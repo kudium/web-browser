@@ -22,11 +22,8 @@ import { linkedProjectFolder } from './developerProject';
 import { readProjectKnowledge, ProjectKnowledge, PROJECT_KNOWLEDGE_FILE } from './projectKnowledge';
 import { projectScripts } from './projectScripts';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
-import {
-  getBrowserPreferences,
-  updateBrowserPreferences,
-  validatePreferences,
-} from './preferences';
+import { getBrowserPreferences } from './preferences';
+import { configTool } from './aiConfig';
 import { showBrowserDialog } from './dialogs';
 import {
   readWorkspaceManifest,
@@ -103,7 +100,8 @@ async function review(
   message: string,
   detail: string,
   button: string,
-  technicalDetail?: string
+  technicalDetail?: string,
+  technicalDetailLabel = 'Review manifest'
 ) {
   const answer = await showBrowserDialog(context.host, {
     type: 'question',
@@ -111,7 +109,7 @@ async function review(
     title: 'Workspace configuration',
     message,
     detail,
-    ...(technicalDetail ? { technicalDetail, technicalDetailLabel: 'Review manifest' } : {}),
+    ...(technicalDetail ? { technicalDetail, technicalDetailLabel } : {}),
     buttons: ['Cancel', button],
     defaultId: 0,
     cancelId: 0,
@@ -316,34 +314,14 @@ export async function aiWorkspaceTool(context: AIWorkspaceContext): Promise<unkn
     });
     return { preferences, hidden: AI_PREFERENCES_HIDDEN };
   }
-  if (name === 'set_preferences') {
-    const patch = args.preferences;
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('preferences must be an object.');
-    const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 400) : '';
-    if (!reason) throw new Error('Give the reason the user asked for this change.');
-    const blocked = Object.keys(patch).filter((key) => (AI_PREFERENCES_HIDDEN as string[]).includes(key));
+  if (name === 'set_preferences' && args.preferences && typeof args.preferences === 'object') {
+    const blocked = Object.keys(args.preferences).filter(key => (AI_PREFERENCES_HIDDEN as string[]).includes(key));
     if (blocked.length) throw new Error(`These preferences cannot be changed by an agent: ${blocked.join(', ')}.`);
-    const validated = validatePreferences(patch as Partial<BrowserPreferences>);
-    const current = getBrowserPreferences();
-    const lines = Object.entries(validated)
-      .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(current[key as keyof BrowserPreferences]))
-      .map(([key, value]) => {
-        const show = (entry: unknown) => {
-          const text = JSON.stringify(entry) ?? 'undefined';
-          return text.length > 160 ? `${text.slice(0, 157)}…` : text;
-        };
-        return `${key}: ${show(current[key as keyof BrowserPreferences])} → ${show(value)}`;
-      });
-    if (!lines.length) return { changed: false, keys: [] };
-    const approved = await review(
-      context,
-      'Change browser preferences?',
-      `${reason}\n\n${lines.join('\n')}`,
-      'Apply changes'
-    );
-    if (!approved) throw new Error('User declined the preference change. Do not retry this action.');
-    updateBrowserPreferences(validated);
-    return { changed: true, keys: lines.map((line) => line.slice(0, line.indexOf(':'))) };
+  }
+  if (name === 'set_preferences' || name === 'get_config_schema' || name === 'get_config' ||
+      name === 'update_config' || name === 'reset_config' || name === 'get_config_history') {
+    return configTool(context, (summary, detail) =>
+      review(context, 'Change browser preferences?', summary, 'Apply changes', detail, 'Review all changes'));
   }
   if (name === 'setup_project') {
     if (typeof args.folder !== 'string' || !path.isAbsolute(args.folder) || args.folder.includes('\0'))

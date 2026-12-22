@@ -59,7 +59,17 @@ fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.
 require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
-require('esbuild').buildSync({entryPoints:['src/main/extensions.ts'],bundle:true,platform:'node',external:['electron','./dialogs',require.resolve('electron-chrome-extensions'),require.resolve('electron-chrome-web-store')],alias:{'electron-chrome-extensions':require.resolve('electron-chrome-extensions'),'electron-chrome-web-store':require.resolve('electron-chrome-web-store')},outfile:path.join(runtimeDir,'extensions.js')});
+require('esbuild').buildSync({entryPoints:['src/main/extensions.ts'],bundle:true,platform:'node',external:['electron','./dialogs','./downloads',require.resolve('electron-chrome-extensions'),require.resolve('electron-chrome-web-store')],alias:{'electron-chrome-extensions':require.resolve('electron-chrome-extensions'),'electron-chrome-web-store':require.resolve('electron-chrome-web-store')},outfile:path.join(runtimeDir,'extensions.js')});
+let delayTabInitialization;
+if (process.argv.includes('--navigation-sync-only')) {
+  const file = path.join(runtimeDir, 'extensions.js');
+  const extensions = require(file);
+  require.cache[require.resolve(file)].exports = { ...extensions, applyExtensions: async (...args) => {
+    const result = await extensions.applyExtensions(...args);
+    await delayTabInitialization?.();
+    return result;
+  } };
+}
 require('esbuild').buildSync({entryPoints:['src/main/preload.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(runtimeDir,'preload.js')});
 require('esbuild').buildSync({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./extensions','./dialogs'],outfile:path.join(runtimeDir,'preferences.js')});
 require('esbuild').buildSync({entryPoints:['src/main/nativeUi.ts'],bundle:true,platform:'node',external:['electron','./dialogs'],outfile:path.join(runtimeDir,'nativeUi.js')});
@@ -91,7 +101,7 @@ const { registerBrowser } = require(path.join(runtimeDir, 'browser.js'));
 const { eventBus } = require(path.join(runtimeDir, 'EventBus.js'));
 app.setPath('userData', path.join(runtimeDir, 'user-data'));
 app.on('window-all-closed', () => {});
-if (process.argv.includes('--workspace-continuity-only') || process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only') || process.argv.includes('--ai-activity-log-only') || process.argv.includes('--collection-ai-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
+if (process.argv.includes('--website-tabs-only') || process.argv.includes('--opener-flow-only') || process.argv.includes('--workspace-continuity-only') || process.argv.includes('--ai-context-only') || process.argv.includes('--ai-context-menu-only') || process.argv.includes('--ai-activity-log-only') || process.argv.includes('--collection-ai-only')) ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
 if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
@@ -167,6 +177,11 @@ app
     const aiBodies = [];
     const server = http
       .createServer((req, res) => {
+        if (req.url === '/search-redirect') {
+          res.writeHead(302, {Location: '/search?q=redirected'});
+          res.end();
+          return;
+        }
         if (req.url === '/v1/chat/completions') {
           let raw=''; req.on('data', chunk=>raw+=chunk);
           req.on('end',()=>{const body=JSON.parse(raw);const title=!body.tools?.length;
@@ -875,6 +890,34 @@ app
       assert.equal(detachedState.kind,'temporary');assert.equal(detachedState.tabs.length,1);assert.equal(detachedState.tabs[0].pinned,false);
       assert(await evaluate(detached, `document.querySelectorAll('[aria-label="Unpinned groups"] .sidebar-app').length===1`),'Detached group is visible in the unpinned section');
       fs.writeFileSync(path.join(out,'detached-tab.png'),(await detached.capturePage()).toPNG());
+      // Delay metadata saves independently of layout IPC while the detached
+      // page advances through two client-side search states.
+      const requestWindow = coordinator.request.bind(coordinator);
+      const paused = [];
+      const search = url + '/detached-search?step=';
+      let hits = 0;
+      server.on('request', req => { if (req.url.startsWith('/detached-search?')) hits++; });
+      coordinator.request = async (owner, request) => {
+        if (owner === detached && request.action === 'temporary-tabs' &&
+            request.tabs.some(tab => tab.url.startsWith(search))) {
+          paused.push(request);
+          return coordinator.snapshot(owner);
+        }
+        return requestWindow(owner, request);
+      };
+      try {
+        for (const step of [1, 2]) {
+          const address = search + step;
+          await live.webContents.executeJavaScript(`history.replaceState(null, '', ${JSON.stringify(address)})`);
+          for (let n=0;n<80 && !paused.some(r=>r.tabs.some(t=>t.url===address));n++) await wait(25);
+          assert(paused.some(r=>r.tabs.some(t=>t.url===address)), 'Expected a detached tab save');
+        }
+        for (const held of paused.splice(0)) { await requestWindow(detached, held); await wait(150); }
+        console.log('Detached search document requests:', hits);
+        assert.equal(hits, 0, 'Delayed detached tab saves must not replay navigation');
+        assert.equal(live.webContents.getURL(), search + 2);
+        assert.equal(await live.webContents.executeJavaScript('window.retainedMarker'),42);
+      } finally { coordinator.request = requestWindow; }
       const token=require('crypto').randomUUID();
       await evaluate(detached, `window.electron.browser.windowRequest({action:'begin-drag',token:${JSON.stringify(token)},kind:'tab',id:'window-one'});undefined`);
       await evaluate(main, `window.electron.browser.windowRequest({action:'drop',token:${JSON.stringify(token)},targetId:'window-two'});undefined`);
@@ -1427,6 +1470,93 @@ app
     const initialViews = main.contentView.children.filter(view => view instanceof WebContentsView && view.webContents.session !== main.webContents.session);
     assert.equal(initialViews.length, 1, 'Startup should only create the selected page: '+JSON.stringify(initialViews.map(view=>({id:view.webContents.id,url:view.webContents.getURL(),visible:view.getVisible()}))));
     assert(initialViews[0].webContents.getURL().endsWith('/home'));
+    if (process.argv.includes('--navigation-sync-only')) {
+      const web = initialViews[0].webContents;
+      const first = url + '/search?q=example&udm=50';
+      const final = first + '&step=2#aof=1';
+      const listeners = ipcMain.listeners('browser-sync');
+      const held = [];
+      let requests = 0;
+      server.on('request', req => { if (req.url.startsWith('/search?')) requests++; });
+      const forward = (event, layout) => listeners.forEach(listener => listener(event, layout));
+      const intercept = (event, layout) => {
+        if (event.sender === main.webContents && layout.apps.some(tab =>
+          tab.id === 'personal-home' && tab.url.startsWith(first))) held.push([event, layout]);
+        else forward(event, layout);
+      };
+      listeners.forEach(listener => ipcMain.removeListener('browser-sync', listener));
+      ipcMain.on('browser-sync', intercept);
+      try {
+        // Delay real layout IPC while a search page changes its URL without fetching a document.
+        for (const address of [first, final]) {
+          await web.executeJavaScript(`history.replaceState(null, '', ${JSON.stringify(address)})`);
+          for (let n=0; n<80 && !held.some(([,layout]) => layout.apps.some(tab => tab.url===address)); n++) await wait(25);
+          assert(held.some(([,layout]) => layout.apps.some(tab => tab.url===address)), 'Missing renderer URL acknowledgement');
+        }
+        assert.equal(requests, 0);
+        for (const [event, layout] of held.splice(0)) { forward(event, layout); await wait(180); }
+        console.log('Unrequested document loads:', requests);
+        assert.equal(requests, 0, 'Saving a page URL must never navigate back to it');
+        assert.equal(web.getURL(), final);
+      } finally {
+        ipcMain.removeListener('browser-sync', intercept);
+        listeners.forEach(listener => ipcMain.on('browser-sync', listener));
+      }
+      await evaluate(main, `window.electron.browser.command({id:'personal-home',action:'navigate',url:${JSON.stringify(first)}})`);
+      for (let n=0;n<80 && web.getURL()!==first;n++) await wait(25);
+      assert.equal(web.getURL(), first);
+      assert.equal(requests, 1, 'An explicit navigation must still load once');
+      await web.loadURL(url + '/search-redirect');
+      await wait(350);
+      assert.equal(web.getURL(), url + '/search?q=redirected');
+      assert.equal(requests, 2, 'A normal HTTP redirect must reach its destination once');
+      // The reload after asynchronous cookie cleanup belongs to the old page.
+      const cookies = web.session.cookies;
+      const descriptor = Object.getOwnPropertyDescriptor(cookies, 'get');
+      let completeCleanup;
+      Object.defineProperty(cookies, 'get', { configurable: true,
+        value: () => new Promise(resolve => { completeCleanup = () => resolve([]); }) });
+      try {
+        await evaluate(main, "window.electron.browser.command({id:'personal-home',action:'clear-cookies-reload'})");
+        for (let n=0;n<80 && !completeCleanup;n++) await wait(25);
+        assert(completeCleanup, 'Expected a pending cleanup');
+        await web.loadURL(url + '/search?q=next');
+        completeCleanup();
+        await wait(350);
+        assert.equal(requests, 3, 'Cleanup must not reload the next page');
+      } finally {
+        if (descriptor) Object.defineProperty(cookies, 'get', descriptor);
+        else delete cookies.get;
+      }
+      // A navigation typed while a restored tab is initializing takes priority.
+      let release;
+      delayTabInitialization = () => new Promise(resolve => { release = resolve; });
+      const starts = [];
+      server.on('request', req => { if (['/work','/typed','/messages'].includes(req.url)) starts.push(req.url); });
+      main.webContents.send('browser-tab-request', { action: 'select', id: 'work-home' });
+      for (let n=0;n<100 && !release;n++) await wait(40);
+      assert(release, 'Expected the new view to be waiting for initialization');
+      await evaluate(main, `window.electron.browser.command({id:'work-home',action:'navigate',url:${JSON.stringify(url+'/typed')}})`);
+      await wait(400);
+      release();
+      delayTabInitialization = undefined;
+      await wait(700);
+      console.log('Startup requests', starts);
+      assert.deepEqual(starts, ['/typed'], 'A late restore must not replay or replace a new navigation');
+      release = undefined;
+      delayTabInitialization = () => new Promise(resolve => { release = resolve; });
+      main.webContents.send('browser-tab-request', { action: 'select', id: 'personal-messages' });
+      for (let n=0;n<100 && !release;n++) await wait(40);
+      assert(release, 'Expected a pending restore to stop');
+      await evaluate(main, "window.electron.browser.command({id:'personal-messages',action:'stop'})");
+      await wait(100);
+      release();
+      delayTabInitialization = undefined;
+      await wait(500);
+      assert.deepEqual(starts, ['/typed'], 'Stop must cancel a pending restore');
+      console.log('PASS: delayed URL updates, explicit navigation, HTTP redirects, deferred reload, startup and Stop');
+      Object.values(windows).forEach(win => win.close()); server.close(); app.quit(); return;
+    }
     if(process.argv.includes('--folder-group-switch-only')) {
       main.show();main.focus();
       await evaluate(main, `window.resizeLoopErrors=[];window.addEventListener('error',e=>{if(e.message.includes('ResizeObserver'))window.resizeLoopErrors.push(e.message)});undefined`);
@@ -2642,7 +2772,15 @@ app
       await evaluate(main, `document.getElementById('page-tab-personal-home').click();undefined`);
       await wait(300);
       const web = views[0].webContents;
-      const windowCount = BrowserWindow.getAllWindows().length;
+      // The first favicon and hover create native helpers lazily. Count all
+      // other windows, including hidden popups and blank website children.
+      const popupWindowCount = () => BrowserWindow.getAllWindows().filter(win => {
+        const address = win.webContents.getURL();
+        if (!address.startsWith('data:text/html;charset=utf-8,')) return true;
+        if (win.webContents.session === require('electron').session.fromPartition('kudium-favicon-decoder')) return false;
+        return win.getParentWindow() !== main || !address.includes(encodeURIComponent('id="hint"'));
+      }).length;
+      const windowCount = popupWindowCount();
       let recoverySettingsWindowCreated = false;
       const storedTabs = () => evaluate(main, "JSON.parse(localStorage.getItem('user_apps'))");
       const before = await storedTabs();
@@ -2669,7 +2807,7 @@ app
       await wait(500);
       for(let attempt=0;attempt<10 && !(await storedTabs()).some(item=>item.url===url+'/popup-tab' && item.name==='Destination page identity' && item.icon);attempt++) await wait(100);
       assert((await storedTabs()).some(item => item.url === url + '/popup-tab' && item.sessionId === 'personal' && item.name==='Destination page identity' && item.icon), 'New page must resolve its own title and favicon');
-      assert.equal(BrowserWindow.getAllWindows().length, windowCount, 'Website must not create a popup window');
+      assert.equal(popupWindowCount(), windowCount, 'Website must not create a popup window');
       assert.equal(popupHits,1,'Adoption must not replay the child GET');
       const child = main.contentView.children.find(view=>view.webContents?.getURL()===`${url}/popup-tab`).webContents;
       assert.equal(child.session,web.session,'Child must retain the source session');
@@ -2683,9 +2821,11 @@ app
       const blank = main.contentView.children.find(view=>view.webContents?.getURL()==='about:blank').webContents;
       assert.equal(blank.getTitle(),'Script-written child','Adoption must not reset a script-written blank page');
       const runtime = async (contents, expression) => {
+        // The previous MCP action can still be releasing its connection.
+        for (let i=0;i<100 && contents.debugger.isAttached();i++) await wait(25);
         contents.debugger.attach('1.3');
         try { const result=await contents.debugger.sendCommand('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert(!result.exceptionDetails,JSON.stringify(result));return result.result.value; }
-        finally { contents.debugger.detach(); }
+        finally { if (!contents.isDestroyed()) contents.debugger.detach(); }
       };
       assert.equal(await runtime(blank,'opener.location.href'),`${url}/home`);
       const {Client}=require('@modelcontextprotocol/sdk/client/index.js');
@@ -2696,6 +2836,16 @@ app
       const agent=new Client({name:'native-opener-handoff',version:'1'},{capabilities:{}});
       await agent.connect(new StreamableHTTPClientTransport(new URL(connection.url),{requestInit:{headers:connection.headers}}));
       const decode = result=>{assert(!result.isError,JSON.stringify(result));return JSON.parse(result.content[0].text);};
+      const settledTool = async (client, tool) => {
+        let reply = decode(await client.callTool(tool));
+        if (!reply.pending || !reply.operationId) return reply;
+        for (let n=0;n<120 && reply.pending;n++) {
+          await wait(50);
+          reply = decode(await client.callTool({name:'get_operation',arguments:{operationId:reply.operationId}}));
+        }
+        assert.equal(reply.status,'completed',reply.error || 'Operation did not complete');
+        return reply.result;
+      };
       const listed=decode(await agent.callTool({name:'list_tabs',arguments:{}}));
       const blankTab=listed.find(tab=>tab.url==='about:blank'&&tab.title==='Script-written child');
       assert(blankTab && blankTab.openerTabId==='personal-home','MCP must expose the source tab for the adopted blank child');
@@ -2762,18 +2912,21 @@ app
             try {
               const observed=decode(await recoveryAgent.callTool({name:'read_page',arguments:{tabId:expiredTab.id}}));
               assert(observed.text.includes('Waiting'),'MCP must observe the restored tab using its original ID');
-              decode(await recoveryAgent.callTool({name:'close_tab',arguments:{tabId:expiredTab.id}}));
+              await settledTool(recoveryAgent,{name:'close_tab',arguments:{tabId:expiredTab.id}});
               recoverySettingsWindowCreated = !windows.settings;
               const archiveSettings = windows.settings || await create('settings',1080,800);
               archiveSettings.webContents.send('preferences-section','archive');await wait(250);
-              await evaluate(archiveSettings, `Array.from(document.querySelectorAll('.app-row')).find(row=>row.textContent.includes('${destination}')).querySelector('button').click();undefined`);
+              await evaluate(archiveSettings, `document.querySelectorAll('.archive-group-toggle[aria-expanded="false"]').forEach(button=>button.click());undefined`);
+              await wait(150);
+              await evaluate(archiveSettings, `Array.from(document.querySelectorAll('.archive-group .app-row')).find(row=>row.textContent.includes('${destination}')).querySelector('button:not([role=checkbox])').click();undefined`);
+              await wait(200);
               archiveSettings.hide();
               await evaluate(main, `document.getElementById('page-tab-${expiredTab.id}').click();undefined`);
               await wait(500);
               const second=(await storedTabs()).find(tab=>tab.id===expiredTab.id);
               assert(!second.archived && second.restorationId!==restoredTab.restorationId,'Repeated reopen must advance its restore generation');
               assert.equal(expiredChildHits,3);
-              decode(await recoveryAgent.callTool({name:'close_tab',arguments:{tabId:expiredTab.id}}));
+              await settledTool(recoveryAgent,{name:'close_tab',arguments:{tabId:expiredTab.id}});
             } finally {dialog.showMessageBox=savedApproval;await recoveryAgent.close();}
           }
 
@@ -2794,8 +2947,12 @@ app
       assert.equal(expiredChildHits, 3, 'Only explicit human restorations may reload the expired child');
       const restorationSource='src/components/View/Main/Main.tsx';
       const crypto=require('crypto');const ref='de2eae3bdf2f346d66dc91a6ef5aeda9581c0603';
-      const report={measuredAt:new Date().toISOString(),electron:process.versions.electron,platform:process.platform,arch:process.arch,method:'Actual Electron/production React renderer with held child adoption, timed native retirement, late IPC replay, keyboard reopen and subsequent Archive restore; disposable profile.',before:{baselineRef:ref,sourceSHA256:crypto.createHash('sha256').update(require('child_process').execFileSync('git',['show',ref+':'+restorationSource])).digest('hex'),observed:'The same test failed at restored WebContents lookup: restored metadata was active but actual browser-sync focus remained on a neighboring tab; destination native view was absent.'},after:{sourceSHA256:crypto.createHash('sha256').update(fs.readFileSync(restorationSource)).digest('hex'),keyboardRestoration:true,lateAcknowledgementPreservesRestoredView:true,archiveRestoration:true,originalTabIdPreserved:true,explicitLoads:expiredChildHits},limitations:['This is correctness/lifecycle evidence, not measured CPU/RAM or whole-app latency.','The broader opener/download workflow has its own final result; reaching this report alone does not prove later stages.']};
-      const reportPath='docs/benchmarks/opener-restoration.json';
+      // The archived pre-monorepo commit may not exist in a fresh clone.
+      const archivePath='docs/benchmarks/opener-restoration.json';
+      const baseline=JSON.parse(fs.readFileSync(archivePath,'utf8')).before;
+      assert.equal(baseline.baselineRef, ref);
+      const report={measuredAt:new Date().toISOString(),electron:process.versions.electron,platform:process.platform,arch:process.arch,method:'Actual Electron/production React renderer with held child adoption, timed native retirement, late IPC replay, keyboard reopen and subsequent Archive restore; disposable profile.',before:baseline,after:{sourceSHA256:crypto.createHash('sha256').update(fs.readFileSync(restorationSource)).digest('hex'),keyboardRestoration:true,lateAcknowledgementPreservesRestoredView:true,archiveRestoration:true,originalTabIdPreserved:true,explicitLoads:expiredChildHits},limitations:['This is correctness/lifecycle evidence, not measured CPU/RAM or whole-app latency.','The broader opener/download workflow has its own final result; reaching this report alone does not prove later stages.']};
+      const reportPath=process.env.KUDIUMBROWSER_SMOKE_OUTPUT ? path.join(out,'opener-restoration.json') : archivePath;
       if(fs.existsSync(reportPath)){const original=JSON.parse(fs.readFileSync(reportPath,'utf8'));original.confirmations=[...(original.confirmations||[]),report];fs.writeFileSync(reportPath,JSON.stringify(original,null,2)+'\n');}else fs.writeFileSync(reportPath,JSON.stringify(report,null,2)+'\n');
 
       const verifyEarlyDownload = async (retireBeforeAdoption = false) => {
@@ -2849,6 +3006,9 @@ app
             const restored=(await storedTabs()).find(tab=>tab.id===earlyTab.id);
             assert(!restored.archived && restored.restorationId,'Explicit restore must recover the original child identity');
           }
+          // Select the adopted tab so its file input has a visible viewport.
+          main.webContents.send('browser-tab-request', {action:'select',id:earlyTab.id});
+          await wait(350);
           const transferAgent = new Client({name:'early-child-download',version:'1'},{capabilities:{}});
           await transferAgent.connect(new StreamableHTTPClientTransport(new URL(connection.url),{requestInit:{headers:connection.headers}}));
           const savedApproval=dialog.showMessageBox;dialog.showMessageBox=async()=>({response:1});
@@ -2859,13 +3019,20 @@ app
             assert(artifact.available);assert.equal(artifact.file.path,record.path);
             assert((await transferAgent.callTool({name:'get_download',arguments:{tabId:'personal-home',downloadId:record.id}})).isError,'The opener must not inherit its child download ownership');
             const target = decode(await transferAgent.callTool({name:'find_element',arguments:{tabId:earlyTab.id,label:'Attach downloaded file'}}));
-            decode(await transferAgent.callTool({name:'upload_files',arguments:{tabId:earlyTab.id,elementId:target.elementId,snapshotId:target.snapshotId,paths:[artifact.file.path]}}));
+            // The loopback website initiated this download. Use the current
+            // managed upload API for the verified fixture instead of raw paths.
+            const staged = decode(await transferAgent.callTool({name:'stage_upload',arguments:{
+              uploadAction:'transfer', name:record.name,
+              sourceFile:{type:'base64', data:fs.readFileSync(record.path).toString('base64')}
+            }}));
+            assert(staged.ready && staged.uploadId);
+            decode(await transferAgent.callTool({name:'upload_files',arguments:{tabId:earlyTab.id,elementId:target.elementId,snapshotId:target.snapshotId,uploadIds:[staged.uploadId]}}));
             const page=main.contentView.children.find(view=>view.webContents?.getURL()===destination).webContents;
             if(retireBeforeAdoption) assert.notEqual(page.id,retiredContentsId,'Recovery must use a genuinely replacement renderer');
             assert.equal(await runtime(page,'document.querySelector("input").files[0].name'),record.name);
             assert.equal(earlyDownloadPageHits,retireBeforeAdoption ? 3 : 1,'Only explicit restoration may reload the child page');
             assert.equal(earlyFileHits,retireBeforeAdoption ? 2 : 1,'Restoring the fixture must not create a duplicate download');
-            decode(await transferAgent.callTool({name:'close_tab',arguments:{tabId:earlyTab.id}}));
+            await settledTool(transferAgent,{name:'close_tab',arguments:{tabId:earlyTab.id}});
           } finally {dialog.showMessageBox=savedApproval;await transferAgent.close();}
         } finally {
           downloadPreferences.updateBrowserPreferences({askDownloadLocation:originalAskLocation});
@@ -2896,6 +3063,9 @@ app
           const tabs=await storedTabs();const source=tabs.find(tab=>tab.id===id);
           assert(!(await runtime(web,'directDownload.closed')),'Direct download child must remain open');
           assert(source && !source.archived,'Direct attachment child must remain available for agent artifact lookup');
+          // The opener can be in the background after closing the previous child.
+          main.webContents.send('browser-tab-request', {action:'select', id});
+          await wait(350);
           const directAgent=new Client({name:'direct-attachment',version:'1'},{capabilities:{}});
           await directAgent.connect(new StreamableHTTPClientTransport(new URL(connection.url),{requestInit:{headers:connection.headers}}));
           const savedApproval=dialog.showMessageBox;dialog.showMessageBox=async()=>({response:1});
@@ -2907,7 +3077,7 @@ app
             assert(main.contentView.children.find(view=>view.webContents===directContents).getVisible(),'Direct download must not leave an endless initial-loading overlay');
             const blank=decode(await directAgent.callTool({name:'read_page',arguments:{tabId:id}}));
             assert(Array.isArray(blank.elements),'Direct download tab must retain an observable blank document');
-            decode(await directAgent.callTool({name:'close_tab',arguments:{tabId:id}}));
+            await settledTool(directAgent,{name:'close_tab',arguments:{tabId:id}});
             main.webContents.send('browser-shortcut','reopen-tab');await wait(500);
             const restoredSource=(await storedTabs()).find(tab=>tab.id===id);
             assert(!restoredSource.archived && restoredSource.restorationId && !restoredSource.openerTabId,'Direct-download restoration must retain its original identity without a stale opener');
@@ -2916,18 +3086,22 @@ app
             assert(Array.isArray(decode(await directAgent.callTool({name:'read_page',arguments:{tabId:id}})).elements),'Restored direct-response blank must be observable');
             assert(decode(await directAgent.callTool({name:'get_download',arguments:{tabId:id,downloadId:record.id}})).available,'Explicit direct-response restoration must retain its original artifact');
 
-            const navigated=decode(await directAgent.callTool({name:'navigate',arguments:{tabId:id,url:`${url}/nested-child`}}));
+            const navigated=await settledTool(directAgent,{name:'navigate',arguments:{tabId:id,url:`${url}/nested-child`}});
             assert.equal(navigated.url,`${url}/nested-child`,'Agent must continue navigation in the download tab');
             const followed=decode(await directAgent.callTool({name:'read_page',arguments:{tabId:id}}));
             assert(followed.elements.some(element=>element.label==='Nested value'));
             assert(decode(await directAgent.callTool({name:'get_download',arguments:{tabId:id,downloadId:record.id}})).available,'Artifact must retain ownership after follow-up navigation');
 
 
-            decode(await directAgent.callTool({name:'close_tab',arguments:{tabId:id}}));
+            await settledTool(directAgent,{name:'close_tab',arguments:{tabId:id}});
           } finally {dialog.showMessageBox=savedApproval;await directAgent.close();}
         } finally {app.setPath('downloads',originalDirectory);preferences.updateBrowserPreferences({askDownloadLocation:originalAsk});}
       };
       await verifyDirectDownload();
+      console.log('PASS: single child GET, preserved POST, delayed adoption, keyboard and archive restore, child downloads and follow-up navigation');
+      if (process.argv.includes('--child-navigation-only')) {
+        Object.values(windows).forEach(win => win.close()); server.close(); app.quit(); return;
+      }
       const verifyActiveDownloadRecovery = async (cancelRecovered = false) => {
         releaseActiveDownload=false;
         const destination=`${url}/active-download-child${cancelRecovered ? '?cancel=1' : ''}`;
@@ -2964,7 +3138,7 @@ app
               const final=decode(await agent.callTool({name:'list_downloads',arguments:{tabId:source.id}})).downloads.find(item=>item.id===record.id);
               assert(!final.active&&final.state==='cancelled','Cancellation must reach the actual manager state');
               assert(!decode(await agent.callTool({name:'get_download',arguments:{tabId:source.id,downloadId:record.id}})).available,'Cancelled partial download must not be exposed as a completed artifact');
-              decode(await agent.callTool({name:'close_tab',arguments:{tabId:source.id}}));
+              await settledTool(agent,{name:'close_tab',arguments:{tabId:source.id}});
               return;
             }
 
@@ -2991,7 +3165,7 @@ app
             for(let attempt=0;attempt<100&&downloads.getDownloadHistory().find(item=>item.id===record.id).state!=='completed';attempt++)await wait(50);
             const artifact=decode(await agent.callTool({name:'get_download',arguments:{tabId:source.id,downloadId:record.id}}));assert(artifact.available);assert.equal(fs.readFileSync(artifact.file.path,'utf8'),'x'.repeat(4096));
             assert.equal(activeDownloadPageHits,2,'Only explicit restoration may reload the source page');
-            decode(await agent.callTool({name:'close_tab',arguments:{tabId:source.id}}));
+            await settledTool(agent,{name:'close_tab',arguments:{tabId:source.id}});
           } finally {dialog.showMessageBox=savedApproval;await agent.close();}
         } finally {
           activeDownloadResponses.forEach(({response})=>{if(!response.destroyed)response.destroy();});
@@ -3042,7 +3216,7 @@ app
         assert.equal(await runtime(nested,'document.querySelector("input").value'),'Independent child');
       } finally {dialog.showMessageBox=savedApproval;await finalAgent.close();}
 
-      assert.equal(BrowserWindow.getAllWindows().length,windowCount + Number(recoverySettingsWindowCreated));
+      assert.equal(popupWindowCount(),windowCount + Number(recoverySettingsWindowCreated));
       console.log('PASS: native tab adoption, real opener messaging, script-written blank child, MCP handoff, POST preservation, child closure, pre-adoption self-close, timeout, late-acknowledgement refusal, explicit keyboard/Archive restoration, nested children, early download discovery/reattachment and pre-adoption closure/artifact recovery, direct attachment blank observation/navigation, active download recovery/pause/resume/cancellation/denial/sidebar Stop and AI handoff after root-source closure without native website windows');
       Object.values(windows).forEach(win=>win.close()); server.close(); app.quit(); return;
     }

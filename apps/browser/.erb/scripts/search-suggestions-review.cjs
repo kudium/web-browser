@@ -1,5 +1,5 @@
 // Address bar and command bar suggestions with real key presses and fake data.
-// Run from apps/browser: env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/search-suggestions-review.cjs
+// From apps/browser: node .erb/scripts/background-electron.cjs search-suggestions-review.cjs --command-only
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-search-suggestions-'));
@@ -36,13 +36,31 @@ app.whenReady().then(async () => {
   let states = 0, missed = 0;
   try {
     for (const width of [1280, 760, 360]) for (const theme of ['light', 'dark']) for (const view of ['page', 'header', 'sidebar', 'command']) {
+      if (process.argv.includes('--command-only') && view !== 'command') continue;
       const shot = async (name) => {
         // A sleeping or locked display draws no frames; behaviour is still checked.
         const image = await Promise.race([win.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png' }), pause(1500)]).catch(() => undefined);
         if (image) fs.writeFileSync(path.join(out, `${view}-${width}-${theme}-${name}.png`), Buffer.from(image.data, 'base64')); else missed++;
       };
-      win.setContentSize(width, 620); await win.loadFile(path.join(root, 'index.html'), { query: { theme, view } }); win.focus(); win.webContents.focus(); await pause(250);
+      win.setContentSize(width, view === 'command' && width === 360 ? 380 : 620); await win.loadFile(path.join(root, 'index.html'), { query: { theme, view } }); win.focus(); win.webContents.focus(); await pause(250);
       await run(`document.querySelector('[role=combobox]').focus()`);
+      if (view === 'command') {
+        // Sample every frame, including the gap before the delayed suggestions arrive.
+        await run(`(function sample() {
+          const dialog = document.querySelector('.command-dialog');
+          const box = dialog.getBoundingClientRect();
+          const input = dialog.querySelector('input').getBoundingClientRect();
+          const footer = dialog.querySelector('footer').getBoundingClientRect();
+          (window.positions ??= new Set()).add([box.top, box.height, input.top, footer.bottom].join(','));
+          window.frame = requestAnimationFrame(sample);
+        })()`);
+        await win.webContents.insertText('#missing-tag');
+        await pause(150);
+        assert.equal((await field()).rows.length, 0);
+        assert.equal(await run(`document.querySelector('.command-dialog [role=status]')?.textContent`), 'No matches found.');
+        await shot('empty');
+        await clear();
+      }
       await type('gith');
       let now = await field();
       assert.deepEqual([now.value, now.from, now.to], ['github.com', 4, 10], JSON.stringify(now));
@@ -69,6 +87,20 @@ app.whenReady().then(async () => {
       await clear(); await run('window.asked=[]'); await type('youtub'); now = await field();
       assert.equal(now.value, 'youtub'); assert(now.rows.some((row) => row.includes('youtube.com')), JSON.stringify(now.rows)); await shot('common');
       await clear(); await run('window.asked=[]'); await type('secret.example.com/a'); assert((await run('window.asked')).every(([text]) => !text.includes('.')), 'Addresses are not sent');
+      if (view === 'command') {
+        // The fixture keeps the dialog open when a command fails.
+        await clear();
+        await type('settings');
+        await run(`window.electron.browser.preferences = async () => { throw Error('Preferences unavailable') };
+          [...document.querySelectorAll('.command-result')].find(row => row.innerText.includes('Browser preferences')).click()`);
+        await pause(100);
+        assert(await run(`!!document.querySelector('.command-error')`));
+        await shot('error');
+        await clear();
+        assert(await run(`!document.querySelector('.command-error')`));
+        const positions = await run('cancelAnimationFrame(window.frame); [...window.positions]');
+        assert.equal(positions.length, 1, 'Dialog moved while typing: ' + JSON.stringify(positions));
+      }
       states++;
     }
     console.log(`PASS: ${states} layouts, ${missed} screenshots unavailable. Screenshots: ${out}`);

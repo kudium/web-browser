@@ -131,6 +131,46 @@ const views = new Map();
   assert.equal(listed.tools.find(tool=>tool.name==='drag_at').inputSchema.properties.path.maxItems,128);
   const guide=await client.readResource({uri:'kudiumbrowser://guide'});assert(guide.contents[0].text.includes('untrusted'));
   assert.equal(content(await client.callTool({name:'list_tabs',arguments:{}})).length,1);
+  if (process.argv.includes('--config-only')) {
+    const call = async (name, args) => {
+      const response = await client.callTool({name, arguments:args});
+      assert(!response.isError, response.content[0].text);
+      return content(response);
+    };
+    const reviewed = async (name, args) => {
+      const result = call(name, {...args, reason:'Test the temporary profile'});
+      const modal = await waitForReview();
+      assert(await modal.webContents.executeJavaScript(`document.body.innerText.includes('Change browser preferences?')`));
+      await modal.webContents.executeJavaScript(`document.querySelector('button[data-response="1"]').click()`);
+      return result;
+    };
+    async function waitForReview() {
+      for (let i = 0; i < 100; i++) {
+        const modal = host.getChildWindows().find(win => !win.isDestroyed());
+        if (modal && await modal.webContents.executeJavaScript(`!!document.querySelector('button[data-response="1"]')`)) return modal;
+        await sleep(40);
+      }
+      throw Error('Expected native settings review');
+    }
+    const schema = await call('get_config_schema', {category:'search'});
+    assert(schema.settings.searchEngines);
+    const initial = await call('get_config', {category:'search'});
+    const patch = {searchEngine:'google'};
+    const preview = await call('update_config', {patch, preview:true});
+    assert.equal(preview.before.searchEngine, initial.config.searchEngine);
+    assert.equal(host.getChildWindows().length, 0);
+    const change = await reviewed('update_config', {patch, expectedHash:preview.hash});
+    assert.equal((await call('get_config', {keys:['searchEngine']})).config.searchEngine, 'google');
+    const history = await call('get_config_history', {category:'search'});
+    assert.equal(history.entries[0].id, change.undoId);
+    await reviewed('update_config', {undoId:change.undoId});
+    assert.equal((await call('get_config', {category:'search'})).config.searchEngine, initial.config.searchEngine);
+    assert.deepEqual((await call('reset_config', {category:'search', preview:true})).keys, []);
+    await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+    console.log('PASS: MCP configuration discovery, preview, native review, persistence, history, undo and reset preview.');
+    app.exit(0);return;
+  }
   if(process.argv.includes('--file-project-only')) {
     await require('./ai-file-project-acceptance.cjs')({client,host,first,root,project:fileProject,actual:!!process.env.KUDIUM_TEST_PROJECT,views,content});
     await client.close();dispose();views.forEach(view=>view.webContents.close());host.destroy();site.close();

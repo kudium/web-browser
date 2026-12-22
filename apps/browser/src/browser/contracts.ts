@@ -116,6 +116,8 @@ export interface BrowserLayout {
   nativeOverlayToken?: number;
   panelOverlayToken?: number;
   apps: IApp[];
+  /** Addresses copied from live pages are snapshots, never navigation requests. */
+  observedURLTabIds?: string[];
   visible: {
     id: string;
     x: number;

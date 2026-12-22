@@ -71,11 +71,11 @@ export const AppManager = {
     AppManager.update('id', item.id, restored);
     return restored;
   },
-  update(id: keyof IApp, value: any, newApp: IApp) {
+  update(id: keyof IApp, value: any, newApp: IApp, options?: { observedURLTabId: string }) {
     const existingApps = AppManager.getAll();
     const index = AppManager.getIndex(id, value, existingApps);
     existingApps[index] = newApp;
-    AppManager.set(existingApps);
+    AppManager.set(existingApps, options);
   },
 
   getBy: (
@@ -250,7 +250,7 @@ export const AppManager = {
       );
     if (JSON.stringify(next) !== JSON.stringify(current)) AppManager.set(next);
   },
-  set(allTabs: IApp[], options?: { shared: boolean }) {
+  set(allTabs: IApp[], options?: { shared?: boolean; observedURLTabId?: string }) {
     // Synced and shared lists never contain quick tabs.
     if (!options?.shared) quickTabStore.replace(quick(allTabs));
     let dataList = saved(allTabs);
@@ -278,7 +278,7 @@ export const AppManager = {
     assertGroupChanges(previous, prepared);
     writeSavedList(
       STORAGE_KEY.USER_APPS,
-      assignGroupSlugs(options?.shared ? prepared : windowWorkspace.save(AppManager.getStored(), prepared))
+      assignGroupSlugs(options?.shared ? prepared : windowWorkspace.save(AppManager.getStored(), prepared, options?.observedURLTabId))
     );
     // On App Updated
     eventBus.dispatch(EVENT_KEY.APP_LIST_UPDATE);
