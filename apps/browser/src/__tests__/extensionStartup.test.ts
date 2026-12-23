@@ -157,7 +157,7 @@ test('the empty extension menu suggests Bitwarden without starting installation 
   const reader = fs.readFileSync as jest.Mock;
   const previous = reader.getMockImplementation();
   reader.mockReturnValue('[]');
-  const owner = {id: 3, webContents: {send: jest.fn()}} as any;
+  const owner = {id: 3, isDestroyed: () => false, webContents: {send: jest.fn()}} as any;
   const extensions = Object.assign(new EventEmitter(), {
     getAllExtensions: () => [], loadExtension: jest.fn(),
   });
