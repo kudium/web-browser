@@ -1,10 +1,11 @@
 jest.mock('../main/browserWindows', () => ({
-  getBrowserWindows: () => undefined,
+  getBrowserWindows: (owner: unknown) => owner === mockFocused ? { contains: (target: unknown) => target === mockFocused } : undefined,
 }));
 import MenuBuilder from '../main/menu';
 import { openLocalDocuments } from '../main/localDocuments';
 jest.mock('../main/localDocuments', () => ({openLocalDocuments:jest.fn(async()=>{})}));
 
+let mockFocused: unknown;
 const send = jest.fn();
 const create = jest.fn();
 
@@ -20,7 +21,7 @@ it('opens files from a lazy File menu action with the standard accelerator', () 
 const showPreferences = jest.fn();
 jest.mock('electron', () => ({
   app: {},
-  BrowserWindow: { getFocusedWindow: () => undefined },
+  BrowserWindow: { getFocusedWindow: () => mockFocused },
   Menu: {
     buildFromTemplate: jest.fn((template) => ({ template })),
     setApplicationMenu: jest.fn(),
@@ -156,4 +157,19 @@ test('hides browser interface inspection in production', () => {
   } finally {
     process.env.NODE_ENV = previous;
   }
+});
+
+test('resolves the current browser at click time, including a private window', () => {
+  const action = builder().action('Reload', 'reload');
+  const secondary = { ...window, webContents: { send: jest.fn() } };
+  mockFocused = secondary;
+  try {
+    (action.click as () => void)();
+    expect(secondary.webContents.send).toHaveBeenCalledWith('browser-shortcut', 'reload');
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    mockFocused = undefined;
+  }
+  (action.click as () => void)();
+  expect(send).toHaveBeenCalledWith('browser-shortcut', 'reload');
 });

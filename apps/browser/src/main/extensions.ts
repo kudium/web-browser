@@ -241,20 +241,30 @@ export function getExtensionProfiles() {
       Boolean(profile.owner)
   );
 }
+// A secondary window can use the toolbar only for its currently accessible profile.
+const secondaryProfiles = new WeakMap<WebContents, () => string | undefined>();
+export function registerExtensionWindow(owner: BrowserWindow, current: () => string | undefined) {
+  const contents = owner.webContents;
+  secondaryProfiles.set(contents, current);
+  owner.once('closed', () => secondaryProfiles.delete(contents));
+}
+function ownsProfile(owner: BrowserWindow, profile: Profile) {
+  return !owner.isDestroyed() && (owner === profile.owner ||
+    secondaryProfiles.get(owner.webContents)?.() === profile.id);
+}
 /** Only an owning workspace main frame may use cross-session toolbar APIs. */
 export function extensionRemoteAuthority(
   event: IpcMainInvokeEvent,
   target?: Session
 ) {
-  return (
-    !event.sender.isDestroyed() &&
-    event.senderFrame === event.sender.mainFrame &&
-    getExtensionProfiles().some(
-      (profile) =>
-        (!target || profile.session === target) &&
-        !profile.owner.isDestroyed() &&
-        profile.owner.webContents === event.sender
-    )
+  if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame)
+    return false;
+  const current = secondaryProfiles.get(event.sender)?.();
+  return getExtensionProfiles().some(
+    (profile) =>
+      (!target || profile.session === target) &&
+      !profile.owner.isDestroyed() &&
+      (profile.owner.webContents === event.sender || current === profile.id)
   );
 }
 Object.defineProperty(
@@ -614,12 +624,12 @@ export async function applyExtensions(
   }
   return profile.ready;
 }
-async function openStore(profile: Profile, destination?: string) {
+async function openStore(profile: Profile, owner: BrowserWindow, destination?: string) {
   if (destination && destination !== BITWARDEN_EXTENSION.url)
     throw new Error('Unknown extension recommendation');
   await profile.ready;
-  if (!profile.owner) return;
-  profile.owner.webContents.send('browser-tab-request', {
+  if (!profile.owner || owner.isDestroyed()) return;
+  owner.webContents.send('browser-tab-request', {
     action: 'store',
     profileId: profile.installTarget || profile.id,
     ...(destination && { url: destination }),
@@ -628,7 +638,7 @@ async function openStore(profile: Profile, destination?: string) {
 /** Open the installed vault in the owning profile's retained panel. */
 export function bitwardenPasskeyAction(owner: BrowserWindow, contents: WebContents) {
   const current = getExtensionProfiles().find(profile =>
-    profile.session === contents.session && profile.owner === owner);
+    profile.session === contents.session && ownsProfile(owner, profile));
   if (!current) return undefined;
   const allowed = () => {
     const item = read().find(item => item.id === BITWARDEN_EXTENSION.id);
@@ -640,7 +650,7 @@ export function bitwardenPasskeyAction(owner: BrowserWindow, contents: WebConten
   return {
     label: 'Open Bitwarden',
     open: async () => {
-      if (current.owner !== owner || contents.isDestroyed() ||
+      if (!ownsProfile(owner, current) || contents.isDestroyed() ||
           current.session !== contents.session) return;
       // Recheck installation and permission scope after the user's choice.
       const live = allowed() ? current.session.extensions.getExtension(BITWARDEN_EXTENSION.id) : undefined;
@@ -1088,7 +1098,8 @@ export async function installStoreExtension(
     !registered ||
     contents.isDestroyed() ||
     owner.isDestroyed() ||
-    profile?.owner !== owner ||
+    !profile?.owner ||
+    !ownsProfile(owner, profile) ||
     profile.session !== contents.session
   )
     throw new Error('This extension store tab is no longer available.');
@@ -1137,7 +1148,7 @@ export function extensionMenu(
     contents &&
       !contents.isDestroyed() &&
       store &&
-      profiles.get(store.profileId)?.owner === owner &&
+      getExtensionProfiles().some(profile => profile.id === store.profileId && ownsProfile(owner, profile)) &&
       storeExtensionId(contents.getURL())
   );
   const menu: MenuItemConstructorOptions[] = [
@@ -1145,7 +1156,7 @@ export function extensionMenu(
       label: 'Suggested: Bitwarden…',
       enabled: Boolean(current),
       click: () => {
-        if (current) change(() => openStore(current, BITWARDEN_EXTENSION.url), owner);
+        if (current) change(() => openStore(current, owner, BITWARDEN_EXTENSION.url), owner);
       },
     }, { type: 'separator' as const }] : []),
     ...(canInstall
@@ -1174,14 +1185,14 @@ export function extensionMenu(
       label: 'Chrome Web Store…',
       enabled: Boolean(current),
       click: () => {
-        if (current) change(() => openStore(current), owner);
+        if (current) change(() => openStore(current, owner), owner);
       },
     },
     {
       label: nativeMenuLabels.openStoreForGroup,
       submenu: getExtensionProfiles().map((profile) => ({
         label: profile.name,
-        click: () => change(() => openStore(profile), owner),
+        click: () => change(() => openStore(profile, owner), owner),
       })),
     },
     {

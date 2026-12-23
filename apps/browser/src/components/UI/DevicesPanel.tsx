@@ -3,8 +3,10 @@ import { DeviceList } from './DeviceList';
 import { PhonePreview } from './PhonePreview';
 import { PhoneSetup } from './PhoneSetup';
 import { useEffect, useState, useRef } from 'react';
-import { Button, Switch, Select } from '@radix-ui/themes';
+import { PanelPopoverContent } from './PanelDialog';
+import { Button, Switch, Select, Popover } from '@radix-ui/themes';
 import {
+  ChevronDown,
   Smartphone,
   X,
   RefreshCw,
@@ -169,9 +171,72 @@ function savedDevice() {
     return '';
   }
 }
+function LiveDevice({
+  phone,
+  select,
+  disabled,
+}: {
+  phone: Phone;
+  select: () => void;
+  disabled: boolean;
+}) {
+  const [frames] = useState(() => new DeviceFrames());
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const { frame, image } = await browser.devices({
+          action: 'session-frame',
+          id: phone.id,
+        });
+        if (live && (frame || image)) frames.show(frame ?? image!);
+        if (live && image) {
+          timer = setTimeout(read, 1000);
+          return;
+        }
+      } catch {
+        /* A focus change cancels the previous read. */
+      }
+      if (live) timer = setTimeout(read, 180);
+    };
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      frames.clear();
+    };
+  }, [phone.id, frames]);
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={select}
+      aria-label={'Focus ' + phone.name}
+      title={phone.name}
+    >
+      <img
+        ref={frames.attach}
+        alt=""
+        onLoad={frames.decoded}
+        onError={frames.decoded}
+      />
+      <span>{phone.name}</span>
+    </button>
+  );
+}
+const previewDuringInput = new Set<DeviceRequest['action']>([
+  'tap',
+  'swipe',
+  'scroll',
+  'home',
+  'app-switcher',
+  'keyboard',
+]);
 export function DevicesPanel() {
   const { state, error, setError } = useDevices(true);
-  const [setupHelp, showSetup] = useState(false);
+  const [setupHelp, showSetup] = useState<boolean>();
+  const [switchOpen, setSwitchOpen] = useState(false);
   const [target, setTarget] = useState<string>();
   const [remembered, remember] = useState(savedDevice);
   const restoreScan = useRef(false);
@@ -186,9 +251,14 @@ export function DevicesPanel() {
   };
   const [working, setWorking] = useState('');
   const [frames] = useState(() => new DeviceFrames());
+  const [fallbackId, setFallbackId] = useState<string>();
+  const [directId, setDirectId] = useState<string>();
   const [frameError, setFrameError] = useState('');
   const [capture, setCapture] = useState('');
   const [scanned, setScanned] = useState(false);
+  useEffect(() => {
+    if (state?.connected) setScanned(false);
+  }, [state?.connected]);
   const inFlight = useRef<DeviceRequest['action'] | undefined>(undefined);
   const followUp = useRef<
     | { request: Extract<DeviceRequest, { action: 'swipe' }>; time: number }
@@ -197,6 +267,14 @@ export function DevicesPanel() {
   const refresh = useRef<(() => void) | undefined>(undefined);
   const connected = state?.connected;
   const pending = state?.pending;
+  const expanded = setupHelp ?? !state?.phones.length;
+  useEffect(() => {
+    setCapture('');
+    setFrameError('');
+  }, [connected?.id]);
+  useEffect(() => {
+    setSwitchOpen(false);
+  }, [connected?.id, pending?.id]);
   const [rememberRequest, setRememberRequest] = useState<string>();
   useEffect(() => {
     if (state?.acting) refresh.current?.();
@@ -212,6 +290,7 @@ export function DevicesPanel() {
       'resume',
       'takeover',
       'disconnect',
+      'disconnect-all',
       'review',
     ].includes(request.action);
     const preview = refresh.current;
@@ -227,7 +306,9 @@ export function DevicesPanel() {
       }
       inFlight.current = request.action;
       setTarget(
-        request.action === 'boot' || request.action === 'connect'
+        request.action === 'boot' ||
+          request.action === 'connect' ||
+          request.action === 'switch'
           ? request.id
           : request.action === 'shutdown' && request.ids.length === 1
             ? request.ids[0]
@@ -236,10 +317,16 @@ export function DevicesPanel() {
       setWorking(request.action);
     }
     try {
-      const reply = await browser.devices(request);
+      const result = browser.devices({ focusedId: connected?.id, ...request });
+      if (
+        connected?.platform === 'ios' &&
+        previewDuringInput.has(request.action)
+      )
+        preview?.();
+      const reply = await result;
       if (request.action === 'scan') {
         setScanned(true);
-        if (reply.phones.length) showSetup(false);
+        if (reply.phones.length) showSetup(undefined);
       }
       if (request.action === 'capture' && reply.image) setCapture(reply.image);
       return !!preview && preview === refresh.current;
@@ -294,6 +381,9 @@ export function DevicesPanel() {
     }
     if (pending || capture) return;
     let live = true;
+    const ios = connected.platform === 'ios';
+    const canPreview = () =>
+      !inFlight.current || (ios && previewDuringInput.has(inFlight.current));
     let streaming = false;
     let reading = false;
     let urgent = false;
@@ -301,7 +391,7 @@ export function DevicesPanel() {
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       if (!live || reading) return;
-      if (!streaming && inFlight.current) {
+      if (!streaming && !canPreview()) {
         timer = setTimeout(tick, 80);
         return;
       }
@@ -309,14 +399,19 @@ export function DevicesPanel() {
       urgent = false;
       let failed = false;
       try {
-        const reply = await browser.devices({ action: 'frame' });
+        const reply = await browser.devices({
+          action: 'frame',
+          focusedId: connected.id,
+        });
         streaming = !!reply.streaming;
         if (
           live &&
-          (streaming || (!urgent && !inFlight.current)) &&
+          (streaming || (!urgent && canPreview())) &&
           (reply.frame || reply.image) &&
           reply.connected?.id === connected.id
         ) {
+          setFallbackId(ios && !streaming ? connected.id : undefined);
+          setDirectId(reply.directTouch ? connected.id : undefined);
           frames.show(reply.frame ?? reply.image!);
           setFrameError('');
         }
@@ -339,8 +434,12 @@ export function DevicesPanel() {
             : failed
               ? 850
               : performance.now() < activeUntil
-                ? 40
-                : 350;
+                ? ios
+                  ? 0
+                  : 40
+                : ios
+                  ? 120
+                  : 350;
           timer = setTimeout(tick, delay);
         }
       }
@@ -361,24 +460,96 @@ export function DevicesPanel() {
     };
   }, [connected?.id, pending?.id, capture]);
 
+  const selectDevice = (p: Phone) => {
+    if (!connected) return;
+    if (p.stopped) {
+      void command({ action: 'boot', id: p.id });
+      return;
+    }
+    setSwitchOpen(false);
+    choose(p);
+    void command({ action: 'switch', fromId: connected.id, id: p.id });
+  };
   return (
     <div className="phone-host">
       <section className="phone-panel" aria-label="Devices" inert={!!pending}>
         <div className="phone-bar">
           <div className="phone-identity">
-            <strong>
-              {connected?.name ||
-                (state?.prefs.enabled
-                  ? setupHelp
-                    ? 'Device setup'
-                    : 'Choose a device'
-                  : 'Phone access')}
-            </strong>
+            {connected && state ? (
+              <Popover.Root
+                open={switchOpen && !pending}
+                onOpenChange={setSwitchOpen}
+              >
+                <Popover.Trigger>
+                  <button
+                    className="device-switch"
+                    aria-label={
+                      'Switch device, current device ' + connected.name
+                    }
+                    title="Switch device"
+                    disabled={!!capture || !!working}
+                  >
+                    <strong>{connected.name}</strong>
+                    <ChevronDown size={14} aria-hidden />
+                  </button>
+                </Popover.Trigger>
+                <PanelPopoverContent
+                  sideOffset={24}
+                  collisionPadding={10}
+                  align="start"
+                  size="1"
+                  className="device-switch-menu"
+                  aria-label="Switch device"
+                >
+                  <DeviceList
+                    phones={state.phones}
+                    currentId={connected.id}
+                    background={state.background}
+                    busy={working}
+                    target={target}
+                    open={selectDevice}
+                  />
+                  {!!state.background?.length && (
+                    <Button
+                      variant="ghost"
+                      color="gray"
+                      size="1"
+                      onClick={() => {
+                        setSwitchOpen(false);
+                        void command({ action: 'disconnect-all' });
+                      }}
+                    >
+                      Disconnect all devices
+                    </Button>
+                  )}
+                </PanelPopoverContent>
+              </Popover.Root>
+            ) : (
+              <strong>
+                {state?.prefs.enabled ? 'Choose a device' : 'Phone access'}
+              </strong>
+            )}
             {connected && (
-              <span data-paused={state?.paused || undefined}>
+              <span
+                title={
+                  fallbackId === connected.id
+                    ? connected.kind === 'simulator'
+                      ? 'Using screenshots while simulator video is unavailable.'
+                      : 'Using screenshots. Connect by USB and allow Camera access for live video.'
+                    : directId === connected.id
+                      ? 'Direct touch via Expo Device Hub'
+                      : undefined
+                }
+                data-paused={state?.paused || undefined}
+              >
                 {state?.paused
                   ? 'AI paused'
-                  : state?.controller || 'You have control'}
+                  : working === 'switch'
+                    ? 'Opening device…'
+                    : state?.controller ||
+                      (fallbackId === connected.id
+                        ? 'Screenshot preview'
+                        : 'You have control')}
               </span>
             )}
           </div>
@@ -402,7 +573,7 @@ export function DevicesPanel() {
               />
             </>
           )}
-          {state?.prefs.enabled && !connected && !!state.phones.length && (
+          {state?.prefs.enabled && !connected && (
             <ChromeIconButton
               label="Refresh devices"
               icon={RefreshCw}
@@ -439,43 +610,58 @@ export function DevicesPanel() {
           <>
             {!connected ? (
               <>
-                {state.phones.length && !setupHelp ? (
-                  <DeviceList
-                    phones={state.phones}
-                    last={phone}
-                    busy={working}
-                    target={target}
-                    open={(p) => {
-                      if (!p.stopped) choose(p);
-                      void command({
-                        action: p.stopped ? 'boot' : 'connect',
-                        id: p.id,
-                      });
-                    }}
-                    stop={(ids) => void command({ action: 'shutdown', ids })}
-                    setup={() => showSetup(true)}
-                  />
-                ) : !scanned && !state.phones.length && !error ? (
+                {working === 'switch' ? (
                   <p className="phone-searching" role="status">
-                    Looking for devices…
+                    Switching devices…
                   </p>
                 ) : (
                   <>
-                    {setupHelp && !!state.phones.length && (
-                      <Button
-                        variant="soft"
-                        color="gray"
-                        size="1"
-                        onClick={() => showSetup(false)}
-                      >
-                        Back to devices
-                      </Button>
+                    {!!state.phones.length && (
+                      <DeviceList
+                        phones={state.phones}
+                        last={phone}
+                        busy={working}
+                        target={target}
+                        open={(p) => {
+                          if (!p.stopped) choose(p);
+                          void command({
+                            action: p.stopped ? 'boot' : 'connect',
+                            id: p.id,
+                          });
+                        }}
+                        stop={(ids) =>
+                          void command({ action: 'shutdown', ids })
+                        }
+                      />
                     )}
-                    <PhoneSetup
-                      scanned={scanned && !state.phones.length && !error}
-                      scanning={working === 'scan'}
-                      scan={() => void command({ action: 'scan' })}
-                    />
+                    {!scanned && !state.phones.length && !error ? (
+                      <p className="phone-searching" role="status">
+                        Looking for devices…
+                      </p>
+                    ) : (
+                      <div className="device-help">
+                        {!state.phones.length && !error && (
+                          <p className="phone-searching" role="status">
+                            {working === 'scan'
+                              ? 'Looking for devices…'
+                              : 'No devices found.'}
+                          </p>
+                        )}
+                        <button
+                          aria-expanded={expanded}
+                          onClick={() => showSetup(!expanded)}
+                        >
+                          <ChevronDown size={14} aria-hidden />
+                          Setup help
+                        </button>
+                        {expanded && (
+                          <PhoneSetup
+                            scanning={working === 'scan'}
+                            scan={() => void command({ action: 'scan' })}
+                          />
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </>
@@ -489,6 +675,23 @@ export function DevicesPanel() {
                   captured={!!capture}
                   stale={!!frameError}
                   pending={!!pending}
+                  onTouch={
+                    directId === connected.id && !state.controller && !working
+                      ? (phase, x, y) => {
+                          void browser
+                            .devices({
+                              action: 'touch',
+                              phase,
+                              x,
+                              y,
+                              focusedId: connected.id,
+                            })
+                            .catch((e) => {
+                              if (phase === 'begin') setError(message(e));
+                            });
+                        }
+                      : undefined
+                  }
                   onTap={(x, y) => command({ action: 'tap', x, y })}
                   onKey={async (input) => {
                     if ('key' in input && input.key === 'backspace') {
@@ -565,6 +768,22 @@ export function DevicesPanel() {
                     </>
                   )}
                 </PhonePreview>
+                {!!state.background?.length && (
+                  <div
+                    className="device-live"
+                    role="group"
+                    aria-label="Other connected devices"
+                  >
+                    {state.background.map((p) => (
+                      <LiveDevice
+                        key={p.id}
+                        phone={p}
+                        disabled={!!working || !!capture}
+                        select={() => selectDevice(p)}
+                      />
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </>

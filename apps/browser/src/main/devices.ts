@@ -10,6 +10,7 @@ import {
   canPower,
   deviceDefaults,
   deviceHelperVersion,
+  expoHubVersion,
   type DevicePreferences,
   type DeviceRequest,
 } from '../browser/devices';
@@ -156,16 +157,26 @@ export function registerDeviceWindow(
           throw Error('Could not open Xcode. Check your Applications folder.');
         return service.read(key);
       }
-      if (r.action === 'check-setup' || r.action === 'install-helper') {
+      if (
+        r.action === 'check-setup' ||
+        r.action === 'install-helper' ||
+        r.action === 'install-hub'
+      ) {
         service.checkSetup(key);
-        if (r.action === 'install-helper') {
+        const hub = r.action === 'install-hub';
+        if (r.action !== 'check-setup') {
           const { response } = await dialog.showMessageBox(entry.host, {
             type: 'question',
-            message: 'Install the device helper?',
-            detail:
-              'Kudium will use npm to install agent-device ' +
-              deviceHelperVersion +
-              ' in ~/.kudium/tools. Install scripts are disabled. This does not connect a phone.',
+            message: hub
+              ? 'Install Expo Device Hub?'
+              : 'Install the device helper?',
+            detail: hub
+              ? 'Install expo-device-hub ' +
+                expoHubVersion +
+                ' with npm in ~/.kudium/tools/hub. Kudium will start a private local server for each virtual device you open. Install scripts are disabled.'
+              : 'Kudium will use npm to install agent-device ' +
+                deviceHelperVersion +
+                ' in ~/.kudium/tools. Install scripts are disabled. This does not connect a phone.',
             buttons: ['Cancel', 'Install'],
             defaultId: 0,
             cancelId: 0,
@@ -173,8 +184,8 @@ export function registerDeviceWindow(
           if (response !== 1) return service.read(key);
           service.checkSetup(key);
         }
-        const setup = await (r.action === 'install-helper'
-          ? installDeviceHelper()
+        const setup = await (r.action !== 'check-setup'
+          ? installDeviceHelper(hub ? 'hub' : 'helper')
           : checkDeviceSetup());
         return { ...service.read(key), setup };
       }

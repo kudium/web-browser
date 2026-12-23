@@ -34,6 +34,7 @@ import type {
 export function registerAccountSync(
   trusted: (window: BrowserWindow) => boolean,
   main: (window: BrowserWindow) => boolean,
+  secondary: (window: BrowserWindow) => boolean = () => false,
 ) {
   let client: AccountSyncClient | undefined;
   const schedule = new AccountSyncScheduler();
@@ -113,12 +114,16 @@ export function registerAccountSync(
     'account-sync',
     async (event, action: AccountSyncAction, input: AccountSyncInput = {}) => {
       const owner = BrowserWindow.fromWebContents(event.sender);
-      if (
-        !owner ||
-        event.senderFrame !== event.sender.mainFrame ||
-        !trusted(owner)
-      )
+      if (!owner || owner.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame)
         throw new Error('Untrusted sync request.');
+      // Only the saved workspace publishes and applies snapshots. A secondary
+      // renderer may have just one group and must never replace the whole set.
+      if (secondary(owner)) {
+        if (action === 'network-restored') schedule.wake();
+        else if (action !== 'status') throw new Error('Open Sync Preferences to manage your account.');
+        return { ...get().status(), recoveryKey: undefined };
+      }
+      if (!trusted(owner)) throw new Error('Untrusted sync request.');
       if ((action === 'snapshot' || action === 'workspace-applied' || action === 'workspace-apply-failed') && !main(owner))
         throw new Error('Only the browser can publish its workspace.');
       if (

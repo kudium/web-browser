@@ -6,6 +6,8 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-hook-retention-'));
 app.setPath('userData', path.join(directory, 'profile'));
 const adapters = {
+  tabNavigationKeys: 'export const registerTabNavigationKeys=()=>()=>{};',
+  naturalVoice: 'export const naturalVoice=()=>{};',
   hookVisuals: 'export const hookPanelVisualStyle=()=>({}),onHookVisualsChanged=()=>()=>{};',
   hookTheme: 'export const getHookTheme=()=>({});',
   appTheme: 'export const onAppThemeChanged=()=>()=>{};',
@@ -16,7 +18,8 @@ const adapters = {
 const bundle = build({ stdin: { contents: `export * from './src/main/hookPanels'; export * from './src/main/sidebarPanels';`, resolveDir: process.cwd() },
   bundle: true, platform: 'node', external: ['electron'], outfile: path.join(directory, 'fixture.cjs'),
   plugins: [{ name: 'unrelated-adapters', setup(builder) {
-    builder.onResolve({ filter: /\/(hookVisuals|hookTheme|appTheme|shellContextMenu|windowNavigation|hookMarketplace)$/ }, args => {
+    builder.onResolve({ filter: /\/(tabNavigationKeys|naturalVoice|hookVisuals|hookTheme|appTheme|shellContextMenu|windowNavigation|hookMarketplace)$/ }, args => {
+      if (args.resolveDir !== path.resolve('src/main') || !args.path.startsWith('./')) return;
       const name = path.basename(args.path);
       return adapters[name] ? { path: name, namespace: 'fixture' } : undefined;
     });

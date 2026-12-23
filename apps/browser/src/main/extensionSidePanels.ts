@@ -68,8 +68,33 @@ interface Context {
     createTab(options: { url: string; windowId: number }): Promise<WebContents>;
     getActiveTabFromWindow(window: BrowserWindow): WebContents | undefined;
     tabToWindow: WeakMap<WebContents, BrowserWindow>;
+    windowToActiveTab: WeakMap<BrowserWindow, WebContents>;
+    tabDetailsCache: Map<number, { windowId?: number; active?: boolean }>;
     on(name: string, callback: (...args: any[]) => void): void;
   };
+}
+
+/** addTab ignores existing tabs and removeTab would close the live page. */
+export function moveExtensionTab(
+  api: ElectronChromeExtensions,
+  contents: WebContents,
+  owner: BrowserWindow,
+) {
+  const { store } = (api as unknown as { ctx: Context }).ctx;
+  const previous = store.tabToWindow.get(contents);
+  if (!previous || previous === owner || !store.tabs?.has(contents)) return;
+  if (store.windowToActiveTab.get(previous) === contents)
+    store.windowToActiveTab.delete(previous);
+  store.tabToWindow.set(contents, owner);
+  const details = store.tabDetailsCache.get(contents.id);
+  if (details) {
+    details.windowId = owner.id;
+    details.active = false;
+  }
+  store.windowDetailsCache.delete(previous.id);
+  store.windowDetailsCache.delete(owner.id);
+  if (owner.isFocused()) store.lastFocusedWindowId = owner.id;
+  store.addWindow(owner);
 }
 
 /** Resolve the active browser tab in the request's profile/window, not a stale callback tab. */
@@ -1025,7 +1050,23 @@ export function attachExtensionSidePanels(
     behaviors.delete(extension.id);
     refresh();
   });
-  ctx.store.on('active-tab-changed', refresh);
+  let pendingActiveUpdate = false;
+  ctx.store.on('active-tab-changed', () => {
+    refresh();
+    // The adapter clears every other tab's active flag after this event.
+    // Restore the active tab of each other window before the next IPC request.
+    if (pendingActiveUpdate || ctx.store.windows.size < 2) return;
+    pendingActiveUpdate = true;
+    queueMicrotask(() => {
+      pendingActiveUpdate = false;
+      for (const owner of ctx.store.windows) {
+        const tab = ctx.store.getActiveTabFromWindow(owner);
+        if (!tab || ctx.store.tabToWindow.get(tab) !== owner) continue;
+        const details = ctx.store.tabDetailsCache.get(tab.id);
+        if (details) details.active = true;
+      }
+    });
+  });
   ctx.store.on('window-added', refresh);
   // Full-page onboarding runs in a regular tab. Only trusted native input in
   // the active extension document counts for that extension and owning window.

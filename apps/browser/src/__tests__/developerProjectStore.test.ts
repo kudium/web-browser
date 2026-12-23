@@ -1,4 +1,5 @@
-import { createDeveloperProjectStore } from '../browser/developerProjectStore';
+import { windowWorkspace } from '../utils/windowWorkspace';
+import { createDeveloperProjectStore, developerProjectStore } from '../browser/developerProjectStore';
 
 const linked = { name: 'Example', path: '/example', available: true };
 it('shares project changes, watches once and ignores requests overtaken by linking', async () => {
@@ -52,4 +53,19 @@ it('refreshes only the active source whose Git catalog changed', async () => {
   await Promise.resolve();
   expect(load.mock.calls).toEqual([['one']]);
   offOne(); offTwo();
+});
+
+it('does not request linked workspace projects from private chat', async () => {
+  const state = jest.spyOn(windowWorkspace, 'state').mockReturnValue({
+    private: true, id: 1, kind: 'temporary', groupIds: [], tabs: [],
+    reservedIds: [], pendingTabs: [], parentGroups: {},
+  });
+  try {
+    await developerProjectStore.refresh('private');
+    expect(developerProjectStore.getSnapshot('private')).toEqual({
+      project: null, loading: false, error: undefined,
+    });
+  } finally {
+    state.mockRestore();
+  }
 });

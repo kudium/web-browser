@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'crypto';
 import { canPower } from '../browser/devices';
 import type {
+  Phone,
   DeviceState,
   DeviceRequest,
   DeviceReply,
@@ -35,7 +36,70 @@ function center(rect: unknown, viewport: Screen['viewport']) {
 type Actor = { id: string; name: string; external: boolean };
 const unavailable =
   'Open Devices in Panels and enable access in Preferences → Devices.';
+export class DevicePausedError extends Error {
+  result() {
+    return {
+      ok: false,
+      paused: true,
+      reason: 'device_control_paused',
+      message: this.message,
+      guidance:
+        'Explain the pause and how to resume. Wait for the user. Do not retry, reconnect, suggest changing permissions or assume an interrupted action completed. After resuming, check the current screen first.',
+    };
+  }
+  constructor() {
+    super(
+      'AI control is paused. Click Resume AI requests (▶) next to the device name in Devices, then tell me to continue.',
+    );
+  }
+}
 export class DeviceManager {
+  private touch?: {
+    x: number;
+    y: number;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  private endTouch() {
+    if (!this.touch) return;
+    const { x, y, timer } = this.touch;
+    this.touch = undefined;
+    clearTimeout(timer);
+    try {
+      this.bridge.touch?.('end', x, y);
+    } catch {
+      /* The socket already closed. */
+    }
+  }
+  private switching = false;
+  private background = new Map<
+    string,
+    { phone: Phone; bridge: DeviceBridge }
+  >();
+  private prune(phones: Phone[]) {
+    for (const [key, session] of this.background) {
+      if (phones.some((p) => p.id === key && !p.stopped)) continue;
+      this.background.delete(key);
+      void session.bridge.close();
+    }
+  }
+  private focus(phone: Phone, bridge: DeviceBridge) {
+    this.background.delete(phone.id);
+    bridge.replayVideo?.();
+    this.bridge = bridge;
+    this.state.connected = phone;
+    this.misses = 0;
+    this.monitorConnection();
+    this.notify();
+  }
+  private closeFocused() {
+    const next = this.background.values().next().value;
+    if (!next) return this.disconnect();
+    const old = this.bridge;
+    this.cancel(!!(this.state.paused || this.actor || this.busy));
+    old.stopVideo?.();
+    this.focus(next.phone, next.bridge);
+    return this.serialize(() => old.close());
+  }
   state: DeviceState;
   private owner?: number;
   private actor?: string;
@@ -44,7 +108,6 @@ export class DeviceManager {
   private readonly appGrants = new Set<string>();
   private busy = false;
   private preview?: AbortController;
-  private warmAfterPreview = false;
   private queue: Promise<unknown> = Promise.resolve();
   private snapshot?: {
     tree: Awaited<ReturnType<DeviceBridge['tree']>>;
@@ -63,11 +126,14 @@ export class DeviceManager {
       const signal = this.stop.signal;
       try {
         const phones = await this.bridge.list(signal);
-        if (
-          !signal.aborted &&
-          !phones.some((p) => !p.stopped && p.id === connected.id)
-        )
-          this.disconnect();
+        if (!signal.aborted) {
+          this.prune(phones);
+          const changed = !isDeepStrictEqual(phones, this.state.phones);
+          this.state.phones = phones;
+          if (!phones.some((p) => !p.stopped && p.id === connected.id))
+            void this.closeFocused();
+          else if (changed) this.notify();
+        }
       } catch {
         if (!signal.aborted) this.disconnect();
       }
@@ -96,12 +162,13 @@ export class DeviceManager {
   }
   checkSetup(id: number) {
     this.check(id, this.stop.signal);
-    if (this.state.connected || this.state.pending)
+    if (this.switching || this.state.connected || this.state.pending)
       throw Error('Finish the current device session first.');
   }
   private cancel(paused: boolean) {
+    this.endTouch();
     this.appGrants.clear();
-    this.stop.abort();
+    this.stop.abort(paused ? new DevicePausedError() : undefined);
     this.stop = new AbortController();
     this.snapshot = undefined;
     this.actor = undefined;
@@ -113,13 +180,20 @@ export class DeviceManager {
   }
   disconnect() {
     this.bridge.stopVideo?.();
-    this.warmAfterPreview = false;
     this.cancel(false);
     clearTimeout(this.monitor);
     this.state.connected = undefined;
     this.state.phones = [];
+    const bridges = [
+      this.bridge,
+      ...Array.from(this.background.values(), (s) => s.bridge),
+    ];
+    this.background.clear();
+    this.bridge.forgetTargets?.();
     this.misses = 0;
-    const done = this.serialize(() => this.bridge.close());
+    const done = this.serialize(async () => {
+      await Promise.all(bridges.map((b) => b.close()));
+    });
     this.notify();
     return done;
   }
@@ -140,16 +214,20 @@ export class DeviceManager {
         phones: [],
         error: this.owner ? 'Devices is open in another window.' : undefined,
       };
-    return { ...this.state };
+    return {
+      ...this.state,
+      background: Array.from(this.background.values(), (s) => s.phone),
+    };
   }
   private async scan(signal: AbortSignal) {
     const phones = await this.bridge.list(signal);
     signal.throwIfAborted();
+    this.prune(phones);
     if (
       this.state.connected &&
       !phones.some((p) => p.id === this.state.connected?.id)
     ) {
-      this.disconnect();
+      void this.closeFocused();
       throw Error('Phone disconnected.');
     }
     this.state.phones = phones;
@@ -167,9 +245,22 @@ export class DeviceManager {
       await this.bridge.close();
       throw error;
     }
-    this.state.connected = phone;
-    this.monitorConnection();
-    this.notify();
+    this.focus(phone, this.bridge);
+  }
+  private async openManual(id: string, signal: AbortSignal) {
+    await this.connect(id, signal);
+    this.warmControls(signal);
+  }
+  private warmControls(signal: AbortSignal) {
+    // Start the configured runner alongside USB video. Manual connections
+    // only. Neither a delayed first frame nor a screenshot blocks startup.
+    if (
+      this.state.connected?.platform === 'ios' &&
+      this.state.connected.kind !== 'simulator'
+    )
+      void this.bridge.prepareControls?.(signal).catch(() => {
+        // The next explicit action surfaces any setup failure.
+      });
   }
   async request(id: number, r: DeviceRequest): Promise<DeviceReply> {
     if (r.action === 'show') {
@@ -180,10 +271,63 @@ export class DeviceManager {
     } else if (r.action === 'hide') this.hide(id);
     else if (r.action !== 'state') {
       this.check(id, this.stop.signal);
+      if (r.focusedId !== undefined && r.focusedId !== this.state.connected?.id)
+        throw Error('The selected device changed.');
+      if (
+        this.switching &&
+        ![
+          'frame',
+          'session-frame',
+          'disconnect-all',
+          'pause',
+          'takeover',
+        ].includes(r.action)
+      ) {
+        throw Error('Wait for the device switch to finish.');
+      }
+      if (r.action === 'touch') {
+        if (
+          !this.bridge.touch ||
+          !r.focusedId ||
+          this.busy ||
+          this.actor ||
+          this.state.pending ||
+          !['begin', 'move', 'end'].includes(r.phase) ||
+          ![r.x, r.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) ||
+          (r.phase === 'begin') === !!this.touch
+        )
+          throw Error('Wait for the current gesture to finish.');
+        this.bridge.touch(r.phase, r.x, r.y);
+        clearTimeout(this.touch?.timer);
+        this.touch =
+          r.phase === 'end'
+            ? undefined
+            : {
+                x: r.x,
+                y: r.y,
+                timer: setTimeout(() => this.endTouch(), 3000),
+              };
+        return this.read(id);
+      }
+      if (r.action === 'session-frame') {
+        const session = this.background.get(r.id);
+        if (!session || this.state.pending) return this.read(id);
+        const signal = this.stop.signal;
+        const frame = await session.bridge.videoFrame?.(signal);
+        this.check(id, signal);
+        if (this.background.get(r.id) !== session || this.state.pending)
+          return this.read(id);
+        const image = frame ? undefined : await session.bridge.frame(signal);
+        this.check(id, signal);
+        if (this.background.get(r.id) !== session || this.state.pending)
+          return this.read(id);
+        return { ...this.read(id), frame, image };
+      }
       if (r.action === 'review') {
         if (this.state.pending?.id === r.id)
           this.answer?.(r.allow === true, r.remember === true);
-      } else if (r.action === 'disconnect') this.disconnect();
+      } else if (r.action === 'disconnect-all') this.disconnect();
+      else if (r.action === 'disconnect') void this.closeFocused();
       else if (
         r.action === 'pause' ||
         r.action === 'takeover' ||
@@ -222,8 +366,40 @@ export class DeviceManager {
             this.check(id, signal);
             if (this.state.pending || !this.state.connected)
               return this.read(id);
-            if (image)
-              return { ...this.read(id), frame: image, streaming: true };
+            if (image) {
+              this.misses = 0;
+              return {
+                ...this.read(id),
+                frame: image,
+                streaming: true,
+                directTouch: this.bridge.directTouch,
+              };
+            }
+          }
+        }
+        if (frame && this.switching) return this.read(id);
+        // iOS screenshot fallback is local-only and has a separate worker.
+        // A slow XCTest command must not block the latest visible screen.
+        if (
+          frame &&
+          this.state.connected?.platform === 'ios' &&
+          this.bridge.previewFrame &&
+          (!this.busy || this.state.acting)
+        ) {
+          const preview = (this.preview = new AbortController());
+          const signal = AbortSignal.any([this.stop.signal, preview.signal]);
+          try {
+            const bytes = await this.bridge.previewFrame(signal);
+            this.check(id, signal);
+            if (this.state.pending) return this.read(id);
+            this.misses = 0;
+            return { ...this.read(id), frame: bytes };
+          } catch (error) {
+            if (signal.aborted || this.busy) return this.read(id);
+            if (++this.misses >= 2) void this.closeFocused();
+            throw error;
+          } finally {
+            if (this.preview === preview) this.preview = undefined;
           }
         }
         // Fallback previews may run alongside a CLI action. Never race an
@@ -243,6 +419,61 @@ export class DeviceManager {
             if (this.preview === preview) this.preview = undefined;
           }
         }
+        if (r.action === 'switch') {
+          if (
+            !this.state.connected ||
+            this.state.connected.id !== r.fromId ||
+            r.id === r.fromId ||
+            this.state.pending ||
+            !this.state.phones.some((p) => p.id === r.id && !p.stopped)
+          )
+            throw Error('Choose another available device.');
+          const previous = { phone: this.state.connected, bridge: this.bridge };
+          this.switching = true;
+          this.cancel(!!(this.state.paused || this.actor || this.busy));
+          clearTimeout(this.monitor);
+          this.notify();
+          const signal = this.stop.signal;
+          try {
+            await this.serialize(async () => {
+              this.check(id, signal);
+              const running = this.background.get(r.id);
+              if (running) {
+                previous.bridge.replayVideo?.();
+                this.background.set(previous.phone.id, previous);
+                this.focus(running.phone, running.bridge);
+                return;
+              }
+              const next = this.bridge.fork?.();
+              if (!next)
+                throw Error('Additional device sessions are unavailable.');
+              try {
+                const phones = await next.list(signal);
+                this.check(id, signal);
+                const phone = phones.find((p) => p.id === r.id && !p.stopped);
+                if (!phone) throw Error('Refresh the device list.');
+                await next.open(phone, signal);
+                this.check(id, signal);
+                this.state.phones = phones;
+                previous.bridge.replayVideo?.();
+                this.background.set(previous.phone.id, previous);
+                this.prune(phones);
+                this.focus(phone, next);
+                this.warmControls(signal);
+              } catch (error) {
+                await next.close();
+                throw error;
+              }
+            });
+          } finally {
+            this.switching = false;
+            this.monitorConnection();
+            this.notify();
+          }
+          return this.read(id);
+        }
+        if (!frame && this.touch)
+          throw Error('Finish the current gesture first.');
         if (r.action === 'capture') this.bridge.stopVideo?.();
         if (!frame) this.preview?.abort();
         if (!frame && (this.actor || this.busy)) {
@@ -260,8 +491,9 @@ export class DeviceManager {
             return;
           }
           if (r.action === 'boot' || r.action === 'shutdown') {
-            this.checkSetup(id);
             const start = r.action === 'boot';
+            const independent = start && !!this.state.connected;
+            if (!independent || this.state.pending) this.checkSetup(id);
             const ids = r.action === 'shutdown' ? r.ids : [r.id];
             if (
               !this.bridge.power ||
@@ -275,26 +507,26 @@ export class DeviceManager {
               )
             )
               throw Error('Select an available virtual device.');
+            const launcher = independent ? this.bridge.fork?.() : this.bridge;
+            if (!launcher?.power) throw Error('Device startup is unavailable.');
             try {
               for (const key of ids) {
                 // Re-resolve opaque IDs just before each action. Emulator ports can be reused.
-                const devices = await this.bridge.list(signal);
+                const devices = await launcher.list(signal);
                 this.check(id, signal);
-                this.checkSetup(id);
+                if (!independent || this.state.pending) this.checkSetup(id);
                 if (!devices.some((p) => p.id === key && canPower(p, start)))
                   throw Error('Device status changed. Refresh and try again.');
-                await this.bridge.power(key, start, signal);
+                await launcher.power(key, start, signal);
               }
             } finally {
+              if (independent) await launcher.close();
               if (!signal.aborted) await this.scan(signal);
             }
             return;
           }
           if (r.action === 'connect') {
-            await this.connect(r.id, signal);
-            this.warmAfterPreview =
-              this.state.connected?.platform === 'ios' &&
-              this.state.connected.kind !== 'simulator';
+            await this.openManual(r.id, signal);
             return;
           }
           if (!this.state.connected) throw Error('Connect a phone.');
@@ -306,19 +538,12 @@ export class DeviceManager {
               );
               if (preview?.signal.aborted) return;
               this.check(id, signal);
-              if (preview && this.warmAfterPreview) {
-                // Only a manual connection warms the configured iPhone runner.
-                // Let the first image through before paying XCTest startup cost.
-                this.warmAfterPreview = false;
-                void this.bridge.prepareControls?.(signal).catch(() => {
-                  // The next explicit action retries and surfaces any error.
-                });
-              }
               this.misses = 0;
               return data;
             } catch (error) {
               if (preview?.signal.aborted) return;
-              if (!signal.aborted && ++this.misses >= 2) this.disconnect();
+              if (!signal.aborted && ++this.misses >= 2)
+                void this.closeFocused();
               throw error;
             }
           }
@@ -458,15 +683,18 @@ export class DeviceManager {
     } else if (name !== 'list_devices' && name !== 'disconnect_device') {
       permissions.push(prefs.interact);
     }
-    if (this.state.paused || permissions.includes('deny'))
+    if (this.state.paused) throw new DevicePausedError();
+    if (this.switching)
+      throw Error('The user is switching devices. Wait for them to finish.');
+    if (permissions.includes('deny'))
       throw Error('This device action is disabled.');
     const automatic = permissions.every((value) => value === 'allow');
-    if (this.busy || (this.actor && this.actor !== actor.id))
+    if (this.touch || this.busy || (this.actor && this.actor !== actor.id))
       throw Error('Another controller is using Devices.');
     if (name === 'disconnect_device') {
       if (this.actor !== actor.id)
         throw Error('Only the current controller can disconnect.');
-      await this.disconnect();
+      await this.closeFocused();
       return { disconnected: true };
     }
     const who = actor.external
@@ -555,14 +783,17 @@ export class DeviceManager {
                 name: p.name,
                 platform: p.platform,
                 kind: p.kind ?? 'device',
-                connected: connected?.id === p.id,
+                connected: connected?.id === p.id || this.background.has(p.id),
+                focused: connected?.id === p.id,
               })),
           };
         }
         if (name === 'connect_device') {
           const phone = this.state.phones.find((p) => p.id === args.deviceId);
           if (!phone || phone.stopped || connected)
-            throw Error('List devices first. Only one phone may be connected.');
+            throw Error(
+              'Ask the user to select the device in Devices before controlling it.',
+            );
           await ask(
             'Connect to ' +
               phone.name +
@@ -574,7 +805,9 @@ export class DeviceManager {
           check();
         } else {
           if (!connected || args.deviceId !== connected.id)
-            throw Error('Select the connected deviceId from list_devices.');
+            throw Error(
+              'Use the focused deviceId from list_devices. Ask the user to focus the requested device in Devices.',
+            );
           const tree = async () => {
             check();
             const result = await this.bridge.tree(signal);
@@ -732,6 +965,9 @@ export class DeviceManager {
         }
         return { completed: true };
       });
+    } catch (error) {
+      if (signal.reason instanceof DevicePausedError) throw signal.reason;
+      throw error;
     } finally {
       this.state.acting = false;
       this.busy = false;

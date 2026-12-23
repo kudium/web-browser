@@ -55,7 +55,9 @@ export function readAIPage(
       contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
-      node.textContent ||
+      node.getAttribute('aria-placeholder') ||
+      node.getAttribute('data-placeholder') ||
+      ((node as HTMLElement).isContentEditable ? node.getAttribute('title') || 'Editable text' : node.textContent) ||
       node.getAttribute('title') ||
       ''
     )
@@ -65,6 +67,8 @@ export function readAIPage(
   };
 
   const roleFor = (node: Element) => {
+    if ((node as HTMLElement).isContentEditable && !node.parentElement?.isContentEditable)
+      return 'textbox';
     const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0];
     if (explicit) return explicit;
     if (node instanceof HTMLButtonElement) return 'button';
@@ -99,6 +103,8 @@ export function readAIPage(
       node instanceof HTMLSelectElement
     )
       return node.value;
+    if (node instanceof HTMLElement && node.isContentEditable && !node.parentElement?.isContentEditable)
+      return (node.innerText ?? node.textContent ?? '').replace(/^\n$/, '');
     if (node.getAttribute('role') === 'combobox') return node.getAttribute('aria-valuetext') || (node.textContent || '').replace(/\s+/g,' ').trim();
     return undefined;
   };
@@ -109,6 +115,8 @@ export function readAIPage(
         'aria-label',
         'aria-labelledby',
         'contenteditable',
+        'aria-placeholder',
+        'data-placeholder',
         'placeholder',
         'type',
         'href',
@@ -141,6 +149,17 @@ export function readAIPage(
           ]
         : undefined,
     ]);
+  // Some composers mount the input only on pointer-down. Expose the
+  // prompt separately so an explicit click can open it before typing.
+  const editorPrompt = (node: Element) => {
+    if (node.tagName !== 'SPAN') return false;
+    const next = node.nextElementSibling;
+    if (!next?.matches('button:disabled,button[aria-disabled="true"]')) return false;
+    if (node.closest('button,a,[role="button"],[contenteditable]')) return false;
+    const action = labelFor(next).toLowerCase();
+    const prompt = labelFor(node).toLowerCase();
+    return !!action && prompt !== action && prompt.includes(action);
+  };
   const nodes: Element[] = [];
   let visitedNodes = 0;
   const collect = (root: Document | ShadowRoot) => {
@@ -150,12 +169,12 @@ export function readAIPage(
       visitedNodes += 1;
       const ancestor = node.parentElement?.closest('a,button,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"]');
       if (
-        (wantedNode || !ancestor || labelFor(ancestor) !== labelFor(node)) &&
+        (wantedNode || (node as HTMLElement).isContentEditable || !ancestor || labelFor(ancestor) !== labelFor(node)) &&
         (!wantedLabel || wantedRole || !['listbox','menu','grid','region'].includes(roleFor(node)) || !Array.from(node.children).some(child=>labelFor(child)===wantedLabel)) &&
         (!['HTML', 'BODY'].includes(node.tagName)) &&
         !(node instanceof HTMLLabelElement && node.control) &&
-        (node === wantedNode || node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[role="link"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"],[aria-haspopup],[onclick],[contenteditable],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
+        (node === wantedNode || editorPrompt(node) || node.matches(
+          'a,button,input,textarea,select,canvas,[role="button"],[role="link"],[role="option"],[role="menuitem"],[role="combobox"],[role="checkbox"],[aria-haspopup],[onclick],[role="textbox"],[contenteditable]:not([contenteditable="false"]),[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
         ) || (getComputedStyle(node).cursor === 'pointer' && !!labelFor(node) && !Array.from(node.children).some(child => labelFor(child) === labelFor(node!))) || (!!wantedLabel && labelFor(node) === wantedLabel &&
           !['HTML', 'BODY'].includes(node.tagName) &&
           !Array.from(node.children).some(child => labelFor(child) === wantedLabel))) &&
@@ -171,6 +190,45 @@ export function readAIPage(
     }
   };
   collect(document);
+  const limited = nodes.length === 250 || visitedNodes === 50000;
+  if (limited && !wantedNode && !wantedLabel && !wantedRole) {
+    // A dialog can be mounted after an entire feed. Reserve a small part
+    // of the snapshot for its controls without resuming the tree walk.
+    const priority = new Set<Element>();
+    const editor = 'textarea,input:not([type]),input:is([type="text"],[type="search"],[type="email"],[type="url"],[type="tel"]),[role="textbox"],[contenteditable]:not([contenteditable="false"])';
+    const keep = (node: Element, focused = false) => {
+      if (node.closest('[hidden],[inert],[aria-hidden="true"]')) return;
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height || getComputedStyle(node).visibility !== 'visible') return;
+      if (focused || (rect.bottom > 0 && rect.right > 0 &&
+          rect.top < innerHeight && rect.left < innerWidth)) priority.add(node);
+    };
+    let focused = document.activeElement;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('input,textarea')))
+      keep(focused, true);
+    const include = (root: Document | Element, selector: string, limit: number) => {
+      const candidates = root.querySelectorAll(selector);
+      for (let i = 0; i < Math.min(candidates.length, 64) && priority.size < limit; i += 1)
+        keep(candidates[i]);
+    };
+    const dialogs = document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"]');
+    for (let i = dialogs.length - 1; i >= Math.max(0, dialogs.length - 4); i -= 1) {
+      include(dialogs[i], editor, 12);
+      include(dialogs[i], 'button,[role="button"]', 20);
+    }
+    include(document, editor, 24);
+    let slot = 249;
+    for (const control of priority) {
+      if (nodes.includes(control)) continue;
+      if (nodes.length < 250) nodes.push(control);
+      else {
+        while (priority.has(nodes[slot])) slot -= 1;
+        nodes[slot--] = control;
+      }
+    }
+  }
+  const values = nodes.map(valueFor);
   const snapshotId =
     window.crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const bounds = nodes.map((node) => {
@@ -184,6 +242,7 @@ export function readAIPage(
     createdAt: Date.now(),
     entries: nodes.map((node, index) => ({
       node,
+      editorPrompt: editorPrompt(node),
       uploadOnly: allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file',
       signature: signature(node),
       optionReceipts:
@@ -217,6 +276,9 @@ export function readAIPage(
     url: window.location.href,
     title: document.title,
     viewport: { width: window.innerWidth, height: window.innerHeight },
+    ...(limited && { elementGuidance:
+      (nodes.length === 250 ? 'The 250-control limit was reached.' : 'The page traversal limit was reached.') +
+      ' Controls may be missing. Use find_element with role textbox and the exact label or a unique CSS selector. Use the returned elementId and snapshotId together.' }),
     text: pageText.slice(0, maxText),
     coverage: {
       visitedNodes,
@@ -232,10 +294,12 @@ export function readAIPage(
       bounds: bounds[index],
       label: labelFor(node),
       role: roleFor(node),
+      ...(editorPrompt(node) && { opensEditor: true }),
+      ...((node as HTMLElement).isContentEditable && !node.parentElement?.isContentEditable && { contentEditable: true }),
       ...(node.hasAttribute('aria-expanded') ? {expanded:node.getAttribute('aria-expanded')==='true'} : {}),
       ...(node.hasAttribute('aria-selected') ? {selected:node.getAttribute('aria-selected')==='true'} : {}),
-      value: valueFor(node)?.slice(0, 1000),
-      valueTruncated: (valueFor(node)?.length || 0) > 1000,
+      value: values[index]?.slice(0, 1000),
+      valueTruncated: (values[index]?.length || 0) > 1000,
       checked:
         node instanceof HTMLInputElement &&
         ['checkbox', 'radio'].includes(node.type)
@@ -316,7 +380,9 @@ export function findAIElement(label: string) {
       contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
-      node.textContent ||
+      node.getAttribute('aria-placeholder') ||
+      node.getAttribute('data-placeholder') ||
+      ((node as HTMLElement).isContentEditable ? node.getAttribute('title') || 'Editable text' : node.textContent) ||
       node.getAttribute('title') ||
       ''
     )
@@ -333,7 +399,7 @@ export function findAIElement(label: string) {
         (!ancestor || labelFor(ancestor) !== labelFor(node)) &&
         (!node.matches('[role="listbox"],[role="menu"],[role="grid"],[role="region"]') || !Array.from(node.children).some(child=>labelFor(child)===label)) &&
         (node.matches(
-          'a,button,input,textarea,select,canvas,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
+          'a,button,input,textarea,select,canvas,[role="button"],[role="option"],[role="menuitem"],[role="combobox"],[role="textbox"],[contenteditable]:not([contenteditable="false"]),[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
         ) || (!['HTML','BODY','LABEL'].includes(node.tagName) && labelFor(node) === label && !Array.from(node.children).some(child=>labelFor(child)===label))) &&
         node.getClientRects().length &&
         getComputedStyle(node).visibility !== 'hidden'
@@ -399,7 +465,9 @@ export function resolveAISelector(
       contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
-      node.textContent ||
+      node.getAttribute('aria-placeholder') ||
+      node.getAttribute('data-placeholder') ||
+      ((node as HTMLElement).isContentEditable ? node.getAttribute('title') || 'Editable text' : node.textContent) ||
       node.getAttribute('title') ||
       ''
     )
@@ -408,6 +476,8 @@ export function resolveAISelector(
       .slice(0, 180);
   };
   const roleFor = (node: Element) => {
+    if ((node as HTMLElement).isContentEditable && !node.parentElement?.isContentEditable)
+      return 'textbox';
     const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0];
     if (explicit) return explicit;
     if (node instanceof HTMLButtonElement) return 'button';
@@ -449,7 +519,15 @@ export function resolveAISelector(
     );
   const [, kind, raw] = match;
   let candidates: Element[] = [];
-  if (kind === 'css') {
+  if (kind === 'css' && raw.trim() === ':focus') {
+    // :focus stops matching in a background tab even when the document
+    // retains the focused input. Follow focus through open shadow roots.
+    let focused = document.activeElement;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    if (!focused || focused === document.body || focused === document.documentElement)
+      throw new Error('No focused control. Provide an element ID and snapshot ID or a selector.');
+    candidates.push(focused);
+  } else if (kind === 'css') {
     everywhere((root) => {
       candidates.push(...Array.from(root.querySelectorAll(raw)));
     });
@@ -520,12 +598,13 @@ export function resolveAISelector(
         });
     });
   }
+  if (!candidates.length) throw new Error('Element not found. No element matches that selector.');
   candidates = candidates.filter(visible);
   if (candidates.length > 1)
     throw new Error(
       `Selector matched ${candidates.length} visible elements; make it unique.`
     );
-  if (!candidates.length) throw new Error('No visible element matches that selector.');
+  if (!candidates.length) throw new Error('The matching element is not visible.');
   return candidates[0];
 }
 
@@ -628,7 +707,9 @@ export function actAIPage(
       contextualLabel ||
       buttonValue ||
       node.getAttribute('placeholder') ||
-      node.textContent ||
+      node.getAttribute('aria-placeholder') ||
+      node.getAttribute('data-placeholder') ||
+      ((node as HTMLElement).isContentEditable ? node.getAttribute('title') || 'Editable text' : node.textContent) ||
       node.getAttribute('title') ||
       ''
     )
@@ -650,6 +731,8 @@ export function actAIPage(
       'aria-label',
       'aria-labelledby',
       'contenteditable',
+      'aria-placeholder',
+      'data-placeholder',
       'placeholder',
       'type',
       'href',
@@ -683,11 +766,62 @@ export function actAIPage(
       : undefined,
     ]);
   const entry = snapshot.entries[id];
+  if (!entry) throw new Error('Element ID not found in this snapshot. Read the page again.');
+  if (action === 'focus_opened_editor') {
+    // A pointer-down handler may replace the prompt before the browser can
+    // focus the new field. Only focus its matching replacement at the hit.
+    if (!entry.editorPrompt || entry.node.isConnected) return false;
+    const { x, y } = JSON.parse(text);
+    const editor = document.elementFromPoint(x, y)?.closest<HTMLElement>(
+      'textarea,[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]'
+    );
+    if (!editor || labelFor(editor) !== labelFor(entry.node) ||
+        editor.matches(':disabled,[readonly],[aria-readonly="true"],[aria-disabled="true"]')) return false;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== editor &&
+        (focused.isContentEditable || focused.matches('input,textarea,select'))) return false;
+    editor.focus({ preventScroll: true });
+    return document.activeElement === editor;
+  }
   let node = entry?.node as HTMLElement | undefined;
   const usable = (candidate: HTMLElement | undefined): candidate is HTMLElement =>
     !!candidate?.isConnected &&
     ((entry.uploadOnly === true && ['inspect', 'file_info'].includes(action) && candidate instanceof HTMLInputElement && candidate.type === 'file') ||
       (candidate.getClientRects().length > 0 && getComputedStyle(candidate).visibility !== 'hidden'));
+  // Read back only the original control. Never rebind or expose its value
+  // during verification, even if a framework replaced it after dispatch.
+  if (action === 'verify_replace' || action === 'verify_insert') {
+    if (!usable(node)) return false;
+    const rich = node.isContentEditable;
+    const normalize = (value: string) => {
+      const lines = value.replace(/\r\n?/g, '\n');
+      return rich ? lines.replace(/\u00a0/g, ' ') : lines;
+    };
+    const expected = normalize(text);
+    const value = node.isContentEditable
+      ? normalize(node.innerText).replace(/^\n$/, '')
+      : node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
+        ? normalize(node.value) : undefined;
+    if (value === undefined) return false;
+    // Chromium renders paragraph boundaries as two newlines in innerText.
+    const rendered = (input: string) => rich ? input.replace(/\n{2,}/g, '\n') : input;
+    if (action === 'verify_replace') return rendered(value) === rendered(expected);
+    const baseline = entry.insertion;
+    delete entry.insertion;
+    if (!baseline || !rendered(value).includes(rendered(expected))) return false;
+    if (node.isContentEditable) {
+      // Block boundaries and BRs render as newlines but add no DOM text.
+      const flat = normalize(node.textContent || '').replace(/\n/g, '');
+      const inserted = expected.replace(/\n/g, '');
+      return flat.length === baseline.remaining + inserted.length &&
+        flat.startsWith(inserted, baseline.start) &&
+        (inserted.length > 0 || value.length === baseline.rendered + expected.length);
+    }
+    return value.length === baseline.remaining + expected.length &&
+      (baseline.start === null || value.startsWith(expected, baseline.start));
+  }
+  if (node?.isConnected && !usable(node))
+    throw new Error('The observed element is no longer visible. Read the page again.');
   if (!usable(node) || (node && entry.signature !== signatureOf(node))) {
     // A re-rendered page often replaces nodes in place. For low-risk actions,
     // re-resolve the ref by its recorded fingerprint when exactly one visible
@@ -697,7 +831,7 @@ export function actAIPage(
     const visit = (root: Document | ShadowRoot) => {
       root
         .querySelectorAll(
-          'a,button,input,textarea,select,canvas,[role="button"],[contenteditable="true"],[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
+          'a,button,input,textarea,select,canvas,[role="button"],[role="textbox"],[contenteditable]:not([contenteditable="false"]),[draggable="true"],[role="slider"],[role="region"],[role="listbox"],[role="grid"],[tabindex]'
         )
         .forEach((candidate) => {
           const element = candidate as HTMLElement;
@@ -831,6 +965,7 @@ export function actAIPage(
             label
           )),
       sensitiveInput,
+      editorPrompt: entry.editorPrompt,
       contentEditable: node.isContentEditable,
       htmlDraggable: Boolean(
         node.draggable || node.closest('[draggable="true"]')
@@ -855,6 +990,11 @@ export function actAIPage(
       throw new Error(
         'Password entry requires action approval. File and hidden targets use their dedicated tools.'
       );
+    if (action === 'text_focus' && !node.isContentEditable &&
+        !(node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement))
+      throw new Error('Target is not editable. Choose a textbox, input or textarea.');
+    if (action === 'text_focus' && (node.hasAttribute('readonly') || node.getAttribute('aria-readonly') === 'true'))
+      throw new Error('Target is read-only.');
     if (action === 'key_focus' || action === 'text_focus') node.focus();
     if (action === 'text_focus') {
       if (node.isContentEditable) {
@@ -862,7 +1002,20 @@ export function actAIPage(
         if (!selection) throw new Error('Editor selection is unavailable.');
         const inside = !!selection.rangeCount && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
         if (text === 'replace' || !inside) {
-          const range = document.createRange(); range.selectNodeContents(node);
+          const range = document.createRange();
+          // Frameworks map DOM selection endpoints to their own text nodes.
+          // A range on the outer wrapper alone is not a valid block offset.
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+            acceptNode: child => child.parentElement?.isContentEditable
+              ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+          });
+          const first = walker.nextNode();
+          if (first) {
+            range.setStart(first, 0);
+            let last = first;
+            while (walker.nextNode()) last = walker.currentNode;
+            range.setEnd(last, last.textContent?.length || 0);
+          } else range.selectNodeContents(node);
           if (text !== 'replace') range.collapse(true);
           selection.removeAllRanges(); selection.addRange(range);
         }
@@ -879,6 +1032,30 @@ export function actAIPage(
     const root = node.getRootNode() as Document | ShadowRoot;
     if (root.activeElement !== node)
       throw new Error('Target could not receive keyboard focus.');
+    if (action === 'key_validate' && text === 'insert') {
+      // Keep only offsets and lengths, never field contents. Existing text
+      // equal to the requested insertion must not mask a cancelled edit.
+      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        entry.insertion = {
+          start: node.selectionStart,
+          remaining: node.value.length - ((node.selectionEnd ?? 0) - (node.selectionStart ?? 0)),
+        };
+      } else if (node.isContentEditable) {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !node.contains(selection.anchorNode) || !node.contains(selection.focusNode))
+          throw new Error('Editor selection is unavailable.');
+        const range = selection.getRangeAt(0);
+        const before = document.createRange();
+        before.selectNodeContents(node);
+        before.setEnd(range.startContainer, range.startOffset);
+        const length = (value: string) => value.replace(/[\r\n]/g, '').length;
+        entry.insertion = {
+          start: length(before.toString()),
+          remaining: length(node.textContent || '') - length(range.toString()),
+          rendered: node.innerText.replace(/^\n$/, '').length - selection.toString().length,
+        };
+      }
+    }
     return 'Focused observed target.';
   }
   if (
@@ -940,6 +1117,12 @@ export function actAIPage(
     return { x, y };
   }
   if (action === 'click') {
+    if (node.isContentEditable || node instanceof HTMLTextAreaElement ||
+        node.matches('input:not([type]),input[type=text],input[type=search]')) {
+      node.focus();
+      if (!usable(node) || entry.signature !== signatureOf(node))
+        throw new Error('Target changed during focus. Read the page again.');
+    }
     node.click();
     return 'Clicked element.';
   }

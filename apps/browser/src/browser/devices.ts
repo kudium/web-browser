@@ -36,6 +36,7 @@ export type DeviceState = {
   prefs: DevicePreferences;
   phones: Phone[];
   connected?: Phone;
+  background?: Phone[];
   paused?: boolean;
   controller?: string;
   acting?: boolean;
@@ -48,6 +49,7 @@ export type DeviceState = {
   };
   error?: string;
 };
+export const expoHubVersion = '0.29.0';
 export const deviceHelperVersion = '0.22.0';
 export const setupCommands = {
   helper:
@@ -60,15 +62,16 @@ export type DeviceSetup = {
   node: boolean;
   npm: boolean;
   helper: boolean;
+  hub?: boolean;
   android: boolean;
   xcode: boolean;
   developerTools?: boolean;
 };
 export type PhoneKey = { text: string } | { key: 'enter' };
-export type DeviceRequest =
+export type DeviceRequest = { focusedId?: string } & (
   | { action: 'keyboard'; input: PhoneKey; phoneId: string }
   | { action: 'setup-terminal'; command: SetupCommand }
-  | { action: 'check-setup' | 'install-helper' | 'open-xcode' }
+  | { action: 'check-setup' | 'install-hub' | 'install-helper' | 'open-xcode' }
   | {
       action:
         | 'state'
@@ -87,20 +90,32 @@ export type DeviceRequest =
     }
   | { action: 'preferences'; prefs: DevicePreferences }
   | { action: 'review'; id: string; allow: boolean; remember?: boolean }
+  | { action: 'session-frame'; id: string }
+  | { action: 'disconnect-all' }
+  | { action: 'switch'; fromId: string; id: string }
   | { action: 'connect' | 'boot'; id: string }
   | { action: 'shutdown'; ids: string[] }
+  | {
+      action: 'touch';
+      phase: 'begin' | 'move' | 'end';
+      x: number;
+      y: number;
+      focusedId: string;
+    }
   | { action: 'tap'; x: number; y: number }
   | { action: 'swipe'; x: number; y: number; endX: number; endY: number }
-  | { action: 'scroll'; direction: 'up' | 'down' };
+  | { action: 'scroll'; direction: 'up' | 'down' }
+);
 export type DeviceReply = DeviceState & {
   image?: string;
   frame?: ArrayBuffer;
   streaming?: boolean;
+  directTouch?: boolean;
   setup?: DeviceSetup;
 };
 export const deviceDescriptions = {
   list_devices:
-    'List connected phones, running iOS simulators and Android emulators in the visible Devices panel with local approval. Access is off by default.',
+    'List connected phones, running iOS simulators and Android emulators in the visible Devices panel with local approval. Only the focused device accepts assistant actions. Ask the user to focus another open session in Devices.',
   connect_device:
     'Connect one listed deviceId for supervised use. Opens Settings on the phone.',
   device_snapshot:

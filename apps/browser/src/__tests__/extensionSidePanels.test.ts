@@ -6,6 +6,7 @@ import {
   attachExtensionSidePanels,
   extensionPanelURL,
   extensionActiveTab,
+  moveExtensionTab,
   openExtensionSidePanel,
 } from '../main/extensionSidePanels';
 import { extensionPanelDefaults } from '../main/extensionPanelDefaults';
@@ -124,6 +125,7 @@ function fixture(
   const store = Object.assign(new EventEmitter(), {
     windows: new Set<any>([window]),
     lastFocusedWindowId: 1,
+    tabDetailsCache: new Map(),
     windowDetailsCache: new Map(),
     addWindow: jest.fn(function (this: any, child: any) {
       this.windows.add(child);
@@ -679,4 +681,29 @@ test('runtime contexts identify retained panels, keep document identity stable, 
   expect(query()[0].contextId).not.toBe(context.contextId);
   view.webContents.emit('destroyed');
   expect(query()).toEqual([]);
+});
+
+test('moving a live extension tab preserves an active tab in each window', async () => {
+  const { api, store, window } = fixture();
+  const second = Object.assign(new EventEmitter(), { id: 2, isFocused: () => true, isDestroyed: () => false });
+  const first = store.getTabById(10)!;
+  const moved = store.getTabById(11)!;
+  const active = new WeakMap<object, typeof first>([[window, moved]]);
+  Object.assign(store, {
+    tabs: new Set([first, moved]),
+    windowToActiveTab: active,
+    getActiveTabFromWindow: (owner: object) => active.get(owner),
+  });
+  store.tabDetailsCache.set(first.id, { windowId: 1, active: false });
+  store.tabDetailsCache.set(moved.id, { windowId: 1, active: true });
+  moveExtensionTab(api as any, moved as any, second as any);
+  expect(active.has(window)).toBe(false);
+  expect(store.tabDetailsCache.get(moved.id)).toEqual({ windowId: 2, active: false });
+  active.set(window, first);
+  active.set(second, moved);
+  store.emit('active-tab-changed', moved, second);
+  store.tabDetailsCache.get(moved.id).active = true;
+  await Promise.resolve();
+  expect(store.tabDetailsCache.get(first.id).active).toBe(true);
+  expect(store.tabDetailsCache.get(moved.id).active).toBe(true);
 });

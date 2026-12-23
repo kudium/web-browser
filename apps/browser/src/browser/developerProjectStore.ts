@@ -1,3 +1,4 @@
+import { windowWorkspace } from '../utils/windowWorkspace';
 import type { DeveloperProject } from './developerProject';
 
 interface ProjectSnapshot {
@@ -79,7 +80,9 @@ export function createDeveloperProjectStore(
   };
 }
 export const developerProjectStore = createDeveloperProjectStore(
-  (id) => window.electron.siteDeveloper.project(id, 'get'),
+  (id) => windowWorkspace.state()?.private
+    ? Promise.resolve(null)
+    : window.electron.siteDeveloper.project(id, 'get'),
   (refresh) => {
     const stop = window.electron.siteDeveloper.onPagesChanged?.(refresh);
     const stopGit = window.electron.siteDeveloper.onGitChanged?.((id) =>

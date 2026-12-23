@@ -225,7 +225,8 @@ export const createNewWindow = async ({
   await app.whenReady();
   if (view === 'add-app' && intent !== 'edit') {
     if (!activeWindows.main) await createNewWindow({ view: 'main' });
-    const host = activeWindows.main;
+    const focused = BrowserWindow.getFocusedWindow();
+    const host = focused && isBrowserChrome(focused.webContents) ? focused : activeWindows.main;
     if (host) {
       host.show();
       host.focus();
@@ -476,7 +477,8 @@ export const createNewWindow = async ({
       }
     });
   }
-  if (!parentWindow && view === 'main') {
+  if (view === 'main' && additional) MenuBuilder.setupContextMenu(newWindow);
+  if (!parentWindow && view === 'main' && !additional) {
     const menuBuilder = new MenuBuilder({
       mainWindow: newWindow,
       createNewWindow,
@@ -585,7 +587,8 @@ registerSearchSuggestions((contents) =>
 registerDownloadTracking();
 registerDownloadLibrary(
   () => {
-    const host = activeWindows.main;
+    const focused = BrowserWindow.getFocusedWindow();
+    const host = focused && browserWindows.contains(focused) ? focused : activeWindows.main;
     if (host && !host.isDestroyed()) {
       host.show();
       host.focus();
@@ -657,7 +660,8 @@ eventBus.registerOnMain(ipcMain, activeWindows);
 registerAccountSync(
   (window) =>
     window === activeWindows.main || window === activeWindows.settings,
-  (window) => window === activeWindows.main
+  (window) => window === activeWindows.main,
+  (window) => browserWindows.contains(window) && window !== activeWindows.main
 );
 registerWindowCommands(ipcMain, activeWindows, createNewWindow);
 registerTelemetry((contents) =>

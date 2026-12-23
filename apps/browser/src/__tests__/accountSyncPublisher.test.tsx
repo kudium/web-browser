@@ -6,6 +6,7 @@ import type { BrowserState } from '../browser/contracts';
 import { AppManager } from '../utils/AppManager';
 import { SpaceManager } from '../utils/SpaceManager';
 import { assertGroupChanges } from '../utils/groupAccess';
+let mockWindowState: { secondary?: boolean; private?: boolean } | undefined;
 let mockStoredApps: IApp[] = [];
 let mockSpaces: any[] = [];
 
@@ -21,12 +22,13 @@ jest.mock('../utils/AppManager', () => ({ AppManager: { getStored: () => mockSto
   set: jest.fn((next) => { mockStoredApps = next; }) } }));
 jest.mock('../utils/groupAccess', () => ({ assertGroupChanges: jest.fn() }));
 jest.mock('../utils/windowWorkspace', () => ({
-  windowWorkspace: { state: () => undefined },
+  windowWorkspace: { state: () => mockWindowState },
 }));
 
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  mockWindowState = undefined;
   mockStoredApps = [];
   mockSpaces = [];
   (browser.accountSync as jest.Mock).mockImplementation(async () => ({}));
@@ -127,4 +129,11 @@ test('disabling sync invalidates a pending restore before it reaches storage', a
   act(() => changed({ cloudSync: { enabled: false, provider: 'kudiumbrowser' } }));
   await act(async () => { release({ apps: [], spaces: [], syncToken: 'cancelled' }); });
   expect(AppManager.set).not.toHaveBeenCalled();
+});
+
+test.each([{ secondary: true }, { private: true }])('does not publish a partial or private workspace %p', state => {
+  mockWindowState = state;
+  render(<AccountSyncPublisher tabs={[]} states={{}} />);
+  act(() => jest.advanceTimersByTime(500));
+  expect(browser.accountSync).not.toHaveBeenCalled();
 });

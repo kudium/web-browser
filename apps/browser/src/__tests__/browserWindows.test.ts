@@ -129,6 +129,23 @@ it('detaches a single tab into a temporary unpinned group with its original prof
   expect(windows.allows(root, 'one')).toBe(false);
   expect(windows.allows(created[0], 'one')).toBe(true);
 });
+it('keeps background tab references in their detached window', async () => {
+  const { root, windows, created } = fixture();
+  await windows.request(root, { action: 'open-tab', id: 'one' });
+  const detached = created[0];
+  const original = windows.snapshot(detached).tabs[0];
+  const added = { ...original, id: 'added' };
+  await windows.request(detached, { action: 'temporary-tabs', tabs: [original, added] });
+  windows.setLayout(detached, layout([original, added], 'added'));
+  windows.mergedLayout();
+  expect(windows.host('one')).toBe(detached);
+  windows.setLayout(detached, layout([original, added], 'one'));
+  windows.mergedLayout();
+  expect(windows.host('added')).toBe(detached);
+  expect(windows.focusedTabId(detached)).toBe('one');
+  expect(windows.allowedTabIds(detached)).toEqual(new Set(['one', 'added']));
+});
+
 it('opens complete groups and Command+N workspaces without copying tab IDs', async () => {
   const { root, windows, created } = fixture();
   await windows.request(root, { action: 'open-group', id: 'one' });

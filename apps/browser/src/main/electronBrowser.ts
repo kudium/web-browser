@@ -68,7 +68,7 @@ import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
 import { suspendSidebarPanels, refreshSidebarPanelVisibility, setSidebarPanelSession, sidebarPanelHostFor } from './sidebarPanels';
 import { extensionDocumentId, assertExtensionDocument } from './extensionDocuments';
 import { extensionCreatedTab } from '../browser/extensionTabs';
-import { extensionActiveTab } from './extensionSidePanels';
+import { extensionActiveTab, moveExtensionTab } from './extensionSidePanels';
 import { registerExtensionWorkspace } from './extensionWorkspaceGroups';
 import { presentSnapshots, captureNativeViewSnapshots } from './snapshotPresentation';
 import {
@@ -94,6 +94,7 @@ import {
   clearDeveloperLogs,
   developerSaveError,
   registerDeveloperPage,
+  updateDeveloperPageOwner,
   resetDeveloperState,
   rerunDeveloperHook,
   siteDeveloperPreload,
@@ -165,6 +166,7 @@ import {
   getExtensionProfile,
   setActiveExtensionProfile,
   setExtensionInstallTarget,
+  registerExtensionWindow,
   releaseExtensionOwner,
 } from './extensions';
 import {
@@ -308,13 +310,14 @@ export function registerElectronBrowser(
   >();
   const keyboardCleanup = new Set<() => void>();
   const keyboardMenuResets = new Set<() => void>();
-  window.on('blur', () => {
+  const watchShortcutBlur = (host: BrowserWindow) => host.on('blur', () => {
     keyboardMenuResets.forEach(reset => reset());
-    if (!window.isDestroyed()) {
-      window.webContents.send('browser-shortcut', 'tab-switcher-cancel');
-      window.webContents.send('browser-shortcut', 'shortcut-hints-end');
+    if (!host.isDestroyed()) {
+      host.webContents.send('browser-shortcut', 'tab-switcher-cancel');
+      host.webContents.send('browser-shortcut', 'shortcut-hints-end');
     }
   });
+  watchShortcutBlur(window);
   const pendingTabCleanup = new Set<() => void>();
   const storagePressure = registerStoragePressure(window);
   const keyboard = (
@@ -324,9 +327,10 @@ export function registerElectronBrowser(
     active: () => boolean = () => true,
   ) => {
     storagePressure.watch(contents);
-    if (!privateMode && contents !== window.webContents) {
+    const page = !!tabId();
+    if (!privateMode && page) {
       registerPasswordPage(contents, dataScope, tabId, active);
-      registerTranslationPage(contents, () => !getGroupLocks().locked((dataScope() || '').replace(/^group:/, '')), () => { for (const [id, view] of views) if (view.webContents === contents) publish(id, view); }, (title, message, type) => { void showAppToast(window, {id:`page-translation-${contents.id}`, title, message, type}).catch(() => {}); });
+      registerTranslationPage(contents, () => !getGroupLocks().locked((dataScope() || '').replace(/^group:/, '')), () => { for (const [id, view] of views) if (view.webContents === contents) publish(id, view); }, (title, message, type) => { void showAppToast(hostFor(tabId()!), {id:`page-translation-${contents.id}`, title, message, type}).catch(() => {}); });
     }
     const stopCapture = captureTabShortcuts(contents);
     const stopHints = registerShortcutHintInput(contents, action => {
@@ -394,7 +398,7 @@ export function registerElectronBrowser(
         return;
       }
       if (action && !capturesShortcutInDOM(action)) stopHints.reset();
-      if (action && contents !== window.webContents) {
+      if (action && page) {
         if (action === 'page-devtools') {
           event.preventDefault();
           pageDevTools.toggle(contents);
@@ -1020,7 +1024,7 @@ export function registerElectronBrowser(
                   }
                 : undefined;
             },
-            undefined, window
+            undefined, hostFor(item.id)
           );
         if ((adopted || item.restorationId) && !contents.isLoadingMainFrame())
           loaded.add(item.id);
@@ -1038,7 +1042,7 @@ export function registerElectronBrowser(
           detachTabView(item.id, browserView);
           if (window.isDestroyed()) return;
           if (adopted) {
-            window.webContents.send('browser-tab-request', {
+            hostFor(item.id).webContents.send('browser-tab-request', {
               action: 'close',
               id: item.id,
             });
@@ -1057,8 +1061,8 @@ export function registerElectronBrowser(
               if (retiringTabs.has(contents.id) || closingHosts.has(hostFor(item.id))) return;
               // Website window.close must archive only its tab, not its host window.
               closeEvent.preventDefault();
-              if (!window.isDestroyed())
-                window.webContents.send('browser-tab-request', {
+              if (!hostFor(item.id).isDestroyed())
+                hostFor(item.id).webContents.send('browser-tab-request', {
                   action: 'close',
                   id: item.id,
                 });
@@ -1158,7 +1162,7 @@ export function registerElectronBrowser(
                     ([, candidate]) => candidate.webContents === tab
                   );
                   if (entry)
-                    window.webContents.send('browser-tab-request', {
+                    hostFor(entry[0]).webContents.send('browser-tab-request', {
                       action: 'select',
                       id: entry[0],
                     });
@@ -1169,7 +1173,7 @@ export function registerElectronBrowser(
                     ([, candidate]) => candidate.webContents === tab
                   );
                   if (entry)
-                    window.webContents.send('browser-tab-request', {
+                    hostFor(entry[0]).webContents.send('browser-tab-request', {
                       action: 'close',
                       id: entry[0],
                     });
@@ -1282,7 +1286,7 @@ export function registerElectronBrowser(
                         }
                       : undefined;
                   },
-                  undefined, window
+                  undefined, hostFor(id)
                 );
               bindDownloadSource(
                 childContents,
@@ -1730,7 +1734,7 @@ export function registerElectronBrowser(
             if (!contents.isDestroyed()) {
               synchronizingExtensions = true;
               try {
-                getExtensionProfile(profileId)?.api.addTab(contents, window);
+                getExtensionProfile(profileId)?.api.addTab(contents, hostFor(item.id));
                 // Cleanup must run on both success and failure; the promise returns below.
                 // eslint-disable-next-line promise/always-return
               } finally {
@@ -1793,6 +1797,8 @@ export function registerElectronBrowser(
       configurations.set(item.id, item);
       if (windows) windows.place(item.id, view);
       const slot = layout.visible.find((entry) => entry.id === item.id);
+      if (slot && windows && !privateMode)
+        updateDeveloperPageOwner(view.webContents, hostFor(item.id));
       if (slot || focusedId === item.id) hiddenSince.delete(item.id);
       else if (!hiddenSince.has(item.id)) hiddenSince.set(item.id, Date.now());
       if (!slot || suspended) pageDevTools.hide(view.webContents);
@@ -1804,9 +1810,11 @@ export function registerElectronBrowser(
       if (view.getVisible() !== showing) view.setVisible(showing);
       if (slot) {
         const profileId = loginProfileKey(item);
-        if ((layout.focusedId || layout.visible[0]?.id) === item.id)
-          setActiveExtensionProfile(hostFor(item.id), profileId);
+        const owner = hostFor(item.id);
         const profile = getExtensionProfile(profileId);
+        if (profile) moveExtensionTab(profile.api, view.webContents, owner);
+        if ((layout.focusedId || layout.visible[0]?.id) === item.id)
+          setActiveExtensionProfile(owner, profileId);
         if (
           profile &&
           (layout.focusedId || layout.visible[0]?.id) === item.id
@@ -3055,10 +3063,12 @@ export function registerElectronBrowser(
       ? views.get(id)?.webContents
       : undefined;
   });
-  if (!privateMode)
-    registerHookMarketplace(window, () =>
-      [...configurations].flatMap(([id, item]) => {
-        if (item.archived || isGroupLocked(item) || removals.blocks(item))
+  const registerWindowHooks = (host: BrowserWindow) => {
+    if (privateMode) return;
+    registerHookMarketplace(host, () => {
+      const allowed = windows?.allowedTabIds(host);
+      return [...configurations].flatMap(([id, item]) => {
+        if ((allowed && !allowed.has(id)) || item.archived || isGroupLocked(item) || removals.blocks(item))
           return [];
         const url = views.get(id)?.webContents.getURL() || item.url;
         if (!siteOrigin(url)) return [];
@@ -3072,8 +3082,9 @@ export function registerElectronBrowser(
             url,
           },
         ];
-      }),
-      { currentTabId: () => focusedId, runHook: (target, hookId) => {
+      });
+    },
+      { currentTabId: () => windows ? windows.focusedTabId(host) : focusedId, runHook: (target, hookId) => {
         const view = views.get(target.id);
         if (!view || view.webContents.isDestroyed() || siteOrigin(view.webContents.getURL()) !== new URL(target.url).origin) throw new Error('Open this website before running a hook.');
         enableGlobalHookForRun(target.profile, view.webContents.getURL(), hookId);
@@ -3081,9 +3092,11 @@ export function registerElectronBrowser(
         if (!effective.hooks?.some(hook => hook.id === hookId && hook.enabled)) throw new Error('Enable this hook on this website first. Global disable overrides website choices.');
         rerunDeveloperHook(view.webContents, new URL(target.url).origin, hookId);
       }, openSiteEditor: (target, hookId) => {
-        developerWindows.open({ sender: window.webContents } as IpcMainEvent, target.id, new URL(target.url).origin, hookId);
+        developerWindows.open({ sender: host.webContents } as IpcMainEvent, target.id, new URL(target.url).origin, hookId);
       } }
     );
+  };
+  registerWindowHooks(window);
   developerWindows = privateMode
     ? ({ update() {}, dispose() {}, open() {} } as unknown as ReturnType<
         typeof registerSiteDeveloperWindows
@@ -3238,7 +3251,8 @@ export function registerElectronBrowser(
       const contents = item && views.get(item.id)?.webContents;
       setSidebarPanelSession(source, contents?.session, item && groupKey(item), item?.id);
       if (id && item && !contents) source.webContents.send('browser-tab-request', { action: 'select-group', groupId: id });
-      if (contents && item) {
+      if (contents && item && hostFor(item.id) === source) {
+        setActiveExtensionProfile(source, loginProfileKey(item));
         try { synchronizingExtensions = true; getExtensionProfile(loginProfileKey(item))?.api.selectTab(contents); }
         finally { synchronizingExtensions = false; }
       }
@@ -3269,7 +3283,14 @@ export function registerElectronBrowser(
         stopGestures();
         gestureCleanup.delete(stopGestures);
       });
+      watchShortcutBlur(host);
       keyboard(host.webContents);
+      if (!privateMode) registerExtensionWindow(host, () => {
+        const id = windows.focusedTabId(host);
+        const app = id && configurations.get(id);
+        return app && !app.archived && !removals.blocks(app) ? loginProfileKey(app) : undefined;
+      });
+      registerWindowHooks(host);
       const inboxDetection = registerInboxDetection(host);
       const capture = registerPageCapture(host, (id) =>
         windows.allows(host, id) ? views.get(id)?.webContents : undefined
@@ -3287,6 +3308,7 @@ export function registerElectronBrowser(
             workspaceFor(host)
           );
       onWindowClosed(host, () => {
+        if (!privateMode) releaseExtensionOwner(host);
         capture();
         inboxDetection();
         library();

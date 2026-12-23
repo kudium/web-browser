@@ -25,6 +25,7 @@ import {
   getExtensionProfiles,
   updateInstalledExtensions,
   extensionRemoteAuthority,
+  registerExtensionWindow,
   storeExtensionId,
   installStoreExtension,
 } from '../main/extensions';
@@ -637,12 +638,30 @@ it('opens Bitwarden through the retained panel and rechecks scope after the choi
     loadExtension: jest.fn(), removeExtension: jest.fn(),
   });
   const browserSession = { extensions, serviceWorkers: new EventEmitter() } as any;
-  const owner = { id: 900, webContents: { send: jest.fn() } } as any;
+  const owner = { id: 900, isDestroyed: () => false, webContents: { send: jest.fn() } } as any;
   const contents = { session: browserSession, isDestroyed: () => false } as any;
   const createTab = jest.fn();
   const timer = jest.spyOn(global, 'setInterval').mockReturnValue({ unref: jest.fn() } as any);
   await applyExtensions(browserSession, 'passkey-profile', 'Passkey profile', owner, { createTab });
   timer.mockRestore();
+  const secondary = Object.assign(new EventEmitter(), {
+    id: 901, isDestroyed: () => false,
+    webContents: { mainFrame: {}, isDestroyed: () => false },
+  });
+  const event = { sender: secondary.webContents, senderFrame: secondary.webContents.mainFrame } as any;
+  let active = 'passkey-profile';
+  expect(extensionRemoteAuthority(event, browserSession)).toBe(false);
+  registerExtensionWindow(secondary as any, () => active);
+  expect(extensionRemoteAuthority(event, browserSession)).toBe(true);
+  expect(extensionRemoteAuthority({ ...event, senderFrame: {} }, browserSession)).toBe(false);
+  const pending = bitwardenPasskeyAction(secondary as any, contents)!;
+  active = 'another-profile';
+  await pending.open();
+  expect(openExtensionSidePanel).not.toHaveBeenCalled();
+  expect(extensionRemoteAuthority(event, browserSession)).toBe(false);
+  active = 'passkey-profile';
+  secondary.emit('closed');
+  expect(extensionRemoteAuthority(event, browserSession)).toBe(false);
   const action = bitwardenPasskeyAction(owner, contents)!;
   expect(action.label).toBe('Open Bitwarden');
   expect(createTab).not.toHaveBeenCalled();

@@ -55,7 +55,7 @@ fs.writeFileSync(path.join(runtimeDir,'dialogs.js'),"module.exports={...require(
 require('esbuild').buildSync({entryPoints:['src/main/privateSessions.ts'],bundle:true,platform:'node',outfile:path.join(runtimeDir,'privateSessions.js')});
 require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences','./privateSessions'],outfile:path.join(runtimeDir,'downloads.js')});
 require('esbuild').buildSync({entryPoints:['src/main/websitePermissions.ts'],bundle:true,platform:'node',external:['electron','./preferences','./dialogs','./siteSettings'],outfile:path.join(runtimeDir,'websitePermissions.js')});
-fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {default as MenuBuilder} from ${JSON.stringify(path.resolve('src/main/menu'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
+fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {registerHookVisualWindow,setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {default as MenuBuilder} from ${JSON.stringify(path.resolve('src/main/menu'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
 require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
@@ -73,7 +73,7 @@ if (process.argv.includes('--navigation-sync-only')) {
 }
 require('esbuild').buildSync({entryPoints:['src/main/preload.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(runtimeDir,'preload.js')});
 require('esbuild').buildSync({entryPoints:['src/main/nativeUi.ts'],bundle:true,platform:'node',external:['electron','./dialogs'],outfile:path.join(runtimeDir,'nativeUi.js')});
-require(path.join(runtimeDir,'nativeUi.js')).registerNativeUi(contents=>Object.values(windows).some(window=>window.webContents===contents));
+require(path.join(runtimeDir,'nativeUi.js')).registerNativeUi(contents=>Object.values(windows).some(window=>!window.isDestroyed()&&window.webContents===contents));
 let nativeContextMenu;
 let nativeMenuClosedCount=0;
 const buildNativeMenu=Menu.buildFromTemplate.bind(Menu);
@@ -83,7 +83,7 @@ require(path.join(runtimeDir, 'preferences.js')).registerPreferences((section)=>
 require('esbuild').buildSync({entryPoints:['src/main/favoritesLayoutToast.ts'],bundle:true,platform:'node',external:['electron','./preferences'],outfile:path.join(runtimeDir,'favoritesLayoutToast.js')});
 require(path.join(runtimeDir,'favoritesLayoutToast.js')).registerFavoritesLayoutToast(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents));
 require('esbuild').buildSync({entryPoints:['src/main/history.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(runtimeDir,'history.js')});
-require(path.join(runtimeDir,'history.js')).registerHistory(contents=>Object.values(windows).some(win=>win.webContents===contents));
+require(path.join(runtimeDir,'history.js')).registerHistory(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents));
 if(process.argv.includes('--developer-sidebar-only')) {
   const mainDir=path.join(runtimeDir,'dist/main');fs.mkdirSync(mainDir,{recursive:true});
   fs.renameSync(path.join(runtimeDir,'electronBrowser.js'),path.join(mainDir,'electronBrowser.js'));
@@ -286,10 +286,15 @@ app
         const api = require(path.join(runtimeDir, 'electronBrowser.js'));
         const coordinator = api.getBrowserWindows() || api.registerBrowserWindows(() => create('main-secondary', 1160, 900));
         coordinator.register(win);
-        if((process.argv.includes('--folder-group-switch-only') || process.argv.includes('--recent-panel-native-only')))api.registerSidebarPanelWindow(win);
+        if(process.argv.includes('--windows-only') || process.argv.includes('--folder-group-switch-only') || process.argv.includes('--recent-panel-native-only'))api.registerSidebarPanelWindow(win);
         registerBrowser(win);
       }
       if (view === 'task-manager') { win.setParentWindow(windows.main); require(path.join(runtimeDir,'electronBrowser.js')).registerTaskManagerWindow(win); }
+      if (view === 'main-secondary' && process.argv.includes('--windows-only')) {
+        const api = require(path.join(runtimeDir,'electronBrowser.js'));
+        api.registerSidebarPanelWindow(win);
+        api.registerHookVisualWindow(win);
+      }
       if (view === 'main-secondary') { win.loadFile(path.resolve('release/app/dist/renderer/index.html'), { query: { view: 'main' } }).catch(console.error); return win; }
       if (process.env.KUDIUMBROWSER_SMOKE_RENDERER_URL) {
         const documentURL = new URL(process.env.KUDIUMBROWSER_SMOKE_RENDERER_URL);
@@ -367,7 +372,7 @@ app
       const sitesBefore=fs.existsSync(siteFile)?fs.readFileSync(siteFile):undefined;
       const dialogs=require(path.join(runtimeDir,'dialogs.js'));
       const originalDialog=dialogs.showBrowserDialog;let permissionPrompts=0;
-      dialogs.showBrowserDialog=async(_window,options)=>{assert.equal(options.siteOrigin,url);permissionPrompts++;console.log('Private permission request:',options.message);return nativePrivateDialogs?originalDialog(_window,options):{response:0};};
+      dialogs.showBrowserDialog=async(_window,options)=>{assert.equal(options.siteOrigin,url);permissionPrompts++;console.log('Private permission request:',options.message);return nativePrivateDialogs?originalDialog(_window,options):{response:0,checkboxChecked:true};};
       try {
         assert.equal(await page.webContents.executeJavaScript(`new Promise(resolve=>navigator.geolocation.getCurrentPosition(()=>resolve('allowed'),error=>resolve(error.code),{timeout:${nativePrivateDialogs?120000:3000}}))`),1);
         assert.equal(await page.webContents.executeJavaScript(`new Promise(resolve=>navigator.geolocation.getCurrentPosition(()=>resolve('allowed'),error=>resolve(error.code),{timeout:${nativePrivateDialogs?120000:3000}}))`),1);
@@ -890,6 +895,18 @@ app
       assert(detached.contentView.children.includes(live), 'Original native view moved to detached window');
       assert.equal(await live.webContents.executeJavaScript('window.retainedMarker'),42);
       assert.equal(await evaluate(main, `!!document.getElementById('page-tab-window-one')`),false,'Detached tab left its original strip');
+      const currentHook = (win, allGroups) => evaluate(win, `window.electron.hookMarketplace.request({action:'state',id:'@current-page',allGroups:${allGroups}}).then(state=>state.destination)`);
+      assert.equal((await currentHook(detached, true)).id, 'window-one');
+      const detachedPage = await currentHook(detached, false);
+      assert.equal(detachedPage.id, 'window-one');
+      const manager = require(path.join(runtimeDir, 'extensions.js'));
+      const profile = manager.getExtensionProfile(detachedPage.profile);
+      const toolbar = {sender:detached.webContents, senderFrame:detached.webContents.mainFrame};
+      assert(manager.extensionRemoteAuthority(toolbar, live.webContents.session));
+      assert(!manager.extensionRemoteAuthority({...toolbar,senderFrame:live.webContents.mainFrame},live.webContents.session));
+      assert.equal(profile.api.ctx.store.tabToWindow.get(live.webContents), detached);
+      assert.equal(profile.api.ctx.store.getActiveTabFromWindow(detached),live.webContents);
+      await assert.rejects(evaluate(detached, `window.electron.hookMarketplace.request({action:'state',id:'window-two'})`), /unlocked website/);
       const detachedState=coordinator.snapshot(detached);
       assert.equal(detachedState.kind,'temporary');assert.equal(detachedState.tabs.length,1);assert.equal(detachedState.tabs[0].pinned,false);
       assert(await evaluate(detached, `document.querySelectorAll('[aria-label="Unpinned groups"] .sidebar-app').length===1`),'Detached group is visible in the unpinned section');
@@ -935,14 +952,39 @@ app
       await wait(750);const grouped=windows['main-secondary'];
       await untilUI(grouped, `document.querySelectorAll('.horizontal-tab').length===2`);
       await untilUI(main, `!!document.querySelector('.browser-window-mirror')`);
+      const destination = await currentHook(grouped, false);
+      assert.equal(destination.id, 'window-one');
+      require(path.join(runtimeDir,'siteSettings.js')).updateSiteSettings(destination.profile, new URL(destination.url).origin, {
+        developer: {enabled:true,before:'',css:'',after:"await context.panel.show({id:'checks',title:'Window checks',content:{type:'text',text:'Ready'},reveal:true});"}
+      });
+      const checkPanel = async win => {
+        const registry = api.sidebarPanelsFor(win);
+        for(let i=0;i<100;i++) {
+          const state = registry.state();
+          const panel = state.panels.find(item=>item.title==='Window checks' && item.sourceId==='window-one');
+          if(panel && state.openedPanels.some(open=>open.id===panel.id && !open.error)) return;
+          await wait(60);
+        }
+        throw new Error('Missing hook panel in window '+win.id);
+      };
+      await evaluate(grouped, 'window.chromeMarker=42');
+      grouped.webContents.emit('before-input-event', {preventDefault(){}},
+        {type:'keyDown',key:'r',code:'KeyR',meta:true,control:false,alt:false,shift:false});
+      await checkPanel(grouped);
+      assert.equal(await evaluate(grouped, 'window.chromeMarker'),42,'Reload must target the page, not the workspace');
+      assert.equal(profile.api.ctx.store.tabToWindow.get(live.webContents), grouped);
+      assert(!api.sidebarPanelsFor(main).state().panels.some(panel=>panel.title==='Window checks'));
       fs.writeFileSync(path.join(out,'shared-page-inactive.png'),(await main.capturePage()).toPNG());
       main.focus();
       // Locked/headless macOS cannot deliver native foreground focus.
       if(process.argv.includes('--simulate-focus')) main.emit('focus');
       await wait(350);assert(main.contentView.children.includes(live));assert.equal(live.webContents.id,originalId);
+      await checkPanel(main);
+      assert.equal(profile.api.ctx.store.tabToWindow.get(live.webContents),main);
+      assert.notEqual(profile.api.ctx.store.getActiveTabFromWindow(grouped),live.webContents);
       main.webContents.sendInputEvent({type:'keyDown',keyCode:'N',modifiers:['meta']});main.webContents.sendInputEvent({type:'keyUp',keyCode:'N',modifiers:['meta']});await wait(650);
       assert.equal(coordinator.snapshot(windows['main-secondary']).kind,'workspace');
-      console.log('Window UI passed: production React page, single-tab detach, original live view and draft, parent-group drag-back, unpinned temporary group, whole-group window, dimmed snapshot and New Window shortcut'+(process.argv.includes('--simulate-focus')?' (foreground focus event simulated)':'')+'. Screenshots: '+out);
+      console.log('Window UI passed: production React page, single-tab detach, original live view and draft, parent-group drag-back, unpinned temporary group, whole-group window, scoped hook picker, hook reveal on reload and transfer, dimmed snapshot and New Window shortcut'+(process.argv.includes('--simulate-focus')?' (foreground focus event simulated)':'')+'. Screenshots: '+out);
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
 

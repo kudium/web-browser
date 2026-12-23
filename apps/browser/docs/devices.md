@@ -10,7 +10,9 @@ with the existing panel controls.
    do not want to **Deny**. Manual controls work with both assistants denied.
 2. Open Devices. The enabled panel automatically looks for connected phones
    and installed virtual devices on this Mac. Use the refresh icon to rescan.
-   If the list is empty, the setup guide appears. Otherwise choose **Setup help**.
+   Expand **Setup help** below the list for connection instructions. It opens
+   automatically when discovery finds no devices. Expand **Android phone** or
+   **iPhone** for the tools and USB steps specific to your phone.
    Under **Prepare your Mac**,
    follow the download links for any missing tools. Kudium checks Homebrew,
    /usr/local/bin and ~/.local/bin for Node.js 22.12 or newer. Choose **Install
@@ -50,8 +52,30 @@ with the existing panel controls.
    `AGENT_DEVICE_IOS_TEAM_ID` and `AGENT_DEVICE_IOS_BUNDLE_ID` in Kudium’s launch environment.
 4. Select a connected phone or a running virtual device to open it. This opens
    Settings. Release any other automation session controlling that device first.
+   Click the device name above the preview to open another phone or start a
+   virtual device. Each session keeps its own connection. Click a live thumbnail
+   to return to that screen without reopening Settings. The unplug button ends
+   the focused connection. Choose **Disconnect all devices** in the menu or
+   close the panel to end all connections. Neither action shuts down devices.
+
+   The first time you open a simulator or emulator, Kudium automatically
+   installs Expo Device Hub 0.29.0 in `~/.kudium/tools/hub` with npm install
+   scripts disabled. Existing controls remain available during installation.
+   Direct touch starts as soon as Hub connects. If setup fails, Kudium tries
+   again on the next connection. You can also choose **Setup help → Set up a
+   virtual device → Install now** in advance. Kudium starts a token-protected loopback
+   server bound to each selected emulator or simulator. The browser process
+   owns the token and socket. The preview still uses the native stream.
+   Hover over the control status to check for **Direct touch via Expo Device Hub**.
+   Physical phones, landscape simulator input and sessions without Hub use
+   the existing device controls.
+
+   **Pause AI requests** leaves manual control available. AI receives instructions
+   to wait for you. A direct switch keeps AI paused. Click **Resume AI requests**
+   (▶) in the header and tell the assistant to continue.
+
    On a manual iPhone connection with signing configured, Kudium starts
-   preparing XCTest after the first preview. Keep the phone unlocked and
+   preparing XCTest alongside the preview. Keep the phone unlocked and
    check for an automation prompt. Allow Camera access when macOS asks
    to enable the live preview.
    The USB preview uses Apple's video capture framework for the selected
@@ -73,6 +97,16 @@ The simulator follows Xcode display notifications. The USB video source runs
 at the rate macOS supplies. All live sources send binary frames through one
 preview path. The renderer keeps only the latest waiting frame during decoding.
 The actual update rate depends on the source and screen activity.
+For Android taps and swipes without Hub, Kudium verifies the selected helper
+session and opens a persistent ADB input channel to that serial. It sends
+only numeric coordinates. Text and AI requests still use the device helper.
+If the channel is unavailable the helper handles subsequent gestures. A
+gesture sent before an error is never repeated. On manual iPhone connections,
+runner preparation overlaps video startup. When live video is unavailable,
+**Screenshot preview** uses a separate capture worker so gestures can continue.
+USB discovery retries in the background with a delay of up to 15 seconds
+between attempts. Connect by USB and grant Camera access for live video.
+Kudium never repeats a denied camera prompt.
 
 Permission and screenshot reviews float over the device. The preview pauses
 and the controls stay in place while you review the request. Scroll within
@@ -91,7 +125,7 @@ style across sessions. The controls scroll separately in short panels.
 Click to tap and drag across the live screen to swipe at any zoom level.
 At 100% or smaller you can also swipe with the mouse wheel or trackpad.
 The touch indicator follows your pointer locally. It confirms the preview received your press.
-Drag gestures dispatch to the phone on release. Use the minus
+With direct touch, drags send movement as you move the pointer. Other controls send the swipe on release. Use the minus
 and plus buttons to zoom from 50% to 300%.
 At 100% the whole phone fits the panel. Shift-drag or scroll to pan when enlarged.
 Choose **Fit to panel** to reset the view. Zoom changes only the preview and
@@ -119,7 +153,7 @@ all paired MCP clients. Review images and labels carefully when prompted.
 An unanswered request expires after one minute. **Allow once** applies only to
 that request. For control inspection, taps or scrolling and swiping, select
 the checkbox to allow that specific capability in the named app for this
-connection and assistant. Pause, takeover, disconnect and preference changes
+connection and assistant. Focus changes, pause, takeover, disconnect and preference changes
 clear these grants. They never authorize typing, screenshots or another app. Only one assistant can own the phone.
 Use **Take over** or interact with the device preview to stop the assistant.
 This cancels pending work and pauses new AI requests until **Resume**.
@@ -130,7 +164,9 @@ enter ordinary text, long press, swipe and drag. Back is available on Android.
 For example, ask it to open a test app, navigate its onboarding screens and
 report where it gets stuck. Stay in a supervised chat with Devices visible.
 
-For AI clients, use `list_devices` to select a device by platform and kind.
+For AI clients, `list_devices` marks all open sessions with `connected`.
+Only the device marked `focused` accepts assistant actions. Ask the user to
+select another session before working with it.
 Use `device_snapshot` to get current references. `device_long_press` takes
 one reference. `device_swipe` and `device_drag` take `deviceRef` and
 `deviceEndRef` from the same screen. Both gestures move between the centers
@@ -154,7 +190,7 @@ Run the device manager tests and production-style Electron fixture from apps/bro
 
 ~~~sh
 node .erb/scripts/build-device-stream.cjs
-node_modules/.bin/jest --runInBand --runTestsByPath src/__tests__/devices.test.ts src/__tests__/devicePreview.test.ts
+node_modules/.bin/jest --runInBand --runTestsByPath src/__tests__/devices.test.ts src/__tests__/devicePreview.test.ts src/__tests__/androidInput.test.ts src/__tests__/deviceVideo.test.ts src/__tests__/expoHub.test.ts
 node .erb/scripts/background-electron.cjs devices-smoke.cjs
 ~~~
 
@@ -165,6 +201,19 @@ benchmark reports receiver timings without saving images.
 ~~~sh
 node .erb/scripts/background-electron.cjs virtual-stream-smoke.cjs simulator
 node .erb/scripts/background-electron.cjs virtual-stream-smoke.cjs emulator
+~~~
+
+With permission, use a dedicated test device disconnected from other controllers.
+The latency test opens Settings and scrolls in both directions. It reports
+milliseconds to the first substantial decoded image change and to command
+acknowledgement. These are separate measurements. The Android test compares
+the SDK and the direct channel. The iPhone test compares a pan with directional
+scrolling, which can travel different distances. Use the exact emulator name
+from Kudium. Add `--startup-only` before the device argument to skip gestures.
+
+~~~sh
+node .erb/scripts/background-electron.cjs device-latency-smoke.cjs 'Pixel 4 2'
+node .erb/scripts/background-electron.cjs device-latency-smoke.cjs --iphone
 ~~~
 
 The devices-smoke fixture uses synthetic screens, checks main-process authorization and leaves

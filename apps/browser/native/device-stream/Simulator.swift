@@ -29,6 +29,7 @@ final class SimulatorFeed {
     private var lastID: IOSurfaceID = 0
     private var seed: UInt32 = 0
     private var lastFrame = 0.0
+    private var checkedBoot = 0.0
     private var orientation: UInt32 = 1
     private var timer: DispatchSourceTimer?
     // Collapse bursts of display callbacks while the encoder is busy.
@@ -78,7 +79,7 @@ final class SimulatorFeed {
         updates.resume()
         // Keep a fallback for runtimes that omit notifications and idle heartbeats.
         let clock = DispatchSource.makeTimerSource(queue: queue)
-        clock.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(1))
+        clock.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / 60), leeway: .milliseconds(1))
         clock.setEventHandler { [weak self] in autoreleasepool { self?.sample() } }
         timer = clock
         clock.resume()
@@ -86,7 +87,10 @@ final class SimulatorFeed {
 
     private func sample() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard object(device, "stateString") as? String == "Booted" else { exit(0) }
+        if now - checkedBoot >= 1 {
+            guard object(device, "stateString") as? String == "Booted" else { exit(0) }
+            checkedBoot = now
+        }
         var best: (NSObject, IOSurface)?
         for display in displays {
             guard let surface = (object(display, "maskedFramebufferSurface") ??

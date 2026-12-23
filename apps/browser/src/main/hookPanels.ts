@@ -200,6 +200,22 @@ export function removeHookPanels(source: WebContents, hookId?: string) {
     )
       removeEntry(e);
 }
+// A live tab can move between browser windows without running its scripts again.
+// Detach the entire batch first, since publishing prunes other owners' entries.
+export function moveHookPanels(source: WebContents, owner: BrowserWindow) {
+  const moved = [...entries.values()].filter(
+    e => e.binding.source === source && e.binding.owner !== owner
+  );
+  moved.forEach(removeEntry);
+  for (const e of moved) {
+    if (e.refreshing || owner.isDestroyed() || source.isDestroyed()) continue;
+    try {
+      if (e.binding.authorized()) showHookPanel({ ...e.binding, owner }, e.output);
+    } catch (error) {
+      console.warn('Could not restore hook panel in its new window', error);
+    }
+  }
+}
 export function closeHookPanel(binding: Binding, id: unknown) {
   if (typeof id !== 'string') throw new Error('Provide the panel id.');
   const e = entries.get(identity(binding, id));

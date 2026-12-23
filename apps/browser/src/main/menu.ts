@@ -44,6 +44,13 @@ export default class MenuBuilder {
     onWindowClosed(this.mainWindow, stop);
   }
 
+  private actionWindow() {
+    const focused = BrowserWindow.getFocusedWindow();
+    return focused && getBrowserWindows(focused)?.contains(focused)
+      ? focused
+      : this.mainWindow;
+  }
+
   action(
     label: string,
     action: BrowserShortcut,
@@ -62,11 +69,7 @@ export default class MenuBuilder {
         ? { registerAccelerator: false }
         : {}),
       click: () => {
-        const focused = BrowserWindow.getFocusedWindow();
-        const host =
-          focused && getBrowserWindows()?.contains(focused)
-            ? focused
-            : this.mainWindow;
+        const host = this.actionWindow();
         if (host.isDestroyed()) return;
         host.show();
         host.focus();
@@ -92,7 +95,7 @@ export default class MenuBuilder {
 
   buildMenu(): Menu {
     if (!this.contextMenuSetup) {
-      this.setupContextMenu();
+      MenuBuilder.setupContextMenu(this.mainWindow);
       this.contextMenuSetup = true;
     }
     const menu = Menu.buildFromTemplate(
@@ -104,18 +107,18 @@ export default class MenuBuilder {
     return menu;
   }
 
-  setupContextMenu(): void {
-    this.mainWindow.webContents.on('context-menu', (_, props) => {
+  static setupContextMenu(host: BrowserWindow): void {
+    host.webContents.on('context-menu', (_, props) => {
       const inspect =
         process.env.NODE_ENV === 'development' ||
         process.env.DEBUG_PROD === 'true';
       const items = shellContextMenu(
-        this.mainWindow.webContents,
+        host.webContents,
         props,
         inspect
       );
       if (items.length)
-        Menu.buildFromTemplate(items).popup({ window: this.mainWindow });
+        Menu.buildFromTemplate(items).popup({ window: host });
     });
   }
 
@@ -126,11 +129,11 @@ export default class MenuBuilder {
       accelerator: menuAccelerator(
         getBrowserPreferences().shortcuts.preferences[0]
       ),
-      click: () => showBrowserPreferences(this.mainWindow),
+      click: () => showBrowserPreferences(this.actionWindow()),
     };
     const storage: MenuItemConstructorOptions = {
       label: 'Storage…',
-      click: () => showBrowserPreferences(this.mainWindow, 'storage'),
+      click: () => showBrowserPreferences(this.actionWindow(), 'storage'),
     };
     const file: MenuItemConstructorOptions = {
       label: 'File',
@@ -151,8 +154,7 @@ export default class MenuBuilder {
         separator,
         this.action('Open Location…', 'command'),
         { label: 'Open File…', accelerator: 'CommandOrControl+O', click: () => {
-          const focused = BrowserWindow.getFocusedWindow();
-          const host = focused && getBrowserWindows()?.contains(focused) ? focused : this.mainWindow;
+          const host = this.actionWindow();
           if (!host.isDestroyed()) openLocalDocuments(host).catch(() => {});
         } },
         this.action('Unload Tab', 'close-tab'),
@@ -217,8 +219,7 @@ export default class MenuBuilder {
           label: 'Task Manager…',
           accelerator: 'Shift+Esc',
           click: () => {
-            const focused = BrowserWindow.getFocusedWindow();
-            const parent = focused && getBrowserWindows(focused)?.contains(focused) ? focused : this.mainWindow;
+            const parent = this.actionWindow();
             this.createNewWindow?.({ view: 'task-manager', options: { parent, width: 900, height: 640, minWidth: 560, minHeight: 420 } });
           },
         },
@@ -280,7 +281,7 @@ export default class MenuBuilder {
               separator,
               {
                 label: 'Inspect Browser Interface',
-                click: () => this.mainWindow.webContents.toggleDevTools(),
+                click: () => this.actionWindow().webContents.toggleDevTools(),
               },
             ]
           : []),
@@ -337,7 +338,7 @@ export default class MenuBuilder {
               {
                 label: 'About Kudium Browser',
                 click: () => {
-                  void showAboutDialog(this.mainWindow);
+                  void showAboutDialog(this.actionWindow());
                 },
               },
             ]
@@ -353,13 +354,13 @@ export default class MenuBuilder {
                 {
                   label: 'About Kudium Browser',
                   click: () => {
-                    void showAboutDialog(this.mainWindow);
+                    void showAboutDialog(this.actionWindow());
                   },
                 },
                 {
                   label: 'Check for updates…',
                   click: () => {
-                    showBrowserPreferences(this.mainWindow, 'updates');
+                    showBrowserPreferences(this.actionWindow(), 'updates');
                     void checkForAppUpdates();
                   },
                 },

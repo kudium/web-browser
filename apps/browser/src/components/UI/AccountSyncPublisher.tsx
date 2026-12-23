@@ -29,7 +29,8 @@ export function AccountSyncPublisher({
     [currentUrlsJSON],
   );
   publishRef.current = () => {
-    if (!syncAllowed.current || windowWorkspace.state()?.kind === 'temporary') return;
+    const workspace = windowWorkspace.state();
+    if (!syncAllowed.current || workspace?.private || workspace?.secondary || workspace?.kind === 'temporary') return;
     const input = () => {
       const urls = { ...currentUrls };
       for (const [id, pending] of pendingUrls.current) {
@@ -73,6 +74,7 @@ export function AccountSyncPublisher({
   };
   useEffect(() => {
     const online = () => {
+      if (windowWorkspace.state()?.private) return;
       browser.accountSync('network-restored').catch(() => {});
     };
     window.addEventListener('online', online);

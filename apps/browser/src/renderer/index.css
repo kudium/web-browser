@@ -8992,3 +8992,37 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
   .tab-activity-ring[data-moving][data-ending] { animation-duration:160ms !important; }
   .tab-activity-ring[data-moving][data-activity=ai]::before { animation:tab-ring-turn 3s linear infinite; }
 }
+
+.device-switch, .device-help > button {
+  display:flex; align-items:center; gap:5px; min-width:0; width:fit-content; max-width:100%;
+  background:transparent; color:inherit; font:inherit; border:0; border-radius:6px;
+  padding:2px 4px; cursor:pointer;
+}
+.device-switch strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.device-switch svg, .device-help > button svg { flex:none; color:var(--gray-11); }
+.device-switch:is(:hover,[aria-expanded=true]), .device-help > button:hover { background:var(--gray-a3); }
+.phone-panel .device-switch:focus-visible { outline-offset:-2px !important; }
+.phone-identity:has(.device-switch) > span { padding-left:4px; }
+.device-switch-menu.rt-PopoverContent {
+  width:min(320px,var(--radix-popover-content-available-width));
+  max-height:min(440px,var(--radix-popover-content-available-height));
+  overflow:auto; font-size:var(--app-label-size);
+}
+.device-switch-menu .phone-connect { margin-bottom:14px; }
+.device-switch-menu .device-open[aria-current=true] { opacity:1; cursor:default; }
+.device-switch-menu .device-choice:has([aria-current=true]) { background:var(--accent-a3); }
+.device-switch-menu .device-choice:has([aria-current=true]) .device-open { mask-image:none; }
+.device-switch-menu .device-open:focus-visible { outline:none !important; }
+.device-help .phone-searching { margin:0 4px 10px; }
+.device-help > button { font-weight:500; margin-bottom:8px; }
+.device-help > button[aria-expanded=false] svg { transform:rotate(-90deg); }
+.phone-setup details > p { margin-top:6px; }
+
+.device-live { display:flex; flex:none; gap:6px; overflow-x:auto; padding:3px; }
+.device-live button { display:flex; flex:0 0 auto; align-items:center; gap:8px; max-width:48%; background:var(--gray-a3); color:inherit; border:0; border-radius:9px; padding:5px 10px 5px 6px; font:inherit; cursor:pointer; }
+.device-live button:hover { background:var(--gray-a5); }
+.device-live img { width:20px; height:38px; border-radius:4px; object-fit:contain; background:var(--gray-a4); }
+.device-live span { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.device-live button:focus-visible { outline-offset:-2px !important; }
+.phone-virtual-help .phone-tool { margin:8px 0; flex-wrap:wrap; gap:6px; }

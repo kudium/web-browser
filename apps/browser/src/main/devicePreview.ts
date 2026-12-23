@@ -17,7 +17,7 @@ type Observation = {
 export type ManualInput =
   | { system: 'home' | 'back' | 'appSwitcher' }
   | { ref: string; long?: boolean }
-  | { read: 'tree' | 'viewport' }
+  | { read: 'tree' | 'viewport' | 'verify' }
   | PhoneKey
   | { from: Point; to?: Point }
   | { direction: 'up' | 'down' };
@@ -62,6 +62,10 @@ const worker = `
         }
         signal.throwIfAborted();
         const options={signal,noRecord:true};
+        if(read==='verify'){
+          process.send({id,ok:true});
+          return;
+        }
         if(read){
           const state=read==='tree'?await client.command.appState(options):undefined;
           const app=state?.platform==='ios' ?

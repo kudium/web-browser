@@ -7,6 +7,7 @@ import {
   setupCommands,
   type SetupCommand,
   deviceHelperVersion,
+  expoHubVersion,
   type DeviceSetup,
 } from '../browser/devices';
 
@@ -57,6 +58,10 @@ export async function readRunnerSigning() {
     );
   }
 }
+const hubPrefix = path.join(toolsPrefix, 'hub');
+const hubPkg = path.join(hubPrefix, 'node_modules/expo-device-hub');
+export const hubEntry = path.join(hubPkg, 'dist/server/cli.mjs');
+export const hubInstalled = () => installed(hubPkg, hubEntry, expoHubVersion);
 const pkg = path.join(toolsPrefix, 'node_modules/agent-device');
 export const helperEntry = path.join(pkg, 'bin/agent-device.mjs');
 const bins = [
@@ -82,14 +87,17 @@ function binary(name: string) {
       }
     });
 }
+export const adbBinary = () => binary('adb');
 export const nodeBinary = () => binary('node');
-export async function helperInstalled() {
+export const helperInstalled = () =>
+  installed(pkg, helperEntry, deviceHelperVersion);
+async function installed(folder: string, entry: string, version: string) {
   try {
     return (
-      fs.existsSync(helperEntry) &&
+      fs.existsSync(entry) &&
       JSON.parse(
-        await fs.promises.readFile(path.join(pkg, 'package.json'), 'utf8'),
-      ).version === deviceHelperVersion
+        await fs.promises.readFile(path.join(folder, 'package.json'), 'utf8'),
+      ).version === version
     );
   } catch {
     return false;
@@ -141,20 +149,26 @@ export async function checkDeviceSetup(): Promise<DeviceSetup> {
     developerTools: await macDeveloperToolsEnabled(),
     npm: !!binary('npm'),
     helper: await helperInstalled(),
+    hub: await hubInstalled(),
     android: !!binary('adb'),
     xcode: fs.existsSync(
       '/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild',
     ),
   };
 }
-let install: Promise<DeviceSetup> | undefined;
-export function installDeviceHelper() {
-  if (install) return install;
-  install = (async () => {
-    const status = await checkDeviceSetup();
-    if (status.helper) return status;
+type DeviceToolPackage = 'helper' | 'hub';
+const installs = new Map<DeviceToolPackage, Promise<void>>();
+
+// Discovery and physical phones never download Hub. Each virtual session
+// shares the same in-flight install but starts its own device-bound server.
+export function ensureDeviceTool(tool: DeviceToolPackage) {
+  const pending = installs.get(tool);
+  if (pending) return pending;
+  const install = (async () => {
+    const ready = tool === 'helper' ? helperInstalled : hubInstalled;
+    if (await ready()) return;
     const npm = binary('npm');
-    if (!npm || !status.node) throw Error('Install Node.js with npm first.');
+    if (!npm || !nodeBinary()) throw Error('Install Node.js with npm first.');
     try {
       await execute(
         npm,
@@ -165,8 +179,10 @@ export function installDeviceHelper() {
           '--no-fund',
           '--no-audit',
           '--prefix',
-          toolsPrefix,
-          'agent-device@' + deviceHelperVersion,
+          tool === 'helper' ? toolsPrefix : hubPrefix,
+          tool === 'helper'
+            ? 'agent-device@' + deviceHelperVersion
+            : 'expo-device-hub@' + expoHubVersion,
         ],
         {
           timeout: 90000,
@@ -175,17 +191,26 @@ export function installDeviceHelper() {
           env: { HOME: os.homedir(), PATH: toolsPath },
         },
       );
-      if (!(await helperInstalled())) throw Error();
-      return { ...status, helper: true };
+      if (!(await ready())) throw Error();
     } catch {
       throw Error(
-        'Could not install the helper. Check your connection or use the Terminal command.',
+        tool === 'hub'
+          ? 'Could not install Expo Device Hub. Check your connection and try again.'
+          : 'Could not install the helper. Check your connection or use the Terminal command.',
       );
     }
   })().finally(() => {
-    install = undefined;
+    installs.delete(tool);
   });
+  installs.set(tool, install);
   return install;
+}
+
+export async function installDeviceHelper(tool: DeviceToolPackage = 'helper') {
+  const status = await checkDeviceSetup();
+  if (!status.node) throw Error('Install Node.js with npm first.');
+  await ensureDeviceTool(tool);
+  return { ...status, [tool]: true };
 }
 
 // Only fixed setup actions can reach Terminal. Require a keystroke there

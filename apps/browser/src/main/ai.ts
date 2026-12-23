@@ -1,5 +1,6 @@
 import {isDeviceTool} from '../browser/devices';
 import {devices} from './devices';
+import {DevicePausedError} from './deviceManager';
 import { aiFormFields, verifyAIForm } from '../browser/aiForm';
 import { readProjectKnowledge, projectKnowledgeMessage } from './projectKnowledge';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
@@ -2144,7 +2145,7 @@ return function registerScopedAI(
     sendUI('ai-settings-changed', info());
   };
   if (privateMode) configurationListeners.add(refreshConfiguration);
-  const wait = (signal: AbortSignal) =>
+  const wait = (signal: AbortSignal, delay = 250) =>
     new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
       const abort = () => {
@@ -2154,7 +2155,7 @@ return function registerScopedAI(
       timer = setTimeout(() => {
         signal.removeEventListener('abort', abort);
         resolve();
-      }, 250);
+      }, delay);
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
     });
@@ -2824,7 +2825,11 @@ return function registerScopedAI(
       const id = controllers.current()?.id || currentConversation().id;
       const result = await devices().tool(host.webContents.id, {
         external, id: (external ? 'external:' : 'chat:') + id, name: state.agentName || 'External AI',
-      }, name, args, signal);
+      }, name, args, signal).catch((error) => {
+        if (!(error instanceof DevicePausedError)) throw error;
+        return error.result();
+      });
+      if ('paused' in result) return result;
       if (['device_snapshot','device_screenshot','list_devices'].includes(name) || (result && 'observation' in result)) state.taint.read('https://phone.invalid');
       return result;
     }
@@ -4969,7 +4974,17 @@ return function registerScopedAI(
           tabs.some((item) => item.openerTabId === id)
         )
           return executeAIPageProtocol(contents, code, executionSignal);
-        return contents.executeJavaScriptInIsolatedWorld(1004, [{ code }]);
+        // Electron replaces thrown isolated-world exceptions with a generic
+        // rejection. Return bounded diagnostics without replaying the action.
+        const guarded = `(async () => {
+          try { return { value: await (${code}) }; }
+          catch (error) { return { failure: String(error?.message || error).slice(0, 500) }; }
+        })()`;
+        return contents.executeJavaScriptInIsolatedWorld(1004, [{ code: guarded }])
+          .then(result => {
+            if (result.failure) throw new Error(result.failure);
+            return result.value;
+          });
       };
       return [
         'read_page',
@@ -5574,6 +5589,8 @@ return function registerScopedAI(
         : inspectCode
     );
     signal.throwIfAborted();
+    if (name === 'type' && observed.editorPrompt)
+      throw new Error('This is an editor prompt. Click it, then read the page and type into the new textbox.');
     if (name === 'upload_files' && Array.isArray(filePaths)) {
       const upload = await prepareAIUpload(filePaths as string[], signal);
       if (checkDownload) {
@@ -6248,15 +6265,25 @@ return function registerScopedAI(
             await wait(actionSignal);
             return 'Dragged source to destination. Read the page to verify the result.';
           }
+          const verifyTyping = async (mode: 'insert' | 'replace', run: typeof actionPageProgram) => {
+            check();
+            actionSignal.throwIfAborted();
+            const verified = await run(
+              `(${actionSource(true)})("verify_${mode}",${target},${JSON.stringify(text)},${JSON.stringify(observed.snapshotId)})`
+            );
+            if (verified !== true)
+              throw new Error('Could not verify the edit. The page may have rejected, changed or removed the text. Check the current value with read_page or find_element before retrying to avoid duplicate input.');
+          };
           if (name === 'type' && (args.mode === 'insert' || observed.contentEditable)) {
             const mode = args.mode === 'replace' ? 'replace' : 'insert';
             const dispatch = async (send: AIProtocolSend, runProgram: (code: string) => Promise<any>) => {
               await send('Emulation.setFocusEmulationEnabled', { enabled: true });
               await runProgram(`(${actionSource(true)})("text_focus",${target},${JSON.stringify(mode)},${JSON.stringify(observed.snapshotId)})`);
-              await runProgram(`(${actionSource(true)})("key_validate",${target},"",${JSON.stringify(observed.snapshotId)})`);
+              await runProgram(`(${actionSource(true)})("key_validate",${target},${JSON.stringify(mode)},${JSON.stringify(observed.snapshotId)})`);
               check(); actionSignal.throwIfAborted();
               await send('Input.insertText', { text });
               await wait(actionSignal);
+              await verifyTyping(mode, runProgram);
             };
             if (frameId) await withAIFrame(contents, frameId, actionSignal, dispatch);
             else await withAIProtocol(contents, actionSignal, send => dispatch(send, actionPageProgram));
@@ -6314,6 +6341,7 @@ return function registerScopedAI(
             return 'Key dispatched to observed element.';
           }
           if (
+            (name === 'click' && observed.editorPrompt) ||
             name === 'hover' ||
             name === 'double_click' ||
             name === 'click_at'
@@ -6346,8 +6374,8 @@ return function registerScopedAI(
                   : send('Input.dispatchMouseEvent', { ...event, ...point });
               check();
               await mouse({ type: 'mouseMoved' });
-              if (name === 'double_click' || name === 'click_at') {
-                for (const clickCount of name === 'click_at' ? [1] : [1, 2]) {
+              if (name !== 'hover') {
+                for (const clickCount of name === 'double_click' ? [1, 2] : [1]) {
                   await mouse({
                     type: 'mousePressed',
                     buttons: 1,
@@ -6363,6 +6391,12 @@ return function registerScopedAI(
                 }
               }
               await wait(actionSignal);
+              if (name === 'click' && contents.getURL() === url) {
+                check();
+                await runProgram(
+                  `(${actionSource()})("focus_opened_editor",${target},${JSON.stringify(JSON.stringify(point))},${JSON.stringify(observed.snapshotId)})`
+                );
+              }
             };
             if (frameId)
               await withAIFrame(contents, frameId, actionSignal, dispatch);
@@ -6371,19 +6405,25 @@ return function registerScopedAI(
                 dispatch(send, actionPageProgram)
               );
             await wait(actionSignal);
+            if (name === 'click') return 'Clicked editor prompt. Read the page for the new textbox.';
             if (name === 'hover') return 'Pointer moved over element.';
             if (name === 'click_at')
               return 'Clicked target coordinate. Read the page to verify.';
             return 'Double-clicked element.';
           }
           check();
-          return actionPageProgram(
+          const result = await actionPageProgram(
             `(${actionSource(true)})(${JSON.stringify(
               name
             )},${target},${JSON.stringify(text)},${JSON.stringify(
               observed.snapshotId
             )},${rebindableAction(name)})`
           );
+          if (name === 'type') {
+            await wait(actionSignal, 100);
+            await verifyTyping('replace', actionPageProgram);
+          }
+          return result;
         },
         { tabId: id, onCompletion: retainUntil }
       );
@@ -6448,6 +6488,19 @@ return function registerScopedAI(
           url:tabId && scopedAITabs(access.tabs(), executionState().groupId).some(item => item.id === tabId) ? access.contents(tabId)?.getURL() || '' : '',durationMs:Date.now()-started};
         recordEvaluation(result);
         return result;
+      }
+      if (!signal.aborted && error instanceof Error && ['type', 'find_element', 'press_key'].includes(name)) {
+        const message = error.message;
+        let hint = '';
+        if (/not editable|not found|no visible element|not visible|no focused control|keyboard focus|selection is unavailable|no longer visible/i.test(message))
+          hint = 'Use read_page to locate the textbox. If an opensEditor prompt is present, click it once and read again. Use find_element with the exact textbox label or a unique CSS selector and the fresh elementId and snapshotId.';
+        else if (/ambiguous|make it unique|uniqueness is unproven/i.test(message))
+          hint = 'Use find_element with a unique CSS selector scoped to the intended form or dialog.';
+        else if (/target is (read-only|disabled)/i.test(message))
+          hint = 'Check read_page for an enabled, editable field before trying again.';
+        else if (name === 'type' && /target changed|snapshot changed/i.test(message))
+          hint = 'Check the current value with read_page before retrying. Use the latest elementId and snapshotId.';
+        if (hint) throw withLoadingHint(new Error(`${message} ${hint}`), tabId);
       }
       throw withLoadingHint(error, tabId);
     }

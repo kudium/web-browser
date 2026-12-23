@@ -8,14 +8,37 @@ import CoreImage
 final class VideoSink: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let context = CIContext(options: [.cacheIntermediates: false])
     let colors = CGColorSpace(name: CGColorSpace.sRGB)!
+    // Capture must never queue a backlog of old USB samples behind JPEG
+    // encoding or pipe backpressure. Keep only one waiting pixel buffer.
+    private let encoder = DispatchQueue(label: "com.kudium.usb-encoder", qos: .userInteractive)
+    private let lock = NSLock()
+    private var pending: CVPixelBuffer?
+    private var encoding = false
     private var previous: Data?
     private var lastOutput: TimeInterval = 0
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        // AVFoundation already drops late frames on this serial queue.
-        send(CIImage(cvPixelBuffer: buffer), filterRepeats: true)
+        lock.lock()
+        pending = buffer
+        if encoding { lock.unlock(); return }
+        encoding = true
+        lock.unlock()
+        encoder.async { [self] in
+            while let next = takeLatest() {
+                autoreleasepool { send(CIImage(cvPixelBuffer: next), filterRepeats: true) }
+            }
+        }
+    }
+
+    private func takeLatest() -> CVPixelBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        let next = pending
+        pending = nil
+        if next == nil { encoding = false }
+        return next
     }
 
     func send(_ source: CIImage, filterRepeats: Bool = false) {
@@ -102,7 +125,12 @@ guard let input = try? AVCaptureDeviceInput(device: screen), session.canAddInput
 session.addInput(input)
 let output = AVCaptureVideoDataOutput()
 output.alwaysDiscardsLateVideoFrames = true
-output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+// Let Core Image sample native bi-planar video when available. Avoid a
+// full-resolution BGRA conversion before scaling the preview.
+let formats = output.availableVideoPixelFormatTypes
+let format = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              kCVPixelFormatType_420YpCbCr8BiPlanarFullRange].first(where: formats.contains)
+output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format ?? kCVPixelFormatType_32BGRA]
 output.setSampleBufferDelegate(sink, queue: DispatchQueue(label: "com.kudium.usb-video", qos: .userInteractive))
 guard session.canAddOutput(output) else { exit(6) }
 session.addOutput(output)

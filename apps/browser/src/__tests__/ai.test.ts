@@ -1,3 +1,4 @@
+import { formatAIObservation } from '../browser/aiObservationFormat';
 import { aiURL } from '../browser/ai';
 import { readAIPage, actAIPage, aiPageActionSource } from '../main/ai';
 
@@ -190,7 +191,29 @@ describe('AI page tools', () => {
     expect(page.elements).toHaveLength(250);
     expect(page.coverage.targetLimitReached).toBe(true);
     expect(page.coverage.visitedNodes).toBeLessThan(260);
+    for (const format of ['compact', 'detailed']) {
+      const output = formatAIObservation('read_page', { ...page, format });
+      expect(output).toContain('250-control limit');
+      expect(output).toContain('find_element');
+    }
     expect(page.text).toBe('');
+  });
+  it('verifies insertions at the selected offset and rejects replacement nodes', () => {
+    document.body.innerHTML = '<textarea>first last</textarea>';
+    const page = readAIPage();
+    expect(page).not.toHaveProperty('elementGuidance');
+    const field = document.querySelector('textarea')!;
+    field.focus();
+    field.setSelectionRange(6, 10);
+    actAIPage('key_validate', 0, 'insert', page.snapshotId);
+    field.value = 'first second';
+    expect(actAIPage('verify_insert', 0, 'second', page.snapshotId)).toBe(true);
+    field.setSelectionRange(6, 12);
+    actAIPage('key_validate', 0, 'insert', page.snapshotId);
+    field.value = 'second first';
+    expect(actAIPage('verify_insert', 0, 'second', page.snapshotId)).toBe(false);
+    field.replaceWith(field.cloneNode(true));
+    expect(actAIPage('verify_replace', 0, 'second first', page.snapshotId)).toBe(false);
   });
   it('bounds option output and reports truncation', () => {
     document.body.innerHTML = `<select>${'<option>Choice</option>'.repeat(

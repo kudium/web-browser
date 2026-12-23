@@ -1,3 +1,5 @@
+import { ExpoInput } from './expoHub';
+import { AndroidInput } from './androidInput';
 import {
   nodeBinary,
   readRunnerSigning,
@@ -31,18 +33,24 @@ export type DeviceBridge = {
   list(signal: AbortSignal): Promise<Phone[]>;
   power?(id: string, start: boolean, signal: AbortSignal): Promise<void>;
   open(phone: Phone, signal: AbortSignal): Promise<void>;
+  fork?(): DeviceBridge;
+  forgetTargets?(): void;
   close(): Promise<void>;
   videoFrame?(
     signal: AbortSignal,
   ): Promise<ArrayBuffer | undefined> | undefined;
   stopVideo?(): void;
+  replayVideo?(): void;
   prepareControls?(signal: AbortSignal): Promise<void>;
   frame(signal: AbortSignal): Promise<string>;
+  previewFrame?(signal: AbortSignal): Promise<ArrayBuffer>;
   tree(
     signal: AbortSignal,
   ): Promise<{ controls: Control[]; app: string; viewport?: Size }>;
   run(args: string[], signal: AbortSignal): Promise<void>;
   keyboard(input: PhoneKey, signal: AbortSignal): Promise<void>;
+  readonly directTouch?: boolean;
+  touch?(phase: 'begin' | 'move' | 'end', x: number, y: number): void;
   tap(x: number, y: number, signal: AbortSignal): Promise<void>;
   scroll(direction: 'up' | 'down', signal: AbortSignal): Promise<void>;
   swipe(
@@ -290,7 +298,15 @@ export function phonePoint(
 // accessibility nodes, app identities or references for AI actions.
 export class PhoneGeometry {
   private pixels?: Size;
+  get displayedSize() {
+    return this.pixels;
+  }
   private points?: Size;
+  private reading?: {
+    pixels?: Size;
+    signal?: AbortSignal;
+    promise: Promise<Size>;
+  };
   private provisional?: Size;
 
   private matches(size: Size) {
@@ -314,8 +330,26 @@ export class PhoneGeometry {
     }
   }
 
-  async viewport(read: () => Promise<Size | undefined>) {
+  async viewport(read: () => Promise<Size | undefined>, signal?: AbortSignal) {
     if (this.points) return this.points;
+    // A first tap may arrive while runner preparation is measuring the same
+    // screen. Share only the geometry read for this connection and orientation.
+    const current = this.reading;
+    if (current && current.pixels === this.pixels && current.signal === signal)
+      return current.promise;
+    const pending = {
+      pixels: this.pixels,
+      signal,
+      promise: this.measure(read),
+    };
+    this.reading = pending;
+    try {
+      return await pending.promise;
+    } finally {
+      if (this.reading === pending) this.reading = undefined;
+    }
+  }
+  private async measure(read: () => Promise<Size | undefined>) {
     const pixels = this.pixels;
     const size = await read();
     if (
@@ -335,16 +369,50 @@ export class PhoneGeometry {
 }
 
 export class LocalDeviceBridge implements DeviceBridge {
+  private androidInput?: AndroidInput;
+  private hub?: ExpoInput;
   private stream?: DeviceStream;
+  replayVideo() {
+    this.stream?.replay();
+  }
   private videoStart?: AbortController;
+  private usbRetries = 0;
+  private retryAfter = 0;
   private geometry = new PhoneGeometry();
   private preview?: DevicePreview;
-  private targets: Target[] = [];
+  private fallback?: DevicePreview;
+  private catalog = { targets: [] as Target[], slots: new Set<number>() };
+  forgetTargets() {
+    this.catalog.targets = [];
+  }
+  private get targets() {
+    return this.catalog.targets;
+  }
+  fork() {
+    const other = new LocalDeviceBridge();
+    other.catalog = this.catalog;
+    other.signing = this.signing;
+    // Each helper owns its daemon. Closing one must never stop a sibling.
+    return other;
+  }
   private active?: Target;
   private started = false;
   private signing: NodeJS.ProcessEnv = {};
   private session = randomUUID();
-  private root = path.join(app.getPath('userData'), 'phone-bridge');
+  private slot?: number;
+  private get root() {
+    // Recycle state directories only after their previous daemon has exited.
+    if (this.slot === undefined) {
+      let slot = 0;
+      while (this.catalog.slots.has(slot)) slot++;
+      this.catalog.slots.add(slot);
+      this.slot = slot;
+    }
+    return path.join(
+      app.getPath('userData'),
+      this.slot ? 'phone-bridge-' + this.slot : 'phone-bridge',
+    );
+  }
   private async command(args: string[], signal: AbortSignal, phone?: Target) {
     const home = os.homedir();
     const node = nodeBinary();
@@ -440,7 +508,7 @@ export class LocalDeviceBridge implements DeviceBridge {
     if (!Array.isArray(devices))
       throw Error('The device helper returned an unexpected response.');
     signal.throwIfAborted();
-    this.targets = mobileTargets(devices, this.targets);
+    this.catalog.targets = mobileTargets(devices, this.targets);
     return this.targets.map((target) => {
       const { serial, ...phone } = target;
       return { ...phone, choiceKey: deviceChoiceKey(target) };
@@ -479,8 +547,26 @@ export class LocalDeviceBridge implements DeviceBridge {
       ],
       signal,
     );
+    if (virtualDevice(phone) && !signal.aborted) {
+      const hub = (this.hub = new ExpoInput(
+        phone.platform,
+        target.serial,
+        this.root,
+      ));
+      void hub.start().catch(() => hub.close());
+    }
     // Resolve the private session while the preview connects.
-    if (virtualDevice(phone) && !signal.aborted) this.client().warm();
+    if (target.platform === 'android' && !signal.aborted) {
+      void this.client()
+        .dispatch({ read: 'verify', target: this.inputTarget() }, signal)
+        .then(() => {
+          if (this.active === target && !signal.aborted)
+            this.androidInput = AndroidInput.open(target.serial);
+        })
+        .catch(() => {
+          /* SDK gestures remain available. */
+        });
+    } else if (virtualDevice(phone) && !signal.aborted) this.client().warm();
   }
   async prepareControls(signal: AbortSignal) {
     if (
@@ -504,7 +590,17 @@ export class LocalDeviceBridge implements DeviceBridge {
       (this.active.platform === 'android' && this.active.kind !== 'emulator')
     )
       return;
+    // Retry a closed USB producer on a subsequent preview request only.
+    // Denied camera access returns no producer and never triggers a retry.
+    const usb = this.active.platform === 'ios' && this.active.kind === 'device';
+    if (usb && this.stream?.closed && Date.now() >= this.retryAfter) {
+      this.videoStart?.abort();
+      this.videoStart = undefined;
+      this.stream = undefined;
+      this.usbRetries = Math.min(4, this.usbRetries + 1);
+    }
     if (!this.videoStart) {
+      if (usb) this.retryAfter = Date.now() + 3000 * (1 + this.usbRetries);
       const start = (this.videoStart = new AbortController());
       const opening = DeviceStream.open(
         this.active.serial,
@@ -523,26 +619,27 @@ export class LocalDeviceBridge implements DeviceBridge {
         .catch(() => {
           /* Keep using screenshots when video is unavailable. */
         });
-      // Race only the initial virtual frame against a short deadline. A CLI
-      // screenshot here would otherwise block input and add a polling delay.
-      if (virtualDevice(this.active)) {
-        const first = AbortSignal.any([
-          signal,
-          start.signal,
-          AbortSignal.timeout(650),
-        ]);
-        return new Promise<ArrayBuffer | undefined>((resolve) => {
-          const done = (image?: ArrayBuffer) => {
-            first.removeEventListener('abort', cancel);
-            resolve(image);
-          };
-          const cancel = () => done();
-          first.addEventListener('abort', cancel, { once: true });
-          void opening
-            .then(() => (first.aborted ? undefined : this.readVideo(first)))
-            .then(done, cancel);
-        });
-      }
+      // Reconnect in parallel with screenshots. Discovery can take seconds
+      // after a USB cable is reattached and must not freeze a working preview.
+      if (usb && this.usbRetries) return;
+      // Give USB video the same chance as virtual streams to deliver a
+      // first frame before starting a much slower screenshot request.
+      const first = AbortSignal.any([
+        signal,
+        start.signal,
+        AbortSignal.timeout(virtualDevice(this.active) ? 650 : 1250),
+      ]);
+      return new Promise<ArrayBuffer | undefined>((resolve) => {
+        const done = (image?: ArrayBuffer) => {
+          first.removeEventListener('abort', cancel);
+          resolve(image);
+        };
+        const cancel = () => done();
+        first.addEventListener('abort', cancel, { once: true });
+        void opening
+          .then(() => (first.aborted ? undefined : this.readVideo(first)))
+          .then(done, cancel);
+      });
     }
     if (!this.stream?.live) return;
     return this.readVideo(signal);
@@ -560,6 +657,7 @@ export class LocalDeviceBridge implements DeviceBridge {
     });
   }
   stopVideo() {
+    this.usbRetries = 0;
     this.videoStart?.abort();
     this.videoStart = undefined;
     this.stream?.stop();
@@ -567,18 +665,33 @@ export class LocalDeviceBridge implements DeviceBridge {
   }
   async close() {
     this.stopVideo();
+    this.hub?.close();
+    this.hub = undefined;
+    this.androidInput?.close();
+    this.androidInput = undefined;
+    this.fallback?.stop();
+    this.fallback = undefined;
     this.preview?.stop();
     this.preview = undefined;
     this.active = undefined;
-    this.targets = [];
+
     // The CLI's plain close may terminate the user's foreground app. Only
     // release the local daemon and runners in Kudium's dedicated state dir.
-    if (!this.started) return;
-    this.started = false;
-    await this.command(
-      ['daemon', 'stop', '--clean'],
-      AbortSignal.timeout(8000),
-    ).catch(() => {});
+    if (this.started) {
+      this.started = false;
+      try {
+        await this.command(
+          ['daemon', 'stop', '--clean'],
+          AbortSignal.timeout(8000),
+        );
+      } catch {
+        // Do not allocate a possibly occupied directory to another session.
+        this.slot = undefined;
+        return;
+      }
+    }
+    if (this.slot !== undefined) this.catalog.slots.delete(this.slot);
+    this.slot = undefined;
   }
   private current(args: string[], signal: AbortSignal) {
     if (!this.active) throw Error('Connect your phone first.');
@@ -602,8 +715,26 @@ export class LocalDeviceBridge implements DeviceBridge {
     return (this.preview ??= new DevicePreview(this.root, this.session));
   }
   async frame(signal: AbortSignal) {
+    return (await this.captureFrame(signal, this.client())).toString('base64');
+  }
+  async previewFrame(signal: AbortSignal) {
+    // A screenshot must never occupy the worker receiving a manual gesture.
+    const worker = (this.fallback ??= new DevicePreview(
+      this.root,
+      this.session,
+    ));
+    const data = await this.captureFrame(signal, worker, true);
+    return data.buffer instanceof ArrayBuffer &&
+      data.byteLength === data.buffer.byteLength
+      ? data.buffer
+      : Uint8Array.from(data).buffer;
+  }
+  private async captureFrame(
+    signal: AbortSignal,
+    preview: DevicePreview,
+    local = false,
+  ) {
     if (!this.active) throw Error('Connect your phone first.');
-    const preview = this.client();
     // CoreDevice may finish writing after an interrupted capture. Removing
     // its private parent also invalidates the path for late writes.
     const dir = await fs.promises.mkdtemp(path.join(this.root, 'frame-'));
@@ -613,9 +744,26 @@ export class LocalDeviceBridge implements DeviceBridge {
         await this.current(['screenshot', file], signal);
       }
       signal.throwIfAborted();
-      const image = nativeImage.createFromBuffer(
-        await fs.promises.readFile(file),
-      );
+      const bytes = await fs.promises.readFile(file, { signal });
+      signal.throwIfAborted();
+      // CoreDevice returns a PNG. Forward it without a synchronous full-size
+      // decode, resize and JPEG re-encode on Electron's main thread.
+      if (
+        local &&
+        bytes.length >= 33 &&
+        bytes.length <= 4 * 1024 * 1024 &&
+        bytes.readUInt32BE(0) === 0x89504e47 &&
+        bytes.readUInt32BE(4) === 0x0d0a1a0a &&
+        bytes.toString('ascii', 12, 16) === 'IHDR'
+      ) {
+        const width = bytes.readUInt32BE(16),
+          height = bytes.readUInt32BE(20);
+        if (width > 0 && height > 0 && width <= 4096 && height <= 4096) {
+          this.geometry.frame({ width, height });
+          return bytes;
+        }
+      }
+      const image = nativeImage.createFromBuffer(bytes);
       if (image.isEmpty()) throw Error('No screen image available.');
       signal.throwIfAborted();
       const { width, height } = image.getSize();
@@ -624,9 +772,7 @@ export class LocalDeviceBridge implements DeviceBridge {
         Math.max(width, height) > 1080
           ? image.resize(width > height ? { width: 1080 } : { height: 1080 })
           : image
-      )
-        .toJPEG(78)
-        .toString('base64');
+      ).toJPEG(78);
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true });
     }
@@ -644,6 +790,7 @@ export class LocalDeviceBridge implements DeviceBridge {
   private viewport(signal: AbortSignal) {
     return this.geometry.viewport(
       async () => (await this.readScreen('viewport', signal))?.viewport,
+      signal,
     );
   }
   private async readScreen(read: 'tree' | 'viewport', signal: AbortSignal) {
@@ -668,6 +815,19 @@ export class LocalDeviceBridge implements DeviceBridge {
           serial: phone.serial,
         };
   }
+  get directTouch() {
+    const frame = this.geometry.displayedSize;
+    return !!(
+      this.hub?.ready &&
+      frame &&
+      (this.active?.platform === 'android' || frame.height > frame.width)
+    );
+  }
+  touch(phase: 'begin' | 'move' | 'end', x: number, y: number) {
+    if (!this.hub || (phase !== 'end' && !this.directTouch))
+      throw Error('Device display changed. Try the gesture again.');
+    this.hub.touch(phase, x, y);
+  }
   tap(x: number, y: number, signal: AbortSignal) {
     return this.pointer(x, y, signal);
   }
@@ -678,6 +838,13 @@ export class LocalDeviceBridge implements DeviceBridge {
     return this.input(input, signal);
   }
   scroll(direction: 'up' | 'down', signal: AbortSignal) {
+    if (
+      this.hub?.ready ||
+      this.androidInput?.viewport(this.geometry.displayedSize)
+    ) {
+      const offset = direction === 'down' ? 0.15 : -0.15;
+      return this.swipe(0.5, 0.5 + offset, 0.5, 0.5 - offset, signal);
+    }
     return this.input({ direction }, signal);
   }
   private async pointer(
@@ -688,12 +855,26 @@ export class LocalDeviceBridge implements DeviceBridge {
   ) {
     const phone = this.active;
     if (!phone) throw Error('Connect your phone first.');
-    const viewport = await this.viewport(signal);
+    const frame = this.geometry.displayedSize;
+    // The simulator helper uses unrotated coordinates. Keep the existing
+    // orientation-aware input path for landscape sessions.
+    if (this.directTouch) {
+      const direct = this.hub?.send({ x, y }, end, signal);
+      if (direct) return direct;
+    }
+    const viewport =
+      this.androidInput?.viewport(frame) ?? (await this.viewport(signal));
+    if (frame && frame !== this.geometry.displayedSize)
+      throw Error('Display changed. Try the gesture again.');
     signal.throwIfAborted();
     const from = phonePoint(viewport, x, y, !!end);
     const to = end && phonePoint(viewport, end.x, end.y, true);
     if (to && to.x === from.x && to.y === from.y) return;
-    return this.input({ from, to }, signal);
+    // Fall back only before a write. Lost acknowledgements never replay input.
+    return (
+      this.androidInput?.send(from, to, signal) ??
+      this.input({ from, to }, signal)
+    );
   }
   private async input(action: ManualInput, signal: AbortSignal) {
     signal.throwIfAborted();

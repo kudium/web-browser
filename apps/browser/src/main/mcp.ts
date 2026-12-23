@@ -194,7 +194,7 @@ const descriptions: Record<MCPTool, string> = {
   list_tabs:
     'Filter with groupId or a collection link within current scope; null lists all accessible tabs. A single referenced group or collection is the default during chat tasks. List open tabs, IDs, titles, URLs and pendingDialog when an AI-owned website dialog awaits a response. Recover its ID with this read-only tool, then use handle_dialog; do not repeat the triggering action. Each tab has state: ready, loading, sleeping or failed (with loadError). Loading or sleeping tabs are not missing: wait_until loadState load (page tools wake sleeping tabs), then read again.',
   read_page:
-    'Read visible page text and interactive element IDs. Prefer format compact for ordinary DOM tasks; detailed (default) includes all geometry and state flags. Read again after each action.',
+    'Read visible page text and interactive element IDs. Compact includes textbox values. Detailed (default) adds geometry and state flags. If the 250-control limit omits a field, use find_element with its exact label or a unique selector. Click an opensEditor prompt first, then read again for the mounted textbox. Read again after each action.',
   new_tab:
     'Open a URL in a new background tab sharing the source tab session, or current session when tabId is omitted. Pass show:true only when the user asked to open or see it. Kudium Browser confirms the final loaded URL/title and supports Stop during creation/navigation; failed tabs remain discoverable.',
   select_tab: 'Wake an existing tab without moving the user. Pass show:true to switch them to it, only when they ask to see it. Resolve a kudium://tab deep link with resolve_reference first; scope and locks still apply.',
@@ -218,7 +218,7 @@ const descriptions: Record<MCPTool, string> = {
     'Click with native pointer input. Default coordinateSpace:element uses offsets inside elementId. coordinateSpace:viewport uses page CSS coordinates x/y and a recent snapshotId, without elementId. Hit-testing resolves the actual visible control and ordinary permissions still apply; scrolling/resizing requires a fresh snapshot.',
   click:
     'Click an element ID from the latest read_page. Requires human approval.',
-  type: 'Fill an element ID from the latest read_page. Requires human approval. Passwords and files are blocked.',
+  type: 'Type into an input, textarea or contenteditable textbox. Use elementId with the latest snapshotId, a unique selector, or the focused field. Use mode replace with empty text to clear. Checks the resulting text. If unverified, inspect the current value with read_page or find_element before retrying. Requires approval. Passwords and files are blocked.',
   press_key:
     'Press a key or chord on an observed element, e.g. Enter, Escape, ArrowDown, Control+A, Meta+A. Requires approval; password/file fields are blocked.',
   scroll: 'Scroll the page vertically by amount pixels (negative scrolls up).',
@@ -327,7 +327,9 @@ export function mcpToolResult(
       return {content:[{type:'text' as const,text:JSON.stringify(name==='hook_session'?details:{...receipt,result:details})},{type:'image' as const,mimeType,data}]};
     }
   }
-  if (name === 'screenshot' || name === 'device_screenshot') {
+  // Paused requests carry instructions for the assistant, never image bytes.
+  if (name === 'screenshot' || (name === 'device_screenshot' &&
+      result && typeof result === 'object' && 'data' in result && typeof result.data === 'string')) {
     const image = result as
       | {
           data?: unknown;

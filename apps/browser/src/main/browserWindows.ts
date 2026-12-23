@@ -215,13 +215,28 @@ export class BrowserWindows {
     )?.window;
   }
 
+  focusedTabId(window: BrowserWindow) {
+    const host = this.hosts.get(window.id);
+    const id = host?.layout.focusedId;
+    return id && this.allows(window, id) ? id : undefined;
+  }
+
+  allowedTabIds(window: BrowserWindow) {
+    const host = this.hosts.get(window.id);
+    return new Set(this.allTabs().filter(tab => this.allowsTab(host, tab)).map(tab => tab.id));
+  }
+
   allows(window: BrowserWindow, id: string) {
     const host = this.hosts.get(window.id);
     const tab = this.allTabs().find((item) => item.id === id);
-    const parent = tab && this.parents.get(groupKey(tab));
+    return !!tab && this.allowsTab(host, tab);
+  }
+
+  private allowsTab(host: Host | undefined, tab: IApp) {
+    const { id } = tab;
+    const parent = this.parents.get(groupKey(tab));
     if (
       !host ||
-      !tab ||
       isGroupLocked(tab) ||
       (parent && getGroupLocks().locked(parent))
     )
@@ -263,6 +278,7 @@ export class BrowserWindows {
     return {
       id: window.id,
       kind: host.kind,
+      ...(window !== this.root && { secondary: true }),
       ...(isPrivateSession(window.webContents.session) && { private: true }),
       groupIds: host.groups,
       tabs: host.tabs,
@@ -431,7 +447,15 @@ export class BrowserWindows {
   }
 
   host(id: string) {
-    return this.hosts.get(this.owners.get(id) || -1)?.window || this.root!;
+    const assigned = this.owners.get(id) ?? this.reserved.get(id);
+    const owner = assigned !== undefined && this.hosts.get(assigned);
+    if (owner && !owner.window.isDestroyed()) return owner.window;
+    // New background tabs in a detached window have no saved workspace entry.
+    for (const host of this.hosts.values()) {
+      if (host.kind === 'temporary' && !host.window.isDestroyed() &&
+          host.tabs.some(tab => tab.id === id)) return host.window;
+    }
+    return this.root!;
   }
 
   parent(view: WebContentsView) {

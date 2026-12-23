@@ -5,7 +5,7 @@ import {
   surfaceSize,
 } from '../main/emulatorStream';
 import { VideoFrames } from '../main/deviceStream';
-import { DeviceManager } from '../main/deviceManager';
+import { DeviceManager, DevicePausedError } from '../main/deviceManager';
 import { spawnSync } from 'child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -25,6 +25,7 @@ import {
   deviceTools,
   isDeviceLink,
   type DeviceTool,
+  type Phone,
 } from '../browser/devices';
 import { aiToolParameters } from '../browser/aiToolSchemas';
 import { mcpArguments, mcpToolResult, MCP_NAMES } from '../main/mcp';
@@ -59,10 +60,12 @@ async function fixture(
   platform: 'ios' | 'android' = 'android',
 ) {
   const bridge = {
+    fork: jest.fn(),
+    touch: jest.fn(),
     power: jest.fn(
       async (_id: string, _start: boolean, _signal: AbortSignal) => {},
     ),
-    list: jest.fn(async () => [{ ...phone, platform }]),
+    list: jest.fn(async (): Promise<Phone[]> => [{ ...phone, platform }]),
     stopVideo: jest.fn(),
     videoFrame: jest.fn(
       (_signal: AbortSignal): Promise<ArrayBuffer | undefined> | undefined =>
@@ -291,7 +294,9 @@ it('skips prompts only for the allowed assistant and capabilities and still hono
   await review();
   await request;
   await manager.request(1, { action: 'takeover' });
-  await expect(tool('list_devices')).rejects.toThrow('disabled');
+  await expect(tool('list_devices')).rejects.toThrow(
+    /paused.*Resume AI requests/,
+  );
   await manager.request(1, { action: 'resume' });
   const internal = tool('list_devices', {}, { ...actor, external: false });
   await review();
@@ -477,10 +482,10 @@ it('reuses only matching frame geometry and refreshes on rotation or resolution 
   expect(read).toHaveBeenCalledTimes(4);
 });
 
-it('warms a manually connected iPhone once after the first preview and aborts on disconnect', async () => {
+it('starts warming a manually connected iPhone before preview and aborts on disconnect', async () => {
   const { bridge, manager, connect } = await fixture(true, 'ios');
   await connect();
-  expect(bridge.prepareControls).not.toHaveBeenCalled();
+  expect(bridge.prepareControls).toHaveBeenCalledTimes(1);
   await manager.request(1, { action: 'frame' });
   await manager.request(1, { action: 'frame' });
   expect(bridge.prepareControls).toHaveBeenCalledTimes(1);
@@ -823,14 +828,16 @@ it('continues showing local frames during an AI gesture and revokes the controll
   );
   const action = expect(
     tool('device_long_press', view.controls[0]),
-  ).rejects.toThrow('stopped');
+  ).rejects.toThrow(/paused.*Resume AI requests/);
   await started;
   expect((await manager.request(1, { action: 'frame' })).image).toBe('jpeg');
   await manager.request(1, { action: 'takeover' });
   await action;
   expect(manager.state.paused).toBe(true);
   expect(manager.state.controller).toBeUndefined();
-  await expect(tool('device_snapshot')).rejects.toThrow('disabled');
+  await expect(tool('device_snapshot')).rejects.toThrow(
+    /paused.*Resume AI requests/,
+  );
   await manager.disconnect();
 });
 it('revalidates both endpoints after approval without leaking controls on a changed screen', async () => {
@@ -1061,4 +1068,251 @@ it('remembers only explicit app and action approvals until takeover', async () =
   await review();
   await again;
   await manager.disconnect();
+});
+
+it('prepares a USB iPhone once when live video wins the first frame race', async () => {
+  const { bridge, manager, connect } = await fixture(true, 'ios');
+  await connect();
+  bridge.videoFrame.mockImplementation(async () => new ArrayBuffer(10));
+  for (let i = 0; i < 2; i++)
+    expect((await manager.request(1, { action: 'frame' })).streaming).toBe(
+      true,
+    );
+  expect(bridge.prepareControls).toHaveBeenCalledTimes(1);
+  expect(bridge.frame).not.toHaveBeenCalled();
+  await manager.disconnect();
+  expect(bridge.prepareControls.mock.calls[0][0].aborted).toBe(true);
+});
+it('shares an in-progress viewport measurement until rotation', async () => {
+  const geometry = new PhoneGeometry();
+  geometry.frame({ width: 1080, height: 2400 });
+  const measure = jest.fn(async () => ({ width: 360, height: 800 }));
+  const warm = geometry.viewport(measure);
+  const tap = geometry.viewport(measure);
+  expect(measure).toHaveBeenCalledTimes(1);
+  geometry.frame({ width: 2400, height: 1080 });
+  const rotated = geometry.viewport(async () => ({ width: 800, height: 360 }));
+  expect(await warm).toEqual(await tap);
+  expect((await rotated).width).toEqual(800);
+  expect((await geometry.viewport(measure)).width).toEqual(800);
+});
+
+it('explains a pause during approval and blocks both assistants until resume', async () => {
+  const { manager, bridge, connect, pending, tool, review } = await fixture();
+  await connect();
+  const paused = /AI control is paused.*Resume AI requests.*Devices/;
+  const result = expect(tool('device_snapshot')).rejects.toThrow(paused);
+  await pending();
+  await manager.request(1, { action: 'pause' });
+  await result;
+  for (const external of [true, false]) {
+    await expect(
+      tool('list_devices', {}, { ...actor, external }),
+    ).rejects.toThrow(paused);
+  }
+  expect(bridge.list).toHaveBeenCalledTimes(1);
+  expect(manager.state.pending).toBeUndefined();
+  await manager.request(1, { action: 'resume' });
+  const next = tool('device_snapshot');
+  await review();
+  await next;
+});
+
+it('keeps both previews active, switches without reconnecting and preserves pause', async () => {
+  const { manager, bridge, connect, tool } = await fixture();
+  const second = (await fixture()).bridge;
+  bridge.fork.mockReturnValue(second);
+  const other = { ...phone, id: 'other', platform: 'ios' as const };
+  bridge.list.mockResolvedValue([phone, other]);
+  second.list.mockResolvedValue([phone, other]);
+  await connect();
+  await manager.request(1, { action: 'pause' });
+  const request = { action: 'switch' as const, fromId: phone.id, id: other.id };
+  const state = await manager.request(1, request);
+  expect(state.connected).toEqual(other);
+  expect(state.background).toEqual([phone]);
+  expect(second.prepareControls).toHaveBeenCalledTimes(1);
+  expect(bridge.close).not.toHaveBeenCalled();
+  await expect(tool('list_devices')).rejects.toThrow('paused');
+  await expect(manager.request(1, request)).rejects.toThrow(
+    'another available device',
+  );
+  await expect(
+    manager.request(1, { action: 'tap', focusedId: phone.id, x: 0.1, y: 0.3 }),
+  ).rejects.toThrow('changed');
+  expect(second.tap).not.toHaveBeenCalled();
+  bridge.videoFrame.mockReturnValue(Promise.resolve(new ArrayBuffer(15)));
+  second.videoFrame.mockReturnValue(Promise.resolve(new ArrayBuffer(23)));
+  const [bg, fg] = await Promise.all([
+    manager.request(1, { action: 'session-frame', id: phone.id }),
+    manager.request(1, { action: 'frame' }),
+  ]);
+  expect(bg.frame?.byteLength).toBe(15);
+  expect(fg.frame?.byteLength).toBe(23);
+  const again = await manager.request(1, {
+    action: 'switch',
+    fromId: other.id,
+    id: phone.id,
+  });
+  expect(again.background).toEqual([other]);
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  expect(second.open).toHaveBeenCalledTimes(1);
+  expect(bridge.list).toHaveBeenCalledTimes(1);
+  const remaining = await manager.request(1, { action: 'disconnect' });
+  expect(remaining.connected).toEqual(other);
+  expect(remaining.background).toEqual([]);
+  await manager.disconnect();
+  expect(bridge.close).toHaveBeenCalledTimes(1);
+  expect(second.close).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the existing connection when a same-name replacement appears', async () => {
+  const { manager, bridge, connect } = await fixture();
+  const second = (await fixture()).bridge;
+  bridge.fork.mockReturnValue(second);
+  const other = { ...phone, id: 'other' };
+  bridge.list.mockResolvedValue([phone, other]);
+  second.list.mockResolvedValue([phone, { ...other, id: 'replacement' }]);
+  await connect();
+  await expect(
+    manager.request(1, { action: 'switch', fromId: phone.id, id: other.id }),
+  ).rejects.toThrow('Refresh');
+  expect(second.open).not.toHaveBeenCalled();
+  expect(second.close).toHaveBeenCalledTimes(1);
+  expect(manager.state.connected).toEqual(phone);
+  await manager.disconnect();
+});
+
+it('closes every device on hide even while another session is starting', async () => {
+  const { manager, bridge, connect } = await fixture();
+  const second = (await fixture()).bridge;
+  const third = (await fixture()).bridge;
+  bridge.fork.mockReturnValue(second);
+  second.fork.mockReturnValue(third);
+  const phones = [phone, { ...phone, id: '2' }, { ...phone, id: '3' }];
+  for (const b of [bridge, second, third]) b.list.mockResolvedValue(phones);
+  await connect();
+  await manager.request(1, { action: 'switch', fromId: phone.id, id: '2' });
+  third.open.mockImplementation(async () => {
+    manager.hide(1);
+  });
+  await expect(
+    manager.request(1, { action: 'switch', fromId: '2', id: '3' }),
+  ).rejects.toThrow();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  for (const b of [bridge, second, third])
+    expect(b.close).toHaveBeenCalledTimes(1);
+  expect(manager.state.connected).toBeUndefined();
+});
+
+it('delivers pause guidance as text even for a screenshot request', async () => {
+  const { manager, connect, tool, bridge } = await fixture();
+  await connect();
+  await manager.request(1, { action: 'pause' });
+  const result = await tool('device_screenshot').catch((err: unknown) => {
+    if (!(err instanceof DevicePausedError)) throw err;
+    return err.result();
+  });
+  const reply = mcpToolResult('device_screenshot', {}, result);
+  expect(reply.content).toEqual([
+    { type: 'text', text: JSON.stringify(result) },
+  ]);
+  expect(result).toMatchObject({
+    paused: true,
+    reason: 'device_control_paused',
+    message: expect.stringContaining('Resume AI requests'),
+  });
+  expect(bridge.frame).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+
+it('releases live touch on takeover and refuses stale input', async () => {
+  const { manager, bridge, connect, tool } = await fixture();
+  await connect();
+  const begin = {
+    action: 'touch' as const,
+    phase: 'begin' as const,
+    focusedId: phone.id,
+    x: 0.3,
+    y: 0.5,
+  };
+  await manager.request(1, begin);
+  await manager.request(1, { ...begin, phase: 'move', x: 0.4 });
+  await expect(tool('device_snapshot')).rejects.toThrow('Another controller');
+  await manager.request(1, { action: 'takeover' });
+  expect(bridge.touch.mock.calls).toEqual([
+    ['begin', 0.3, 0.5],
+    ['move', 0.4, 0.5],
+    ['end', 0.4, 0.5],
+  ]);
+  await expect(
+    manager.request(1, { ...begin, phase: 'move' }),
+  ).rejects.toThrow();
+  await manager.disconnect();
+});
+it('starts a stopped emulator while the original session remains active', async () => {
+  const { manager, bridge, connect } = await fixture();
+  const launcher = (await fixture()).bridge;
+  bridge.fork.mockReturnValue(launcher);
+  const stopped = {
+    ...phone,
+    kind: 'emulator' as const,
+    id: 'stopped',
+    stopped: true,
+  };
+  bridge.list
+    .mockResolvedValueOnce([phone, stopped])
+    .mockResolvedValue([phone, { ...stopped, stopped: false, id: 'running' }]);
+  launcher.list.mockResolvedValue([phone, stopped]);
+  await connect();
+  const reply = await manager.request(1, { action: 'boot', id: 'stopped' });
+  expect(reply.connected).toEqual(phone);
+  expect(reply.phones[1].id).toBe('running');
+  expect(bridge.close).not.toHaveBeenCalled();
+  expect(launcher.power).toHaveBeenCalledTimes(1);
+  expect(launcher.close).toHaveBeenCalledTimes(1);
+  await manager.disconnect();
+});
+
+it('shows a fresh iPhone screenshot while a manual swipe is still running', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  const previewFrame = jest.fn(async () => new ArrayBuffer(11));
+  Object.assign(bridge, { previewFrame });
+  await connect();
+  let release!: () => void;
+  bridge.swipe.mockImplementationOnce(
+    () =>
+      new Promise<void>((done) => {
+        release = done;
+      }),
+  );
+  const swipe = manager.request(1, {
+    action: 'swipe',
+    x: 0.5,
+    y: 0.8,
+    endX: 0.5,
+    endY: 0.3,
+  });
+  await new Promise<void>((done) => setImmediate(done));
+  const during = await manager.request(1, { action: 'frame' });
+  expect(during.frame?.byteLength).toBe(11);
+  expect(bridge.frame).not.toHaveBeenCalled();
+  release();
+  await swipe;
+  await manager.disconnect();
+});
+it('drops a delayed iPhone screenshot on hide', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  let finish!: (value: ArrayBuffer) => void;
+  Object.assign(bridge, {
+    previewFrame: () =>
+      new Promise<ArrayBuffer>((resolve) => {
+        finish = resolve;
+      }),
+  });
+  await connect();
+  const pending = manager.request(1, { action: 'frame' });
+  manager.hide(1);
+  finish(new ArrayBuffer(8));
+  expect((await pending).frame).toBeUndefined();
 });

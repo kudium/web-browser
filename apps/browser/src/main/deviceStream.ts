@@ -48,6 +48,13 @@ export class VideoFrames {
 export class DeviceStream {
   private close?: () => void;
   private latest?: Frame;
+  private displayed?: Frame;
+  // A static emulator emits no frames. Prime a new viewer once, preferring
+  // any newer frame that arrived since the last read.
+  replay() {
+    this.latest ??= this.displayed;
+    if (this.latest) this.wake?.();
+  }
   private wake?: () => void;
   private started = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -136,6 +143,9 @@ export class DeviceStream {
     );
     return stream;
   }
+  get closed() {
+    return !this.close;
+  }
   get live() {
     return !!this.close && this.started;
   }
@@ -153,13 +163,13 @@ export class DeviceStream {
         signal.addEventListener('abort', done, { once: true });
       });
     signal.throwIfAborted();
-    const frame = this.latest;
+    const frame = (this.displayed = this.latest);
     this.latest = undefined;
     return frame;
   }
   stop() {
     clearTimeout(this.timer);
-    this.latest = undefined;
+    this.latest = this.displayed = undefined;
     const close = this.close;
     this.close = undefined;
     close?.();

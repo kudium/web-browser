@@ -24,6 +24,7 @@ export function PhonePreview({
   pending,
   stale,
   onTap,
+  onTouch,
   onKey,
   onSwipe,
   children,
@@ -34,6 +35,7 @@ export function PhonePreview({
   captured: boolean;
   pending: boolean;
   stale: boolean;
+  onTouch?: (phase: 'begin' | 'move' | 'end', x: number, y: number) => void;
   onTap: (x: number, y: number) => Promise<boolean>;
   onKey: (key: PhoneKey | { key: 'backspace' }) => Promise<boolean>;
   onSwipe: (x: number, y: number, endX: number, endY: number) => void;
@@ -89,6 +91,8 @@ export function PhonePreview({
         moved: boolean;
         local: boolean;
         pointerId: number;
+        direct?: typeof onTouch;
+        last?: { x: number; y: number };
         rect: DOMRect;
       }
     | undefined
@@ -107,6 +111,11 @@ export function PhonePreview({
   };
   const moveFrame = useRef<number | undefined>(undefined);
   const release = () => {
+    const start = pan.current;
+    if (start?.last && start.direct) {
+      start.direct('end', start.last.x, start.last.y);
+      start.last = undefined;
+    }
     if (moveFrame.current !== undefined)
       cancelAnimationFrame(moveFrame.current);
     moveFrame.current = undefined;
@@ -161,6 +170,7 @@ export function PhonePreview({
                   if (!captured) frames.decoded();
                 }}
                 onPointerDown={(event) => {
+                  release();
                   pan.current = undefined;
                   const view = viewport.current;
                   if (
@@ -180,6 +190,7 @@ export function PhonePreview({
                     moved: false,
                     local: level > fit && (!interactive || event.shiftKey),
                     pointerId: event.pointerId,
+                    direct: onTouch,
                     rect: event.currentTarget.getBoundingClientRect(),
                   };
                   if (!pan.current.local)
@@ -205,6 +216,23 @@ export function PhonePreview({
                     moveFrame.current = requestAnimationFrame(() => {
                       moveFrame.current = undefined;
                       feedback(clientX, clientY, start.rect);
+                      if (
+                        start.direct &&
+                        start.rect.width &&
+                        start.rect.height
+                      ) {
+                        const { left, top, width, height } = start.rect;
+                        if (!start.last)
+                          start.direct(
+                            'begin',
+                            fraction((start.x - left) / width),
+                            fraction((start.y - top) / height),
+                          );
+                        const x = fraction((clientX - left) / width),
+                          y = fraction((clientY - top) / height);
+                        start.last = { x, y };
+                        start.direct('move', x, y);
+                      }
                     });
                     return;
                   }
@@ -219,6 +247,15 @@ export function PhonePreview({
                 onPointerUp={(event) => {
                   const start = pan.current;
                   if (!start || start.pointerId !== event.pointerId) return;
+                  if (start.last) {
+                    const { left, top, width, height } = start.rect;
+                    start.last = {
+                      x: fraction((event.clientX - left) / width),
+                      y: fraction((event.clientY - top) / height),
+                    };
+                    release();
+                    return;
+                  }
                   release();
                   if (
                     Math.hypot(

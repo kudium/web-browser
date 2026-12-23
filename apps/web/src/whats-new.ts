@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.67', date: '2026-12-23', title: 'Keep multiple devices connected',
+    highlights: [
+      ['Switch without losing your place', 'Open another phone, simulator or emulator from the device name above the preview. Click a live thumbnail to return to an open session.'],
+      ['Control virtual devices', 'Expo Device Hub installs automatically on first use. Supported virtual devices follow the pointer as you drag.'],
+      ['Follow iPhone activity', 'The preview can refresh during gestures. When USB video is unavailable, Kudium shows Screenshot preview and retries the video connection.'],
+      ['Pause AI control', 'Assistants receive a clear pause notice and instructions to wait for you. Only the focused device accepts AI actions.'],
+      ['Work in detached windows', 'Browser menus and extension controls follow the window you are using. AI can recognize more web editors and verify text entry.'],
+    ],
+  },
+  {
     version: '1.0.66', date: '2026-12-22', title: 'Control a phone from the Devices panel',
     highlights: [
       ['Find your devices', 'Enable Devices in Preferences to see connected phones, iOS simulators and Android emulators together. Start a virtual device or open a running one. Kudium remembers your last choice.'],

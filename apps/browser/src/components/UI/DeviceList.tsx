@@ -16,15 +16,17 @@ export function DeviceList({
   target,
   open,
   stop,
-  setup,
+  currentId,
+  background,
 }: {
   phones: Phone[];
   last?: Phone;
   busy: string;
   target?: string;
   open: (phone: Phone) => void;
-  stop: (ids: string[]) => void;
-  setup: () => void;
+  stop?: (ids: string[]) => void;
+  currentId?: string;
+  background?: Phone[];
 }) {
   const running = phones.filter((p) => canPower(p, false));
   const rank = (phones: Phone[]) =>
@@ -33,12 +35,19 @@ export function DeviceList({
       : phones.some((p) => !p.stopped)
         ? 1
         : 2;
+  const active = (p: Phone) =>
+    p.id === currentId || background?.some((other) => other.id === p.id);
+  const available = phones.filter((p) => !active(p));
   const groups: [string, Phone[]][] = [
-    ['Connected phones', phones.filter((p) => !virtualDevice(p))],
-    ['iOS simulators', phones.filter((p) => p.kind === 'simulator')],
-    ['Android emulators', phones.filter((p) => p.kind === 'emulator')],
+    [
+      currentId ? 'Other phones' : 'Connected phones',
+      available.filter((p) => !virtualDevice(p)),
+    ],
+    ['iOS simulators', available.filter((p) => p.kind === 'simulator')],
+    ['Android emulators', available.filter((p) => p.kind === 'emulator')],
   ];
   groups.sort((a, b) => rank(a[1]) - rank(b[1]));
+  if (currentId) groups.unshift(['Open sessions', phones.filter(active)]);
   return (
     <div className="phone-connect">
       {groups.map(
@@ -56,7 +65,14 @@ export function DeviceList({
                 .map((p) => {
                   const virtual = virtualDevice(p);
                   const Icon = virtual ? TabletSmartphone : Smartphone;
-                  const action = p.stopped ? 'Start' : 'Open';
+                  const current = p.id === currentId;
+                  const action = current
+                    ? 'Current'
+                    : p.stopped
+                      ? 'Start'
+                      : active(p)
+                        ? 'Switch to'
+                        : 'Open';
                   const progress =
                     busy && p.id === target
                       ? busy === 'boot'
@@ -82,7 +98,8 @@ export function DeviceList({
                           (p.osVersion ? ' · ' + os + ' ' + p.osVersion : '')
                         }
                         title={action + ' ' + p.name}
-                        disabled={!!busy}
+                        disabled={!!busy || current}
+                        aria-current={current || undefined}
                         onClick={() => open(p)}
                       >
                         <Icon size={17} aria-hidden />
@@ -97,47 +114,46 @@ export function DeviceList({
                                     ? 'Stopped'
                                     : 'Running'
                                   : 'USB',
-                                p.id === last?.id ? 'Last used' : '',
+                                current
+                                  ? 'Current'
+                                  : active(p)
+                                    ? ''
+                                    : p.id === last?.id
+                                      ? 'Last used'
+                                      : '',
                               ]
                                 .filter(Boolean)
                                 .join(' · ')}
                           </small>
                         </span>
                       </button>
-                      <div className="device-actions">
-                        {virtual && !p.stopped && (
-                          <ChromeIconButton
-                            className="workspace-row-action"
-                            label={'Stop ' + p.name}
-                            icon={Square}
-                            disabled={!!busy}
-                            onClick={() => stop([p.id])}
-                          />
-                        )}
-                        <span className="device-verb">{action}</span>
-                        {p.stopped ? (
-                          <Play size={14} aria-hidden />
-                        ) : (
-                          <ArrowUpRight size={16} aria-hidden />
-                        )}
-                      </div>
+                      {!current && (
+                        <div className="device-actions">
+                          {stop && virtual && !p.stopped && (
+                            <ChromeIconButton
+                              className="workspace-row-action"
+                              label={'Stop ' + p.name}
+                              icon={Square}
+                              disabled={!!busy}
+                              onClick={() => stop([p.id])}
+                            />
+                          )}
+                          <span className="device-verb">{action}</span>
+                          {p.stopped ? (
+                            <Play size={14} aria-hidden />
+                          ) : (
+                            <ArrowUpRight size={16} aria-hidden />
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
             </section>
           ),
       )}
-      <footer>
-        <Button
-          size="1"
-          variant="ghost"
-          color="gray"
-          onClick={setup}
-          disabled={!!busy}
-        >
-          Setup help
-        </Button>
-        {running.length > 1 && (
+      {stop && running.length > 1 && (
+        <footer>
           <Button
             size="1"
             color="gray"
@@ -149,9 +165,13 @@ export function DeviceList({
               ? 'Stopping…'
               : 'Stop all virtual devices'}
           </Button>
-        )}
-      </footer>
-      <p>Opening a device shows Settings. Closing this panel disconnects it.</p>
+        </footer>
+      )}
+      <p>
+        {currentId
+          ? 'New devices open in Settings. Other sessions stay connected.'
+          : 'Opening a device shows Settings. Closing this panel disconnects all devices.'}
+      </p>
     </div>
   );
 }

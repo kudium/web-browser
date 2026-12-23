@@ -27,7 +27,7 @@ import {
 import { hookNotifications, hookScriptHash } from './hookNotifications';
 import { browserActivity } from './activity';
 import { sidebarPanelsFor } from './sidebarPanels';
-import { showHookPanel, closeHookPanel, removeHookPanels, respondHookPanel, retainHookPanels, finishHookPanelRefresh } from './hookPanels';
+import { moveHookPanels, showHookPanel, closeHookPanel, removeHookPanels, respondHookPanel, retainHookPanels, finishHookPanelRefresh } from './hookPanels';
 import { saveNoteWithActivity } from './noteActivity';
 import { getGroupLocks } from './groupLocks';
 import { validateActivity } from '../browser/activity';
@@ -248,6 +248,16 @@ function bindPageTheme(contents: WebContents, page: ManagedPage) {
   page.stopTheme = page.owner ? onAppThemeChanged(page.owner, publish) : undefined;
   publish();
 }
+export function updateDeveloperPageOwner(contents: WebContents, owner: BrowserWindow) {
+  const page = pages.get(contents);
+  if (!page || page.owner === owner || page.previewConfig || contents.isDestroyed()) return;
+  page.owner = owner;
+  bindPageTheme(contents, page);
+  removeHookVisuals(contents);
+  removeSuggestions(contents);
+  moveHookPanels(contents, owner);
+}
+
 export function registerDeveloperPage(
   contents: WebContents,
   profile: string,

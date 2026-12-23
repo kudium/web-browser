@@ -156,6 +156,7 @@ const clients = [];
       snapshotId: page.snapshotId,
     });
   };
+  await require('./ai-editor-smoke.cjs')(view, full);
   const frameList = await call(full,'list_frames',{tabId:'page'});
   console.log('frames',JSON.stringify(frameList));
   const child=frameList.find(frame=>frame.url==='about:srcdoc');
