@@ -260,6 +260,7 @@ export function showHookPanel(binding: Binding, input: unknown, manualRun?: () =
       detail: `${binding.hookName} · ${binding.source.getTitle()}`,
       kind: 'hook',
       sourceId: binding.sourceId,
+      hookId: binding.hookId,
       key: `hook:${binding.groupId}:${binding.sourceId || binding.source.id}:${binding.hookId}:${output.id}`,
     },
     manage: binding.sourceId ? () => import('./hookMarketplace').then(({ manageInstalledPanelHook }) => manageInstalledPanelHook(binding.owner, binding.sourceId!, binding.hookId)) : undefined,
@@ -361,7 +362,7 @@ export function showHookPanel(binding: Binding, input: unknown, manualRun?: () =
   });
   if (e.view && !e.view.webContents.isDestroyed())
     e.view.webContents.send('hook-panel-update', hookPanelPresentation(output));
-  if (output.reveal) {
+  if (output.reveal || manualRun) {
     manualRun?.();
     sidebarPanelsFor(binding.owner).activate(id, true, binding.groupId, true, !!manualRun);
   }

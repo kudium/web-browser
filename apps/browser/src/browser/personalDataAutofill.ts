@@ -75,7 +75,8 @@ export function installPersonalDataAutofill(
       return best > 0 && new Set(winners.map((field, index) => field.secret || field.value === undefined ? `unknown:${index}` : field.value)).size === 1;
     });
   };
-  const close = () => { cancelPopupTracking?.(); cancelPopupTracking = null; cancelPanelDrag?.(); cancelPanelDrag = null; loginPrompt = false; dragging = false; generation++; openCurrent = null; refreshQuickFill = null; updateTriggers = null; host?.remove(); host = null; root = null; };
+  let resetCopyFeedback: (() => void) | undefined;
+  const close = () => { resetCopyFeedback?.(); cancelPopupTracking?.(); cancelPopupTracking = null; cancelPanelDrag?.(); cancelPanelDrag = null; loginPrompt = false; dragging = false; generation++; openCurrent = null; refreshQuickFill = null; updateTriggers = null; host?.remove(); host = null; root = null; };
   const syncPage = () => {
     if (pageURL === location.href) return false;
     pageURL = location.href; paused = false; returningFocus = undefined;
@@ -128,9 +129,12 @@ export function installPersonalDataAutofill(
       }
       // Check actual rendered bounds too, including transformed fixed-position ancestors.
       const bounds = panel.getBoundingClientRect();
+      // Transformed inputs can sit between Chromium layout units. Allow the
+      // same half-pixel rounding as the viewport check around the 4px gap.
+      const clearance = 3.5;
       const overlap = bounds.width > 0 && bounds.height > 0 &&
-        bounds.right > field.left - 4 && bounds.left < field.right + 4 &&
-        bounds.bottom > field.top - 4 && bounds.top < field.bottom + 4;
+        bounds.right > field.left - clearance && bounds.left < field.right + clearance &&
+        bounds.bottom > field.top - clearance && bounds.top < field.bottom + clearance;
       const outside = bounds.width > 0 && bounds.height > 0 && (
         bounds.left < viewport.left + 7.5 || bounds.right > viewport.left + viewport.width - 7.5 ||
         bounds.top < viewport.top + 7.5 || bounds.bottom > viewport.top + viewport.height - 7.5);
@@ -251,17 +255,63 @@ export function installPersonalDataAutofill(
   });
   const panelStyles = `:host{color-scheme:light dark;font:12px -apple-system,BlinkMacSystemFont,sans-serif;color:light-dark(#202124,#eee)}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;background:transparent;padding:8px;text-align:left}button:hover,button:focus-visible{background:light-dark(#0000000c,#ffffff15)}.autofill-control{display:inline-flex;align-items:center;padding:1px;border-radius:8px;background:light-dark(#f0f1f3f2,#34363af2);backdrop-filter:blur(16px);box-shadow:0 1px 4px #0002;outline:1px solid light-dark(#00000012,#ffffff12)}.autofill-control button{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;flex-shrink:0}.autofill-control svg{display:block;width:15px;height:15px}.trigger{touch-action:none;user-select:none;cursor:grab}.panel{position:fixed;box-sizing:border-box;width:min(290px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overflow-x:hidden;padding:6px;border:0;border-radius:12px;background:light-dark(#ffffffe0,#24262bcc);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:0 8px 24px #0002}.panel .heading,.panel .message,.panel .loading{color:light-dark(#53565e,#d0d2d8)}.panel .message-success{color:light-dark(#216e3a,#8be0a5)}.panel .message-error{color:light-dark(#a51d16,#ffb4ab)}@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.panel{background:light-dark(#fff,#25262a);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:light-dark(#0003,#fff4)}}.panel button{box-sizing:border-box;line-height:1.45;white-space:normal;display:block;width:100%;overflow-wrap:anywhere}.panel .header{cursor:grab;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 6px 8px;font-weight:600}.panel .header>span{min-width:0;overflow-wrap:anywhere;line-height:1.4}.panel .header-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.panel .close{display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;flex-shrink:0}.panel .header-actions svg{display:block;width:16px;height:16px;flex:0 0 16px;stroke-width:1.8}.loading{display:flex;align-items:center;gap:8px;padding:12px 8px;min-height:24px;line-height:1.45;color:light-dark(#666,#bbb);overflow-wrap:anywhere}.loading span{min-width:0}.spinner{box-sizing:border-box;width:14px;height:14px;flex:0 0 14px;border:1.5px solid light-dark(#0002,#fff3);border-top-color:currentColor;border-radius:50%;animation:autofill-spin .8s linear infinite}@keyframes autofill-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}.message{box-sizing:border-box;padding:10px 8px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;min-width:0;color:light-dark(#666,#bbb)}.message-success{color:light-dark(#268344,#75cf94)}.message-error{color:light-dark(#b42318,#ffb4ab)}.heading{padding:6px 8px;line-height:1.4;overflow-wrap:anywhere;color:light-dark(#666,#bbb)}.quick-fill{position:relative;margin-left:1px}.quick-fill::before{content:"";position:absolute;left:-1px;top:6px;bottom:6px;width:1px;background:light-dark(#00000018,#ffffff20)}.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.heading>span{min-width:0;flex:1;overflow-wrap:anywhere}.panel .heading .fill-form{width:auto;flex-shrink:0;padding:4px 6px;font-size:11px;color:light-dark(#202124,#eee)}.saved-search{box-sizing:border-box;width:100%;margin:4px 0;padding:8px;border:1px solid light-dark(#0002,#fff2);border-radius:7px;background:transparent;color:inherit;font:inherit}.value{display:block;font-size:11px;opacity:.7;margin-top:2px}.suggestion-card{position:relative;margin:2px 0;padding:6px 8px;border:0;border-radius:6px;background:transparent}.suggestion-card:hover,.suggestion-card:focus-within{background:light-dark(#00000008,#ffffff0c)}.suggestion-card .heading{padding:0;flex-wrap:nowrap;font-size:11px;font-weight:400;color:light-dark(#62656d,#b6b9c2)}.account-source{font-size:11px;line-height:1.35;margin:1px 0 0;color:light-dark(#62656d,#b6b9c2);overflow-wrap:anywhere}.suggestion-card button{background:transparent;padding:3px 0;font-size:12px;line-height:1.4}.suggestion-card button:hover,.suggestion-card button:focus-visible{background:transparent}.suggestion-card button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:2px}.suggestion-card .saved-value{font-weight:500}.panel .suggestion-card .fill-form{position:absolute;right:6px;top:7px;width:auto;height:26px;padding:3px 7px;font-size:11px;font-weight:500;white-space:nowrap;display:flex;align-items:center;justify-content:center;border-radius:4px;opacity:0;pointer-events:none}.suggestion-card:hover .fill-form,.suggestion-card:focus-within .fill-form{opacity:1;pointer-events:auto}.suggestion-card:has(.fill-form):hover .heading>span,.suggestion-card:has(.fill-form):focus-within .heading>span{mask-image:linear-gradient(to right,#000 calc(100% - 78px),transparent)}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}@media(hover:none){.panel .suggestion-card .fill-form{opacity:1;pointer-events:auto}}`;
   const copyStyles = `.panel.native-autofill-enabled{display:flex;flex-direction:column;overflow:hidden}.panel.native-autofill-enabled>.header{flex-shrink:0}.native-autofill-content{overflow:auto;overflow-x:hidden;min-height:0;flex:1 1 auto}.panel .header-actions button:focus-visible{outline:1px solid light-dark(#71717a,#a1a1aa);outline-offset:1px}.panel .native-autofill:disabled{opacity:.5;cursor:default}.panel .native-autofill-error{flex-shrink:0;padding:6px 8px}.update-confirmation .message{padding:4px 8px}.suggestion-value-row{position:relative}.suggestion-value-row>button:first-child{width:100%;background:transparent}.panel .copy-value{position:absolute;right:0;top:50%;transform:translateY(-50%);width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:4px;background:transparent;opacity:0;pointer-events:none}.copy-value svg{display:block;flex:0 0 14px}.suggestion-card:hover .copy-value,.suggestion-card:focus-within .copy-value,.copy-value:disabled{opacity:1;pointer-events:auto}.panel .copy-value:hover,.panel .copy-value:focus-visible{background:light-dark(#0000000c,#ffffff15)}.suggestion-card:hover .suggestion-value-row>button:first-child,.suggestion-card:focus-within .suggestion-value-row>button:first-child{mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}@media(hover:none){.panel .copy-value{opacity:1;pointer-events:auto}}`;
+  // Keep icons local to the isolated preload. No page styles, network
+  // requests, or saved values participate in drawing them.
+  const glyphs = {
+    key: 'M15.5 2a6.5 6.5 0 0 0-6.2 8.45L2 17.75V22h4.25l1.5-1.5V18H10v-2.25h2.25l1.16-1.1A6.5 6.5 0 1 0 15.5 2ZM17 5.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 1 1 0-3.6Z',
+    mail: 'M4 4.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM2.5 6l9.5 7 9.5-7',
+    person: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+    phone: 'M6 2h3l2 6-3 2a16 16 0 0 0 6 6l2-3 6 2v3a4 4 0 0 1-4 4C10 21 3 14 2 6a4 4 0 0 1 4-4Z',
+    address: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    card: 'M4 4.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM2 9h20M6 15h4',
+    lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2',
+    generate: 'M10 3l2.5 7.5L20 13l-7.5 2.5L10 23l-2.5-7.5L0 13l7.5-2.5ZM19 1v6M16 4h6',
+    search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
+  };
+  const icon = (kind: keyof typeof glyphs) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('data-icon', kind);
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', glyphs[kind]);
+    svg.append(path);
+    return svg;
+  };
+  const suggestionStyles = `
+    .panel .header{margin-bottom:3px;border-bottom:1px solid light-dark(#00000010,#ffffff14)}
+    .panel [data-icon]{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:light-dark(#6a6d74,#b9bbc2);pointer-events:none}
+    .panel [data-icon=key]{fill:currentColor;fill-rule:evenodd;stroke:none;width:19px;height:19px}
+    .panel .suggestion-card,.panel .icon-entry{position:relative;padding:7px 9px 7px 36px;min-height:35px;box-sizing:border-box}
+    .suggestion-card>[data-icon],.icon-entry>[data-icon]{position:absolute;left:17px;top:50%;transform:translate(-50%,-50%)}
+    .panel .suggestion-card{display:flex;flex-direction:column;justify-content:center;margin:1px 0;border-radius:7px}
+    .panel .suggestion-card .heading{order:1;margin:0;font-size:11.5px;line-height:16px}
+    .panel .suggestion-card .heading:has(.fill-form)>span:empty{display:none}
+    .panel .suggestion-card .saved-value,.panel .icon-entry{font-size:13px;line-height:18px;font-weight:500}
+    .panel .suggestion-card .value,.panel .icon-entry .value{margin:0;font-size:11.5px;font-weight:400;line-height:16px;color:light-dark(#62656d,#b6b9c2);opacity:1}
+    .panel .suggestion-card button:not(.copy-value,.fill-form){padding:1px 0}
+    .panel .suggestion-card:has(.fill-form):is(:hover,:focus-within)>.saved-value{mask-image:linear-gradient(to right,#000 calc(100% - 72px),transparent)}
+    .panel .suggestion-card.single .suggestion-value-row{position:static}
+    .panel .suggestion-card.single .primary::after{content:"";position:absolute;inset:0}
+    .panel .suggestion-card .fill-form,.panel .copy-value{z-index:1}
+    .panel .suggestion-card .copy-value{right:5px}
+    .panel .copy-value[data-copied]{opacity:1;pointer-events:auto;color:light-dark(#187442,#7ce3a7)}
+    .suggestion-value-row:has(>.copy-value[data-copied])>button:first-child{mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
+    .panel .browse-entry{margin-top:4px;font-size:12px;font-weight:400}
+    .panel .browse-entry [data-icon]{width:15px;height:15px}
+    .panel .suggestion-card:is(:hover,:focus-within){background:light-dark(#0000000d,#ffffff15)}
+  `;
   const applyPanelStyles = (shadow: ShadowRoot) => {
     // Inline <style> elements remain subject to the website's CSP inside
     // a closed shadow root. Constructed sheets keep browser UI styled on
     // sites that require a nonce or disallow inline styles entirely.
     if (typeof CSSStyleSheet.prototype.replaceSync === 'function' && 'adoptedStyleSheets' in shadow) {
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(panelStyles + copyStyles);
+      sheet.replaceSync(panelStyles + copyStyles + suggestionStyles);
       shadow.adoptedStyleSheets = [sheet];
     } else {
       const style = document.createElement('style');
-      style.textContent = panelStyles + copyStyles;
+      style.textContent = panelStyles + copyStyles + suggestionStyles;
       shadow.append(style);
     }
   };
@@ -425,7 +475,8 @@ export function installPersonalDataAutofill(
       if (!panel.isConnected) return;
       if (manual === 'save' || manual === 'save-form' || manual === 'save-page') { await actions.get(save)?.(); return; }
       const addActions = () => {
-        if (input.type === 'password') content.append(button('Generate strong password', () => {
+        if (input.type !== 'password') return;
+        const generate = button('Generate strong password', () => {
           const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*-_';
           const random = new Uint32Array(1);
           const limit = Math.floor(0x100000000 / alphabet.length) * alphabet.length;
@@ -463,10 +514,22 @@ export function installPersonalDataAutofill(
               if (result?.saved) finishInput(input);
             } catch (error) { if (generation === current) { content.querySelector('.message-error')?.remove(); content.append(notice(saveError(error), 'error')); } }
           }));
-        }));
+        });
+        generate.className = 'icon-entry browse-entry';
+        generate.prepend(icon('generate'));
+        content.append(generate);
       };
 
-      type FillRecord = { origin?: string; sourceGroup?: {name: string; slug: string}; browserData?: boolean; currentGroup?: boolean; id: string; kind: string; canFillLogin?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
+      type FillRecord = { origin?: string; sourceGroup?: {name: string; slug: string}; browserData?: boolean; currentGroup?: boolean; id: string; kind: string; canFillLogin?: boolean; hasPassword?: boolean; website?: boolean; related?: boolean; selected?: boolean; username?: string; sourceLabel?: string; title: string; fields: (VaultField & { fieldIndex?: number })[] };
+      const fieldIcon = (field?: VaultField): keyof typeof glyphs => {
+        if (field?.secret) return 'lock';
+        const hint = [field?.name, ...(field?.aliases || [])].join(' ');
+        if (/credit.?card|card.?number|cc-/i.test(hint)) return 'card';
+        if (/e-?mail/i.test(hint)) return 'mail';
+        if (/phone|mobile|\btel\b/i.test(hint)) return 'phone';
+        if (/address|city|postal|zip|country|street/i.test(hint)) return 'address';
+        return 'person';
+      };
       const noMatches = () => {
         content.querySelector('.no-form-matches')?.remove();
         const message = notice('No matching fields available to fill.');
@@ -569,13 +632,26 @@ export function installPersonalDataAutofill(
         if (field?.fieldIndex === undefined && record.kind !== 'login') return row;
         const copy = button('Copy value', async () => {
           if (!enabled || generation !== current || !input.isConnected || copy.disabled) return;
+          resetCopyFeedback?.();
           copy.disabled = true;
           try {
-            await bridge.invoke('personal-data-autofill-copy', { id: record.id,
+            const copied = await bridge.invoke('personal-data-autofill-copy', { id: record.id,
               ...(field ? { fieldIndex: field.fieldIndex } : { identity: input.type === 'password' ? 'password' : 'username' }),
               ...(record.related ? { related: true } : {}) });
-            if (generation === current && copy.isConnected) {
+            if (copied === true && generation === current && copy.isConnected) {
+              resetCopyFeedback?.();
+              copy.dataset.copied = 'true';
               copy.title = 'Copied'; copy.setAttribute('aria-label', 'Value copied');
+              copy.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6"/></svg>';
+              const reset = () => {
+                clearTimeout(timer);
+                delete copy.dataset.copied;
+                copy.replaceChildren(copyIcon);
+                copy.title = 'Copy value'; copy.setAttribute('aria-label', 'Copy value');
+                resetCopyFeedback = undefined;
+              };
+              const timer = setTimeout(reset, 1500);
+              resetCopyFeedback = reset;
             }
           } catch {
             if (generation === current) content.append(notice('Unable to copy this value. Unlock Personal Data and try again.', 'error'));
@@ -584,6 +660,7 @@ export function installPersonalDataAutofill(
         copy.className = 'chrome-icon-button workspace-row-action copy-value';
         copy.setAttribute('aria-label', 'Copy value'); copy.title = 'Copy value';
         copy.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+        const copyIcon = copy.firstElementChild!;
         row.append(copy); return row;
       };
       let watchdog: ReturnType<typeof setInterval> | undefined;
@@ -636,6 +713,7 @@ export function installPersonalDataAutofill(
                   write(input, field.value); finishInput(input);
                 });
                 const value = document.createElement('span'); value.className = 'value'; value.textContent = field.value; entry.append(value);
+                entry.className = 'icon-entry'; entry.prepend(icon(fieldIcon(field)));
                 entry.setAttribute('aria-label', `Fill ${field.name}: ${field.value}`); results.append(entry);
               }
             }
@@ -685,6 +763,7 @@ export function installPersonalDataAutofill(
                   });
                   const source = document.createElement('span'); source.className = 'value';
                   source.textContent = [record.origin || record.title, record.fields.length > 1 ? field.name : '', record.sourceLabel?.toLowerCase() !== 'browser data' ? record.sourceLabel : ''].filter(Boolean).join(' · ');
+                  entry.className = 'icon-entry'; entry.prepend(icon('key'));
                   entry.append(source); results.append(entry);
                 }
               }
@@ -694,7 +773,12 @@ export function installPersonalDataAutofill(
           } catch { if (generation === current && search.isConnected) results.replaceChildren(notice('Unable to browse passwords. Unlock Personal Data and try again.', 'error')); }
         };
         if (manual === 'pick') { await (input.type === 'password' ? browsePassword() : browse()); return; }
-        const addBrowse = () => content.append(button(input.type === 'password' ? 'Browse passwords' : 'Browse saved data', input.type === 'password' ? browsePassword : browse));
+        const addBrowse = () => {
+          const browseEntry = button(input.type === 'password' ? 'Browse passwords' : 'Browse saved data', input.type === 'password' ? browsePassword : browse);
+          browseEntry.className = 'icon-entry browse-entry';
+          browseEntry.prepend(icon('search'));
+          content.append(browseEntry);
+        };
         if (quick && input.form) {
           const controls = Array.from(input.form.elements).filter(usable);
           const matching = records.filter((record) => formMatches(record, controls));
@@ -728,7 +812,17 @@ export function installPersonalDataAutofill(
             name.textContent = label && label !== record.sourceGroup?.name && label !== source ? `${label} · ${source}` : source;
             heading.classList.add('account-source');
           };
-          const appendCard = () => { if (card.querySelector('button')) content.append(card); };
+          const appendCard = (field?: VaultField) => {
+            const entries = card.querySelectorAll<HTMLButtonElement>('button:not(.copy-value,.fill-form)');
+            if (!entries.length) return;
+            const password = record.hasPassword || record.canFillLogin;
+            card.prepend(icon(password ? 'key' : fieldIcon(field)));
+            if (entries.length === 1) {
+              card.classList.add('single');
+              entries[0].classList.add('primary');
+            }
+            content.append(card);
+          };
           // Saved form titles can contain the same account value as their fields.
           // Keep the original record intact and remove only redundant display text.
           const displayTitle = (values: string[]) => {
@@ -758,10 +852,22 @@ export function installPersonalDataAutofill(
           if (input.type === 'password') {
             const secrets = record.fields.filter((field) => field.secret && field.fieldIndex !== undefined);
             if (secrets.length) {
-              const heading = document.createElement('div'); heading.className = 'heading'; const name = document.createElement('span'); name.textContent = record.username || displayTitle([]); heading.append(name); if (name.textContent) card.append(heading); appendSource();
+              // Only use already-visible, unambiguous account metadata. A form
+              // with several secrets still needs the individual field names.
+              const accounts = record.hasPassword && record.kind !== 'login' && secrets.length === 1
+                ? record.fields.filter(field => !field.secret && field.value &&
+                  [field.name, ...(field.aliases || [])].some(alias => /^(email|username)$/i.test(alias)))
+                : [];
+              const account = accounts.length === 1 ? accounts[0].value : '';
+              const heading = document.createElement('div'); heading.className = 'heading';
+              const name = document.createElement('span');
+              name.textContent = record.username || displayTitle(account ? [account] : []);
+              heading.append(name);
+              if (name.textContent) card.append(heading);
+              appendSource();
               for (const field of secrets) {
                 const fillMatchingForm = !!input.form && formMatches({ kind: 'knowledge', fields: [field] }, [input]);
-                const entry = button(`Fill ${field.name}`, async () => {
+                const entry = button(account || `Fill ${field.name}`, async () => {
                   if (fillMatchingForm) { await fillForm(record); return; }
                   try {
                     const value = await bridge.invoke('personal-data-autofill-secret', { id: record.id, fieldIndex: field.fieldIndex });
@@ -769,6 +875,10 @@ export function installPersonalDataAutofill(
                     write(input, value); finishInput(input);
                   } catch { if (generation === current) content.append(notice('Unable to fill this secret. Unlock Personal Data and try again.', 'error')); }
                 });
+                if (account) {
+                  entry.className = 'saved-value';
+                  entry.setAttribute('aria-label', `Fill password for ${account}`);
+                }
                 card.append(loginForm ? valueRow(entry, record, field) : entry);
               }
             }
@@ -808,7 +918,7 @@ export function installPersonalDataAutofill(
             appendCard();
             continue;
           }
-          if (input.type === 'password') { appendCard(); continue; }
+          if (input.type === 'password') { appendCard(record.fields.find(field => field.secret)); continue; }
           const seenValues = new Set<string>();
           const matches = record.fields.filter((field) => !field.secret && !!field.value)
             .map((field) => ({ field, score: match(field.name, field.aliases || [], descriptor(input)) }))
@@ -838,7 +948,7 @@ export function installPersonalDataAutofill(
             heading.append(fill);
             if (!heading.isConnected && !card.contains(heading)) card.prepend(heading);
           }
-          appendCard();
+          appendCard(matches[0].field);
         }
         addActions();
         if (!content.childNodes.length && input.type !== 'password') content.replaceChildren(notice('No suggested matches for this field.', 'neutral'));

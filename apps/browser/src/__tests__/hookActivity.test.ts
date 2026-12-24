@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import * as globalHooks from '../main/globalHooks';
 import { ipcMain } from 'electron';
 import {
   registerDeveloperPage,
@@ -369,4 +370,28 @@ it('never reloads the page from an isolated hook preview', () => {
   const previewToken=event.returnValue.token;
   expect(output(event,{token:previewToken,kind:'page-idle-state',input:{idleMs:1000}})).toMatchObject({idle:false,reasons:['preview']});
   expect(output(event,{token:previewToken,kind:'page-idle-reload',input:{idleMs:1000,requestId:'preview'}})).toEqual({requested:false,reason:'preview'});
+});
+
+it('allows a global hook to run again after either success or failure', () => {
+  const id = 'global:all:reader';
+  const global = { ...mockConfig.hooks[0], id };
+  const config = jest.spyOn(globalHooks, 'effectiveHookConfig').mockReturnValue({
+    ...mockConfig, hooks: [global, ...mockConfig.hooks],
+  });
+  try {
+    const listeners = Object.fromEntries((ipcMain.on as jest.Mock).mock.calls);
+    listeners['site-developer-config'](event);
+    const run = () => rerunDeveloperHook(event.sender, 'https://example.com', id);
+    expect(run()).toBe(true);
+    for (const kind of ['hook-success', 'error']) {
+      listeners['site-developer-event'](event, {
+        token: event.returnValue.token, kind, hookId: id, value: kind === 'error' ? 'Failed' : id,
+      });
+      expect(developerState(event.sender, 'https://example.com').hookStatuses?.[id])
+        .toBe(kind === 'error' ? 'error' : 'success');
+      expect(run()).toBe(true);
+    }
+  } finally {
+    config.mockRestore();
+  }
 });

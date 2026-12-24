@@ -113,7 +113,11 @@ export function DeviceList({
                                   ? p.stopped
                                     ? 'Stopped'
                                     : 'Running'
-                                  : 'USB',
+                                  : p.connection === 'wifi'
+                                    ? 'Wi-Fi'
+                                    : p.platform === 'ios' && !p.connection
+                                      ? 'Connected'
+                                      : 'USB',
                                 current
                                   ? 'Current'
                                   : active(p)

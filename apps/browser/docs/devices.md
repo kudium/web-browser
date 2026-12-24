@@ -55,7 +55,10 @@ with the existing panel controls.
    Click the device name above the preview to open another phone or start a
    virtual device. Each session keeps its own connection. Click a live thumbnail
    to return to that screen without reopening Settings. The unplug button ends
-   the focused connection. Choose **Disconnect all devices** in the menu or
+   the focused connection. Switching to Chat or another panel keeps your
+   connections, zoom and captured image. While Devices is hidden, previews
+   stop, pending AI requests are canceled and AI cannot control the devices.
+   Return to Devices to resume the preview. Choose **Disconnect all devices** in the menu or
    close the panel to end all connections. Neither action shuts down devices.
 
    The first time you open a simulator or emulator, Kudium automatically
@@ -103,10 +106,30 @@ only numeric coordinates. Text and AI requests still use the device helper.
 If the channel is unavailable the helper handles subsequent gestures. A
 gesture sent before an error is never repeated. On manual iPhone connections,
 runner preparation overlaps video startup. When live video is unavailable,
-**Screenshot preview** uses a separate capture worker so gestures can continue.
+**Screenshots** uses a separate capture worker so gestures can continue.
+If CoreDevice reports a network connection, the picker shows **Wi-Fi** and
+the status shows **Wi-Fi · Stills**. A data cable restores USB video on the
+next connection check without ending the current control session. If the Mac
+cannot identify the connection, the picker says **Connected**.
 USB discovery retries in the background with a delay of up to 15 seconds
 between attempts. Connect by USB and grant Camera access for live video.
 Kudium never repeats a denied camera prompt.
+
+Click the activity icon below the physical iPhone name for **Preview
+performance**. The popover shows the actual source, frames displayed in the
+last second, and the latest timings. A static screen can show a low rate
+because duplicate frames are suppressed. Capture age uses the macOS sample
+timestamp when available. Transfer includes the native pipe and Electron IPC.
+The paint estimate measures time to the next animation callback. Input round
+trip ends at command acknowledgement and excludes the next screen update.
+Measurements stay in memory and are unavailable to assistants.
+
+USB starts with JPEG. **Prefer H.264** restarts the preview with a hardware
+VideoToolbox encoder and WebCodecs decoder on supported Macs. Each frame
+decodes independently so a slow viewer can skip ahead. H.264 can reduce
+transfer size but may take longer to encode. Kudium returns to JPEG if either
+codec stage is unavailable. Changing this preference affects only the open
+panel. AI captures and screenshot reviews continue to use separate stills.
 
 Permission and screenshot reviews float over the device. The preview pauses
 and the controls stay in place while you review the request. Scroll within
@@ -122,10 +145,33 @@ between **3D view** and **Flat view**. Flat view removes the frame and fits
 the complete screen without cropping or stretching it. Kudium remembers the
 style across sessions. The controls scroll separately in short panels.
 
+With iPhone signing configured, Kudium stages a private copy of the pinned
+helper under `~/.kudium/tools/`. The first connection may rebuild the runner.
+When XCTest reports two screens on a portrait iPhone, gesture planning can use
+the phone's screen dimensions directly. If UIKit reports one captured
+screen, the runner checks the foreground app and orientation again and
+addresses the main display directly for scrolling
+and planned gestures. Other display configurations retain window resolution.
+For up to five seconds, consecutive drags and controlled scrolls can send
+the gesture and expected portrait dimensions together. The phone checks its
+current window against the plan before sending the event. A size mismatch
+rejects the gesture. Delivery errors clear the saved dimensions and never
+trigger a replay. Unsupported runner revisions use the original helper.
+
 Click to tap and drag across the live screen to swipe at any zoom level.
 At 100% or smaller you can also swipe with the mouse wheel or trackpad.
 The touch indicator follows your pointer locally. It confirms the preview received your press.
-With direct touch, drags send movement as you move the pointer. Other controls send the swipe on release. Use the minus
+With direct touch, drags send movement as you move the pointer. On a live USB iPhone with verified tall portrait dimensions, manual vertical
+wheel and trackpad events use a short drag that slows before release. It runs
+between 24% and 48% of the display height to stay above the usual keyboard.
+It can miss a scrollable area that starts farther down. Drag directly in that area
+for precise targeting. Other iPhone layouts use directional scrolling.
+Additional wheel motion while a gesture is running is dropped to avoid delayed
+scrolls. XCTest accepts complete gestures. A sustained vertical drag starts
+scrolling in segments while held. The first segment needs 6% of the displayed
+screen height and at least 24 pixels of movement. Further segments need
+12% and at least 32 pixels. Busy segments are skipped and
+release never repeats a sent swipe. Short and horizontal swipes run on release. Use the minus
 and plus buttons to zoom from 50% to 300%.
 At 100% the whole phone fits the panel. Shift-drag or scroll to pan when enlarged.
 Choose **Fit to panel** to reset the view. Zoom changes only the preview and
@@ -190,7 +236,7 @@ Run the device manager tests and production-style Electron fixture from apps/bro
 
 ~~~sh
 node .erb/scripts/build-device-stream.cjs
-node_modules/.bin/jest --runInBand --runTestsByPath src/__tests__/devices.test.ts src/__tests__/devicePreview.test.ts src/__tests__/androidInput.test.ts src/__tests__/deviceVideo.test.ts src/__tests__/expoHub.test.ts
+node_modules/.bin/jest --runInBand --runTestsByPath src/__tests__/devices.test.ts src/__tests__/devicePreview.test.ts src/__tests__/androidInput.test.ts src/__tests__/deviceVideo.test.ts src/__tests__/expoHub.test.ts src/__tests__/usbPreview.test.ts
 node .erb/scripts/background-electron.cjs devices-smoke.cjs
 ~~~
 
@@ -207,16 +253,25 @@ With permission, use a dedicated test device disconnected from other controllers
 The latency test opens Settings and scrolls in both directions. It reports
 milliseconds to the first substantial decoded image change and to command
 acknowledgement. These are separate measurements. The Android test compares
-the SDK and the direct channel. The iPhone test compares a pan with directional
-scrolling, which can travel different distances. Use the exact emulator name
+the SDK and the direct channel. The wired iPhone test compares a pan with manual trackpad scrolling.
+The gestures can travel different distances. Add `--compare` before `--iphone`
+for eight rounds of paired gestures in both directions (64 gestures). It
+alternates the old directional command and the current controlled path
+in one session, reversing their order every round. The pan implementation
+is identical in both groups and serves as a control. Times start at bridge
+dispatch and exclude pointer travel, renderer painting and display scanout.
+The test stops if Settings leaves the foreground. Use the exact emulator name
 from Kudium. Add `--startup-only` before the device argument to skip gestures.
 
 ~~~sh
 node .erb/scripts/background-electron.cjs device-latency-smoke.cjs 'Pixel 4 2'
 node .erb/scripts/background-electron.cjs device-latency-smoke.cjs --iphone
+node .erb/scripts/background-electron.cjs device-latency-smoke.cjs --compare --iphone
 ~~~
 
-The devices-smoke fixture uses synthetic screens, checks main-process authorization and leaves
+The devices-smoke fixture measures both USB codecs using moving synthetic
+content. Its encode-through-draw timings exclude real phone capture, gesture
+dispatch and physical display scanout. It checks main-process authorization and leaves
 physical devices untouched. Before release, verify both physical platforms with
 a disposable test app. Check discovery, target selection, capture, coordinate
 mapping in both orientations, a reviewed tap, revocation during review, unplug

@@ -6151,7 +6151,22 @@ html[data-input-modality="pointer"] .radix-themes .browser-onboarding .browser-o
 
 .group-picker-option-row:hover>button[role=option]>svg:last-child,.group-picker-option-row:focus-within>button[role=option]>svg:last-child{opacity:0}
 
-.panel-picker-tabs{display:flex;gap:4px;margin-bottom:10px}.panel-picker-tabs button{flex:1;border:0;border-radius:6px;padding:7px 8px;background:transparent;color:var(--gray-11);font:inherit;font-size:12px;cursor:pointer}.panel-picker-tabs button[aria-pressed=true]{background:var(--gray-a4);color:var(--gray-12)}.group-picker-option-row>button[role=option]:disabled{opacity:.55;cursor:default}
+.panel-picker-menu.group-picker { width: min(336px, calc(100vw - 24px)); padding: 9px; }
+.panel-picker-menu .group-picker-results { max-height: min(414px, calc(var(--radix-popover-content-available-height, 540px) - 90px)); scroll-padding: 6px; }
+.panel-picker-menu .group-picker-section { padding: 12px 9px 5px; font-size: 11px; font-weight: 600; color: var(--gray-11); }
+.panel-picker-menu .group-picker-section:first-child { padding-top: 4px; }
+.panel-picker-menu .group-picker-section:not(:first-child) { border-top: 1px solid var(--gray-a4); margin-top: 6px; }
+.panel-picker-menu .group-picker-option-row > button[role=option] { gap: 9px; padding: 8px 9px; min-height: 34px; }
+.panel-picker-menu .group-picker-option-row > button[role=option] > svg:first-child { color: var(--gray-11); flex-shrink: 0; }
+.panel-picker-menu .group-picker-results :is(strong, small) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 17px; }
+.panel-picker-menu .group-picker-results small { margin-top: 0; font-size: 11px; }
+.panel-picker-menu .group-picker-option-row:is(:hover,:focus-within,:has([data-active=true])) { background: var(--gray-a3); }
+.panel-picker-menu .group-picker-results:has(.group-picker-option-row:hover) .group-picker-option-row:not(:hover) { background: transparent; }
+.panel-picker-menu .group-picker-option-row > button[role=option]:is([data-active=true],:hover,:focus) { background: transparent !important; }
+.panel-picker-menu .group-picker-option-row:not([data-has-pin]):is(:hover,:focus-within) > button[role=option] > span { mask-image: linear-gradient(to right,#000 calc(100% - 34px),transparent); }
+.panel-picker-menu p { font-size: 12px; color: var(--gray-11); margin: 8px; }
+.panel-picker-menu p[role=alert] { color: var(--red-11); }
+.group-picker-option-row>button[role=option]:disabled{opacity:.55;cursor:default}
 
 .global-hook-editor-controls { display:flex; align-items:center; flex-wrap:wrap; gap:16px; }
 .global-hook-editor-controls label { display:flex; align-items:center; gap:8px; font-size:13px; }
@@ -9026,3 +9041,21 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
 
 .device-live button:focus-visible { outline-offset:-2px !important; }
 .phone-virtual-help .phone-tool { margin:8px 0; flex-wrap:wrap; gap:6px; }
+
+/* The transparent gesture target stays mounted across USB codec changes. */
+.phone-glass > canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:var(--corner); pointer-events:none; }
+.phone-glass:has(canvas:not([hidden])) img { opacity:0; }
+.device-live img:has(+ canvas:not([hidden])) { display:none; }
+.device-live canvas { width:20px; height:38px; object-fit:contain; border-radius:4px; }
+.phone-performance { display:flex; align-items:center; gap:4px; justify-self:start; max-width:100%; min-width:0; padding:0 4px; border:0; border-radius:5px; color:var(--gray-11); background:none; font:inherit; cursor:pointer; }
+.phone-performance span { overflow:hidden; text-overflow:ellipsis; }
+.phone-performance svg { flex:none; }
+.phone-performance:hover { background:var(--gray-a4); }
+.phone-panel button.phone-performance:focus-visible { outline:2px solid var(--accent-9) !important; outline-offset:-2px !important; }
+.phone-performance-menu { width:min(230px,var(--radix-popover-content-available-width)); max-height:var(--radix-popover-content-available-height); overflow:auto; }
+.phone-timings { font-size:13px; line-height:1.5; }
+.phone-timings dl { display:grid; grid-template-columns:1fr auto; gap:5px 8px; margin:10px 0; }
+.phone-timings dd { margin:0; font-variant-numeric:tabular-nums; text-align:right; }
+.phone-timings dt, .phone-timings p { color:var(--gray-11); }
+.phone-timings label { display:flex; align-items:center; justify-content:space-between; padding-block:9px; margin-top:6px; border-top:1px solid var(--gray-a5); }
+.phone-timings p { margin:0; font-size:12px; }

@@ -3,6 +3,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { SidebarPanels } from '../components/UI/SidebarPanels';
 import { browser } from '../browser/client';
 
+jest.mock('../components/UI/DevicesPanel', () => ({
+  DevicesPanel: ({ active }: { active: boolean }) => (
+    <input aria-label="Device session" disabled={!active} />
+  ),
+}));
 jest.mock('../browser/client', () => ({
   browser: { sidebarPanels: jest.fn().mockResolvedValue({}) },
 }));
@@ -49,7 +54,7 @@ const content = (header: (children: any) => any, active: boolean) => <div aria-l
 
 test('Autofill opens inside the existing Panels area with the shared header', () => {
   const { container } = render(<SidebarPanels state={{ panels: [], openRequest: 0 }} active onClose={() => {}} renderAutofill={content} />);
-  expect(screen.getByText('Active (1)')).toBeInTheDocument();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
   expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
   expect(container.querySelectorAll('header')).toHaveLength(1);
@@ -61,7 +66,7 @@ test('Autofill opens inside the existing Panels area with the shared header', ()
 
 test('switching between extension and Autofill retains the form and uses native selection', () => {
   const { container } = render(<SidebarPanels state={{ panels: [{ id: 'bitwarden', title: 'Bitwarden', kind: 'extension' }], activeId: 'bitwarden', openRequest: 0 }} active onClose={() => {}} renderAutofill={content} />);
-  expect(screen.getByText('Active (2)')).toBeInTheDocument();
+  expect(screen.getAllByRole('button')).toHaveLength(2);
   (browser.sidebarPanels as jest.Mock).mockClear();
   fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
   expect(container.querySelector('.sidebar-feature-content')).not.toBeVisible();
@@ -116,7 +121,7 @@ test('pinned keyboard switching retains search, recent scroll and focus across h
 test('extension pickers expose Recent tabs and route it to the shared host', () => {
   const open = jest.fn();
   render(<SidebarPanels state={{panels:[{id:'bitwarden',title:'Bitwarden',kind:'extension'}],activeId:'bitwarden',openRequest:0}} active onClose={() => {}} onOpenAutofill={() => {}} onOpenRecentTabs={open} />);
-  expect(screen.getByText('Active (3)')).toBeVisible();
+  expect(screen.getAllByRole('button')).toHaveLength(3);
   fireEvent.click(screen.getByRole('button', {name:'Recent tabs'}));
   expect(open).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('builtin:recent-tabs');
@@ -171,4 +176,33 @@ test('remounting the host ignores old reveal counters in favor of the last picke
   );
   expect(screen.getByLabelText('Built-in Autofill')).toBeVisible();
   expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('autofill');
+});
+
+test('Devices retains its session across picker and Chat switches until the host closes', () => {
+  const panels = (active: boolean, retained = true) => (
+    <SidebarPanels
+      state={{ panels: [], openRequest: 0 }}
+      active={active}
+      retained={retained}
+      deviceRequest={0}
+      onClose={() => {}}
+      renderAutofill={content}
+    />
+  );
+  const view = render(panels(true));
+  expect(screen.queryByLabelText('Device session')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
+  const session = screen.getByLabelText('Device session');
+  fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
+  expect(session).toBeDisabled();
+  expect(session).not.toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
+  expect(session).toBeVisible();
+  view.rerender(panels(false));
+  expect(session).toBeDisabled();
+  view.rerender(panels(true));
+  expect(screen.getByLabelText('Device session')).toBe(session);
+  expect(session).toBeEnabled();
+  view.rerender(panels(false, false));
+  expect(session).not.toBeInTheDocument();
 });

@@ -1420,7 +1420,11 @@ Exclude documents, payment records and records referenced by group customization
 or notification grants. Recheck the reviewed snapshot and scope before applying a
 merge, and persist both record replacement and removal atomically.
 
-Autofill suggestions lead with the saved value. Keep useful website and group
+Autofill suggestions lead with the saved value. Use a muted key for records
+with a saved password and a field-specific icon for other suggestions. For a
+saved form with one password and one public account identifier, show that
+identifier on the password step. Keep individual labels for ambiguous secrets.
+Keep useful website and group
 identity in one secondary line; omit generic profile and Browser data labels. Clicking a login suggestion fills matching fields without submission;
 the sibling Copy value control uses the shared row-action geometry and retains
 full-width labels. Update prompts name the account, replacement fields and added

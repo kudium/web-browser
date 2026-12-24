@@ -719,6 +719,8 @@ it('resolves picker quick-run against the owner’s live focused tab rather than
   await handler(event, { action: 'global-run', id: '@current-page', hookId: 'global:all:reader', allGroups: true });
   expect(runHook).toHaveBeenLastCalledWith(targets[0], 'global:all:reader');
   focused = second.id;
+  await expect(handler(event, { action: 'global-run', id: '@current-page', hookId: 'global:all:reader',
+    expectedTabId: targets[0].id, expectedURL: targets[0].url })).rejects.toThrow('active page changed');
   await handler(event, { action: 'global-run', id: '@current-page', hookId: 'global:all:reader', allGroups: true });
   expect(runHook).toHaveBeenLastCalledWith(second, 'global:all:reader');
   focused = 'locked-or-removed';

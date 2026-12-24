@@ -71,7 +71,7 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
 
 
  const evidence=process.env.KUDIUM_AUTOFILL_SUGGESTIONS_EVIDENCE;if(evidence)fs.mkdirSync(evidence,{recursive:true});
- suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false,fieldIndex:0},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
+ suggestions=['Delivery','Sales','Personal'].map((name,index)=>({id:name,title:'kuditrust.com',kind:'knowledge',hasPassword:true,website:true,currentGroup:index===0,sourceGroup:{name,slug:name.toLowerCase()},fields:[{name:'Email',value:`${name.toLowerCase()}@example.test`,secret:false,fieldIndex:0},{name:'Password',value:'',secret:true,fieldIndex:1}]}));
  suggestions.push({id:'profile',title:'Personal Profile',kind:'profile',browserData:true,fields:[{name:'Email',value:'profile@example.test',secret:false,fieldIndex:0}]});
  // Include identical group copies before the shared main-process display policy.
  const raw=suggestions.map(item=>({...item,origin:item.website?'https://kuditrust.com':'',username:'',password:'',fields:item.fields.map(field=>({...field,value:field.secret?'disposable-form-secret':field.value}))}));
@@ -89,11 +89,19 @@ const click=async expression=>{app.focus({steal:true});window.focus();window.web
   assert.equal(await query('shadow.querySelector(".copy-value").getAttribute("aria-label")'),'Copy value');
   assert.equal(await query('!!shadow.querySelector(".copy-value svg")'),true);
   assert.ok(!(await query('shadow.textContent')).includes('Personal Profile'));
+  assert.deepEqual(await query('Array.from(shadow.querySelectorAll(".suggestion-card > [data-icon]"),e=>e.dataset.icon)'),['key','key','key','mail']);
   await capture('normal');const geometry=await query('(()=>{const r=shadow.querySelector(".suggestion-value-row>button:first-child").getBoundingClientRect();return {x:r.x,width:r.width};})()');
   const point=await query('(()=>{const r=shadow.querySelector(".suggestion-card").getBoundingClientRect();return {x:Math.round(r.x+12),y:Math.round(r.y+12)};})()');window.webContents.sendInputEvent({type:'mouseMove',...point});await capture('hover');
   assert.deepEqual(await query('(()=>{const r=shadow.querySelector(".suggestion-value-row>button:first-child").getBoundingClientRect();return {x:r.x,width:r.width};})()'),geometry);
   await query('shadow.querySelector(".copy-value").focus()');await capture('focus');assert.equal(await query('getComputedStyle(shadow.querySelector(".copy-value")).opacity'),'1');
   const bounds=await query('(()=>{const e=shadow.querySelector(".panel"),r=e.getBoundingClientRect();return {left:r.left,right:r.right,viewport:innerWidth,overflow:e.scrollWidth>e.clientWidth};})()');assert.ok(bounds.left>=0&&bounds.right<=bounds.viewport);assert.equal(bounds.overflow,false);
+  await query('document.querySelector("#password").focus()');
+  await until('shadow?.querySelectorAll(".suggestion-card").length===3');
+  assert.equal(await query('shadow.querySelector(".saved-value").textContent'),'delivery@example.test');
+  assert.ok(!(await query('shadow.textContent')).includes('disposable-form-secret'));
+  await capture('password');
+  await click('document.querySelector("#email")');
+  await until('shadow?.querySelectorAll(".suggestion-card").length===4');
   await click('Array.from(shadow.querySelectorAll(".suggestion-card")).find(card=>card.querySelector(".account-source")?.textContent.includes("Sales · @sales")).querySelector(".saved-value")');await until('document.querySelector("#email").value==="sales@example.test"');assert.equal(await query('document.querySelector("#password").value'),'disposable-form-secret');assert.equal(await query('submissions'),0);
  }
  ambiguousSave=true;suggestions=[];

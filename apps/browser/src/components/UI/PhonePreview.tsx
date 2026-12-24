@@ -25,6 +25,8 @@ export function PhonePreview({
   stale,
   onTap,
   onTouch,
+  onScrollSegment,
+  onWheelScroll,
   onKey,
   onSwipe,
   children,
@@ -35,6 +37,8 @@ export function PhonePreview({
   captured: boolean;
   pending: boolean;
   stale: boolean;
+  onWheelScroll?: (direction: 'up' | 'down') => void;
+  onScrollSegment?: (x: number, y: number, endY: number) => boolean;
   onTouch?: (phase: 'begin' | 'move' | 'end', x: number, y: number) => void;
   onTap: (x: number, y: number) => Promise<boolean>;
   onKey: (key: PhoneKey | { key: 'backspace' }) => Promise<boolean>;
@@ -51,6 +55,12 @@ export function PhonePreview({
     }
   });
   const [ratio, setRatio] = useState(0);
+  useLayoutEffect(() => {
+    frames.onRatio = setRatio;
+    return () => {
+      frames.onRatio = undefined;
+    };
+  }, [frames]);
   const center = useRef({ x: 0.5, y: 0.5 });
   const zoom = (next: number) => {
     const view = viewport.current;
@@ -92,6 +102,7 @@ export function PhonePreview({
         local: boolean;
         pointerId: number;
         direct?: typeof onTouch;
+        scrollY?: number;
         last?: { x: number; y: number };
         rect: DOMRect;
       }
@@ -127,7 +138,7 @@ export function PhonePreview({
     pan.current = undefined;
     wheel.current = { x: 0, y: 0, last: 0, sentAt: -Infinity };
     return release;
-  }, [interactive, ratio, level]);
+  }, [interactive, ratio, level, !!onScrollSegment]);
   return (
     <div className="phone-preview" data-flat={flat || undefined}>
       <div
@@ -160,7 +171,7 @@ export function PhonePreview({
                 alt={captured ? 'Captured screen' : 'Phone preview'}
                 ref={captured ? undefined : frames.attach}
                 src={captured ? 'data:image/jpeg;base64,' + image : undefined}
-                onError={captured ? undefined : frames.decoded}
+                onError={captured ? undefined : frames.failed}
                 onLoad={({ currentTarget: img }) => {
                   if (
                     img.naturalHeight &&
@@ -216,6 +227,41 @@ export function PhonePreview({
                     moveFrame.current = requestAnimationFrame(() => {
                       moveFrame.current = undefined;
                       feedback(clientX, clientY, start.rect);
+                      // XCTest accepts complete gestures only. Send deliberate
+                      // vertical movement in bounded segments while held.
+                      if (
+                        onScrollSegment &&
+                        !start.direct &&
+                        start.rect.height &&
+                        start.rect.width
+                      ) {
+                        const { left, top, width, height } = start.rect;
+                        const fromY = start.scrollY ?? start.y;
+                        const distance = clientY - fromY;
+                        // Start earlier, then retain the longer stride so a
+                        // sustained drag does not flood the XCTest runner.
+                        const threshold =
+                          start.scrollY === undefined
+                            ? Math.max(24, height * 0.06)
+                            : Math.max(32, height * 0.12);
+                        if (
+                          Math.abs(distance) >= threshold &&
+                          Math.abs(clientX - start.x) <
+                            Math.abs(distance) * 0.4 &&
+                          clientY >= top &&
+                          clientY <= top + height
+                        ) {
+                          const x = fraction((start.x - left) / width);
+                          if (
+                            onScrollSegment(
+                              x,
+                              fraction((fromY - top) / height),
+                              fraction((clientY - top) / height),
+                            )
+                          )
+                            start.scrollY = clientY;
+                        }
+                      }
                       if (
                         start.direct &&
                         start.rect.width &&
@@ -264,7 +310,13 @@ export function PhonePreview({
                     ) >= 4
                   )
                     start.moved = true;
-                  if (!interactive || start.local || !start.moved) return;
+                  if (
+                    !interactive ||
+                    start.local ||
+                    !start.moved ||
+                    start.scrollY !== undefined
+                  )
+                    return;
                   const { left, top, width, height } = start.rect;
                   if (!width || !height) return;
                   const x = fraction((start.x - left) / width),
@@ -313,6 +365,12 @@ export function PhonePreview({
                   if (Math.max(Math.abs(w.x), Math.abs(w.y)) < 12) return;
                   w.sentAt = event.timeStamp;
                   if (Math.abs(w.y) >= Math.abs(w.x)) {
+                    // The iPhone bridge selects a controlled path or the
+                    // directional fallback using current display geometry.
+                    if (onWheelScroll) {
+                      onWheelScroll(w.y > 0 ? 'down' : 'up');
+                      return;
+                    }
                     const dy = Math.sign(w.y) * 0.15;
                     onSwipe(0.5, 0.5 + dy, 0.5, 0.5 - dy);
                   } else {
@@ -336,6 +394,9 @@ export function PhonePreview({
                     : undefined
                 }
               />
+              {!captured && (
+                <canvas hidden aria-hidden ref={frames.attachCanvas} />
+              )}
               <span className="phone-contact-layer" aria-hidden>
                 <span className="phone-contact" ref={contact} />
               </span>

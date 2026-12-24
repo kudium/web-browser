@@ -14,6 +14,7 @@ export interface SidebarPanelInfo {
   key?: string;
   /** Page-owned hook panels share a stable area and follow this tab. */
   sourceId?: string;
+  hookId?: string;
   canManage?: boolean;
 }
 export interface SidebarPanelBounds {

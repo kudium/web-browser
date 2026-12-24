@@ -191,6 +191,7 @@ export function rerunDeveloperHook(contents: WebContents, origin: string, hookId
   page.publish();
   page.requestedPanel = { hookId, url: contents.getURL(), until: Date.now() + 10000 };
   contents.send(page.token ? 'site-developer-rerun' : 'site-developer-start-hook', hookId);
+  return true;
 }
 
 function refreshPagePanels(contents: WebContents, url: string) {
@@ -324,7 +325,7 @@ export function registerDeveloperPage(
         resetDeveloperState(ownedContents, origin);
     });
   });
-  onGlobalHooksChanged((changedProfile) => {
+  onGlobalHooksChanged((changedProfile, enabledForRun) => {
     pages.forEach((page, ownedContents) => {
       if (
         (changedProfile === ALL_GROUPS_HOOK_SCOPE ||
@@ -332,11 +333,25 @@ export function registerDeveloperPage(
         !page.previewConfig &&
         page.origin
       ) {
-        hookNotifications().reconcile(
-          page.profile,
-          page.origin,
-          pageConfig(page, ownedContents.getURL())
-        );
+        const config = pageConfig(page, ownedContents.getURL());
+        const hash = hookScriptHash(config);
+        if (enabledForRun && page.token && hash === page.scriptHash) return;
+        hookNotifications().reconcile(page.profile, page.origin, config);
+        // A picker enable adds exactly one reviewed hook. Keep all existing
+        // instances and their panels only if their entire configuration matches.
+        if (enabledForRun && page.token && config.enabled) {
+          const hook = config.hooks?.find(item => item.id === enabledForRun);
+          const others = config.hooks?.filter(item => item.id !== enabledForRun);
+          const identity = page.scope();
+          if (hook && identity && !getGroupLocks().locked(identity.groupId) &&
+              siteOrigin(ownedContents.getURL()) === page.origin &&
+              hookScriptHash({ ...config, hooks: others }) === page.scriptHash) {
+            page.scriptHash = hash;
+            ownedContents.send('site-developer-hook-available', { token: page.token, hook });
+            page.publish();
+            return;
+          }
+        }
         resetDeveloperState(ownedContents, page.origin);
       }
     });
@@ -744,17 +759,14 @@ export function registerDeveloperPage(
       unknown
     >;
     if (
-      typeof token !== 'string' ||
-      token !== page.token ||
-      !page.origin ||
-      siteOrigin(event.senderFrame.url) !== page.origin ||
-      !pageConfig(page, event.senderFrame?.url || page.origin)?.enabled ||
-      hookScriptHash(
-        pageConfig(page, event.senderFrame?.url || page.origin)!
-      ) !== page.scriptHash ||
+      typeof token !== 'string' || token !== page.token ||
+      !page.origin || siteOrigin(event.senderFrame.url) !== page.origin ||
       typeof value !== 'string'
-    )
-      return;
+    ) return;
+    // The editor state only holds site hooks. Use the validated runtime
+    // configuration for completion and error events from global hooks too.
+    const runtime = pageConfig(page, event.senderFrame.url);
+    if (!runtime.enabled || hookScriptHash(runtime) !== page.scriptHash) return;
     const state = page.states.get(page.origin);
     if (!state) return;
     page.events = page.events.filter((time) => Date.now() - time < 1000);
@@ -828,7 +840,7 @@ export function registerDeveloperPage(
       }
       if (kind === 'hook-success') {
         const id = value;
-        if (id === '' || page.live?.id===id || state.config.hooks?.some((hook) => hook.id === id)) {
+        if (id === '' || runtime.hooks?.some(hook => hook.enabled && hook.id === id)) {
           state.hookStatuses ||= {};
           if (state.hookStatuses[id] !== 'error') state.hookStatuses[id] = 'success';
         }
@@ -839,7 +851,7 @@ export function registerDeveloperPage(
       }
       const triggeringHook =
         typeof hookId === 'string'
-          ? state.config.hooks?.find(
+          ? runtime.hooks?.find(
               (entry) => entry.id === hookId && entry.enabled
             )
           : undefined;

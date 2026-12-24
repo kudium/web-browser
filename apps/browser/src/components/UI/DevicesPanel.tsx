@@ -6,6 +6,7 @@ import { useEffect, useState, useRef } from 'react';
 import { PanelPopoverContent } from './PanelDialog';
 import { Button, Switch, Select, Popover } from '@radix-ui/themes';
 import {
+  Activity,
   ChevronDown,
   Smartphone,
   X,
@@ -58,10 +59,16 @@ const permissions: [keyof DevicePreferences, string, string][] = [
 function message(error: unknown) {
   return String(error).replace(/^.*Error: /, '');
 }
-function useDevices(panel: boolean) {
+function useDevices(panel: boolean, visible = true) {
   const document = useAssistantPanelDocument();
   const [state, setState] = useState<DeviceState>();
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+    return () => {
+      if (panel) void browser.devices({ action: 'hide' }).catch(() => {});
+    };
+  }, [panel]);
   useEffect(() => {
     let active = true,
       revision = 0;
@@ -69,19 +76,29 @@ function useDevices(panel: boolean) {
       const current = ++revision;
       try {
         const next = await browser.devices({ action });
-        if (active && current === revision) setState(next);
+        if (active && current === revision) {
+          setState(next);
+          setReady(true);
+        }
       } catch (e) {
-        if (active) setError(message(e));
+        if (active && current === revision) {
+          if (action === 'show') setState(undefined);
+          setError(message(e));
+        }
       }
     };
     const off = browser.onDevices(() => {
-      if (!panel || !document.hidden) void refresh();
+      if (!panel || (visible && !document.hidden)) void refresh();
     });
     const visibility = () => {
+      if (!visible || document.hidden) setReady(false);
       if (panel && document.hidden) {
         revision++;
         setState(undefined);
         void browser.devices({ action: 'hide' }).catch(() => {});
+      } else if (!visible) {
+        revision++;
+        void browser.devices({ action: 'suspend' }).catch(() => {});
       } else void refresh(panel ? 'show' : 'state');
     };
     visibility();
@@ -90,10 +107,9 @@ function useDevices(panel: boolean) {
       active = false;
       off();
       document.removeEventListener('visibilitychange', visibility);
-      if (panel) void browser.devices({ action: 'hide' }).catch(() => {});
     };
-  }, [panel, document]);
-  return { state, error, setError };
+  }, [panel, document, visible]);
+  return { state, error, setError, ready };
 }
 export function DeviceSettings() {
   const { state, error, setError } = useDevices(false);
@@ -219,10 +235,78 @@ function LiveDevice({
         ref={frames.attach}
         alt=""
         onLoad={frames.decoded}
-        onError={frames.decoded}
+        onError={frames.failed}
       />
+      <canvas hidden aria-hidden ref={frames.attachCanvas} />
       <span>{phone.name}</span>
     </button>
+  );
+}
+function PreviewDetails({
+  frames,
+  wireless,
+}: {
+  frames: DeviceFrames;
+  wireless: boolean;
+}) {
+  const [hardware, setHardware] = useState(frames.preferHardware);
+  const [sample, setSample] = useState(() => frames.stats.snapshot());
+  useEffect(() => {
+    const timer = setInterval(() => setSample(frames.stats.snapshot()), 500);
+    return () => clearInterval(timer);
+  }, [frames]);
+  const ms = (value?: number) =>
+    value === undefined ? '…' : Math.round(value) + ' ms';
+  return (
+    <div className="phone-timings">
+      <strong>{sample.mode ?? 'Connecting…'}</strong>
+      <dl>
+        <dt>Preview rate</dt>
+        <dd>{sample.fps} fps</dd>
+        <dt>
+          {sample.mode === 'Screenshots' ? 'Screenshot request' : 'Capture age'}
+        </dt>
+        <dd>{ms(sample.capture)}</dd>
+        {sample.encode !== undefined && (
+          <>
+            <dt>Encoder wait</dt>
+            <dd>{ms(sample.queue)}</dd>
+            <dt>Encode</dt>
+            <dd>{ms(sample.encode)}</dd>
+            <dt>Transfer</dt>
+            <dd>{ms(sample.transport)}</dd>
+          </>
+        )}
+        <dt>Decode and draw</dt>
+        <dd>{ms(sample.decode)}</dd>
+        <dt>Wait for next paint</dt>
+        <dd>{ms(sample.paint)}</dd>
+        <dt>Last input round trip</dt>
+        <dd>{ms(sample.input)}</dd>
+      </dl>
+      {sample.mode &&
+        sample.mode !== 'Screenshots' &&
+        frames.supportsHardware && (
+          <label>
+            Prefer H.264
+            <Switch
+              size="1"
+              checked={hardware}
+              onCheckedChange={(checked) => {
+                frames.preferHardware = checked;
+                setHardware(checked);
+              }}
+            />
+          </label>
+        )}
+      <p>
+        {sample.mode === 'Screenshots'
+          ? wireless
+            ? 'Wi-Fi uses individual screenshots. Connect a USB data cable for live video. Kudium switches automatically.'
+            : 'Connect by USB and allow Camera access for live video.'
+          : 'Input timing ends when the phone command returns. It excludes screen refresh.'}
+      </p>
+    </div>
   );
 }
 const previewDuringInput = new Set<DeviceRequest['action']>([
@@ -233,8 +317,10 @@ const previewDuringInput = new Set<DeviceRequest['action']>([
   'app-switcher',
   'keyboard',
 ]);
-export function DevicesPanel() {
-  const { state, error, setError } = useDevices(true);
+export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
+  const { state, error, setError, ready } = useDevices(true, visible);
+  // Revalidate the connection before accepting input or starting any previews.
+  const active = visible && ready;
   const [setupHelp, showSetup] = useState<boolean>();
   const [switchOpen, setSwitchOpen] = useState(false);
   const [target, setTarget] = useState<string>();
@@ -252,6 +338,7 @@ export function DevicesPanel() {
   const [working, setWorking] = useState('');
   const [frames] = useState(() => new DeviceFrames());
   const [fallbackId, setFallbackId] = useState<string>();
+  const [videoId, setVideoId] = useState<string>();
   const [directId, setDirectId] = useState<string>();
   const [frameError, setFrameError] = useState('');
   const [capture, setCapture] = useState('');
@@ -266,6 +353,7 @@ export function DevicesPanel() {
   >(undefined);
   const refresh = useRef<(() => void) | undefined>(undefined);
   const connected = state?.connected;
+  const wireless = connected?.connection === 'wifi';
   const pending = state?.pending;
   const expanded = setupHelp ?? !state?.phones.length;
   useEffect(() => {
@@ -317,6 +405,8 @@ export function DevicesPanel() {
       setWorking(request.action);
     }
     try {
+      const inputStart = performance.now();
+      const stats = frames.stats;
       const result = browser.devices({ focusedId: connected?.id, ...request });
       if (
         connected?.platform === 'ios' &&
@@ -324,6 +414,8 @@ export function DevicesPanel() {
       )
         preview?.();
       const reply = await result;
+      if (previewDuringInput.has(request.action) && preview === refresh.current)
+        stats.input = performance.now() - inputStart;
       if (request.action === 'scan') {
         setScanned(true);
         if (reply.phones.length) showSetup(undefined);
@@ -356,9 +448,13 @@ export function DevicesPanel() {
       }
     }
   };
-  // Run discovery once per visible, enabled panel. It
+  useEffect(() => {
+    if (!active) setSwitchOpen(false);
+  }, [active]);
+  // Run discovery once per enabled panel. It
   // never opens Settings, changes permissions or reconnects automatically.
   useEffect(() => {
+    if (!active) return;
     if (!state) {
       restoreScan.current = false;
       return;
@@ -371,15 +467,17 @@ export function DevicesPanel() {
       return;
     restoreScan.current = true;
     if (!state.phones.length) void command({ action: 'scan' });
-  }, [state, connected, pending]);
+  }, [active, state, connected, pending]);
   useEffect(() => {
     if (!connected) {
       frames.clear();
       setFrameError('');
+      setVideoId(undefined);
+      setFallbackId(undefined);
       setCapture('');
       return;
     }
-    if (pending || capture) return;
+    if (!active || pending || capture) return;
     let live = true;
     const ios = connected.platform === 'ios';
     const canPreview = () =>
@@ -398,9 +496,11 @@ export function DevicesPanel() {
       reading = true;
       urgent = false;
       let failed = false;
+      const requested = performance.now();
       try {
         const reply = await browser.devices({
           action: 'frame',
+          usbVideo: frames.usbVideo,
           focusedId: connected.id,
         });
         streaming = !!reply.streaming;
@@ -410,9 +510,19 @@ export function DevicesPanel() {
           (reply.frame || reply.image) &&
           reply.connected?.id === connected.id
         ) {
+          setVideoId(ios && streaming ? connected.id : undefined);
           setFallbackId(ios && !streaming ? connected.id : undefined);
           setDirectId(reply.directTouch ? connected.id : undefined);
-          frames.show(reply.frame ?? reply.image!);
+          frames.show(
+            reply.frame ?? reply.image!,
+            ios && !streaming
+              ? {
+                  mode: 'Screenshots',
+                  capture: performance.now() - requested,
+                  received: performance.now(),
+                }
+              : undefined,
+          );
           setFrameError('');
         }
       } catch {
@@ -438,7 +548,9 @@ export function DevicesPanel() {
                   ? 0
                   : 40
                 : ios
-                  ? 120
+                  ? connected.kind === 'device'
+                    ? Math.max(0, 120 - (performance.now() - requested))
+                    : 120
                   : 350;
           timer = setTimeout(tick, delay);
         }
@@ -458,7 +570,7 @@ export function DevicesPanel() {
       followUp.current = undefined;
       clearTimeout(timer);
     };
-  }, [connected?.id, pending?.id, capture]);
+  }, [active, connected?.id, pending?.id, capture]);
 
   const selectDevice = (p: Phone) => {
     if (!connected) return;
@@ -471,7 +583,11 @@ export function DevicesPanel() {
     void command({ action: 'switch', fromId: connected.id, id: p.id });
   };
   return (
-    <div className="phone-host">
+    <div
+      className="phone-host"
+      inert={!active && !!state}
+      style={!ready && state ? { visibility: 'hidden' } : undefined}
+    >
       <section className="phone-panel" aria-label="Devices" inert={!!pending}>
         <div className="phone-bar">
           <div className="phone-identity">
@@ -509,7 +625,7 @@ export function DevicesPanel() {
                     target={target}
                     open={selectDevice}
                   />
-                  {!!state.background?.length && (
+                  {active && !!state.background?.length && (
                     <Button
                       variant="ghost"
                       color="gray"
@@ -529,28 +645,67 @@ export function DevicesPanel() {
                 {state?.prefs.enabled ? 'Choose a device' : 'Phone access'}
               </strong>
             )}
-            {connected && (
-              <span
-                title={
-                  fallbackId === connected.id
-                    ? connected.kind === 'simulator'
-                      ? 'Using screenshots while simulator video is unavailable.'
-                      : 'Using screenshots. Connect by USB and allow Camera access for live video.'
-                    : directId === connected.id
-                      ? 'Direct touch via Expo Device Hub'
-                      : undefined
-                }
-                data-paused={state?.paused || undefined}
-              >
-                {state?.paused
-                  ? 'AI paused'
-                  : working === 'switch'
-                    ? 'Opening device…'
-                    : state?.controller ||
-                      (fallbackId === connected.id
-                        ? 'Screenshot preview'
-                        : 'You have control')}
-              </span>
+            {active &&
+            connected?.platform === 'ios' &&
+            connected.kind === 'device' &&
+            !pending &&
+            !capture ? (
+              <Popover.Root key={connected.id}>
+                <Popover.Trigger>
+                  <button
+                    className="phone-performance"
+                    aria-label="Preview performance"
+                    title="Preview performance"
+                  >
+                    <span data-paused={state?.paused || undefined}>
+                      {state?.paused
+                        ? 'AI paused'
+                        : state?.controller ||
+                          (fallbackId === connected.id
+                            ? wireless
+                              ? 'Wi-Fi · Stills'
+                              : 'Screenshots'
+                            : videoId === connected.id
+                              ? 'USB preview'
+                              : 'Connecting…')}
+                    </span>
+                    <Activity size={12} aria-hidden />
+                  </button>
+                </Popover.Trigger>
+                <PanelPopoverContent
+                  sideOffset={6}
+                  align="start"
+                  size="1"
+                  aria-label="Preview performance"
+                  className="phone-performance-menu"
+                >
+                  <PreviewDetails frames={frames} wireless={wireless} />
+                </PanelPopoverContent>
+              </Popover.Root>
+            ) : (
+              connected && (
+                <span
+                  title={
+                    fallbackId === connected.id
+                      ? connected.kind === 'simulator'
+                        ? 'Using screenshots while simulator video is unavailable.'
+                        : 'Using screenshots. Connect by USB and allow Camera access for live video.'
+                      : directId === connected.id
+                        ? 'Direct touch via Expo Device Hub'
+                        : undefined
+                  }
+                  data-paused={state?.paused || undefined}
+                >
+                  {state?.paused
+                    ? 'AI paused'
+                    : working === 'switch'
+                      ? 'Opening device…'
+                      : state?.controller ||
+                        (fallbackId === connected.id
+                          ? 'Screenshot preview'
+                          : 'You have control')}
+                </span>
+              )
             )}
           </div>
           {connected && (
@@ -673,7 +828,7 @@ export function DevicesPanel() {
                   frames={frames}
                   image={capture}
                   captured={!!capture}
-                  stale={!!frameError}
+                  stale={!active || !!frameError}
                   pending={!!pending}
                   onTouch={
                     directId === connected.id && !state.controller && !working
@@ -689,6 +844,32 @@ export function DevicesPanel() {
                             .catch((e) => {
                               if (phase === 'begin') setError(message(e));
                             });
+                        }
+                      : undefined
+                  }
+                  onWheelScroll={
+                    connected.platform === 'ios' && connected.kind === 'device'
+                      ? (direction) => {
+                          if (!inFlight.current)
+                            void command({ action: 'scroll', direction });
+                        }
+                      : undefined
+                  }
+                  onScrollSegment={
+                    connected.platform === 'ios' &&
+                    connected.kind === 'device' &&
+                    !state.controller
+                      ? (x, y, endY) => {
+                          // Held motion never enters the ordinary follow-up swipe queue.
+                          if (inFlight.current) return false;
+                          void command({
+                            action: 'swipe',
+                            x,
+                            y,
+                            endX: x,
+                            endY,
+                          });
+                          return true;
                         }
                       : undefined
                   }
@@ -768,7 +949,7 @@ export function DevicesPanel() {
                     </>
                   )}
                 </PhonePreview>
-                {!!state.background?.length && (
+                {active && !!state.background?.length && (
                   <div
                     className="device-live"
                     role="group"

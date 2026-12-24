@@ -375,11 +375,27 @@ it('selects one copy value under the existing website and group boundaries', () 
   const url = 'https://fixture.example';
   vault.save({ ...record, kind: 'login', origin: url, username: 'demo', password: 'protected-secret', fields: [{ name: 'Password', value: 'protected-secret', secret: true }] }, 'group:work');
   expect(selectedAutofillCopy(vault, { id: record.id, identity: 'username' }, url, 'group:work')).toBe('demo');
-  expect(selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:work')).toBe('protected-secret');
-  expect(selectedAutofillCopy(vault, { id: record.id, fieldIndex: 0 }, url, 'group:work')).toBe('protected-secret');
+  expect(selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:work')).toBeUndefined();
+  expect(selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:work', undefined, 'authenticated')).toBe('protected-secret');
+  expect(selectedAutofillCopy(vault, { id: record.id, fieldIndex: 0 }, url, 'group:work')).toBeUndefined();
+  expect(selectedAutofillCopy(vault, { id: record.id, fieldIndex: 0 }, url, 'group:work', undefined, 'authenticated')).toBe('protected-secret');
   expect(() => selectedAutofillCopy(vault, { id: record.id, fieldIndex: 99 }, url, 'group:work')).toThrow();
   expect(() => selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, 'https://other.example', 'group:work')).toThrow();
   expect(() => selectedAutofillCopy(vault, { id: record.id, identity: 'password' }, url, 'group:other')).toThrow();
+});
+
+it('allows visible values only and classifies protected fields from stored metadata', () => {
+  const { selectedAutofillCopy } = require('../main/passwordManager/autofillChoices');
+  const url = 'https://fixture.example';
+  vault.save({ ...record, fields: [
+    ...record.fields,
+    { name: 'Private', value: 'private', secret: true },
+    { name: 'Custom', aliases: ['api-key'], value: 'restricted', secret: false },
+  ] });
+  const copy = (fieldIndex: number) => selectedAutofillCopy(vault, { id: record.id, fieldIndex }, url);
+  expect(copy(0)).toBe('fixture@example.test');
+  expect(copy(1)).toBeUndefined();
+  expect(copy(2)).toBeUndefined();
 });
 
 it('identifies the affected account and separates replacement from added fields in update review', () => {

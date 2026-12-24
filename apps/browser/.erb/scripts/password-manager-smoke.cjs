@@ -30,10 +30,11 @@ HTMLElement.prototype.attachShadow=function(init){const result=attach.call(this,
 contextBridge.exposeInMainWorld('autofillFixture', {
   quick:()=>{const button=picker?.querySelector('.quick-fill');if(!button)return null;const rect=button.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};},
   trigger:()=>!!picker?.querySelector('.trigger'),
-  pickerButton:(suggestion=false)=>{const button=suggestion?[...picker?.querySelectorAll('.panel button')||[]].find(button=>button.textContent==='Test · person'):picker?.querySelector('.trigger');if(!button)return null;const rect=button.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};},
+  pickerButton:(suggestion=false)=>{const button=suggestion?[...picker?.querySelectorAll('.panel button')||[]].find(button=>button.querySelector('.saved-value')?.textContent==='person'):picker?.querySelector('.trigger');if(!button)return null;const rect=button.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};},
   pickerState:()=>({open:!!picker?.querySelector('.panel'),connected:!!picker?.host.isConnected,buttons:[...picker?.querySelectorAll('.panel button')||[]].map(button=>button.textContent)}),
   availability:()=>ipcRenderer.invoke('personal-data-autofill-availability'),
   records:()=>ipcRenderer.invoke('personal-data-autofill-records'),
+  copy:input=>ipcRenderer.invoke('personal-data-autofill-copy',input),
   selectRecord:id=>ipcRenderer.invoke('personal-data-login-identity',{id}),
   browse:()=>ipcRenderer.invoke('personal-data-autofill-browse'),
   secret:input=>ipcRenderer.invoke('personal-data-autofill-secret',input),
@@ -214,7 +215,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const browsed = await page.webContents.executeJavaScript('window.autofillFixture.browse()');
   assert(browsed.some(record => record.id === 'browser-data'));
   assert(browsed.some(record => record.id === 'group-data'));
-  assert(!browsed.some(record => record.id === 'other-group-data'));
+  assert.deepEqual(browsed.find(record => record.id === 'other-group-data')?.fields.map(field => field.value),
+    ['other-group-data@example.test'], 'Explicit browsing includes public fields from other unlocked groups');
   assert(!JSON.stringify(browsed).includes('never-browse-this'));
   assert(browsed.findIndex(record => record.id === 'group-data') < browsed.findIndex(record => record.id === 'browser-data'));
   activeScope = undefined;
@@ -268,6 +270,31 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   assert.equal(await page.webContents.executeJavaScript('window.autofillFixture.secret({id:"secret-boundary",fieldIndex:1})'),'protected-fixture');
   assert.equal(authenticationCalls,3);
   assert.equal(manager.passwordVault().status().locked,true);
+  // Intercept writes so this disposable test never touches the user's clipboard.
+  const { clipboard } = require('electron');
+  const writeText = clipboard.writeText;
+  const writes = [];
+  clipboard.writeText = value => writes.push(value);
+  try {
+    allowAuthentication = false;
+    const copy = request => page.webContents.executeJavaScript(`window.autofillFixture.copy(${JSON.stringify(request)})`);
+    await copy({id:'secret-boundary',fieldIndex:0});
+    await copy({id:'login',identity:'username'});
+    assert.deepEqual(writes,['public@example.test','person']);
+    assert.equal(authenticationCalls,3,'Visible copies do not request biometrics');
+    assert.equal(manager.passwordVault().status().locked,true);
+    await assert.rejects(copy({id:'secret-boundary',fieldIndex:1,secret:false}),/Authentication cancelled/);
+    await assert.rejects(copy({id:'login',identity:'password'}),/Authentication cancelled/);
+    assert.equal(authenticationCalls,5);
+    assert.equal(writes.length,2,'Cancelled authentication never copies a protected value');
+    allowAuthentication = true;
+    await copy({id:'secret-boundary',fieldIndex:1});
+    assert.equal(authenticationCalls,6);
+    assert.equal(writes.at(-1),'protected-fixture');
+    assert.equal(manager.passwordVault().status().locked,true);
+  } finally {
+    clipboard.writeText = writeText;
+  }
   osConfigured = false;
   await page.loadURL('https://different.test');
   page.webContents.send('personal-data-autofill-enabled', true, false);

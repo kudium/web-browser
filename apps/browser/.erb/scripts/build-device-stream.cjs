@@ -31,6 +31,7 @@ if (process.platform === 'darwin') {
             '-framework',
             'AVFoundation',
             'native/device-stream/main.swift',
+            'native/device-stream/USBVideo.swift',
             'native/device-stream/Simulator.swift',
             'native/device-stream/Emulator.swift',
             '-import-objc-header',

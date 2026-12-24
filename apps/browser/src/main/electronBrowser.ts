@@ -3089,8 +3089,14 @@ export function registerElectronBrowser(
         if (!view || view.webContents.isDestroyed() || siteOrigin(view.webContents.getURL()) !== new URL(target.url).origin) throw new Error('Open this website before running a hook.');
         enableGlobalHookForRun(target.profile, view.webContents.getURL(), hookId);
         const effective = effectiveHookConfig(target.profile, view.webContents.getURL());
-        if (!effective.hooks?.some(hook => hook.id === hookId && hook.enabled)) throw new Error('Enable this hook on this website first. Global disable overrides website choices.');
-        rerunDeveloperHook(view.webContents, new URL(target.url).origin, hookId);
+        const hook = effective.hooks?.find(item => item.id === hookId && item.enabled);
+        if (!hook) throw new Error('This hook is unavailable on the current website.');
+        if (!rerunDeveloperHook(view.webContents, new URL(target.url).origin, hookId))
+          throw new Error('This hook is already running or the page changed. Check the hook log.');
+        void showAppToast(host, {
+          id: 'panel-hook-run', title: hook.name, type: 'info',
+          message: `Running on ${new URL(target.url).hostname}`,
+        }).catch(() => {});
       }, openSiteEditor: (target, hookId) => {
         developerWindows.open({ sender: host.webContents } as IpcMainEvent, target.id, new URL(target.url).origin, hookId);
       } }

@@ -52,7 +52,7 @@ import { PasswordVault } from './vault';
 import { hasSavedWebsiteLogin } from './websiteLogin';
 import { saveWebsiteFields } from './websiteFields';
 import { browseSavedData } from './browse';
-import { autofillItems, relatedAutofillOrigin, selectedAutofillLogin, selectedAutofillCopy, selectedAutofillRecord, browsePasswords, selectedPassword } from './autofillChoices';
+import { autofillItems, passwordField, relatedAutofillOrigin, selectedAutofillLogin, selectedAutofillCopy, selectedAutofillRecord, browsePasswords, selectedPassword } from './autofillChoices';
 import { fillDocumentScript } from './fill';
 import * as nativeAuthentication from './authentication';
 import { safeStorage } from '../localStorage';
@@ -749,6 +749,7 @@ export function registerPasswordManager(
             origin: saved.origin,
             kind: saved.kind,
             canFillLogin: saved.kind === 'login' && !!saved.password,
+            hasPassword: (saved.kind === 'login' && !!saved.password) || saved.fields.some(passwordField),
             website: record.origin === new URL(expected).origin,
             related: !!record.origin && relatedAutofillOrigin(record.origin, expected),
             sourceLabel: record.origin && relatedAutofillOrigin(record.origin, expected) ? new URL(record.origin).hostname : undefined,
@@ -819,8 +820,23 @@ export function registerPasswordManager(
       (request.identity !== undefined && !['username', 'password'].includes(request.identity)) ||
       (request.identity === undefined && (!Number.isInteger(request.fieldIndex) || request.fieldIndex < 0)))
       throw new Error('Choose a saved value.');
+    if (request.identity !== 'password') {
+      const page = autofillPage(event);
+      if (!autofillEnabled(page)) throw new Error('Autofill is disabled.');
+      const url = page.getURL();
+      const scope = pageScopes.get(page.id)?.();
+      const visible = withPersonalData(vault =>
+        selectedAutofillCopy(vault, request, url, scope, autofillScopeAvailable),
+      );
+      if (visible !== undefined) {
+        clipboard.writeText(visible);
+        return true;
+      }
+    }
     return authenticatedAutofill(event, (vault, _page, url, scope) => {
-      clipboard.writeText(selectedAutofillCopy(vault, request, url, scope, autofillScopeAvailable));
+      const value = selectedAutofillCopy(vault, request, url, scope, autofillScopeAvailable, 'authenticated');
+      if (value === undefined) throw new Error('Choose a saved value.');
+      clipboard.writeText(value);
       return true;
     });
   });

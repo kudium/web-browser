@@ -15,6 +15,15 @@ import {Theme} from '@radix-ui/themes';
 import {SidebarPanels} from './src/components/UI/SidebarPanels';
 import {DeviceSettings} from './src/components/UI/DevicesPanel';
 import {deviceDefaults} from './src/browser/devices';
+import {PreviewStats} from './src/components/UI/USBPreview';
+const presented=PreviewStats.prototype.presented;
+PreviewStats.prototype.presented=function(timing){
+  presented.call(this,timing);
+  if(window.samples && timing.encode !== undefined) {
+    const {decode,transport,encode,mode}=this.snapshot();
+    window.samples.push({at:performance.now(),mode,elapsed:encode+transport+decode});
+  }
+};
 import {EMPTY_SIDEBAR_PANELS} from './src/browser/sidebarPanels';
 import './src/renderer/index.css';
 const phone=window.phone={choiceKey:'test-virtual',kind:'emulator',name:'Pixel 9',id:'fixture',platform:'android'};
@@ -24,6 +33,7 @@ const image=canvas.toDataURL('image/jpeg').split(',')[1];
 const changes=new Set();
 let state={prefs:deviceDefaults,phones:[]};
 window.electron={platform:'darwin',browser:{tooltip:async()=>{},devices:async r=>{
+if(window.tracking)window.tracking.push(r.action);
 if(r.action==='preferences'){state={...state,prefs:r.prefs};changes.forEach(cb=>cb())}
 if(r.action==='check-setup')return {...state,setup:{node:true,npm:true,helper:!!window.ready,android:!!window.ready,xcode:true,developerTools:!!window.devReady}}
 if(r.action==='install-hub'){await new Promise(resolve=>window.finishHub=resolve);if(window.failHub)throw Error('Could not install Expo Device Hub. Check your connection and try again.');return {...state,setup:{node:true,npm:true,helper:true,android:true,xcode:true,developerTools:true,hub:true}}}
@@ -37,12 +47,14 @@ if(r.action==='switch'){window.switched=r;state.background=[state.connected];sta
 if(r.action==='connect'){window.connectionCount=(window.connectionCount||0)+1;window.stage('connected')}
 if(r.action==='session-frame')return {...state,frame:Uint8Array.from(atob(image),c=>c.charCodeAt(0)).buffer};
 if(r.action==='touch'){window.phases.push(r.phase)}
+if(r.action==='scroll')window.lastScroll=r.direction;
 if(r.action==='swipe'){window.swipes.push(r);if(window.holdSwipe) await new Promise(resolve=>window.releaseSwipe=resolve)}
 if(r.action==='keyboard'){window.typed.push(r.input)}
 if(r.action==='tap'){window.tap=r;if(window.holdTap)await new Promise(resolve=>window.releaseTap=resolve);if(window.failTap)throw Error("Phone tap failed");window.tapAt=performance.now();window.nextDelay=null}
 if(r.action==='frame'&&window.trackFallback)window.fallbackReads++;
 if(r.action==='frame'&&window.nextDelay===null)window.nextDelay=performance.now()-window.tapAt;
 if(r.action==='frame' && window.videoTest){
+  window.requestedCodec=r.usbVideo;
   const jpeg=await window.videoTest();
   if(jpeg)return {...state,frame:jpeg,streaming:true};
 }
@@ -54,7 +66,7 @@ return r.action==='frame'?{...state,directTouch:!!window.direct,image:window.tes
 },onDevices:cb=>{changes.add(cb);return ()=>changes.delete(cb)},onPreferences:()=>()=>{},sidebarPanels:async()=>EMPTY_SIDEBAR_PANELS},ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}}};
 window.stage=s=>{state={prefs:{...deviceDefaults,enabled:s!=='off'},phones:['list','connected','pending','share','acting'].includes(s)?[phone,{name:'iPhone 17',osVersion:'27.0',kind:'simulator',platform:'ios',stopped:!window.booted,id:'stopped'},{name:'iPhone 14',osVersion:'26.1',kind:'simulator',platform:'ios',id:'running'},{name:'Android phone',platform:'android',kind:'device',id:'usb'}]:[],connected:['connected','pending','share','acting'].includes(s)?phone:undefined,acting:s==='acting',controller:s==='pending'||s==='acting'?'External AI · Assistant':undefined,pending:s==='share'?{id:'2',who:'Kudium AI',detail:'Share this image of Pixel 9?',image}:s==='pending'?{id:'1',who:'External AI · Assistant',detail:'Tap Apps on Pixel 9?',rememberLabel:'Tap controls in com.android.settings for this session'}:undefined,error:s==='error'?'The swipe was outside the active window. Wait for the screen to settle, then swipe inside the visible app.':undefined};changes.forEach(cb=>cb())};
 const root=createRoot(document.querySelector('#root'));
-window.render=(appearance,settings=false)=>root.render(<Theme appearance={appearance}><div style={{paddingInline:18,display:'flex',flexDirection:'column',height:'100vh',background:'var(--color-background)'}}>{settings?<DeviceSettings/>:<SidebarPanels active deviceRequest={1} state={window.panelState||EMPTY_SIDEBAR_PANELS} onClose={()=>{}}/>}</div></Theme>);
+window.render=(appearance,settings=false,active=true)=>root.render(<Theme appearance={appearance}><div style={{paddingInline:18,display:'flex',flexDirection:'column',height:'100vh',background:'var(--color-background)'}}>{settings?<DeviceSettings/>:<SidebarPanels active={active} retained deviceRequest={1} state={window.panelState||EMPTY_SIDEBAR_PANELS} onClose={()=>{}}/>}</div></Theme>);
 window.render('light');
 `;
 require('esbuild').buildSync({
@@ -89,7 +101,9 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await win.loadFile(path.join(root, 'index.html'));
   await wait(300);
   console.log(out);
-  for (const theme of ['light', 'dark'])
+  for (const theme of process.argv.includes('--usb-only')
+    ? []
+    : ['light', 'dark'])
     for (const width of [360, 248]) {
       win.setContentSize(width, 650);
       const shot = async (name) => {
@@ -332,6 +346,16 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       await force('.device-live button', ['hover', 'focus-visible']);
       await shot('multi');
       await force('.device-live button', []);
+      await run(`window.tracking=[];render('${theme}',false,false)`);
+      await wait(100);
+      await run('window.tracking=[]');
+      await wait(380);
+      assert(await run("!tracking.includes('frame') && !tracking.includes('session-frame')"));
+      await run(`render('${theme}')`);
+      await wait(140);
+      assert(await run("tracking.includes('session-frame') && !tracking.includes('connect')"));
+      await run('window.tracking=null');
+
       assert(
         await run(
           "document.querySelector('.device-live img').decode().then(()=>true)",
@@ -530,6 +554,16 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       await wait(50);
       await control('Zoom in');
       await shot('zoomed');
+      await run(`window.tracking=[];window.retainedScreen=document.querySelector('.phone-screen');render('${theme}',false,false)`);
+      await wait(120);
+      assert(await run("retainedScreen.isConnected && !retainedScreen.getClientRects().length && tracking.includes('suspend')"));
+      await run(`render('${theme}')`);
+      await wait(140);
+      assert(await run(`retainedScreen===document.querySelector('.phone-screen') && retainedScreen.getClientRects().length>0 &&
+        tracking.includes('show') && tracking.includes('frame') &&
+        !tracking.some(action=>['hide','connect','scan'].includes(action))`));
+      await run('window.tracking=null');
+      await shot('restored');
       assert.equal(
         await run('document.querySelector(".phone-zoom output").value'),
         '150%',
@@ -747,7 +781,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       await wait(60);
     }
   win.setContentSize(550, 825);
-  await run(`window.testImage=(()=>{
+  await run(`window.swipes=[];window.ready=true;window.testImage=(()=>{
     const c=document.createElement('canvas');c.width=440;c.height=956;
     const ctx=c.getContext('2d');ctx.fillStyle='#070709';ctx.fillRect(0,0,440,956);
     ctx.fillStyle='white';ctx.font='600 17px system-ui';ctx.fillText('9:41',48,37);ctx.fillText('5G   85%',316,37);
@@ -813,7 +847,91 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await run('window.testImage=window.portraitImage;true');
   win.setContentSize(550, 825);
   await wait(500);
+  await run(
+    "phone.kind='device';phone.id='iphone-usb';phone.connection='wifi';stage('connected');window.swipes=[]",
+  );
+  await wait(400);
+  const point = await run(
+    `(()=>{const rect=document.querySelector('.phone-screen img').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2),height:rect.height}})()`,
+  );
+  const early = Math.max(25, Math.ceil(point.height * 0.07));
+  assert(early < Math.max(32, point.height * 0.12));
+  for (const [type, dy, expected] of [
+    ['mouseDown', 0, 0],
+    ['mouseMove', -12, 0],
+    ['mouseMove', -early, 1],
+    ['mouseMove', -early - 12, 1],
+    ['mouseUp', -early - 12, 1],
+  ]) {
+    win.webContents.sendInputEvent({
+      type,
+      x: point.x,
+      y: point.y + dy,
+      button: 'left',
+      clickCount: 1,
+      modifiers: type === 'mouseUp' ? [] : ['leftButtonDown'],
+    });
+    await wait(85);
+    if (type !== 'mouseDown')
+      assert.equal(
+        await run('swipes.length'),
+        expected,
+        'one physical scroll before release, no replay',
+      );
+  }
+  await run(`window.lastScroll=null;document.querySelector('.phone-screen img').dispatchEvent(new WheelEvent('wheel',{deltaY:60,bubbles:true}));true`);
+  await wait(100);
+  assert(await run("window.lastScroll==='down' && swipes.length===1"),
+    'iPhone trackpad scroll must not trigger a separate coordinate pan');
+  for (const [theme, width] of [
+    ['light', 248],
+    ['dark', 360],
+  ]) {
+    win.setContentSize(width, 650);
+    await run(`render('${theme}');true`);
+    await wait(180);
+    assert(await run("document.querySelector('.phone-performance').textContent.includes('Wi-Fi')"));
+    const hover = await run(
+      `(()=>{const e=document.querySelector('.phone-performance');const r=e.getBoundingClientRect();return {x:Math.round(r.left+10),y:Math.round(r.top+5)}})()`,
+    );
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...hover });
+    await wait(100);
+    fs.writeFileSync(
+      path.join(out, theme + '-usb-hover.png'),
+      (await win.webContents.capturePage()).toPNG(),
+    );
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+    await run(`document.querySelector('.device-switch').focus();true`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await wait(100);
+    assert(
+      await run(
+        "document.activeElement.matches('.phone-performance:focus-visible')",
+      ),
+    );
+    await wait(80);
+    fs.writeFileSync(
+      path.join(out, theme + '-usb-focus.png'),
+      (await win.webContents.capturePage()).toPNG(),
+    );
+    await run(`document.querySelector('.phone-performance').click();true`);
+    await wait(240);
+    assert(
+      await run(
+        `(()=>{const e=document.querySelector('.phone-timings'),r=e.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && e.scrollWidth<=e.clientWidth+1 && e.textContent.includes('Screenshots')})()`,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(out, theme + '-usb.png'),
+      (await win.webContents.capturePage()).toPNG(),
+    );
+    await run(`document.querySelector('.phone-performance').click();true`);
+    await wait(160);
+  }
+  win.setContentSize(550, 825);
   if (process.platform === 'darwin') {
+    await run("phone.connection='usb';stage('connected');true");
     const streamEntry = path.join(root, 'video.cjs');
     require('esbuild').buildSync({
       entryPoints: ['src/main/deviceStream.ts'],
@@ -824,53 +942,80 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     });
     const { DeviceStream } = require(streamEntry);
     const { ipcMain } = require('electron');
-    const child = require('node:child_process').spawn(
-      path.resolve('assets/native/kudiumbrowser-device-stream'),
-      ['--fixture'],
-      { stdio: ['pipe', 'pipe', 'ignore'] },
-    );
-    const video = new DeviceStream(child);
-    const signal = AbortSignal.timeout(8000);
-    ipcMain.handle('test-video', async () => {
-      const current = await video.read(signal);
-      return current && Uint8Array.from(current.bytes).buffer;
-    });
-    try {
-      await run(`window.videoTest=()=>require('electron').ipcRenderer.invoke('test-video');
-        window.decoded=[];
-        document.querySelector('.phone-screen img').addEventListener('load',e=>{
-          if(e.target.naturalHeight>=1280)window.decoded.push(performance.now());
-        });true`);
-      await new Promise((resolve, reject) => {
-        child.once('exit', resolve);
-        signal.addEventListener(
-          'abort',
-          () => reject(Error('Fixture stalled')),
-          { once: true },
-        );
+    for (const hardware of [false, true]) {
+      const child = require('node:child_process').spawn(
+        path.resolve('assets/native/kudiumbrowser-device-stream'),
+        ['--fixture', hardware ? '--usb-h264' : '--usb-jpeg'],
+        { stdio: ['pipe', 'pipe', 'ignore'] },
+      );
+      const video = new DeviceStream(child);
+      const signal = AbortSignal.timeout(8000);
+      ipcMain.handle('test-video', async () => {
+        const current = await video.read(signal);
+        return current && Uint8Array.from(current.bytes).buffer;
       });
-      const decoded = await run('window.decoded');
-      console.log(
-        'Synthetic USB video decoded',
-        decoded.length,
-        'frames at',
-        Math.round(
-          (1000 * (decoded.length - 1)) / (decoded.at(-1) - decoded[0]),
-        ),
-        'fps',
-      );
-      assert(decoded.length > 90);
-      await wait(550);
-      assert(
-        await run(
-          'document.querySelector(".phone-screen img").naturalHeight===956',
-        ),
-        'Preview should resume screenshot fallback',
-      );
-    } finally {
-      video.stop();
-      ipcMain.removeHandler('test-video');
-      await run('window.videoTest=undefined');
+      try {
+        await run(`window.videoTest=()=>require('electron').ipcRenderer.invoke('test-video');
+        window.samples=[];true`);
+        await wait(1200);
+        await run(`document.querySelector('.phone-performance').click();true`);
+        await wait(220);
+        assert(
+          await run(
+            `document.querySelector('.phone-timings').textContent.includes('USB ')`,
+          ),
+        );
+        assert.equal(
+          await run('window.requestedCodec'),
+          hardware ? 'h264' : 'jpeg',
+        );
+        fs.writeFileSync(
+          path.join(out, hardware ? 'video-h264.png' : 'video-jpeg.png'),
+          (await win.webContents.capturePage()).toPNG(),
+        );
+        if (!hardware) {
+          await run(
+            `document.querySelector('.phone-timings [role=switch]').click();true`,
+          );
+          await wait(160);
+          assert.equal(await run('window.requestedCodec'), 'h264');
+        }
+        await run(`document.querySelector('.phone-performance').click();true`);
+        await new Promise((resolve, reject) => {
+          child.once('exit', resolve);
+          signal.addEventListener(
+            'abort',
+            () => reject(Error('Fixture stalled')),
+            { once: true },
+          );
+        });
+        const samples = await run('window.samples');
+        const decoded = samples.map((s) => s.at);
+        const latencies = samples.map((s) => s.elapsed).sort((a, b) => a - b);
+        assert(decoded.length > 90);
+        console.log(
+          'Synthetic USB video',
+          samples[0].mode,
+          decoded.length,
+          'frames, encode through draw (ms)',
+          'p50',
+          latencies[Math.floor(decoded.length / 2)].toFixed(1),
+          'p95',
+          latencies[Math.floor(decoded.length * 0.95)].toFixed(1),
+        );
+        assert.equal(samples[0].mode, hardware ? 'USB H.264' : 'USB JPEG');
+        await wait(550);
+        assert(
+          await run(
+            'document.querySelector(".phone-screen img").naturalHeight===956 && document.querySelector(".phone-glass canvas").hidden',
+          ),
+          'Preview should resume screenshot fallback',
+        );
+      } finally {
+        video.stop();
+        ipcMain.removeHandler('test-video');
+        await run('window.videoTest=undefined');
+      }
     }
   }
   // Exercise real sender validation and the settings boundary without a phone.

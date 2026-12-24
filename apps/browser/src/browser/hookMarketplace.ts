@@ -55,13 +55,28 @@ export interface HookImportPreview {
   version?: number;
 }
 export const ALL_GROUPS_HOOK_SCOPE = '@all-groups';
+export interface PanelHookChoice {
+  id: string;
+  hookId: string;
+  name: string;
+  allGroups: boolean;
+  enabled: boolean;
+  manageOnly?: string;
+  preferences?: boolean;
+}
+export interface PanelHookList {
+  tabId: string;
+  url: string;
+  choices: PanelHookChoice[];
+}
 type ScopedHookMarketplaceRequest =
   | { action: 'destinations' }
   | { action: 'browse' }
   | { action: 'open-install'; url: string }
   | { action: 'preview'; url: string }
   | { action: 'state'; id?: string }
-  | { action: 'global-run'; id: string; hookId: string }
+  | { action: 'panel-hooks'; id: string }
+  | { action: 'global-run'; id: string; hookId: string; expectedTabId?: string; expectedURL?: string }
   | { action: 'global-editor-open'; id?: string; hookId?: string; workspace?: boolean }
   | { action: 'site-editor-open'; id: string; hookId: string }
   | { action: 'global-test-run'; url: string; hook: GlobalHook }

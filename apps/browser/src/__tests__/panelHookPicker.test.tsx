@@ -82,81 +82,49 @@ it('keeps Recent tabs selected while an independent extension opens its own colu
   expect(browser.sidebarPanels).toHaveBeenCalledWith({ action: 'activate', id: 'plugin' });
   expect(screen.getByRole('button', { name: /Visited tab/ })).toBeInTheDocument();
 });
-it('runs a global hook in the current page, independently of the pinned panel group', async () => {
-  const hook = {
-    id: 'reader',
-    name: 'Reader',
-    enabled: true,
-    path: '/*',
-    exclusions: [],
-    before: '',
-    after: 'log("ready")',
-    css: '',
-  };
-  const request = jest.fn(async (input) =>
-    input.action === 'state'
-      ? {
-          destination: { id: 'current-page', url: 'https://example.com' },
-          global: { enabled: true, hooks: input.allGroups ? [hook] : [] },
-          globalHash: 'hash',
-        }
-      : null,
-  );
-  window.electron = {
-    hookMarketplace: { request },
-    browser: { tooltip: jest.fn(), nativeMenu: jest.fn() },
-    platform: 'darwin',
-  } as any;
-  render(
-    <Theme>
-      <SidebarPanels
-        active
-        onClose={() => {}}
-        state={{
-          ...EMPTY_SIDEBAR_PANELS,
-          panels: [{ id: 'existing', title: 'Existing panel', kind: 'hook' }],
-          activeId: 'existing',
-          targetGroup: 'another-group',
-        }}
-      />
-    </Theme>,
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Global hooks' }));
-  fireEvent.click(await screen.findByRole('option', { name: /Reader/ }));
-  await waitFor(() =>
-    expect(request).toHaveBeenCalledWith({
-      action: 'global-run',
-      id: '@current-page',
-      hookId: 'global:all:reader',
-      allGroups: true,
-    }),
-  );
-});
-
-it('opens the exact global hook editor when Manage is selected', async () => {
-  const hook = { id:'reader',name:'Reader',enabled:true,path:'/*',exclusions:[],before:'',after:'log("ready")',css:'' };
-  const request = jest.fn(async input => input.action === 'state' ? { destination:{id:'current-page',url:'https://example.com'},global:{enabled:true,hooks:input.allGroups?[hook]:[]},globalHash:'hash' } : null);
-  window.electron = {hookMarketplace:{request},browser:{tooltip:jest.fn(),nativeMenu:jest.fn()},platform:'darwin'} as any;
-  render(<Theme><SidebarPanels active onClose={()=>{}} state={{...EMPTY_SIDEBAR_PANELS,panels:[{id:'existing',title:'Existing panel',kind:'hook'}],activeId:'existing'}} /></Theme>);
-  fireEvent.click(screen.getByRole('button',{name:'Sidebar panel'}));
-  fireEvent.click(await screen.findByRole('button',{name:'Global hooks'}));
-  fireEvent.click(await screen.findByRole('button',{name:'Manage Reader'}));
-  await waitFor(()=>expect(request).toHaveBeenCalledWith({action:'global-editor-open',id:'@current-page',hookId:'reader',allGroups:true}));
-  expect(request.mock.calls.some(([input])=>input.action==='site-editor-open')).toBe(false);
-});
-
-it('offers enable-here-and-run for an Auto hook that is off on the current website', async () => {
-  const hook = { id: 'auto', name: 'Auto reader', enabled: true, autoMode: true, enabledSites: [], path: '/*', exclusions: [], before: '', after: 'log("ready")', css: '' };
-  const request = jest.fn(async input => input.action === 'state' ? { destination: { id: 'current-page', url: 'https://example.com' }, global: { enabled: true, hooks: input.allGroups ? [hook] : [] }, globalHash: 'hash' } : null);
+it('merges a current output with its hook and runs from the row, even with another target group', async () => {
+  const request = jest.fn(async input => input.action === 'panel-hooks' ? {
+    tabId: 'current-page', url: 'https://example.com/',
+    choices: [
+      { id: 'reader', hookId: 'global:all:reader', name: 'Reader', enabled: true, allGroups: true },
+      { id: 'reader', hookId: 'global:reader', name: 'Reader', enabled: false, allGroups: false },
+    ],
+  } : null);
   window.electron = { hookMarketplace: { request }, browser: { tooltip: jest.fn(), nativeMenu: jest.fn() }, platform: 'darwin' } as any;
-  render(<Theme><SidebarPanels active onClose={() => {}} state={EMPTY_SIDEBAR_PANELS} /></Theme>);
-  fireEvent.click(screen.getByRole('button', { name: 'Sidebar panel' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Global hooks' }));
-  const option = await screen.findByRole('option', { name: /Auto reader/ });
-  expect(option).toHaveTextContent('Enable here and run');
-  expect(option).not.toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: 'Enable Auto reader' }));
-  await waitFor(() => expect(request).toHaveBeenCalledWith({ action: 'global-run', id: '@current-page', hookId: 'global:all:auto', allGroups: true }));
+  render(<Theme><SidebarPanels active onClose={() => {}} state={{
+    ...EMPTY_SIDEBAR_PANELS, targetGroup: 'other', activeId: 'existing',
+    panels: [{ id: 'existing', title: 'Reader', kind: 'hook', hookId: 'global:all:reader', sourceId: 'current-page' }],
+  }} /></Theme>);
+  const open = () => fireEvent.click(screen.getByRole('button', {name:'Sidebar panel'}));
+  expect(request).not.toHaveBeenCalled();
+  open();
+  const merged = await screen.findByRole('option', {name:/Reader.*Run again/});
+  expect(screen.getAllByRole('option', {name:/Reader/})).toHaveLength(2);
+  expect(screen.queryByRole('button', {name:'Global hooks'})).toBeNull();
+  fireEvent.click(merged);
+  expect(request).toHaveBeenCalledWith({ action:'global-run', id:'@current-page', hookId:'global:all:reader',
+    allGroups:true, expectedTabId:'current-page', expectedURL:'https://example.com/' });
+  open();
+  const enable = await screen.findByRole('option', {name:/Enable here and run/});
+  fireEvent.click(enable);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({action:'global-run',hookId:'global:reader',allGroups:false}));
+});
+
+it('searches page hooks and manages blocked choices without running them', async () => {
+  const request = jest.fn(async input => input.action === 'panel-hooks' ? {
+    tabId:'current-page', url:'https://example.com/', choices:[
+      {id:'auto', name:'Auto reader', enabled:false, allGroups:true, hookId:'global:all:auto', manageOnly:'Global hooks are off'},
+    ],
+  } : null);
+  window.electron = { hookMarketplace:{request},browser:{tooltip:jest.fn(),nativeMenu:jest.fn()},platform:'darwin' } as any;
+  render(<Theme><SidebarPanels active onClose={()=>{}} state={EMPTY_SIDEBAR_PANELS} /></Theme>);
+  fireEvent.click(screen.getByRole('button',{name:'Sidebar panel'}));
+  const input = await screen.findByRole('combobox');
+  fireEvent.change(input,{target:{value:'reader'}});
+  expect(await screen.findByRole('option',{name:/Auto reader/})).toHaveTextContent('Manage');
+  fireEvent.keyDown(input,{key:'Enter'});
+  expect(request).toHaveBeenCalledWith({action:'global-editor-open',id:'@current-page',hookId:'auto',allGroups:true});
+  expect(request.mock.calls.some(([item])=>item.action==='global-run')).toBe(false);
 });
 
 it('routes compact header navigation through the shared panel registry', () => {

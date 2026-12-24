@@ -12,9 +12,19 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {Th
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';
 import {AutofillPanel} from '${project}/src/components/UI/AutofillPanel';
 import {SidebarPanels} from '${project}/src/components/UI/SidebarPanels';
+import {AppManager,ScreenManager} from '${project}/src/utils/AppManager';
+AppManager.getAll=()=>[{id:'page',url:'https://example.test',name:'Example'}];
+ScreenManager.getLastAppId=()=>'page';
 window.calls=[];window.electron={passwordManager:async()=>({status:{initialized:true,enabled:true,autofill:true,locked:true,items:[]}}),onPasswordManagerChanged:()=>()=>{},onPasswordManagerLock:()=>()=>{},browser:{sidebarPanels:async r=>{window.calls.push(r);return{};}},ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}}};
+window.runs=[];
+window.electron.hookMarketplace={request:async r=>{
+ if(r.action!=='panel-hooks'){window.runs.push(r);return}
+ if(window.hold) await new Promise(resolve=>window.resume=resolve);
+ if(window.fail) throw Error('Open an unlocked website tab to run a hook.');
+ return {tabId:'page',url:'https://example.test',choices:['Read Aloud','Session Keeper','Aurora Workspace Theme','URL query editor'].map((name,i)=>({name,id:String(i),hookId:'global:all:'+i,allGroups:true,enabled:i<2}))};
+}};
 const params=new URLSearchParams(location.search);const extension=params.get('extension')==='yes';
-createRoot(document.getElementById('root')).render(<Theme appearance={params.get('theme')}><div className="ai-sidebar" style={{width:'100%',height:640}}><SidebarPanels active state={{panels:extension?[{id:'bitwarden',kind:'extension',title:'Bitwarden Password Manager'}]:[],activeId:extension?'bitwarden':undefined,openRequest:0}} onClose={()=>{}} renderAutofill={(renderHeader,active)=><AutofillPanel tabs={[]} active={active} renderHeader={renderHeader}/>}/></div></Theme>);
+createRoot(document.getElementById('root')).render(<Theme appearance={params.get('theme')}><div className="ai-sidebar" style={{width:'100%',height:640}}><SidebarPanels active deviceRequest={0} state={{panels:extension?[{id:'read',kind:'hook',title:'Read Aloud',sourceId:'page',hookId:'global:all:0'},{id:'bitwarden',kind:'extension',title:'Bitwarden Password Manager'}]:[],activeId:extension?'bitwarden':undefined,openRequest:0}} onClose={()=>{}} renderAutofill={(renderHeader,active)=><AutofillPanel tabs={[]} active={active} renderHeader={renderHeader}/>}/></div></Theme>);
 `);
 buildSync({entryPoints:[path.join(root,'entry.tsx')],bundle:true,platform:'browser',external:['electron'],nodePaths:[path.join(project,'node_modules')],outfile:path.join(root,'entry.js'),jsx:'automatic'});
 fs.writeFileSync(path.join(root,'index.html'),'<meta charset="utf-8"><link rel="stylesheet" href="entry.css"><body style="margin:0"><div id="root"></div><script src="entry.js"></script>');
@@ -36,7 +46,7 @@ async function click(selector) {
     await run('localStorage.clear()');await win.webContents.reload();await pause(250);
     app.focus({steal:true});win.focus();win.webContents.focus();await pause(250);
     await click('[aria-label="Sidebar panel"]');
-    assert.equal(await run('document.body.textContent.includes("Search saved items and fill forms")'),true);
+    assert.equal(await run('document.body.textContent.includes("Page hooks")'),true);
     assert.equal(await run('document.documentElement.scrollWidth>innerWidth'),false);
     const selector=await run('(()=>{const e=[...document.querySelectorAll("[role=option]")].find(e=>e.textContent.includes("Autofill"));e.id="fixture-autofill";e.focus();return "#fixture-autofill";})()');
     await pause(180);
@@ -48,9 +58,25 @@ async function click(selector) {
     await pause(250);
     if(output)fs.writeFileSync(path.join(output,`${theme}-${width}-${extension}-content.png`),(await win.webContents.capturePage()).toPNG());
     await click('[aria-label="Sidebar panel"]');
-    assert.equal(await run('document.body.textContent.includes("Search saved items and fill forms")'),true);
+    assert.equal(await run('document.body.textContent.includes("Page hooks")'),true);
     assert.deepEqual(await run('window.calls.filter(r=>r.action!=="layout")'),[]);
     assert.equal(await run('localStorage.getItem("kudium-sidebar-panel-selection")'),'autofill');
+    assert.equal(await run('document.querySelectorAll(".panel-picker-menu [role=option]").length'),extension==='yes'?7:6);
+    const hook=await run(`(()=>{const e=[...document.querySelectorAll('[role=option]')].find(x=>x.textContent.includes('Aurora'));e.id='fixture-hook';e.focus();const r=e.getBoundingClientRect();return {x:Math.round(r.x+24),y:Math.round(r.y+12)}})()`);
+    win.webContents.sendInputEvent({type:'mouseMove',...hook});
+    await pause(160);
+    if(output)fs.writeFileSync(path.join(output,`${theme}-${width}-${extension}-hooks.png`),(await win.webContents.capturePage()).toPNG());
+    await click('#fixture-hook');
+    assert.equal(await run('window.runs[0]?.hookId'),'global:all:2');
+    if(extension==='yes'){
+      await run('window.hold=true;window.fail=true');
+      await click('[aria-label="Sidebar panel"]');
+      assert(await run('document.body.textContent.includes("Loading hooks")'));
+      if(output)fs.writeFileSync(path.join(output,`${theme}-${width}-loading.png`),(await win.webContents.capturePage()).toPNG());
+      await run('window.resume()');await pause(130);
+      assert(await run('document.body.textContent.includes("Open an unlocked website")'));
+      if(output)fs.writeFileSync(path.join(output,`${theme}-${width}-error.png`),(await win.webContents.capturePage()).toPNG());
+    }
     win.destroy();
   }
   console.log('PASS Autofill picker: light/dark at 368/260px, empty and extension panels, keyboard focus, Autofill content stays in the shared host with its panel picker, without native activation.');

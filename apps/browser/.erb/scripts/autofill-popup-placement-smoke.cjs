@@ -28,7 +28,7 @@ const dispose = installPersonalDataAutofill({
 contextBridge.exposeInMainWorld('fixture', {
  open: (suggestions = false) => { if (suggestions) { document.querySelector('input').focus(); return; } const r = document.querySelector('input').getBoundingClientRect(); handlers.get('personal-data-autofill-command')(null, {action: 'pick', x: r.left + 10, y: r.top + 10}); },
  save: () => { const input = document.querySelector('input'); input.value = 'new@example.test'; const r = input.getBoundingClientRect(); handlers.get('personal-data-autofill-command')(null, {action: 'save', x: r.left + 10, y: r.top + 10}); },
- copyState: () => { const button = shadow.querySelector('.copy-value'), box = button.getBoundingClientRect(); return {copied, disabled: button.disabled, label: button.getAttribute('aria-label'), x: box.x + box.width / 2, y: box.y + box.height / 2, opacity: getComputedStyle(button).opacity, value: document.querySelector('input').value}; },
+ copyState: () => { const button = shadow.querySelector('.copy-value'), box = button.getBoundingClientRect(); return {copied, checked: button.dataset.copied==='true', disabled: button.disabled, label: button.getAttribute('aria-label'), x: box.x + box.width / 2, y: box.y + box.height / 2, opacity: getComputedStyle(button).opacity, value: document.querySelector('input').value}; },
  panelText: () => shadow.host.isConnected ? shadow.querySelector('.panel')?.textContent : undefined,
  simpleProfile: () => { items.splice(0,items.length,{id:'simple',kind:'profile',title:'Personal Profile',browserData:true,sourceLabel:'Browser data',fields:[{name:'Email',value:'demo@example.test',fieldIndex:0}]});document.querySelector('input').value='';document.querySelector('input[type=password]').focus();document.querySelector('input').focus(); },
  closePoint: () => {const r=shadow.querySelector('[aria-label="Close Personal Data"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};},
@@ -72,6 +72,12 @@ async function check(label, present = true) {
 (async () => {
  await app.whenReady();
  win = new BrowserWindow({show: true, width: 700, height: 600, webPreferences: {preload, contextIsolation: true, sandbox: false}});
+ // A centered, transformed sign-in form can land between layout units.
+ win.setContentSize(1280,800);
+ const login = path.join(root, 'identifier.html');
+ fs.writeFileSync(login, '<form style="position:absolute;top:638px;left:477px;transform:translateY(-264.35546875px)"><input name="principal" placeholder="Username, Phone number or email" autocomplete="off" autofocus style="display:block;width:326px;height:60px;box-sizing:border-box"></form>');
+ await win.loadFile(login);await pause(150);await focusWindow();await run('window.fixture.open(true)');
+ await check('fractionally positioned login');
  for (const appearance of ['light', 'dark']) for (const width of [700, 360]) {
   nativeTheme.themeSource = appearance;
   win.setContentSize(width, 560);
@@ -95,9 +101,14 @@ async function check(label, present = true) {
   win.webContents.sendInputEvent({type: 'mouseDown', x: Math.round(copy.x), y: Math.round(copy.y), button: 'left', clickCount: 1});
   win.webContents.sendInputEvent({type: 'mouseUp', x: Math.round(copy.x), y: Math.round(copy.y), button: 'left', clickCount: 1});
   await pause(40); assert.equal((await run('window.fixture.copyState()')).disabled, true);
+  assert.equal((await run('window.fixture.copyState()')).checked, false);
   if (evidence) fs.writeFileSync(path.join(evidence, appearance + '-' + width + '-copy-pending.png'), (await win.webContents.capturePage()).toPNG());
   await pause(220); const copied = await run('window.fixture.copyState()');
   assert.deepEqual(copied.copied, {id: 'item-0', fieldIndex: 0}); assert.equal(copied.value, ''); assert.equal(copied.label, 'Value copied');
+  assert.equal(copied.checked, true);
+  win.webContents.sendInputEvent({type:'mouseMove',x:2,y:2}); await pause(50);
+  assert.equal((await run('window.fixture.copyState()')).opacity, '1');
+  if (evidence) fs.writeFileSync(path.join(evidence, appearance + '-' + width + '-copied.png'), (await win.webContents.capturePage()).toPNG());
   const primary = await run('window.fixture.presentation()');
   win.webContents.sendInputEvent({type:'mouseDown',x:Math.round(primary.x),y:Math.round(primary.y),button:'left',clickCount:1});
   win.webContents.sendInputEvent({type:'mouseUp',x:Math.round(primary.x),y:Math.round(primary.y),button:'left',clickCount:1});

@@ -1,3 +1,5 @@
+import { iphoneRunner } from './iphoneRunner';
+import { readIphoneConnections } from './iphoneConnection';
 import { ExpoInput } from './expoHub';
 import { AndroidInput } from './androidInput';
 import {
@@ -38,6 +40,7 @@ export type DeviceBridge = {
   close(): Promise<void>;
   videoFrame?(
     signal: AbortSignal,
+    usbVideo?: 'h264' | 'jpeg',
   ): Promise<ArrayBuffer | undefined> | undefined;
   stopVideo?(): void;
   replayVideo?(): void;
@@ -302,6 +305,25 @@ export class PhoneGeometry {
     return this.pixels;
   }
   private points?: Size;
+
+  // USB wheel gestures can use already verified portrait geometry. Never
+  // measure a new viewport in the wheel handler or reuse it after rotation.
+  wheelPath(direction: 'up' | 'down') {
+    const size = this.points;
+    if (!size || size.height < size.width * 1.7) return;
+    // Stay in the upper half, clear of the usual docked keyboard. Ease
+    // out over six frames so lifting does not launch an inertial fling.
+    const [start, end] = direction === 'down' ? [0.48, 0.24] : [0.24, 0.48];
+    const from = phonePoint(size, 0.5, start, true);
+    const to = phonePoint(size, 0.5, end, true);
+    return Array.from({ length: 7 }, (_, i) => ({
+      point: {
+        x: from.x,
+        y: Math.round(to.y + (from.y - to.y) * (1 - i / 6) ** 3),
+      },
+      offsetMs: i * 16,
+    }));
+  }
   private reading?: {
     pixels?: Size;
     signal?: AbortSignal;
@@ -442,7 +464,9 @@ export class LocalDeviceBridge implements DeviceBridge {
       const job = execute(
         node,
         [
-          helperEntry,
+          Object.keys(this.signing).length
+            ? await iphoneRunner(helperEntry)
+            : helperEntry,
           ...(typing ? ['fill', args[1], '--text-stdin'] : args),
           ...target,
           '--state-dir',
@@ -508,7 +532,16 @@ export class LocalDeviceBridge implements DeviceBridge {
     if (!Array.isArray(devices))
       throw Error('The device helper returned an unexpected response.');
     signal.throwIfAborted();
-    this.catalog.targets = mobileTargets(devices, this.targets);
+    const targets = mobileTargets(devices, this.targets);
+    if (targets.some((t) => t.platform === 'ios' && t.kind === 'device')) {
+      const lookup = await readIphoneConnections(signal);
+      signal.throwIfAborted();
+      for (const t of targets) {
+        if (t.platform === 'ios' && t.kind === 'device')
+          t.connection = lookup?.(t.serial);
+      }
+    }
+    this.catalog.targets = targets;
     return this.targets.map((target) => {
       const { serial, ...phone } = target;
       return { ...phone, choiceKey: deviceChoiceKey(target) };
@@ -566,7 +599,7 @@ export class LocalDeviceBridge implements DeviceBridge {
         .catch(() => {
           /* SDK gestures remain available. */
         });
-    } else if (virtualDevice(phone) && !signal.aborted) this.client().warm();
+    } else if (!signal.aborted) this.client().warm();
   }
   async prepareControls(signal: AbortSignal) {
     if (
@@ -584,7 +617,8 @@ export class LocalDeviceBridge implements DeviceBridge {
       await this.viewport(signal);
     }
   }
-  videoFrame(signal: AbortSignal) {
+  private usbVideo?: 'h264' | 'jpeg';
+  videoFrame(signal: AbortSignal, usbVideo?: 'h264' | 'jpeg') {
     if (
       !this.active ||
       (this.active.platform === 'android' && this.active.kind !== 'emulator')
@@ -593,6 +627,26 @@ export class LocalDeviceBridge implements DeviceBridge {
     // Retry a closed USB producer on a subsequent preview request only.
     // Denied camera access returns no producer and never triggers a retry.
     const usb = this.active.platform === 'ios' && this.active.kind === 'device';
+    if (
+      usb &&
+      (usbVideo === 'jpeg' || usbVideo === 'h264') &&
+      this.usbVideo !== usbVideo
+    ) {
+      if (this.videoStart) this.stopVideo();
+      this.usbVideo = usbVideo;
+    }
+    // A wireless phone has no AVFoundation USB source. Leave a working
+    // stream alone if discovery briefly reports a different transport.
+    if (usb && !this.stream?.live) {
+      const link = this.targets.find(
+        (t) => t.id === this.active?.id,
+      )?.connection;
+      if (link === 'wifi') {
+        this.retryAfter = 0;
+        this.usbRetries = 0;
+        return;
+      }
+    }
     if (usb && this.stream?.closed && Date.now() >= this.retryAfter) {
       this.videoStart?.abort();
       this.videoStart = undefined;
@@ -611,6 +665,7 @@ export class LocalDeviceBridge implements DeviceBridge {
           : '',
         start.signal,
         this.active.kind,
+        usb ? this.usbVideo : undefined,
       )
         .then((stream) => {
           if (start.signal.aborted) stream?.stop();
@@ -665,6 +720,7 @@ export class LocalDeviceBridge implements DeviceBridge {
   }
   async close() {
     this.stopVideo();
+    this.usbVideo = undefined;
     this.hub?.close();
     this.hub = undefined;
     this.androidInput?.close();
@@ -844,6 +900,14 @@ export class LocalDeviceBridge implements DeviceBridge {
     ) {
       const offset = direction === 'down' ? 0.15 : -0.15;
       return this.swipe(0.5, 0.5 + offset, 0.5, 0.5 - offset, signal);
+    }
+    if (
+      this.active?.platform === 'ios' &&
+      this.active.kind === 'device' &&
+      this.stream?.live
+    ) {
+      const wheel = this.geometry.wheelPath(direction);
+      if (wheel) return this.input({ wheel }, signal);
     }
     return this.input({ direction }, signal);
   }

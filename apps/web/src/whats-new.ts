@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.68', date: '2026-12-24', title: 'Faster iPhone scrolling and a steadier sidebar',
+    highlights: [
+      ['Scroll a wired iPhone', 'Vertical drags start earlier. Repeated gestures can send the screen dimensions and movement together, and trackpad scrolling slows smoothly before release.'],
+      ['Check your connection', 'See whether your iPhone is on USB or Wi-Fi. Open the activity indicator for preview timings and an optional H.264 video mode.'],
+      ['Keep devices connected', 'Switch sidebar pages without disconnecting your devices. Preview and AI access pause while Devices is hidden.'],
+      ['Find panels and hooks', 'Search the Panels picker for pages and hooks available on the current website.'],
+      ['Choose a saved login', 'Autofill suggestions lead with the saved value and can show the matching account on a separate password step.'],
+    ],
+  },
+  {
     version: '1.0.67', date: '2026-12-23', title: 'Keep multiple devices connected',
     highlights: [
       ['Switch without losing your place', 'Open another phone, simulator or emulator from the device name above the preview. Click a live thumbnail to return to an open session.'],

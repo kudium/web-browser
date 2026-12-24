@@ -37,16 +37,10 @@ import { GroupPicker } from './GroupPicker';
 import { EmptyState } from './EmptyState';
 import { useAppList } from '../../utils/hooks/useAppList';
 import {
-  globalHookEnabledOnWebsite,
   CURRENT_HOOK_PAGE,
-  type GlobalHook,
-  type HookMarketplaceState,
+  type PanelHookList,
+  type PanelHookChoice,
 } from '../../browser/hookMarketplace';
-import {
-  hookMatchesPath,
-  hookMatchesWebsite,
-  hookWebsiteExclusions,
-} from '../../browser/siteDeveloper';
 import { HookIcon } from './HookIcon';
 import { PinnedPanelTabs, usePanelPins } from './PinnedPanelTabs';
 
@@ -54,6 +48,7 @@ import { PinnedPanelTabs, usePanelPins } from './PinnedPanelTabs';
 export function SidebarPanels({
   state,
   active,
+  retained = active,
   onClose,
   layoutVersion,
   panel,
@@ -68,6 +63,7 @@ export function SidebarPanels({
 }: {
   state: SidebarPanelState;
   active: boolean;
+  retained?: boolean;
   onClose: () => void;
   layoutVersion?: string;
   panel?: SidebarPage;
@@ -112,6 +108,12 @@ export function SidebarPanels({
     catch { return false; }
   });
   const showDevices = deviceRequest !== undefined && devicesSelected;
+  const devicesVisible = showDevices && (active || !!hostPlacement?.floating) && hostVisible;
+  const keepDevices = deviceRequest !== undefined && (retained || !!hostPlacement?.floating);
+  const [devicesVisited, setDevicesVisited] = useState(false);
+  useEffect(() => {
+    if (!keepDevices || devicesVisible) setDevicesVisited(devicesVisible);
+  }, [keepDevices, devicesVisible]);
   // Request counters outlive the host. A remount must not replay old clicks
   // in effect order over the preference recorded by the most recent choice.
   const [restoreSelection] = useState(() => {
@@ -185,81 +187,53 @@ export function SidebarPanels({
     recentTabs,
     hostPlacement,
   ]);
-  const [pickerTab, setPickerTab] = useState<'active' | 'global'>('active');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [globalChoices, setGlobalChoices] = useState<
-    Array<{
-      hook: GlobalHook;
-      allGroups: boolean;
-      enabled: boolean;
-      masterEnabled: boolean;
-      wildcardExcluded: boolean;
-    }>
-  >([]);
+  const [hookList, setHookList] = useState<PanelHookList>();
   const [hookError, setHookError] = useState('');
+  const [loadingHooks, setLoadingHooks] = useState(false);
   const { appList, lastIndex } = useAppList();
   const currentPage = appList[lastIndex];
+  const pageId = currentPage?.id;
+  const pageURL = currentPage?.url;
   useEffect(() => {
-    if (
-      !pickerOpen ||
-      pickerTab !== 'global' ||
-      !currentPage ||
-      !window.electron?.hookMarketplace
-    )
-      return;
-    let live = true;
+    if (pickerOpen) setHookError('');
+    setHookList(undefined);
+    setLoadingHooks(false);
+    if (!pickerOpen || !pageId || !window.electron?.hookMarketplace) return;
+    let revision = 0;
     const refresh = async () => {
+      const request = ++revision;
+      setLoadingHooks(true);
       try {
-        setGlobalChoices([]);
-        const scopes = await Promise.all(
-          [true, false].map(async (allGroups) => ({
-            allGroups,
-            state: (await window.electron.hookMarketplace.request({
-              action: 'state',
-              id: CURRENT_HOOK_PAGE,
-              allGroups,
-            })) as HookMarketplaceState,
-          })),
-        );
-        if (!live) return;
-        setGlobalChoices(
-          scopes.flatMap(({ allGroups, state: hookState }) =>
-            hookState.global.hooks
-              .filter(
-                (hook) =>
-                  hookMatchesPath(hook.path, hookState.destination.url) &&
-                  hookMatchesWebsite(hook, hookState.destination.url),
-              )
-              .map((hook) => ({
-                hook,
-                allGroups,
-                masterEnabled: hookState.global.enabled && hook.enabled,
-                wildcardExcluded: hookWebsiteExclusions(
-                  hook.exclusions,
-                  hookState.destination.url,
-                ).some((rule) => rule.startsWith('*.')),
-                enabled:
-                  hookState.global.enabled &&
-                  hook.enabled &&
-                  globalHookEnabledOnWebsite(hook, hookState.destination.url),
-              })),
-          ),
-        );
-        setHookError('');
+        const result: PanelHookList = await window.electron.hookMarketplace.request({
+          action: 'panel-hooks', id: CURRENT_HOOK_PAGE,
+        });
+        if (revision === request) {
+          setHookList(result);
+          setHookError('');
+        }
       } catch (error) {
-        if (live) {
-          setGlobalChoices([]);
+        if (revision === request) {
+          setHookList(undefined);
           setHookError(String(error).replace(/^Error: /, ''));
         }
+      } finally {
+        if (revision === request) setLoadingHooks(false);
       }
     };
     void refresh();
     window.addEventListener('kudium-hooks-changed', refresh);
     return () => {
-      live = false;
+      revision++;
       window.removeEventListener('kudium-hooks-changed', refresh);
     };
-  }, [pickerOpen, pickerTab, currentPage?.id, currentPage?.url]);
+  }, [pickerOpen, pageId, pageURL]);
+  const manageHook = (choice: PanelHookChoice) => {
+    void window.electron.hookMarketplace.request(choice.preferences ? { action: 'global-preferences' } : {
+      action: 'global-editor-open', id: CURRENT_HOOK_PAGE,
+      hookId: choice.id, allGroups: choice.allGroups,
+    }).catch(error => setHookError(String(error)));
+  };
   const slot = useRef<HTMLDivElement>(null);
   const restoredTarget = useRef(false);
   const layoutUpdate = useRef<(() => void) | undefined>(undefined);
@@ -413,7 +387,7 @@ export function SidebarPanels({
       void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
       return;
     }
-    if (!id.startsWith('global-choice:')) setDevicesSelected(false);
+    setDevicesSelected(false);
     if (id === 'autofill' && hasAutofill) {
       if (renderAutofill) {
         setAutofillSelected(true);
@@ -427,7 +401,7 @@ export function SidebarPanels({
       }
       return;
     }
-    if (!id.startsWith('global-choice:')) setAutofillSelected(false);
+    setAutofillSelected(false);
     if (id === RECENT_TABS_PANEL_ID && hasRecent) {
       if (recentTabs) setRecentSelected(true);
       else onOpenRecentTabs?.();
@@ -438,45 +412,25 @@ export function SidebarPanels({
       }
       return;
     }
-    if (!id.startsWith('global-choice:')) {
-      const choice = state.panels.find((panel) => panel.id === id);
-      // Independent extensions open their own column. Keep this area's
-      // Recent tabs selection when opening one from the shared picker.
-      if (
-        !recentTabs ||
-        !state.openedPanels ||
-        (choice?.kind === 'hook' && choice.sourceId)
-      ) {
-        if (hostPlacement?.floating) hostPlacement.toggle();
-        setRecentSelected(false);
-        if (choice)
-          try {
-            localStorage.setItem(
-              SIDEBAR_PANEL_SELECTION_KEY,
-              choice.key || choice.id,
-            );
-          } catch {
-            /* Optional preference. */
-          }
-      }
-    }
-    if (id.startsWith('global-choice:') && currentPage) {
-      const choice = globalChoices.find(
-        (item) =>
-          `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` === id,
-      );
+    const choice = state.panels.find((panel) => panel.id === id);
+    // Independent extensions open their own column. Keep this area's
+    // Recent tabs selection when opening one from the shared picker.
+    if (
+      !recentTabs ||
+      !state.openedPanels ||
+      (choice?.kind === 'hook' && choice.sourceId)
+    ) {
+      if (hostPlacement?.floating) hostPlacement.toggle();
+      setRecentSelected(false);
       if (choice)
-        void window.electron.hookMarketplace
-          .request({
-            action: 'global-run',
-            id: CURRENT_HOOK_PAGE,
-            hookId: `global:${choice.allGroups ? 'all:' : ''}${choice.hook.id}`,
-            allGroups: choice.allGroups,
-          })
-          .catch((error) =>
-            setHookError(String(error).replace(/^Error: /, '')),
+        try {
+          localStorage.setItem(
+            SIDEBAR_PANEL_SELECTION_KEY,
+            choice.key || choice.id,
           );
-      return;
+        } catch {
+          /* Optional preference. */
+        }
     }
     void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
   };
@@ -514,9 +468,40 @@ export function SidebarPanels({
       onSelect={selectPanel}
     />
   );
+  // Match the exact runtime identity and owning tab. A hook can publish
+  // several distinct panels, so merge only the first matching output.
+  const merged = new Set<string>();
+  const runs = new Map<string, PanelHookChoice>();
+  const pageHooks = hookList?.choices || [];
+  const hooks = pageHooks.map(choice => {
+    const output = state.panels.find(item => item.kind === 'hook' &&
+      item.sourceId === hookList?.tabId && item.hookId === choice.hookId);
+    if (output) merged.add(output.id);
+    const id = output?.id || `run:${choice.hookId}`;
+    runs.set(id, choice);
+    const sameName = pageHooks.some(other => other !== choice && other.name === choice.name);
+    const scope = sameName ? (choice.allGroups ? ' · All groups' : ' · This group') : '';
+    const action = choice.manageOnly ? `${choice.manageOnly} · Manage`
+      : !choice.enabled ? 'Enable here and run' : output ? 'Run again' : 'Run on this page';
+    return {
+      id, name: choice.name, detail: action + scope, section: 'Page hooks',
+      canPin: !!output, canManage: true, leadingIcon: <HookIcon size={15} />,
+    };
+  });
+  const chooseOption = (id: string) => {
+    const choice = runs.get(id);
+    if (!choice || !hookList) return selectPanel(id);
+    if (choice.manageOnly) return manageHook(choice);
+    setHookError('');
+    void window.electron.hookMarketplace.request({
+      action: 'global-run', id: CURRENT_HOOK_PAGE, hookId: choice.hookId,
+      allGroups: choice.allGroups, expectedTabId: hookList.tabId, expectedURL: hookList.url,
+    }).catch(error => setHookError(String(error).replace(/^Error: /, '')));
+  };
   const panelPicker = (
     <GroupPicker
       label="Sidebar panel"
+      contentClassName="panel-picker-menu"
       unselectedLabel={
         showDevices ? 'Devices' : showAutofill
           ? 'Autofill'
@@ -525,139 +510,38 @@ export function SidebarPanels({
             : state.panels.find((panel) => panel.id === state.activeId)
                 ?.title || 'Choose a panel'
       }
-      placeholder="Search panels…"
-      header={
-        <nav className="panel-picker-tabs" aria-label="Panel picker views">
-          <button
-            type="button"
-            aria-pressed={pickerTab === 'active'}
-            onClick={() => setPickerTab('active')}
-          >
-            Active (
-            {state.panels.length + Number(hasRecent) + Number(hasAutofill) + Number(hasDevices)})
-          </button>
-          <button
-            type="button"
-            aria-pressed={pickerTab === 'global'}
-            onClick={() => setPickerTab('global')}
-          >
-            Global hooks
-          </button>
-        </nav>
-      }
+      placeholder="Search panels and hooks…"
       onOpenChange={setPickerOpen}
-      options={
-        pickerTab === 'active'
-          ? [
-              ...(hasDevices ? [{
-                id: 'devices', name: 'Devices', detail: 'Connect an Android phone or iPhone',
-                leadingIcon: <Smartphone size={14} />,
-              }] : []),
-              ...(hasAutofill
-                ? [
-                    {
-                      id: 'autofill',
-                      name: 'Autofill',
-                      detail: 'Search saved items and fill forms',
-                      leadingIcon: <KeyRound size={14} />,
-                    },
-                  ]
-                : []),
-              ...(hasRecent
-                ? [
-                    {
-                      id: RECENT_TABS_PANEL_ID,
-                      name: 'Recent tabs',
-                      detail: 'Recently visited tabs',
-                      leadingIcon: <History size={14} />,
-                    },
-                  ]
-                : []),
-              ...state.panels.map((panel) => ({
-                id: panel.id,
-                name: panel.title,
-                detail: panel.detail,
-                canManage: panel.canManage,
-                leadingIcon:
-                  panel.kind === 'hook' ? (
-                    <HookIcon size={14} />
-                  ) : (
-                    <SquareStack size={14} />
-                  ),
-              })),
-            ]
-          : globalChoices.map(
-              ({
-                hook,
-                allGroups,
-                enabled,
-                masterEnabled,
-                wildcardExcluded,
-              }) => ({
-                id: `global-choice:${allGroups ? 'all:' : ''}${hook.id}`,
-                name: hook.name,
-                detail: ![hook.before, hook.after, hook.css].some((source) =>
-                  source.trim(),
-                )
-                  ? 'Context-menu actions · Manage to use'
-                  : enabled
-                    ? 'Run on this page'
-                    : !masterEnabled
-                      ? 'Disabled globally · Manage to enable'
-                      : wildcardExcluded
-                        ? 'Excluded by a website rule · Manage to change'
-                        : 'Enable here and run',
-                canManage: true,
-                actionLabel: enabled ? 'Run' : 'Enable',
-                disabled:
-                  !masterEnabled ||
-                  wildcardExcluded ||
-                  ![hook.before, hook.after, hook.css].some((source) =>
-                    source.trim(),
-                  ),
-                leadingIcon: <HookIcon size={14} />,
-              }),
-            )
-      }
+      loading={loadingHooks}
+      footer={loadingHooks ? <p role="status">Loading hooks…</p> :
+        hookError ? <p role="alert">{hookError}</p> : undefined}
+      options={[
+        ...(hasRecent ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', leadingIcon: <History size={15} /> }] : []),
+        ...(hasDevices ? [{ id: 'devices', name: 'Devices', leadingIcon: <Smartphone size={15} /> }] : []),
+        ...(hasAutofill ? [{ id: 'autofill', name: 'Autofill', leadingIcon: <KeyRound size={15} /> }] : []),
+        ...state.panels.filter(item => !merged.has(item.id)).map(item => ({
+          id: item.id, name: item.title, detail: item.detail, canManage: item.canManage,
+          leadingIcon: item.kind === 'hook' ? <HookIcon size={15} /> : <SquareStack size={15} />,
+        })),
+      ].map(option => ({ ...option, section: 'Panels' })).concat(hooks)}
       pinnedIds={choices
         .filter((choice) => pins.ids.includes(choice.key))
         .map((choice) => choice.id)}
-      onPin={
-        pickerTab === 'active'
-          ? (option) => {
-              const choice = choices.find((item) => item.id === option.id);
-              if (choice) pins.toggle(choice.key);
-            }
-          : undefined
-      }
-      onManage={(panel) => {
-        if (pickerTab === 'global' && currentPage) {
-          const choice = globalChoices.find(
-            (item) =>
-              `global-choice:${item.allGroups ? 'all:' : ''}${item.hook.id}` ===
-              panel.id,
-          );
-          if (!choice) return;
-          void window.electron.hookMarketplace
-            .request({
-              action: 'global-editor-open',
-              id: CURRENT_HOOK_PAGE,
-              hookId: choice.hook.id,
-              allGroups: choice.allGroups,
-            })
-            .then(() => setHookError(''))
-            .catch((error) => setHookError(String(error)));
-        } else
-          void browser
-            .sidebarPanels({ action: 'manage', id: panel.id })
-            .catch(() => {});
+      onPin={(option) => {
+        const choice = choices.find(item => item.id === option.id);
+        if (choice) pins.toggle(choice.key);
+      }}
+      onManage={(option) => {
+        const hook = runs.get(option.id);
+        if (hook) manageHook(hook);
+        else void browser.sidebarPanels({ action: 'manage', id: option.id }).catch(() => {});
       }}
       value={selectedPanel}
       disabled={
         !hasDevices && !hasAutofill && !hasRecent && !state.panels.length && !currentPage
       }
       triggerClassName="sidebar-feature-panel-picker"
-      onChange={selectPanel}
+      onChange={chooseOption}
     />
   );
   return (
@@ -750,7 +634,11 @@ export function SidebarPanels({
         </AssistantPageHeader>
       )}
       {!showAutofill && pinnedTabs}
-      {showDevices && (active || !!hostPlacement?.floating) && hostVisible && <DevicesPanel />}
+      {(devicesVisible || (keepDevices && devicesVisited)) && (
+        <div hidden={!devicesVisible} className="sidebar-feature-react-content">
+          <DevicesPanel active={devicesVisible} />
+        </div>
+      )}
       {autofillVisited && renderAutofill && (
         <div hidden={!showAutofill} className="sidebar-feature-react-content">
           {renderAutofill(
@@ -850,7 +738,7 @@ export function SidebarPanels({
           }}
         />
       ) : null}
-      {hookError && (
+      {hookError && !pickerOpen && (
         <p role="alert" className="site-hook-import-error">
           {hookError}
         </p>

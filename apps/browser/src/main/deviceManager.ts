@@ -102,6 +102,7 @@ export class DeviceManager {
   }
   state: DeviceState;
   private owner?: number;
+  private presentation = new AbortController();
   private actor?: string;
   private stop = new AbortController();
   private answer?: (grant: boolean, remember?: boolean) => void;
@@ -130,14 +131,20 @@ export class DeviceManager {
           this.prune(phones);
           const changed = !isDeepStrictEqual(phones, this.state.phones);
           this.state.phones = phones;
-          if (!phones.some((p) => !p.stopped && p.id === connected.id))
-            void this.closeFocused();
-          else if (changed) this.notify();
+          const current = phones.find(
+            (p) => !p.stopped && p.id === connected.id,
+          );
+          if (!current) void this.closeFocused();
+          else if (changed) {
+            if (this.state.connected === connected)
+              this.state.connected = current;
+            this.notify();
+          }
         }
       } catch {
         if (!signal.aborted) this.disconnect();
       }
-      if (this.state.connected === connected) this.monitorConnection();
+      if (this.state.connected?.id === connected.id) this.monitorConnection();
     }, 10000);
     this.monitor.unref();
   }
@@ -161,6 +168,7 @@ export class DeviceManager {
       throw Error(unavailable);
   }
   checkSetup(id: number) {
+    if (this.presentation.signal.aborted) throw Error(unavailable);
     this.check(id, this.stop.signal);
     if (this.switching || this.state.connected || this.state.pending)
       throw Error('Finish the current device session first.');
@@ -268,8 +276,24 @@ export class DeviceManager {
         if (this.owner) this.hide(this.owner);
         this.owner = id;
       }
+      if (this.owner === id && this.presentation.signal.aborted)
+        this.presentation = new AbortController();
+    } else if (r.action === 'suspend') {
+      // A retained panel still owns its connections, but cannot supervise AI.
+      if (this.owner === id && !this.presentation.signal.aborted) {
+        this.presentation.abort();
+        this.preview?.abort();
+        this.endTouch();
+        if (this.busy || this.actor || this.state.pending)
+          this.cancel(!!this.state.paused);
+        this.bridge.stopVideo?.();
+        for (const session of this.background.values())
+          session.bridge.stopVideo?.();
+        this.notify();
+      }
     } else if (r.action === 'hide') this.hide(id);
     else if (r.action !== 'state') {
+      if (this.presentation.signal.aborted) throw Error(unavailable);
       this.check(id, this.stop.signal);
       if (r.focusedId !== undefined && r.focusedId !== this.state.connected?.id)
         throw Error('The selected device changed.');
@@ -312,7 +336,7 @@ export class DeviceManager {
       if (r.action === 'session-frame') {
         const session = this.background.get(r.id);
         if (!session || this.state.pending) return this.read(id);
-        const signal = this.stop.signal;
+        const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
         const frame = await session.bridge.videoFrame?.(signal);
         this.check(id, signal);
         if (this.background.get(r.id) !== session || this.state.pending)
@@ -355,8 +379,8 @@ export class DeviceManager {
           (this.state.connected?.platform === 'ios' ||
             this.state.connected?.kind === 'emulator')
         ) {
-          const signal = this.stop.signal;
-          const next = this.bridge.videoFrame?.(signal);
+          const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
+          const next = this.bridge.videoFrame?.(signal, r.usbVideo);
           if (next) {
             const image = await next.catch((error) => {
               if (signal.aborted) return undefined;
@@ -672,6 +696,7 @@ export class DeviceManager {
       this.stop.signal,
       AbortSignal.timeout(150000),
     ]);
+    if (this.presentation.signal.aborted) throw Error(unavailable);
     this.check(id, signal);
     const { prefs, connected } = this.state;
     // Automatic access requires explicit consent for both the requester

@@ -175,6 +175,45 @@ it('keeps the exact screenshot local until approved and prevents competing contr
     tool('list_devices', {}, { ...actor, id: 'other' }),
   ).rejects.toThrow('Another controller');
 });
+it('keeps the phone connected across panel switches without hidden access', async () => {
+  const { manager, bridge, tool, pending, connect } = await fixture();
+  await connect();
+  const review = expect(tool('device_snapshot')).rejects.toThrow();
+  await pending();
+  await manager.request(1, { action: 'suspend' });
+  await review;
+  expect(manager.state.pending).toBeUndefined();
+  expect(bridge.stopVideo).toHaveBeenCalled();
+  expect(bridge.close).not.toHaveBeenCalled();
+  await manager.request(2, { action: 'show' });
+  await expect(tool('list_devices')).rejects.toThrow('Open Devices');
+  await expect(manager.request(1, { action: 'frame' })).rejects.toThrow('Open Devices');
+  const resumed = await manager.request(1, { action: 'show' });
+  expect(resumed.connected?.id).toBe(phone.id);
+  expect((await manager.request(1, { action: 'frame' })).image).toBe('jpeg');
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  await manager.request(1, { action: 'hide' });
+  expect(manager.state.connected).toBeUndefined();
+});
+
+it('finishes a manual connection started before switching to Chat', async () => {
+  const { manager, bridge } = await fixture();
+  await manager.request(1, { action: 'scan' });
+  let finish!: () => void;
+  bridge.open.mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finish = resolve;
+  }));
+  const opening = manager.request(1, { action: 'connect', id: phone.id });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await manager.request(1, { action: 'suspend' });
+  finish();
+  await opening;
+  expect((await manager.request(1, { action: 'show' })).connected).toEqual(phone);
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  expect(bridge.close).not.toHaveBeenCalled();
+  manager.hide(1);
+});
+
 it('cancels pending actions on manual takeover, hide or revoked consent', async () => {
   for (const action of ['takeover', 'hide', 'configure'] as const) {
     const { manager, bridge, tool, pending, connect } = await fixture();
@@ -1131,6 +1170,12 @@ it('keeps both previews active, switches without reconnecting and preserves paus
   const state = await manager.request(1, request);
   expect(state.connected).toEqual(other);
   expect(state.background).toEqual([phone]);
+  await manager.request(1, { action: 'suspend' });
+  expect(bridge.stopVideo).toHaveBeenCalled();
+  expect(second.stopVideo).toHaveBeenCalled();
+  const restored = await manager.request(1, { action: 'show' });
+  expect(restored.connected).toEqual(other);
+  expect(restored.background).toEqual([phone]);
   expect(second.prepareControls).toHaveBeenCalledTimes(1);
   expect(bridge.close).not.toHaveBeenCalled();
   await expect(tool('list_devices')).rejects.toThrow('paused');
@@ -1315,4 +1360,25 @@ it('drops a delayed iPhone screenshot on hide', async () => {
   manager.hide(1);
   finish(new ArrayBuffer(8));
   expect((await pending).frame).toBeUndefined();
+});
+
+it('keeps an iPhone connected while discovery reports a change of transport', async () => {
+  const { manager, bridge, connect } = await fixture(true, 'ios');
+  const ios = { ...phone, platform: 'ios' as const, kind: 'device' as const };
+  bridge.list.mockResolvedValue([{ ...ios, connection: 'wifi' }]);
+  jest.useFakeTimers();
+  try {
+    await connect();
+    expect(manager.state.connected?.connection).toBe('wifi');
+    for (const connection of ['usb', 'wifi'] as const) {
+      bridge.list.mockResolvedValue([{ ...ios, connection }]);
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(manager.state.connected).toMatchObject({ id: ios.id, connection });
+    }
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.close).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+    await manager.disconnect();
+  }
 });

@@ -24,6 +24,21 @@ and metadata stay current; unavailable tabs are removed immediately. Group chang
 and reopening refresh the list immediately. Continue listening to the shared MRU
 events while visible, without timers or a second history store.
 
+Switching pages in single-panel mode changes visibility while the shared
+host retains the open pages. Keep visited React content mounted across picker
+changes too. Use visibility to pause expensive or interactive work. Devices
+uses the retained page list and floating host state to distinguish switching
+from closing. Switching suspends previews and AI access. Closing the host
+releases the connections.
+
+The Panels picker uses one searchable list. Page hooks are filtered against
+the focused, unlocked website and matched to existing output by tab and
+scoped hook ID. Selecting a runnable hook enables it for this hostname if
+needed, runs it and reveals its first panel. Additional outputs stay accessible.
+Workspace-only and context-menu-only hooks have no page code to run. Manage
+those in Preferences. The global master switch and wildcard exclusions still
+take precedence over a picker click.
+
 ## System library
 
 Downloads, History and Archive share the left sidebar's library shell. Keep the

@@ -49,8 +49,8 @@ if (window === window.top) {
     owned.add(()=>{panelActions.clear();ipcRenderer.removeListener?.('site-developer-panel-action',panelListener)});
     const send = (kind, value, detail = {}) => { if (active()) ipcRenderer.send('site-developer-event', { token, kind, value, ...detail }); };
     const format = value => { try { return typeof value === 'string' ? value : JSON.stringify(value); } catch (_) { return String(value); } };
-    const allHooks = [...(config.hooks || []).filter(hook => hook.id?.startsWith('global:')), {...config, id: undefined, name: config.name || 'Default hook'}, ...(config.hooks || []).filter(hook => !hook.id?.startsWith('global:'))];
-    const hooks = onlyHook === undefined ? allHooks : allHooks.filter(hook => (hook.id || '') === onlyHook);
+    const hooks = [...(config.hooks || []).filter(hook => hook.id?.startsWith('global:')), {...config, id: undefined, name: config.name || 'Default hook'}, ...(config.hooks || []).filter(hook => !hook.id?.startsWith('global:'))];
+    const initial = onlyHook === undefined ? hooks : hooks.filter(hook => (hook.id || '') === onlyHook);
     let failed = false;
     const failedHooks = new Set();
     const hookOwned = new Map();
@@ -276,6 +276,12 @@ if (window === window.top) {
     };
     ipcRenderer.on('site-developer-live',liveListener);
     owned.add(()=>ipcRenderer.removeListener?.('site-developer-live',liveListener));
+    const available = (_event, change) => {
+      if (change.token === token && active() && !hooks.some(hook => hook.id === change.hook.id))
+        hooks.push(change.hook);
+    };
+    ipcRenderer.on('site-developer-hook-available', available);
+    owned.add(() => ipcRenderer.removeListener?.('site-developer-hook-available', available));
     const rerunning = new Set();
     rerun = async (id) => {
       const hook = hooks.find(hook => (hook.id || '') === id);
@@ -296,9 +302,9 @@ if (window === window.top) {
     };
     // Start before-load callbacks synchronously, before CSS IPC can yield to the page.
     const before = route ? Promise.resolve() : (async () => {
-      for (const hook of hooks) await run(hook, 'before');
+      for (const hook of initial) await run(hook, 'before');
     })();
-    for (const hook of hooks) {
+    for (const hook of initial) {
       if (!active()) return;
       if (hook.css.trim()) {
         send('running', hook.name + ' · CSS', {hookId: hook.id || '', phase: 'css'});
@@ -312,11 +318,11 @@ if (window === window.top) {
       const cancel = () => { removeEventListener('load', loaded); resolve(); };
       owned.add(cancel); addEventListener('load', loaded, {once:true});
     });
-    for (const hook of hooks) await run(hook, 'after');
-    for (const hook of hooks) {
+    for (const hook of initial) await run(hook, 'after');
+    for (const hook of initial) {
       if (active() && !failedHooks.has(hook.id) && (hook.css.trim() || hook.after.trim() || (!route && hook.before.trim()))) send('hook-success', hook.id || '');
     }
-    const applicable = hooks.some(hook => hook.css.trim() || hook.after.trim() || (!route && hook.before.trim()));
+    const applicable = initial.some(hook => hook.css.trim() || hook.after.trim() || (!route && hook.before.trim()));
     if (active() && !failed) send(applicable ? 'success' : 'idle', applicable ? 'Hooks completed' : 'No hooks match this page and stage');
   };
   ipcRenderer.on('site-developer-start-hook', (_event, id, live) => { if (typeof id === 'string') void start(!!live, id); });

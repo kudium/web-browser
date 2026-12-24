@@ -5,6 +5,7 @@ import path from 'path';
 import {
   effectiveHookConfig,
   enableGlobalHookForRun,
+  panelHookChoices,
   getGlobalHooks,
   globalHookHash,
   saveGlobalHooks,
@@ -322,4 +323,32 @@ it('persists browser workspace stages and rejects group scope or too many enable
   expect(getGlobalHooks(ALL_GROUPS_HOOK_SCOPE).hooks[0].workspace).toBe(workspaceHook.workspace);
   expect(() => saveGlobalHooks('one', config, globalHookHash(getGlobalHooks('one')))).toThrow('browser-wide');
   expect(() => saveGlobalHooks(ALL_GROUPS_HOOK_SCOPE, { enabled: true, hooks: Array.from({length:5}, (_, i) => ({ ...workspaceHook, id: `workspace-${i}` })) }, globalHookHash(getGlobalHooks(ALL_GROUPS_HOOK_SCOPE)))).toThrow('Invalid global');
+});
+
+it('lists only matching page hooks and enables a disabled installation just here', () => {
+  const config = { enabled: true, hooks: [
+    { ...hook, enabled: false },
+    { ...hook, id: 'other', path: '/other' },
+  ] };
+  saveGlobalHooks('one', config, globalHookHash(getGlobalHooks('one')));
+  const url = 'https://example.com/articles/1';
+  const choices = panelHookChoices('one', url);
+  expect(choices).toEqual([{ id: hook.id, hookId: 'global:global-one',
+    allGroups: false, name: hook.name, enabled: false }]);
+  enableGlobalHookForRun('one', url, choices[0].hookId);
+  expect(panelHookChoices('one', url)[0].enabled).toBe(true);
+  expect(effectiveHookConfig('one', 'https://elsewhere.com/articles/1').hooks).toEqual([]);
+  expect(panelHookChoices('one', 'https://private.example.com/articles/1')[0].manageOnly).toBeTruthy();
+  saveGlobalHooks('one', { ...config, enabled: false }, globalHookHash(getGlobalHooks('one')));
+  expect(panelHookChoices('one', url)[0].preferences).toBe(true);
+  expect(() => enableGlobalHookForRun('one', url, choices[0].hookId)).toThrow('disabled globally');
+});
+
+it('keeps previously selected websites intact when a paused hook needs review', () => {
+  const disabled = { ...hook, enabled: false, autoMode: true, enabledSites: ['other.com'] };
+  saveGlobalHooks('one', {enabled: true, hooks: [disabled]}, globalHookHash(getGlobalHooks('one')));
+  const url = 'https://example.com/articles/1';
+  expect(panelHookChoices('one', url)[0].manageOnly).toBeTruthy();
+  expect(() => enableGlobalHookForRun('one', url, 'global:global-one')).toThrow('saved websites');
+  expect(getGlobalHooks('one').hooks[0]).toMatchObject(disabled);
 });

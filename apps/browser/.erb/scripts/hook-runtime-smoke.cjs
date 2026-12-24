@@ -174,6 +174,18 @@ app.whenReady().then(async () => {
         "!!document.getElementById('native-hook-style')",
       ),
     );
+    // First activation after enabling one hook must not lose other runnable hooks.
+    const added = { ...config.hooks[1], id: 'global:all:added', after: "log('new-global-marker')" };
+    wc.send('site-developer-hook-available', {token:'native-'+sequence, hook:added});
+    wc.send('site-developer-rerun', added.id);
+    await wait(() => events.some(e => e.value.includes('new-global-marker')));
+    assert(await wc.executeJavaScript("!!document.getElementById('native-hook-style')"));
+    const freshCount = events.filter(e => e.value.includes('fresh-enabled-marker')).length;
+    wc.send('site-developer-start-hook', 'fresh');
+    await wait(() => events.filter(e => e.value.includes('fresh-enabled-marker')).length > freshCount);
+    assert.equal(await wc.executeJavaScript("!!document.getElementById('native-hook-style')"), false);
+    wc.send('site-developer-rerun', 'route');
+    await wait(() => wc.executeJavaScript("!!document.getElementById('native-hook-style')"));
     window.webContents.send('site-developer-stop');
     await wait(() =>
       window.webContents.executeJavaScript(

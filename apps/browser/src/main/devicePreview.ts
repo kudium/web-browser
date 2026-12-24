@@ -20,6 +20,7 @@ export type ManualInput =
   | { read: 'tree' | 'viewport' | 'verify' }
   | PhoneKey
   | { from: Point; to?: Point }
+  | { wheel: { point: Point; offsetMs: number }[] }
   | { direction: 'up' | 'down' };
 type Dispatch = { path: string } | (ManualInput & { target: Target });
 
@@ -37,7 +38,7 @@ const worker = `
   );
   let current;
   process.on('disconnect', () => process.exit());
-  process.on('message', async ({id, path, cancel, from, to, target, direction, text, key, read, system, ref, long}) => {
+  process.on('message', async ({id, path, cancel, from, to, target, direction, wheel, text, key, read, system, ref, long}) => {
     if (cancel) {
       if (current?.id === cancel) current.controller.abort();
       return;
@@ -87,6 +88,7 @@ const worker = `
         else if(key==='enter') await client.command.keyboard({...options,action:'enter'});
         else if(typeof text==='string')
           await client.interactions.type({...options,text});
+        else if(wheel) await client.interactions.gesture({...options,kind:'path',durationMs:wheel.at(-1).offsetMs,samples:wheel});
         else if(direction) await client.interactions.scroll({...options,direction,durationMs:100,postGestureStabilization:false});
         else if(to && target.platform==='ios' && Math.abs(to.y-from.y)>Math.abs(to.x-from.x))
           await client.interactions.pan({...options,...from,dx:to.x-from.x,dy:to.y-from.y,durationMs:100,holdMs:0});

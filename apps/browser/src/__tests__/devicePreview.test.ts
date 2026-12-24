@@ -41,7 +41,7 @@ beforeAll(() => {
    return {
      sessions:{list:async()=>{record('session');return [{address:'test-sim',device:{platform:'ios',kind:'simulator',ios:{udid:'test-device'}}},{address:'test-session',device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}}]}},
      capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();record('snapshot');return {viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
-     command:{appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
+     command:{appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
    };
  }`,
   );
@@ -57,6 +57,16 @@ it('validates the selected phone once and reuses the worker for manual gestures'
   await preview.dispatch({ target, from, to: { x: 110, y: 220 } }, signal);
   await preview.dispatch({ target, from, to: { x: 250, y: 406 } }, signal);
   await preview.dispatch({ target, direction: 'up' }, signal);
+  await preview.dispatch(
+    {
+      target,
+      wheel: [
+        { point: from, offsetMs: 0 },
+        { point: { x: 100, y: 200 }, offsetMs: 96 },
+      ],
+    },
+    signal,
+  );
   await preview.dispatch({ target, text: 'wifi' }, signal);
   await preview.dispatch({ target, key: 'enter' }, signal);
   expect(calls()).toEqual([
@@ -65,6 +75,7 @@ it('validates the selected phone once and reuses the worker for manual gestures'
     'pan',
     'swipe',
     'scroll',
+    'gesture',
     'type',
     'keyboard',
   ]);

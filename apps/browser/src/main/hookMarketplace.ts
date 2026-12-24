@@ -21,7 +21,7 @@ import {
 import type { SiteHook } from '../browser/siteDeveloper';
 import { getBrowserPreferences, showBrowserPreferences } from './preferences';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
-import { getGlobalHooks, globalHookHash, saveGlobalHooks, validGlobalHooks } from './globalHooks';
+import { getGlobalHooks, panelHookChoices, globalHookHash, saveGlobalHooks, validGlobalHooks } from './globalHooks';
 import { prepareConfiguredWorkspaceHooks } from './workspaceAppearance';
 import { CURRENT_HOOK_PAGE } from '../browser/hookMarketplace';
 import {
@@ -544,7 +544,13 @@ export function registerHookMarketplace(
           BrowserWindow.fromWebContents(event.sender) || undefined,
           input.workspace === true,
         );
+      if (input.action === 'panel-hooks') {
+        return { tabId: target.id, url: target.url, choices: panelHookChoices(target.profile, target.url) };
+      }
       if (input.action === 'global-run') {
+        if ((input.expectedTabId && target.id !== input.expectedTabId) ||
+            (input.expectedURL && target.url !== input.expectedURL))
+          throw new Error('The active page changed. Choose the hook again.');
         const handler = hosts.get(event.sender)?.runHook;
         if (!handler || !input.hookId.startsWith('global:')) throw new Error('Hook execution is unavailable in this window.');
         handler(target, input.hookId);

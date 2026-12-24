@@ -1019,7 +1019,7 @@ it('deduplicates matching values and removes redundant account text from site la
     { name: 'Email', value: 'demo@example.test', secret: false },
     { name: 'Username', aliases: ['email'], value: 'demo@example.test', secret: false },
     { name: 'Email', value: 'other@example.test', secret: false },
-  ] }, { id: 'login', kind: 'login', title: 'example.test · account@example.test', username: 'account@example.test', fields: [] }];
+  ] }, { id: 'login', kind: 'login', canFillLogin: true, title: 'example.test · account@example.test', username: 'account@example.test', fields: [] }];
   const before = JSON.stringify(records);
   const bridge = { invoke: jest.fn(async (channel: string) => channel.endsWith('enabled') || channel.endsWith('focus') ? true : channel.endsWith('records') ? records : null), on: jest.fn() };
   document.body.innerHTML = '<input type="email" autocomplete="email">';
@@ -1030,6 +1030,8 @@ it('deduplicates matching values and removes redundant account text from site la
     await settle(); input.focus(); await settle(); await settle();
     const cards = shadow.querySelectorAll('.suggestion-card');
     expect(cards).toHaveLength(2);
+    expect(cards[0].querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('mail');
+    expect(cards[1].querySelector('[data-icon]')?.getAttribute('data-icon')).toBe('key');
     expect(cards[0].querySelector('.heading')?.textContent).toBe('example.test');
     expect(Array.from(cards[0].querySelectorAll('.saved-value'), entry => entry.textContent)).toEqual(['demo@example.test', 'other@example.test']);
     expect(cards[1].querySelector('.saved-value')?.textContent).toBe('account@example.test');
@@ -1065,6 +1067,8 @@ it.each(['email', 'password'])('copies one %s suggestion without filling or subm
     await settle(); inputs[type === 'email' ? 0 : 1].focus(); await settle(); await settle();
     expect(shadow.querySelector('.fill-form')).toBeNull();
     const copy = shadow.querySelector<HTMLButtonElement>('.copy-value')!;
+    jest.useFakeTimers();
+    const originalIcon = copy.firstElementChild;
     expect(copy.parentElement?.querySelector('button button')).toBeNull();
     clicks.get(copy)!({ isTrusted: true }); await settle();
     expect(bridge.invoke).toHaveBeenCalledWith('personal-data-autofill-copy', { id: 'account', fieldIndex: type === 'email' ? 0 : 1 });
@@ -1073,7 +1077,20 @@ it.each(['email', 'password'])('copies one %s suggestion without filling or subm
     expect(bridge.invoke).not.toHaveBeenCalledWith('personal-data-autofill-secret', expect.anything());
     expect(shadow.querySelector('.panel')?.isConnected).toBe(true);
     expect(copy.getAttribute('aria-label')).toBe('Value copied');
-  } finally { dispose(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
+    expect(copy.dataset.copied).toBe('true');
+    expect(copy.firstElementChild).not.toBe(originalIcon);
+    jest.advanceTimersByTime(1000);
+    clicks.get(copy)!({ isTrusted: true }); await settle();
+    jest.advanceTimersByTime(500);
+    expect(copy.dataset.copied).toBe('true');
+    jest.advanceTimersByTime(1000);
+    expect(copy.firstElementChild).toBe(originalIcon);
+    expect(copy.getAttribute('aria-label')).toBe('Copy value');
+    bridge.invoke.mockRejectedValueOnce(new Error('Authentication cancelled'));
+    clicks.get(copy)!({ isTrusted: true }); await settle();
+    expect(copy.dataset.copied).toBeUndefined();
+    expect(copy.firstElementChild).toBe(originalIcon);
+  } finally { dispose(); jest.useRealTimers(); attach.mockRestore(); on.mockRestore(); document.body.innerHTML = ''; }
 });
 
 it.each(['profile only', 'saved password', 'complete form'])('dismisses a successful %s fill without another dialog or feedback request', async mode => {

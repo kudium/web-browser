@@ -1,6 +1,7 @@
 export type PhoneKind = 'device' | 'simulator' | 'emulator';
 export type Phone = {
   kind?: PhoneKind;
+  connection?: 'usb' | 'wifi';
   stopped?: boolean;
   osVersion?: string;
   /** Local picker preference only. Never accepted as a connection ID. */
@@ -76,13 +77,13 @@ export type DeviceRequest = { focusedId?: string } & (
       action:
         | 'state'
         | 'scan'
+        | 'suspend'
         | 'hide'
         | 'show'
         | 'disconnect'
         | 'pause'
         | 'resume'
         | 'takeover'
-        | 'frame'
         | 'capture'
         | 'home'
         | 'back'
@@ -90,6 +91,7 @@ export type DeviceRequest = { focusedId?: string } & (
     }
   | { action: 'preferences'; prefs: DevicePreferences }
   | { action: 'review'; id: string; allow: boolean; remember?: boolean }
+  | { action: 'frame'; usbVideo?: 'h264' | 'jpeg' }
   | { action: 'session-frame'; id: string }
   | { action: 'disconnect-all' }
   | { action: 'switch'; fromId: string; id: string }

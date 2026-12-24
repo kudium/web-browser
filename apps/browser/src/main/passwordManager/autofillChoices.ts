@@ -79,7 +79,7 @@ export function selectedAutofillLogin(
   };
 }
 
-const passwordField = (field: VaultField) =>
+export const passwordField = (field: VaultField) =>
   !!field.value &&
   isProtectedField(field) &&
   [field.name, ...(field.aliases || [])].some((name) =>
@@ -176,16 +176,27 @@ export function selectedAutofillRecord(
   return { ...item, origin };
 }
 
-/** Values remain in the main process when the human chooses Copy value. */
-export function selectedAutofillCopy(vault: PasswordVault, request: { id: string; fieldIndex?: number; identity?: 'username' | 'password'; related?: boolean }, url: string, scope?: string, available?: (scope: string) => boolean) {
+/** Return undefined when the selected value needs a protected read.
+ * Only the main process chooses the access mode, never the page request. */
+export function selectedAutofillCopy(
+  vault: PasswordVault,
+  request: { id: string; fieldIndex?: number; identity?: 'username' | 'password'; related?: boolean },
+  url: string,
+  scope?: string,
+  available?: (scope: string) => boolean,
+  access: 'visible' | 'authenticated' = 'visible',
+) {
   const item = request.identity
     ? selectedAutofillLogin(vault, request.id, url, scope, request.related === true, available)
     : selectedAutofillRecord(vault, request.id, url, scope, false, available);
   if (request.identity) {
     if (item.kind !== 'login') throw new Error('Choose a saved login.');
-    return request.identity === 'password' ? item.password : item.username;
+    if (request.identity === 'username') return item.username;
+    return access === 'authenticated' ? item.password : undefined;
   }
   const field = request.fieldIndex === undefined ? undefined : item.fields[request.fieldIndex];
   if (!field) throw new Error('Choose a saved field.');
+  if (access === 'visible' && (item.kind === 'payment' || isProtectedField(field)))
+    return undefined;
   return field.value;
 }

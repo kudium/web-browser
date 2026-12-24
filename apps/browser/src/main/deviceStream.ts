@@ -104,6 +104,7 @@ export class DeviceStream {
     name: string,
     signal: AbortSignal,
     kind: PhoneKind = 'device',
+    usbVideo?: 'h264' | 'jpeg',
   ) {
     if (process.platform !== 'darwin' || signal.aborted) return;
     const file = 'assets/native/kudiumbrowser-device-stream';
@@ -132,7 +133,13 @@ export class DeviceStream {
     if (signal.aborted) return;
     const child = spawn(
       executable,
-      kind === 'simulator' ? ['--simulator'] : [],
+      kind === 'simulator'
+        ? ['--simulator']
+        : usbVideo === 'h264'
+          ? ['--usb-h264']
+          : usbVideo === 'jpeg'
+            ? ['--usb-jpeg']
+            : [],
       { stdio: ['pipe', 'pipe', 'ignore'] },
     );
     const stream = new DeviceStream(child);
