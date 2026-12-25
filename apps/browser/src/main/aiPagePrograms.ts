@@ -914,13 +914,23 @@ export function actAIPage(
     // Include form context so generic Submit/Continue buttons and Enter cannot
     // bypass review on a checkout or destructive confirmation form.
     const form = node.closest('form, [role="dialog"], [role="alertdialog"]');
-    const context = `${label} ${node.getAttribute('href') || ''} ${
-      form?.textContent?.slice(0, 4000) || ''
-    } ${Array.from(form?.querySelectorAll('input') || [])
-      .map((input) => `${input.name} ${input.autocomplete}`)
-      .join(' ')}`;
     const control = node.closest('button, a, [role="button"], [role="menuitem"], input') || node;
     const actionLabel = labelFor(control);
+    // A post draft can discuss payments. Inspect the surrounding dialog and
+    // its inputs, but keep the editable message itself out of the risk label.
+    let formText = form?.textContent?.slice(0, 4000) || '';
+    if (form && /^(post|publish|reply)$/i.test(actionLabel) &&
+        form.querySelector('textarea, [contenteditable="true"]')) {
+      const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+      formText = '';
+      for (let text = walker.nextNode(); text && formText.length < 4000; text = walker.nextNode()) {
+        if (!text.parentElement?.closest('textarea, [contenteditable="true"]'))
+          formText += ' ' + (text.nodeValue || '').slice(0, 4000 - formText.length);
+      }
+    }
+    const context = `${label} ${node.getAttribute('href') || ''} ${formText} ${Array.from(form?.querySelectorAll('input') || [])
+      .map((input) => `${input.name} ${input.autocomplete}`)
+      .join(' ')}`;
     const transaction = /\b(?:pay|payment|purchase|buy|sell|transfer|checkout|donate|withdraw|withdrawal|swap|stake|unstake|subscribe|remit|refund|wire|transaction|send (?:funds|money|crypto)|sign (?:message|request)|approve (?:token|spending)|delete account|close account)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i;
     const financialAction = transaction.test(actionLabel) ||
       (transaction.test(context) && (control.matches('button, [role="button"], input[type="submit"], input[type="image"]') || !!form)) ||
@@ -929,7 +939,7 @@ export function actAIPage(
           document.title + ' ' + location.pathname + ' ' + (document.querySelector('h1')?.textContent || '')
         ));
     const sensitiveAction =
-      /\b(?:delete|remove|erase|destroy|pay|payment|purchase|buy|transfer|checkout|donate|subscribe|unsubscribe|publish|send|authorize|grant)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i.test(
+      /\b(?:delete|remove|erase|destroy|pay|payment|purchase|buy|transfer|checkout|donate|subscribe|unsubscribe|post|publish|reply|send|authorize|grant)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i.test(
         context
       );
     const sensitiveInput =

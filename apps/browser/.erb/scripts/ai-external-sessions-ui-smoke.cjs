@@ -14,9 +14,9 @@ fs.writeFileSync(
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';
 import {ExternalAISessions} from '${project}/src/components/View/Settings/ExternalAISessions';
-let state={groups:[{id:'work',name:'Work',slug:'work'}],sessions:[{id:'one',name:'Codex',accessMode:'full',groupId:'work',working:true,stopped:false},{id:'two',name:'Claude Code with a long workspace name',accessMode:'standard',accessLimit:'Client permission ceiling',groupId:'work',working:false,stopped:false}]};
-window.addConnections=()=>{state={...state,sessions:Array.from({length:6},(_,i)=>({id:'muse000'+i+'-connection',clientId:'muse-client',name:'Muse',accessMode:'full',groupId:'work',working:i===0,stopped:false,lastTool:'read_page',tabName:'Project dashboard with a long title',startedAt:Date.now()-60000,lastUsedAt:Date.now()}))};window.emit(state);};window.calls=[];window.finishScope=()=>{state={...state,sessions:state.sessions.map(s=>s.id==='one'?{...s,groupId:null,working:false,pendingGroupId:undefined}:s)};window.emit(state);};
-window.electron={ai:{externalSessions:async request=>{window.calls.push(request);if(request){state={...state,sessions:request.action==='disconnect'?state.sessions.filter(s=>s.id!==request.id):state.sessions.map(s=>s.id===request.id?{...s,pendingGroupId:request.groupId}:s)};}return state;},onExternalSessions:f=>{window.emit=f;return()=>{};}}} as any;
+let state={groups:[{id:'work',name:'Work',slug:'work'}],sessions:[{id:'one',name:'Codex',sessionFullAccess:true,accessMode:'full',groupId:'work',working:true,stopped:false},{id:'two',name:'Claude Code with a long workspace name',accessMode:'standard',accessLimit:'Client permission ceiling',groupId:'work',working:false,stopped:false}]};
+window.addConnections=()=>{state={...state,sessions:Array.from({length:6},(_,i)=>({id:'muse000'+i+'-connection',clientId:'muse-client',name:'Muse',sessionFullAccess:i===1,accessMode:i===1?'full':'standard',groupId:'work',working:i===0,stopped:false,lastTool:'read_page',tabName:'Project dashboard with a long title',startedAt:Date.now()-60000,lastUsedAt:Date.now()}))};window.emit(state);};window.calls=[];window.finishScope=()=>{state={...state,sessions:state.sessions.map(s=>s.id==='one'?{...s,groupId:null,working:false,pendingGroupId:undefined}:s)};window.emit(state);};
+window.electron={ai:{externalSessions:async request=>{window.calls.push(request);if(request?.action==='full-access')throw Error('Connection changed. Try again.');if(request){state={...state,sessions:request.action==='disconnect'?state.sessions.filter(s=>s.id!==request.id):state.sessions.map(s=>s.id===request.id?{...s,pendingGroupId:request.groupId}:s)};}return state;},onExternalSessions:f=>{window.emit=f;return()=>{};}}} as any;
 createRoot(document.getElementById('root')).render(<Theme appearance={new URLSearchParams(location.search).get('theme') as any}><div className="preferences-shell" style={{display:'block',height:'100vh',overflow:'auto'}}><main className="preferences-main" style={{padding:16}}><div className="ai-preferences"><ExternalAISessions/></div></main></div></Theme>);
 `,
 );
@@ -79,6 +79,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
           );
         }
       };
+      assert.equal(await run(`document.querySelector('.ai-session-access').textContent`),'Remove Full access');
       await capture('ready');
       await run(
         `document.querySelector('[aria-label="Group for Codex (1)"]').click()`,
@@ -121,6 +122,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         ),
         'Six connections show one collapsed AI',
       );
+      assert(await run(`document.querySelector('.ai-external-client-summary').textContent.includes('1 with Full access')`));
       await capture('grouped');
       await run(
         `document.querySelector('.ai-external-client-summary').click()`,
@@ -131,6 +133,11 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
           `document.querySelectorAll('.ai-external-connections .ai-client-row').length===6`,
         ),
       );
+      win.webContents.debugger.attach('1.3');
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved', x: 2, y: 2,
+      });
+      await pause(300);
       const bounds = await run(
         `(()=>{const e=document.querySelector('.ai-client-identity > span');const r=e.getBoundingClientRect();return {x:r.x,width:r.width};})()`,
       );
@@ -146,7 +153,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       );
       win.focus();
       win.webContents.focus();
-      win.webContents.debugger.attach('1.3');
+
       await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseMoved',
         x: target.x,
@@ -188,6 +195,19 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         'Keyboard shows shared action',
       );
       await capture('focus');
+      const position = await run(`(()=>{const r=document.querySelector('.ai-session-access').getBoundingClientRect();return {x:r.x+4,y:r.y+5}})()`);
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type:'mouseMoved', ...position });
+      await pause(100);
+      await capture('access-hover');
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',windowsVirtualKeyCode:9});
+      await run(`document.querySelector('.ai-session-access').focus()`);
+      await pause(100);
+      await capture('access');
+      await run(`document.querySelector('.ai-session-access').click()`);
+      await pause(80);
+      assert.deepEqual(await run('window.calls.at(-1)'), {action:'full-access',id:'muse0000-connection',enabled:true});
+      assert(await run(`document.querySelector('[role="alert"]').textContent.includes('Connection changed')`));
+      await capture('access-error');
       await run(`document.querySelector('.ai-client-revoke').click()`);
       await pause(80);
       assert(

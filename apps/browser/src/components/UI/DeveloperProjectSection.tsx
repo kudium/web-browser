@@ -1,9 +1,9 @@
 import type { DeveloperMenuItem } from './developerContextMenu';
-/* eslint-disable react/require-default-props */
 import {
   KeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -101,6 +101,7 @@ export function DeveloperProjectSection({
     if (onViewChange) onViewChange(open ? 'files' : 'pages');
     else setLocalView(open ? 'files' : 'pages');
   };
+  useLayoutEffect(() => developerProjectStore.retain(sourceId), [sourceId]);
   const subscribe = useCallback(
     (listener: () => void) =>
       active ? developerProjectStore.subscribe(sourceId, listener) : () => {},
@@ -125,7 +126,6 @@ export function DeveloperProjectSection({
   const [copiedAlias, setCopiedAlias] = useState<string>();
   useEffect(() => {
     revision.current += 1;
-    setLocalView('pages');
     setError('');
     setEditorLoading(false);
     editorsPending.current = false;

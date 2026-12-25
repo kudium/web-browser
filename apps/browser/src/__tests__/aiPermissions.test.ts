@@ -162,3 +162,11 @@ it('recognizes transaction context in dialogs, URLs and script requests', () => 
   expect(aiTransactionContext('Confirm', 'wallet.signTransaction()')).toBe(true);
   expect(aiTransactionContext('Confirm search', 'https://shop.test/')).toBe(false);
 });
+
+test('connection trust is external only and respects both access limits', () => {
+  const request = { mode: 'standard', external: true, trustedSession: true } as const;
+  expect(aiExecutionAccessMode(request)).toBe('full');
+  expect(aiExecutionAccessMode({...request, external:false})).toBe('standard');
+  expect(aiExecutionAccessMode({...request, clientCeiling:'ask'})).toBe('ask');
+  expect(aiExecutionAccessMode({...request, relayCeiling:'standard'})).toBe('standard');
+});

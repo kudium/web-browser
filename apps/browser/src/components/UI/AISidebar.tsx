@@ -8,7 +8,7 @@ import { nativeSidebarPage } from '../../utils/hooks/useSidebarPages';
 import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
 import type { SidebarPageWidths } from '../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageColumns } from './SidebarPageColumns';
-import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
+import type { BuiltinSidebarPage, SidebarPage } from '../../utils/hooks/useSidebarPages';
 import { createElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
@@ -59,6 +59,7 @@ import { EmailPage } from './EmailPage';
 import { AutofillPanel } from './AutofillPanel';
 import { normalizeHostname } from '../../browser/email';
 import { AssistantPanelHost, focusAssistantPanel, isAssistantPanelFloating } from './AssistantPanelHost';
+import { useSidebarPageTabs } from './SidebarPageTabs';
 import { SidebarPanels } from './SidebarPanels';
 import { EMPTY_SIDEBAR_PANELS, SidebarPanelState } from '../../browser/sidebarPanels';
 import { HistoryToolbar } from './HistorySidebarFrame';
@@ -123,7 +124,7 @@ export function AISidebar({
   activeTabId,
   contextRequest,
   developerRequest = 0,
-  terminalOpenRequest = 0,
+  terminalOpenRequest,
   menuPaneRequest,
   promptRequest,
   focusedTabId,
@@ -164,7 +165,7 @@ export function AISidebar({
 }: {
   sidebarPanels?: SidebarPanelState;
   sidebarPane?: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email' | 'panels';
-  onSidebarPaneChange?: (pane: 'assistant' | 'tasks' | 'developer' | 'notes' | 'activity' | 'email' | 'panels') => void;
+  onSidebarPaneChange?: (page: SidebarPage) => void;
   onSidebarClose?: (page: SidebarPage) => void;
   openedPages?: readonly SidebarPage[];
   retainedPages?: readonly SidebarPage[];
@@ -198,7 +199,7 @@ export function AISidebar({
   focusedTabId?: string;
   focusedTabURL?: string;
   developerRequest?: number;
-  terminalOpenRequest?: number;
+  terminalOpenRequest?: { groupId: string };
   menuPaneRequest?: SidebarMenuRequest;
   onFocusTab?: (id: string) => void;
   contextRequest?: {
@@ -250,6 +251,17 @@ export function AISidebar({
   const setPane = onSidebarPaneChange ?? setSavedPane;
   const [autofillRequest, setAutofillRequest] = useState(0);
   const [recentTabsRequest, setRecentTabsRequest] = useState(0);
+  const sharedTabs = layoutMode === 'single' && !!openedPages;
+  const pageTabs = useSidebarPageTabs({
+    enabled: sharedTabs, pages: retainedPages || [], active: openedPages?.[0],
+    state: sidebarPanels, devices: deviceRequest !== undefined, recent: !!recentTabsSource,
+    open: onSidebarPaneChange || ((page) => {
+      if (!page.startsWith('native-')) setSavedPane(page as BuiltinSidebarPage);
+    }),
+    close: onSidebarClose,
+  });
+  const closeSharedPanel = pageTabs.closeSelected || (() =>
+    onSidebarClose ? onSidebarClose('panels') : setPane('assistant'));
   const [activityLogOpen, setActivityLogOpen] = useState(false);
   const pageOpen = (page: SidebarPage) => openedPages ? openedPages.includes(page) : pane === page;
 
@@ -1775,14 +1787,14 @@ export function AISidebar({
         } else addFiles(Array.from(event.dataTransfer.files));
       }}
     >
-      <SidebarPageColumns pages={openedPages} layoutMode={layoutMode} onLayoutModeChange={onLayoutModeChange} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} maxAreaWidth={maxPageAreaWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange} onDraggingChange={onPanelDraggingChange}>
+      <SidebarPageColumns tabs={pageTabs.tabs} pages={openedPages} layoutMode={layoutMode} onLayoutModeChange={onLayoutModeChange} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} maxAreaWidth={maxPageAreaWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange} onDraggingChange={onPanelDraggingChange}>
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
-        onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}>
-      <SidebarPanels retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+        onClose={closeSharedPanel}>
+      <SidebarPanels sharedTabs={sharedTabs} deviceTabOpen={pageTabs.deviceTabOpen} requestedPanel={pageTabs.requestedPanel} onPanelSelection={pageTabs.onPanelSelection} retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, openRequest: opened?.id === sidebarPanels.activeId ? sidebarPanels.openRequest : 0, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
-      })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')} />
+      })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={closeSharedPanel} />
       </SidebarPanelHost>
       {sidebarPanels.panels
         .filter(info => !(info.kind === 'hook' && info.sourceId) && retainedPages?.includes(nativeSidebarPage(info)))
@@ -1791,6 +1803,7 @@ export function AISidebar({
           const opened = sidebarPanels.openedPanels?.find(panel => panel.id === info.id);
           return (
             <SidebarPanels
+              sharedTabs={sharedTabs}
               key={page}
               onOpenAutofill={() => { setAutofillRequest(request => request + 1); setPane('panels'); }}
               onOpenDevices={deviceRequest === undefined ? undefined : () => window.dispatchEvent(new Event("kudium-open-devices"))}

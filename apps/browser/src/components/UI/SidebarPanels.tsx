@@ -2,6 +2,7 @@ import { DevicesPanel } from './DevicesPanel';
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
 import {
   useLayoutEffect,
+  useEffectEvent,
   useRef,
   useEffect,
   useState,
@@ -44,11 +45,38 @@ import {
 import { HookIcon } from './HookIcon';
 import { PinnedPanelTabs, usePanelPins } from './PinnedPanelTabs';
 
+export function panelChoices(state: SidebarPanelState, hasDevices: boolean, hasAutofill: boolean, hasRecent: boolean) {
+  return [
+    ...(hasDevices ? [{ id: 'devices', key: 'devices', title: 'Devices' }] : []),
+    ...(hasAutofill
+      ? [{ id: 'autofill', key: 'autofill', title: 'Autofill' }]
+      : []),
+    ...(hasRecent
+      ? [
+          {
+            id: RECENT_TABS_PANEL_ID,
+            key: RECENT_TABS_PANEL_ID,
+            title: 'Recent tabs',
+          },
+        ]
+      : []),
+    ...state.panels.map((item) => ({
+      id: item.id,
+      key: item.key || item.id,
+      title: item.title,
+    })),
+  ];
+}
+
 /** Shared slot for isolated native feature content; geometry belongs to this shell. */
 export function SidebarPanels({
   state,
   active,
   retained = active,
+  sharedTabs = false,
+  deviceTabOpen = true,
+  requestedPanel,
+  onPanelSelection,
   onClose,
   layoutVersion,
   panel,
@@ -64,6 +92,10 @@ export function SidebarPanels({
   state: SidebarPanelState;
   active: boolean;
   retained?: boolean;
+  sharedTabs?: boolean;
+  deviceTabOpen?: boolean;
+  requestedPanel?: string;
+  onPanelSelection?: (id: string) => void;
   onClose: () => void;
   layoutVersion?: string;
   panel?: SidebarPage;
@@ -109,7 +141,7 @@ export function SidebarPanels({
   });
   const showDevices = deviceRequest !== undefined && devicesSelected;
   const devicesVisible = showDevices && (active || !!hostPlacement?.floating) && hostVisible;
-  const keepDevices = deviceRequest !== undefined && (retained || !!hostPlacement?.floating);
+  const keepDevices = deviceRequest !== undefined && ((retained && deviceTabOpen) || !!hostPlacement?.floating);
   const [devicesVisited, setDevicesVisited] = useState(false);
   useEffect(() => {
     if (!keepDevices || devicesVisible) setDevicesVisited(devicesVisible);
@@ -434,33 +466,23 @@ export function SidebarPanels({
     }
     void browser.sidebarPanels({ action: 'activate', id }).catch(() => {});
   };
-  const choices = [
-    ...(hasDevices ? [{ id: 'devices', key: 'devices', title: 'Devices' }] : []),
-    ...(hasAutofill
-      ? [{ id: 'autofill', key: 'autofill', title: 'Autofill' }]
-      : []),
-    ...(hasRecent
-      ? [
-          {
-            id: RECENT_TABS_PANEL_ID,
-            key: RECENT_TABS_PANEL_ID,
-            title: 'Recent tabs',
-          },
-        ]
-      : []),
-    ...state.panels.map((item) => ({
-      id: item.id,
-      key: item.key || item.id,
-      title: item.title,
-    })),
-  ];
+  const selectRequestedPanel = useEffectEvent(selectPanel);
+  const choices = panelChoices(state,hasDevices,hasAutofill,hasRecent);
   const pins = usePanelPins();
   const selectedPanel = showDevices ? 'devices' : showAutofill
     ? 'autofill'
     : showRecent
       ? RECENT_TABS_PANEL_ID
       : state.activeId || '';
-  const pinnedTabs = (
+  useLayoutEffect(() => {
+    if (!retained || !onPanelSelection || hostPlacement?.floating) return;
+    if (requestedPanel && requestedPanel !== selectedPanel) {
+      selectRequestedPanel(requestedPanel);
+      return;
+    }
+    onPanelSelection(selectedPanel);
+  }, [retained, hostPlacement?.floating, onPanelSelection, requestedPanel, selectedPanel]);
+  const pinnedTabs = (!sharedTabs || hostPlacement?.floating) && (
     <PinnedPanelTabs
       choices={choices}
       selected={selectedPanel}

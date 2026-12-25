@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.69', date: '2026-12-25', title: 'Switch panels without losing your place',
+    highlights: [
+      ['Open panels as tabs', 'Choose Single panel in Panel options. Switch on mouse press, close a tab or right-click to pin it. Labels stay in place when you hover.'],
+      ['Keep your edits', 'Hide Developer and return to your unsaved work. In Group View, open the terminal for the group you are browsing without switching the active page.'],
+      ['Steadier floating windows', 'Resize the sidebar or browser without reloading styles in detached panels.'],
+      ['Trust one AI connection', 'Give a connection Full access in External AI settings or during an eligible review. You can revoke it at any time. Access ends on disconnect.'],
+      ['Fewer false alarms', 'Drafts that mention payments are less likely to trigger a transaction warning. Recognized transactions and account deletion still require approval.'],
+    ],
+  },
+  {
     version: '1.0.68', date: '2026-12-24', title: 'Faster iPhone scrolling and a steadier sidebar',
     highlights: [
       ['Scroll a wired iPhone', 'Vertical drags start earlier. Repeated gestures can send the screen dimensions and movement together, and trackpad scrolling slows smoothly before release.'],

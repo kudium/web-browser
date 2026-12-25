@@ -129,11 +129,12 @@ export function aiExecutionAccessMode(request: {
   mode: AIAccessMode;
   taskMode?: AIAccessMode;
   external: boolean;
+  trustedSession?: boolean;
   clientCeiling?: AIAccessMode;
   relayCeiling?: AIAccessMode;
 }): AIAccessMode {
   return request.external
-    ? aiEffectiveAccessMode(request.mode, request.clientCeiling, request.relayCeiling)
+    ? aiEffectiveAccessMode(request.trustedSession ? 'full' : request.mode, request.clientCeiling, request.relayCeiling)
     : request.taskMode ?? request.mode;
 }
 

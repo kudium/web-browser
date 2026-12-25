@@ -8,6 +8,7 @@ export interface AIExternalSession {
   clientId?: string;
   accessMode?: AIAccessMode;
   accessLimit?: string;
+  sessionFullAccess?: boolean;
   startedAt?: number;
   lastUsedAt?: number;
   lastTool?: string;
@@ -22,6 +23,7 @@ export interface AIExternalSessions {
   groups: Pick<AIGroup, 'id' | 'name' | 'slug'>[];
 }
 export type AIExternalSessionRequest =
+  | { action: 'full-access'; id: string; enabled: boolean }
   | { action: 'disconnect'; id: string }
   | {
       action: 'scope';

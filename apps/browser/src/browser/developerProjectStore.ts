@@ -16,6 +16,7 @@ export function createDeveloperProjectStore(
       snapshot: ProjectSnapshot;
       listeners: Set<() => void>;
       revision: number;
+      retained: number;
     }
   >();
   let stopWatching: (() => void) | undefined;
@@ -25,6 +26,7 @@ export function createDeveloperProjectStore(
         snapshot: { project: null, loading: true, error: undefined },
         listeners: new Set(),
         revision: 0,
+        retained: 0,
       });
     return entries.get(id)!;
   };
@@ -39,10 +41,10 @@ export function createDeveloperProjectStore(
     const { revision } = current;
     try {
       const project = await load(id);
-      if (current.revision === revision)
+      if (entries.get(id) === current && current.revision === revision)
         publish(id, { project, loading: false, error: undefined });
     } catch (error) {
-      if (current.revision === revision)
+      if (entries.get(id) === current && current.revision === revision)
         publish(id, { project: null, loading: false, error });
     }
   };
@@ -59,6 +61,16 @@ export function createDeveloperProjectStore(
       entry(id).revision += 1;
       publish(id, { project, loading: false, error: undefined });
     },
+    // A hidden Developer page pauses subscriptions but keeps the editor mounted.
+    // Resubscribing refreshes the link. File operations still validate it in main.
+    retain(id: string) {
+      const current = entry(id);
+      current.retained++;
+      return () => {
+        current.retained--;
+        if (!current.retained && !current.listeners.size) entries.delete(id);
+      };
+    },
     subscribe(id: string, listener: () => void) {
       const current = entry(id);
       const first = current.listeners.size === 0;
@@ -69,7 +81,7 @@ export function createDeveloperProjectStore(
         current.listeners.delete(listener);
         if (!current.listeners.size) {
           current.revision += 1;
-          current.snapshot = { project: null, loading: true, error: undefined };
+          if (!current.retained) entries.delete(id);
         }
         if (![...entries.values()].some((value) => value.listeners.size)) {
           stopWatching?.();

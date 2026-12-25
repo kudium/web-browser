@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Layers, LoaderCircle } from 'lucide-react';
 import type {
   AIExternalSession,
+  AIExternalSessionRequest,
   AIExternalSessions,
 } from '../../../browser/aiExternalSessions';
 import { GroupPicker } from '../../UI/GroupPicker';
@@ -54,16 +55,13 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
     };
   }, [available, active, retry]);
   if (!available) return null;
-  const choose = async (id: string, groupId: string) => {
+  const changeSession = async (request: AIExternalSessionRequest) => {
+    const { id } = request;
     setSaving(id);
     setError('');
     const revision = version.current;
     try {
-      const next = await window.electron.ai.externalSessions({
-        action: 'scope',
-        id,
-        groupId: groupId === 'all' ? null : groupId,
-      });
+      const next = await window.electron.ai.externalSessions(request);
       if (alive.current && revision === version.current) setValue(next);
     } catch (reason) {
       if (alive.current)
@@ -177,9 +175,32 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
             ]}
             disabled={saving !== undefined}
             onChange={(groupId) => {
-              void choose(session.id, groupId);
+              void changeSession({
+                action: 'scope',
+                id: session.id,
+                groupId: groupId === 'all' ? null : groupId,
+              });
             }}
           />
+          {session.sessionFullAccess !== undefined && (
+            <button
+              type="button"
+              className="ai-session-access"
+              disabled={saving !== undefined || session.stopped}
+              aria-label={`${session.sessionFullAccess ? 'Remove' : 'Give'} Full access for ${session.name} (${index + 1})`}
+              onClick={() =>
+                void changeSession({
+                  action: 'full-access',
+                  id: session.id,
+                  enabled: !session.sessionFullAccess,
+                })
+              }
+            >
+              {session.sessionFullAccess
+                ? 'Remove Full access'
+                : 'Give Full access…'}
+            </button>
+          )}
           {pending && (
             <p role="status">
               Current: {current}. Changing after the current action…
@@ -200,7 +221,7 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
         <PreferenceHint label="External AI group context">
           An AI can open several connections. Expand it to see activity and
           manage each connection. Group context and approvals stay separate per
-          connection.
+          connection. Full access lasts until that connection ends.
         </PreferenceHint>
         {!!value?.sessions.length && (
           <span className="ai-settings-count">{clients.size}</span>
@@ -253,6 +274,9 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
             (b.lastUsedAt || 0) > (a.lastUsedAt || 0) ? b : a,
           );
           const working = sessions.filter((session) => session.working).length;
+          const fullCount = sessions.filter(
+            (session) => session.accessMode === 'full',
+          ).length;
           const open = expanded.has(id);
           return (
             <div className="ai-external-client" key={id}>
@@ -275,9 +299,11 @@ export function ExternalAISessions({ active = true }: { active?: boolean }) {
                   <small>
                     {working ? `${working} working` : 'Idle'} ·{' '}
                     {sessions.length} connections
-                    {latest.accessMode
-                      ? ` · ${AI_ACCESS_MODES.find((mode) => mode.id === latest.accessMode)?.name}`
-                      : ''}
+                    {fullCount > 0 && fullCount < sessions.length
+                      ? ` · ${fullCount} with Full access`
+                      : latest.accessMode
+                        ? ` · ${AI_ACCESS_MODES.find((mode) => mode.id === latest.accessMode)?.name}`
+                        : ''}
                     {latest.lastTool
                       ? ` · ${latest.lastTool.replace(/_/g, ' ')}`
                       : ''}

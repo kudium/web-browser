@@ -1,5 +1,7 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useSidebarPages, nativeSidebarPage } from '../utils/hooks/useSidebarPages';
+import { useSidebarPageTabs } from '../components/UI/SidebarPageTabs';
 import { SidebarPanels } from '../components/UI/SidebarPanels';
 import { browser } from '../browser/client';
 
@@ -205,4 +207,54 @@ test('Devices retains its session across picker and Chat switches until the host
   expect(session).toBeEnabled();
   view.rerender(panels(false, false));
   expect(session).not.toBeInTheDocument();
+});
+
+test('single-panel tabs retain built-ins, distinguish closing from unpinning and close native views by id', () => {
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  sessionStorage.clear();
+  const extension = { id: 'extension-one', key: 'extension-stable', title: 'Planner', kind: 'extension' as const };
+  const native = nativeSidebarPage(extension);
+  localStorage.setItem('kudium-sidebar-layout', JSON.stringify({
+    pages: ['developer', native, 'panels'], activePage:'panels', layoutMode:'single',
+  }));
+  localStorage.setItem('kudium-sidebar-panel-pins', '["page:developer","autofill"]');
+  const state = { panels:[extension], openedPanels:[{id:extension.id}], openRequest:0 };
+  function Fixture() {
+    const sidebar = useSidebarPages(false, 'assistant');
+    const active = sidebar.visiblePages[0];
+    const tabs = useSidebarPageTabs({
+      enabled:true, pages:sidebar.pages, active, state, devices:true, recent:true,
+      open:sidebar.openPage, close:sidebar.closePage,
+    });
+    return <>
+      {tabs.tabs}
+      <SidebarPanels state={state} active={active==='panels'} retained={sidebar.pages.includes('panels')}
+        onClose={()=>sidebar.closePage('panels')} sharedTabs deviceRequest={0}
+        requestedPanel={tabs.requestedPanel} onPanelSelection={tabs.onPanelSelection}
+        renderAutofill={content} recentTabs={{read:()=>[],subscribe:()=>()=>{},getSnapshot:()=>0,onSelect:()=>{}}} />
+    </>;
+  }
+  render(<Fixture />);
+  const strip = within(screen.getByRole('navigation',{name:'Panel tabs'}));
+  const tab = (name:string) => strip.getByRole('button',{name});
+  expect(tab('Recent tabs')).toHaveAttribute('aria-current','page');
+  fireEvent.click(tab('Autofill'));
+  const search = screen.getByLabelText('Retained search');
+  fireEvent.change(search,{target:{value:'Atlas'}});
+  fireEvent.click(tab('Developer'));
+  fireEvent.click(tab('Close Recent tabs'));
+  expect(tab('Developer')).toHaveAttribute('aria-current','page');
+  fireEvent.click(tab('Autofill'));
+  expect(search).toHaveValue('Atlas');
+  expect(screen.getByLabelText('Retained search')).toBe(search);
+  fireEvent.click(tab('Close Developer'));
+  expect(tab('Unpin Developer')).toBeInTheDocument();
+  fireEvent.click(tab('Developer'));
+  expect(tab('Developer')).toHaveAttribute('aria-current','page');
+  fireEvent.click(tab('Planner'));
+  expect(tab('Planner')).toHaveAttribute('aria-current','page');
+  fireEvent.click(tab('Close Planner'));
+  expect(browser.sidebarPanels).toHaveBeenCalledWith({action:'close',id:extension.id});
+  expect(strip.queryByText('Planner')).toBeNull();
+  sessionStorage.clear();
 });

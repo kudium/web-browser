@@ -2,7 +2,7 @@ const {app,BrowserWindow}=require('electron');
 const fs=require('fs'),path=require('path'),os=require('os'),assert=require('assert');
 const project=path.resolve(__dirname,'../..');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'assistant-panels-review-'));
-const out=path.join(project,'docs/evidence/assistant-panels');fs.mkdirSync(out,{recursive:true});
+const out=process.env.KUDIUM_FLOATING_EVIDENCE||path.join(project,'docs/evidence/assistant-panels');fs.mkdirSync(out,{recursive:true});
 app.setPath('userData',path.join(root,'profile'));app.on('window-all-closed',()=>{});
 fs.writeFileSync(path.join(root,'entry.tsx'),`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{Theme}from'@radix-ui/themes';import'@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';import{AssistantPanelHost}from'${project}/src/components/UI/AssistantPanelHost';import{AssistantPageHeader}from'${project}/src/components/UI/AssistantPageHeader';import{ActivityPage}from'${project}/src/components/UI/ActivityPage';import{MarkdownNoteEditor}from'${project}/src/components/UI/MarkdownNoteEditor';function Draft(){const[text,setText]=useState('Research draft');return <><AssistantPageHeader><span>Page actions</span></AssistantPageHeader><textarea aria-label="Draft" value={text} onChange={e=>setText(e.target.value)}/></>;}function Note(){const[text,setText]=useState('# Research\\n\\nOriginal note');return <><AssistantPageHeader><span>Notes</span></AssistantPageHeader><MarkdownNoteEditor markdown={text} onChange={setText} onSelectionChange={()=>{}} onFocusTitle={()=>{}}/></>;}function Review(){const[active,setActive]=useState('activity');return <Theme appearance={new URLSearchParams(location.search).get('theme') as any}><div style={{height:'100vh',display:'flex',flexDirection:'column'}}><nav style={{display:'flex',gap:4,padding:8,fontSize:12}}>{['activity','notes','assistant','tasks','developer'].map(p=><button data-select={p} onClick={()=>setActive(p)}>{p}</button>)}</nav><aside className="ai-sidebar" style={{width:'100%',flex:1}}>{['activity','notes','assistant','tasks','developer'].map(p=><AssistantPanelHost key={p} panel={p as any} active={p===active}>{p==='activity'?<ActivityPage active/>:p==='notes'?<Note/>:<Draft/>}</AssistantPanelHost>)}</aside></div></Theme>;}window.electron={activity:async r=>r.action==='list'?[{id:'sample',title:'Research verdict is ready',message:'The note includes recommendations and supporting sources.',source:'ai',asRead:false,createdAt:Date.now()}]:undefined,onActivityChanged:()=>()=>{},browser:{tooltip:async()=>{},nativeMenu:async()=>'panel-window'}} as any;createRoot(document.getElementById('root')).render(<Review/>);`);
 require(project+'/node_modules/esbuild').buildSync({entryPoints:[path.join(root,'entry.tsx')],bundle:true,outfile:path.join(root,'preview.js'),platform:'browser',jsx:'automatic',nodePaths:[project+'/node_modules'],define:{'process.env.NODE_ENV':'"development"'},loader:{'.woff2':'dataurl','.woff':'dataurl','.ttf':'dataurl','.svg':'dataurl','.png':'dataurl'}});
@@ -21,6 +21,37 @@ for(const theme of ['light','dark'])for(const width of [368,720]){
  let child=BrowserWindow.getAllWindows().find(w=>w!==win);assert(child,'floating native window');
  child.setSize(width,700);
  assert(await child.webContents.executeJavaScript("!!document.querySelector('.activity-item')"),'Activity moved');
+ // A resize changes workspace attributes. The detached sheet must stay loaded
+ // even while repeated root updates, theme changes and style edits arrive.
+ const inspect = code => child.webContents.executeJavaScript(code);
+ await inspect(`window.sheetNode=document.querySelector('link[rel=stylesheet]');
+   window.initialSheet=sheetNode.sheet; window.initialPanel=document.querySelector('.activity-item');
+   window.sheetRemovals=0;
+   new MutationObserver(records=>{for(const record of records) for(const node of record.removedNodes)
+     if(node.nodeName==='LINK') window.sheetRemovals++}).observe(document.head,{subtree:true,childList:true});`);
+ for(let i=0;i<8;i++){
+   win.setContentSize(width+i,680);
+   await run(`document.documentElement.style.setProperty('--resize-probe','${i}');
+     document.documentElement.dataset.inputModality='pointer';
+     document.querySelector('.radix-themes').dataset.resizeProbe='${i}';`);
+   await pause(20);
+ }
+ win.setSize(width,700);
+ await run(`const probe=document.createElement('style'); probe.id='panel-probe';probe.textContent='body { --panel-probe: old }';document.head.append(probe);undefined`);
+ await pause(50);
+ await run(`document.getElementById('panel-probe').textContent='body { --panel-probe: updated }'`);
+ await pause(50);
+ const removals=await inspect('window.sheetRemovals');
+ console.log('Stylesheet removals during resize and theme updates:',removals);
+ assert.equal(removals,0);
+ assert(await inspect(`initialSheet && initialSheet===sheetNode.sheet && sheetNode.isConnected &&
+   initialPanel===document.querySelector('.activity-item') &&
+   document.querySelector('.assistant-floating-theme').dataset.resizeProbe==='7' &&
+   document.documentElement.style.getPropertyValue('--resize-probe')==='7' &&
+   getComputedStyle(document.body).getPropertyValue('--panel-probe').trim()==='updated'`));
+ await run(`document.getElementById('panel-probe').remove()`);
+ await pause(50);
+ assert(await inspect(`!document.getElementById('panel-probe')`));
  await shot(child,'floating');
  await child.webContents.executeJavaScript("document.querySelector('[aria-label=\"Panel options\"]').focus()");await shot(child,'focused');
  await child.webContents.executeJavaScript("document.querySelector('.activity-summary').click()");await shot(child,'expanded');

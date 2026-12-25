@@ -467,3 +467,33 @@ it('uses the existing project action for a managed folder without opening a pick
   expect(project).toHaveBeenCalledWith('managed','workspace',undefined);
   expect(project).not.toHaveBeenCalledWith('managed','link',undefined);
 });
+
+it('retains an unsaved editor through hiding and revalidates the folder on return', async () => {
+  const files = jest.spyOn(filesView, 'DeveloperFiles').mockImplementation(() =>
+    <textarea aria-label="Editor draft" defaultValue="" />
+  );
+  project.mockResolvedValue(linked);
+  const panel = (active: boolean) => (
+    <Theme>
+      <DeveloperProjectSection sourceId="retained" active={active} view="files" />
+    </Theme>
+  );
+  try {
+    const view = render(panel(true));
+    const editor = await screen.findByLabelText('Editor draft');
+    fireEvent.change(editor, { target: { value: 'Unsaved work' } });
+    view.rerender(panel(false));
+    expect(screen.getByLabelText('Editor draft')).toBe(editor);
+    expect(project).toHaveBeenCalledTimes(1);
+    await act(async () => view.rerender(panel(true)));
+    expect(project).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Editor draft')).toBe(editor);
+    expect(editor).toHaveValue('Unsaved work');
+    view.rerender(panel(false));
+    project.mockResolvedValue(null);
+    await act(async () => view.rerender(panel(true)));
+    expect(screen.queryByLabelText('Editor draft')).toBeNull();
+  } finally {
+    files.mockRestore();
+  }
+});

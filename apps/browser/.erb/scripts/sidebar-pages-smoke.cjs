@@ -48,10 +48,11 @@ function App(){
  const rightWidths=fittedSidebarPageWidths(right,widths.widths,368,maxArea);
  const width=Math.min(maxArea,sidebarAreaWidth(right,rightWidths));
  window.openPage=page=>{setSelected(page);sidebar.openPage(page)};
- window.setPageWidths=widths.changeWidths;
+ window.pageActivation=sidebar.activation; window.setPageWidths=widths.changeWidths;window.reorderPage=sidebar.reorder;
  window.dockBottom=()=>sidebar.pages.forEach(page=>docks.changeDock(page,'bottom'));
  window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,mode:sidebar.layoutMode,scroll:document.querySelector('.ai-sidebar').scrollLeft,overflow:(()=>{const s=document.querySelector('.ai-sidebar');return s.scrollWidth-s.clientWidth})(),viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
- return <Theme appearance="dark"><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle pages={right} widths={rightWidths} maxAreaWidth={maxArea} target={workspaceTarget} onChange={widths.changeWidths} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} maxPageAreaWidth={maxArea} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
+ const [appearance,setAppearance]=useState('dark');window.appearance=setAppearance;
+ return <Theme appearance={appearance}><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle pages={right} widths={rightWidths} maxAreaWidth={maxArea} target={workspaceTarget} onChange={widths.changeWidths} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} maxPageAreaWidth={maxArea} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
 };createRoot(document.getElementById('root')).render(<App/>);
 `,
   },
@@ -136,8 +137,10 @@ app
       const cached = (await page.webContents.capturePage()).toDataURL();
       await js(`cacheRecent(${JSON.stringify(cached)});openPage('panels');undefined`);
       await wait(150);
-      await js(`visitRecent('notes');undefined`); await wait(50);
-      await js(`visitRecent('design');undefined`); await wait(50);
+      await js(`visitRecent('notes');undefined`);
+      for(let i=0;i<40 && await js(`document.querySelectorAll('.recent-tabs-row').length<2`);i++)await wait(30);
+      await js(`visitRecent('design');undefined`);
+      for(let i=0;i<40 && await js(`document.querySelectorAll('.recent-tabs-row').length<3`);i++)await wait(30);
       const recentOrder = () => js(`Array.from(document.querySelectorAll('.recent-tabs-copy > span')).map(el=>el.textContent)`);
       assert.deepEqual(await recentOrder(), ['Design brief','Release notes','Atlas board']);
       assert.equal(await js(`document.querySelectorAll('.recent-tabs-row [data-captured="true"] > img').length`),1,'Recent tabs uses the cached preview');
@@ -216,11 +219,98 @@ app
       assert.deepEqual(layout.columns.map(column=>column.id), ['assistant']);
       const sharedBounds = (({id,...bounds})=>bounds)(layout.columns[0]);
       assert(menuItems.find(item=>item.label==='Panel layout').submenu.find(item=>item.id==='multiple').checked, 'Header menu checks the current mode');
-      await js(`openPage('developer');undefined`);
+      const tab = id => `.sidebar-page-columns > .pinned-panel-tabs [data-panel-id="page:${id}"]`;
+      const tabShot = async name => {
+        if(evidence) fs.writeFileSync(path.join(evidence,'tabs-'+name+'.png'),(await win.capturePage()).toPNG());
+      };
+      assert.deepEqual(await js(`Array.from(document.querySelectorAll('.pinned-panel-tabs [data-panel-id]'),el=>el.textContent)`), ['Developer','Email','Chat']);
+      const timing = await js(`(async()=>{
+        const strip = document.querySelector('.pinned-panel-tabs');
+        let moves=0;
+        const observer=new MutationObserver(records=>{for(const record of records)
+          for(const node of record.removedNodes) if(node.classList?.contains('sidebar-page-column-shell')) moves++;});
+        observer.observe(document.querySelector('.sidebar-page-columns'), {childList:true});
+        const samples=[];
+        for(let i=0;i<15;i++){
+          const id=['developer','email','assistant'][i%3];
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const button=document.querySelector('[data-panel-id="page:'+id+'"]');
+          const start=performance.now();
+          button.click();
+          await Promise.resolve();
+          const current=document.querySelector('.sidebar-page-column:not([hidden])');
+          if(current.dataset.sidebarPage!==id) throw Error('Tab did not switch on click: '+id);
+          current.getBoundingClientRect();
+          samples.push(performance.now()-start);
+        }
+        observer.disconnect();
+        return {stable:strip===document.querySelector('.pinned-panel-tabs'),moves,samples};
+      })()`);
+      console.log('Panel switch click through layout (ms)',JSON.stringify(timing));
+      assert(timing.stable && timing.moves===0,'Switching keeps the tab strip and page shells in place');
+      const pressTab = async id => {
+        const point = await js(`(()=>{const r=document.querySelector('.pinned-panel-tabs [data-panel-id="page:${id}"]').getBoundingClientRect();return {x:Math.round(r.left+9),y:Math.round(r.top+r.height/2)}})()`);
+        const before = await js('pageActivation');
+        win.webContents.sendInputEvent({type:'mouseMove',...point});
+        win.webContents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});
+        await wait(80);
+        assert.equal(await js(`document.querySelector('.sidebar-page-column:not([hidden])').dataset.sidebarPage`), id, 'Tab switches before mouse release');
+        win.webContents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
+        await wait(80);
+        assert.equal(await js('pageActivation'),before+1,'Mouse release must not activate the tab twice');
+      };
+      await pressTab('developer');
+      await pressTab('assistant');
+      await js(`document.querySelector('${tab('assistant')}').focus();undefined`);
+      await wait(100);
+      await tabShot('dark-focus');
+      await js(`document.querySelector('${tab('assistant')}').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));undefined`);
+      await wait(180);
+      assert.equal(await js('document.activeElement.dataset.panelId'),'page:developer');
+      await js(`appearance('light');setPageWidths({developer:248});undefined`);
+      await wait(150);
+      const tabBounds = () => js(`Array.from(document.querySelectorAll('.pinned-panel-tab'), tab =>
+        [tab, tab.querySelector('.pinned-panel-tab-select > span'), tab.querySelector('.pinned-panel-tab-close')].map(el => {
+          const {x,y,width,height} = el.getBoundingClientRect();
+          return {x,y,width,height};
+        }))`);
+      win.webContents.sendInputEvent({type:'mouseMove',x:2,y:4});
+      await js('document.activeElement.blur()');
+      await wait(150);
+      const restingTabs = await tabBounds();
+      const closeVisible = id => js(`getComputedStyle(document.querySelector('${tab(id)}').nextElementSibling).pointerEvents !== 'none'`);
+      assert(await closeVisible('developer'), 'Selected tab keeps its close action');
+      assert(!await closeVisible('email'), 'Background action stays quiet until hover or focus');
+      for (const [box,label,close] of restingTabs) {
+        assert(box.height<=24 && label.x+label.width<=close.x && close.x+close.width<=box.x+box.width,
+          'Compact tabs keep their label clear of the fixed close control: '+JSON.stringify([box,label,close]));
+      }
+      await tabShot('light-narrow-rest');
+      const tabPoint=await js(`(()=>{const r=document.querySelector('${tab('email')}').getBoundingClientRect();return {x:Math.round(r.x+6),y:Math.round(r.y+10)}})()`);
+      win.webContents.sendInputEvent({type:'mouseMove',...tabPoint});
+      await wait(180);
+      assert(await closeVisible('email'),'Hover reveals the background close action');
+      assert.deepStrictEqual(await tabBounds(),restingTabs,'Hover must not move any tab, label or close button');
+      await tabShot('light-narrow-hover');
+      const closeBox=restingTabs[1][2];
+      win.webContents.sendInputEvent({type:'mouseMove',x:Math.round(closeBox.x+10),y:Math.round(closeBox.y+10)});
+      await wait(150);
+      assert.deepStrictEqual(await tabBounds(),restingTabs,'Close-button hover must not move the label');
+      await tabShot('light-narrow-close');
+      await js(`document.querySelector('.pinned-panel-tabs [aria-label="Close Email"]').focus();undefined`);
+      await wait(100);
+      assert.deepStrictEqual(await tabBounds(),restingTabs,'Keyboard focus must preserve tab geometry');
+      await js(`document.querySelector('.pinned-panel-tabs [aria-label="Close Email"]').click();undefined`);
+      await wait(100);
+      assert.deepEqual((await js('metrics()')).columns.map(c=>c.id),['developer']);
+      assert.deepEqual((await js('metrics()')).pages,['developer','assistant']);
+      await js(`setPageWidths({developer:${sharedBounds.width}});openPage('email');reorderPage('email','assistant');appearance('dark');undefined`);
+      await wait(120);
+      await js(`document.querySelector('${tab('developer')}').click();undefined`);
       await wait(150);
       assert.deepEqual((await js('metrics()')).columns.map(column=>column.id), ['developer']);
       assert.deepEqual((({id,...bounds})=>bounds)((await js('metrics()')).columns[0]), sharedBounds, 'Developer uses the same single-panel dock and width as Chat');
-      await js(`openPage('email');undefined`);
+      await js(`document.querySelector('${tab('email')}').click();undefined`);
       await wait(150);
       assert.deepEqual((await js('metrics()')).columns.map(column=>column.id), ['email']);
       assert.deepEqual((({id,...bounds})=>bounds)((await js('metrics()')).columns[0]), sharedBounds, 'Email uses the same single-panel frame');

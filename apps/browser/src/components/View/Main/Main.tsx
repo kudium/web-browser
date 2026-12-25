@@ -513,7 +513,7 @@ export function Main() {
     };
   }, []);
   const [developerRequest, setDeveloperRequest] = useState(0);
-  const [terminalOpenRequest, setTerminalOpenRequest] = useState(0);
+  const [terminalOpenRequest, setTerminalOpenRequest] = useState<{ groupId: string }>();
   const [menuPaneRequest, setMenuPaneRequest] = useState<SidebarMenuRequest>();
   const toggleSidebarPane = (pane: SidebarPage) => {
     if (focusAssistantPanel(pane)) return;
@@ -782,6 +782,7 @@ export function Main() {
   });
   const selectedId = tabSelection.id;
   const setSelectedId = useCallback((id: string | undefined, spaceId: string) => {
+    setTerminalOpenRequest(undefined);
     setTabSelection(previous => previous.spaceId === spaceId && previous.id === id
       ? previous : { spaceId, id });
   }, []);
@@ -4041,7 +4042,7 @@ export function Main() {
         setAIMounted(true);
         setAIPane('developer');
         setDeveloperRequest((previous) => previous + 1);
-        setTerminalOpenRequest((previous) => previous + 1);
+        setTerminalOpenRequest({ groupId: aiGroupId(item) });
       }}
     >
       <Terminal size={13} />

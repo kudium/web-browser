@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Pin, X } from 'lucide-react';
 import { ChromeIconButton } from './ChromeIconButton';
 import { NativeContextMenu } from './NativeContextMenu';
 
@@ -73,13 +73,18 @@ export function usePanelPins() {
       }),
   };
 }
+export type PanelTab = { id: string; key: string; title: string };
 export function PinnedPanelTabs({
   choices,
   selected,
   pins,
   onSelect,
+  opened,
+  onClose,
 }: {
-  choices: Array<{ id: string; key: string; title: string }>;
+  choices: PanelTab[];
+  opened?: readonly string[];
+  onClose?: (id: string) => void;
   selected: string;
   pins: ReturnType<typeof usePanelPins>;
   onSelect: (id: string) => void;
@@ -90,6 +95,12 @@ export function PinnedPanelTabs({
     const choice = choices.find((item) => item.key === key);
     return choice ? [choice] : [];
   });
+  if (opened)
+    for (const id of opened) {
+      const choice = choices.find((item) => item.id === id);
+      if (choice && !pins.ids.includes(choice.key)) visible.push(choice);
+    }
+  const sequence = JSON.stringify(visible.map((item) => item.id));
   const selectedIndex = visible.findIndex((item) => item.id === selected);
   useEffect(() => {
     const newest = pins.ids[0];
@@ -107,103 +118,145 @@ export function PinnedPanelTabs({
     strip.current
       ?.querySelector(addedFirst ? '[data-panel-id]' : '[aria-current="page"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [selected, pins.ids, pins.keyboardFocus]);
+  }, [selected, pins.ids, pins.keyboardFocus, sequence]);
   if (!visible.length) return null;
   return (
     <div
       ref={strip}
       className="pinned-panel-tabs"
       role="navigation"
-      aria-label="Pinned panels"
+      aria-label={opened ? 'Panel tabs' : 'Pinned panels'}
     >
-      {visible.map((choice, index) => (
-        <NativeContextMenu.Root
-          key={choice.key}
-          menu={() => (
-            <NativeContextMenu.Content>
-              <NativeContextMenu.Item onSelect={() => pins.toggle(choice.key)}>
-                Unpin {choice.title}
-              </NativeContextMenu.Item>
-              <NativeContextMenu.Item
-                disabled={index === 0}
-                onSelect={() => pins.move(choice.key, visible[index - 1].key)}
-              >
-                Move left
-              </NativeContextMenu.Item>
-              <NativeContextMenu.Item
-                disabled={index === visible.length - 1}
-                onSelect={() => pins.move(choice.key, visible[index + 1].key)}
-              >
-                Move right
-              </NativeContextMenu.Item>
-            </NativeContextMenu.Content>
-          )}
-        >
-          <div
-            className="pinned-panel-tab"
-            data-selected={selected === choice.id || undefined}
+      {visible.map((choice, index) => {
+        const pinned = pins.ids.includes(choice.key);
+        const canClose = opened?.includes(choice.id) && onClose;
+        const action = canClose ? 'Close' : 'Unpin';
+        return (
+          <NativeContextMenu.Root
+            key={choice.key}
+            menu={() => (
+              <NativeContextMenu.Content>
+                <NativeContextMenu.Item
+                  onSelect={() => pins.toggle(choice.key)}
+                >
+                  {pinned ? 'Unpin' : 'Pin'} {choice.title}
+                </NativeContextMenu.Item>
+                {pinned && (
+                  <NativeContextMenu.Item
+                    disabled={index === 0}
+                    onSelect={() =>
+                      pins.move(choice.key, visible[index - 1].key)
+                    }
+                  >
+                    Move left
+                  </NativeContextMenu.Item>
+                )}
+                {pinned && (
+                  <NativeContextMenu.Item
+                    disabled={!pins.ids.includes(visible[index + 1]?.key)}
+                    onSelect={() =>
+                      pins.move(choice.key, visible[index + 1].key)
+                    }
+                  >
+                    Move right
+                  </NativeContextMenu.Item>
+                )}
+                {canClose && (
+                  <NativeContextMenu.Item onSelect={() => onClose(choice.id)}>
+                    Close {choice.title}
+                  </NativeContextMenu.Item>
+                )}
+              </NativeContextMenu.Content>
+            )}
           >
-            <button
-              className="pinned-panel-tab-select"
-              type="button"
-              data-panel-id={choice.id}
-              title={choice.title}
-              aria-current={selected === choice.id ? 'page' : undefined}
-              tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
-              onClick={() => onSelect(choice.id)}
-              onKeyDown={(event) => {
-                if (
-                  !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
-                    event.key,
-                  ) ||
-                  event.shiftKey ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                const next =
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? visible.length - 1
-                      : (index +
-                          (event.key === 'ArrowRight' ? 1 : -1) +
-                          visible.length) %
-                        visible.length;
-                const button =
-                  strip.current?.querySelectorAll<HTMLButtonElement>(
-                    '[data-panel-id]',
-                  )[next];
-                button?.focus();
-                button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                pins.keyboardFocus.current = visible[next].id;
-                onSelect(visible[next].id);
-              }}
+            <div
+              className="pinned-panel-tab"
+              data-selected={selected === choice.id || undefined}
             >
-              <span>{choice.title}</span>
-            </button>
-            <ChromeIconButton
-              icon={X}
-              label={`Unpin ${choice.title}`}
-              title={`Unpin ${choice.title}`}
-              className="workspace-row-action pinned-panel-tab-close"
-              onClick={(event) => {
-                if (
-                  event.currentTarget.parentElement?.contains(
-                    event.currentTarget.ownerDocument.activeElement,
+              <button
+                className="pinned-panel-tab-select"
+                type="button"
+                data-panel-id={choice.id}
+                title={choice.title}
+                aria-current={selected === choice.id ? 'page' : undefined}
+                tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
+                onPointerDown={(event) => {
+                  // Switch already-open pages on press. Keep touch scrolling,
+                  // secondary clicks and unopened shortcuts on their usual path.
+                  if (
+                    opened?.includes(choice.id) &&
+                    event.pointerType === 'mouse' &&
+                    event.button === 0 &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    choice.id !== selected
                   )
-                ) {
-                  pins.keyboardFocus.current =
-                    visible[index + 1]?.id || visible[index - 1]?.id || null;
-                }
-                pins.toggle(choice.key);
-              }}
-            />
-          </div>
-        </NativeContextMenu.Root>
-      ))}
+                    onSelect(choice.id);
+                }}
+                onClick={() => {
+                  if (!opened || choice.id !== selected) onSelect(choice.id);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
+                      event.key,
+                    ) ||
+                    event.shiftKey ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.altKey
+                  )
+                    return;
+                  event.preventDefault();
+                  const next =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? visible.length - 1
+                        : (index +
+                            (event.key === 'ArrowRight' ? 1 : -1) +
+                            visible.length) %
+                          visible.length;
+                  const button =
+                    strip.current?.querySelectorAll<HTMLButtonElement>(
+                      '[data-panel-id]',
+                    )[next];
+                  button?.focus();
+                  button?.scrollIntoView({
+                    block: 'nearest',
+                    inline: 'nearest',
+                  });
+                  pins.keyboardFocus.current = visible[next].id;
+                  onSelect(visible[next].id);
+                }}
+              >
+                <span>
+                  {opened && pinned && <Pin size={11} aria-hidden />}
+                  {choice.title}
+                </span>
+              </button>
+              <ChromeIconButton
+                icon={X}
+                label={`${action} ${choice.title}`}
+                title={`${action} ${choice.title}`}
+                className="workspace-row-action pinned-panel-tab-close"
+                onClick={(event) => {
+                  if (
+                    event.currentTarget.parentElement?.contains(
+                      event.currentTarget.ownerDocument.activeElement,
+                    )
+                  ) {
+                    pins.keyboardFocus.current =
+                      visible[index + 1]?.id || visible[index - 1]?.id || null;
+                  }
+                  if (canClose) onClose(choice.id);
+                  else pins.toggle(choice.key);
+                }}
+              />
+            </div>
+          </NativeContextMenu.Root>
+        );
+      })}
     </div>
   );
 }

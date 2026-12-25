@@ -668,12 +668,13 @@ return function registerScopedAI(
   let { accessMode } = composerPreferences.value;
   let taskAccessMode: AIAccessMode | undefined;
   const externalAccessReview = new MCPAccessReview();
+  const sessionAccessDetail = 'Full access lets this connection act without asking, including posting and uploading files. Protected actions still require approval. Access ends on disconnect. Change it in External AI settings.';
   const effectiveAccessMode = () => {
     const state = executionState();
     const client = state.externalClient;
     const savedClient = client && mcp?.clients().find(item => item.id === client.id);
     return aiExecutionAccessMode({ mode: accessMode, taskMode: state.taskAccessMode,
-      external: !!state.externalRun,
+      external: !!state.externalRun, trustedSession: state.sessionFullAccess,
       clientCeiling: savedClient ? savedClient.ceiling : client?.ceiling,
       relayCeiling: state.relayConnector?.ceiling });
   };
@@ -691,6 +692,7 @@ return function registerScopedAI(
       controllers.values().forEach(state => state.run?.abort());
       executionState().run?.abort();
       for (const state of [primaryExecutionState, ...controllers.values()]) {
+        state.sessionFullAccess = false;
         state.groupContextPermission.invalidate();
         if (state === executionState()) continue;
         state.authorityRevision += 1;
@@ -836,9 +838,13 @@ return function registerScopedAI(
     const scope = executionState().groupId;
     const revision = executionState().authorityRevision;
     const mode = effectiveAccessMode();
+    // Only the review inside this operation can raise its own connection's
+    // access without changing the authority revision. Settings changes abort it.
+    const grantingRun = executionState().sessionFullAccess ? undefined : executionState().externalRun;
     return withAIActionBinding(
       [hostContents, ...(contents ? [contents] : [])],
       controllers.bind(() => {
+        const currentMode = effectiveAccessMode();
         const current =
           sourceId &&
           access.tabs().find((item) => item.id === sourceId && !item.archived);
@@ -846,7 +852,8 @@ return function registerScopedAI(
           !host.isDestroyed() &&
           executionState().groupId === scope &&
           executionState().authorityRevision === revision &&
-          (effectiveAccessMode()) === mode &&
+          (currentMode === mode || (!!grantingRun && grantingRun === executionState().externalRun &&
+            executionState().sessionFullAccess && currentMode === 'full')) &&
           (!sourceId ||
             (!!current &&
               actionFingerprint(current) === identity &&
@@ -956,7 +963,8 @@ return function registerScopedAI(
     const privacyEpoch = privateReview ? personalDataRevision() : undefined;
     const controller = executionState().externalRun || executionState().run;
     // Offer Full access only where it would stop this kind of prompt and the AI's limits allow it.
-    const offerFull = aiFullAccessReviewOffered({mode, buttons:options.buttons,
+    const external = !!executionState().externalRun;
+    const offerFull = (!external || executionState().externalSessionInfo?.stateful) && aiFullAccessReviewOffered({mode, buttons:options.buttons,
       clientCeiling:executionState().externalClient?.ceiling, relayCeiling:executionState().relayConnector?.ceiling,
       tool:name, safeInteraction, privateContext:privateReview, hardFloor, scopeReview:forceScopeReview, forceReview});
     return bindAction(
@@ -973,15 +981,16 @@ return function registerScopedAI(
           const approvalDetail = reusableInteraction
             ? `${options.detail || ''}\n\nAllow ${actionClass === 'type' ? 'typing' : 'page interactions'} on ${origin || 'this website'} for this AI session. Permission, group or private-data changes require a new approval.`
             : options.detail || '';
+          const reviewDetail = offerFull ? `${approvalDetail}\n\n${external ? sessionAccessDetail : AI_FULL_ACCESS_REVIEW_DETAIL}` : approvalDetail;
           const prompt = {
             ...options,
-            detail: offerFull ? `${approvalDetail}\n\n${AI_FULL_ACCESS_REVIEW_DETAIL}` : approvalDetail,
-            ...(offerFull ? { buttons: [...options.buttons!, AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
+            detail: reviewDetail,
+            ...(offerFull ? { buttons: [...options.buttons!, external ? 'Full access for this connection' : AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
             ...(privateReview
               ? {
                   title: 'Allow AI action',
                   detail: `This chat includes private information. Allow this action only if it matches your request.\n\n${
-                    approvalDetail
+                    reviewDetail
                   }`,
                 }
               : {}),
@@ -1029,8 +1038,11 @@ return function registerScopedAI(
           )
             executionState().activeRun!.consent.remember(actionClass, origin);
           if (choseFull) {
-            useFullAccess();
-            recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: 'completed', summary: 'Full access turned on' });
+            if (external) {
+              executionState().sessionFullAccess = true;
+              notifyExternalSessions();
+            } else useFullAccess();
+            recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: 'completed', summary: external ? 'Full access for this connection' : 'Full access turned on' });
           }
           if (answer.response === 1) allowed('approved');
           return answer;
@@ -1654,7 +1666,8 @@ return function registerScopedAI(
     set workspaceApproval(value: typeof workspaceApproval) { workspaceApproval = value; },
     externalScopePending: undefined as { groupId: string | null } | undefined,
     externalScopeError: undefined as string | undefined,
-    externalSessionInfo: undefined as { clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
+    sessionFullAccess: false,
+    externalSessionInfo: undefined as { stateful: boolean; clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
     agentId: undefined as string | undefined,
     agentName: undefined as string | undefined,
   };
@@ -1673,6 +1686,7 @@ return function registerScopedAI(
     externalScopePending: undefined,
     externalScopeError: undefined,
     externalSessionInfo: undefined,
+    sessionFullAccess: false,
     activeCheckpoint: undefined,
     agentId: undefined,
     agentName: undefined,
@@ -1769,11 +1783,14 @@ return function registerScopedAI(
     return { groups: externalGroupOptions, sessions: controllers.values()
       .filter(state => !state.conversationId && !!state.agentId)
       .map(state => {
-        const requestedMode = accessMode;
+        const requestedMode = state.sessionFullAccess ? 'full' : accessMode;
         const client = state.externalSessionInfo?.client;
         const clientCeiling = clientLimits.find(item => item.id === client?.id)?.ceiling;
-        const mode = aiEffectiveAccessMode(requestedMode, clientCeiling, state.externalSessionInfo?.relayCeiling);
+        const relayCeiling = state.externalSessionInfo?.relayCeiling;
+        const mode = aiExecutionAccessMode({mode:accessMode, external:true, trustedSession:state.sessionFullAccess, clientCeiling, relayCeiling});
+        const canTrust = state.externalSessionInfo?.stateful && aiEffectiveAccessMode('full', clientCeiling, relayCeiling) === 'full';
         return { id: state.agentId!, name: state.agentName || 'External AI', groupId: state.groupId, accessMode: mode,
+        ...(state.sessionFullAccess || (canTrust && mode !== 'full') ? {sessionFullAccess:state.sessionFullAccess} : {}),
         ...(mode !== requestedMode ? {accessLimit: clientCeiling ? 'Client permission ceiling' : 'Relay permission ceiling'} : {}),
         ...(state.externalSessionInfo ? { clientId: state.externalSessionInfo.clientId, startedAt: state.externalSessionInfo.startedAt, lastUsedAt: state.externalSessionInfo.lastUsedAt, lastTool: state.externalSessionInfo.tool, tabName: state.externalSessionInfo.tabName } : {}),
         working: !!state.externalRun || state.dialogs.busy(), stopped: controllers.isStopped(state.agentId!),
@@ -1824,10 +1841,10 @@ return function registerScopedAI(
     if(id===undefined)return hookSessions.states();
     return hookSessions.control(id,action,revision);
   });
-  ipcMain.handle('ai-external-sessions', (event, request?: AIExternalSessionRequest) => {
+  ipcMain.handle('ai-external-sessions', async (event, request?: AIExternalSessionRequest) => {
     trusted(event, true);
     if (request !== undefined) {
-      if (!['scope', 'disconnect'].includes(request?.action) || typeof request.id !== 'string') throw new Error('Choose an external AI session.');
+      if (!['scope', 'disconnect', 'full-access'].includes(request?.action) || typeof request.id !== 'string') throw new Error('Choose an external AI session.');
       const state = controllers.state(request.id);
       if (!state || state.conversationId || state.agentId !== request.id) throw new Error('This external AI session has ended.');
       if (request.action === 'disconnect') {
@@ -1835,6 +1852,33 @@ return function registerScopedAI(
         if (!mcp.closeSession(request.id)) controllers.remove(request.id);
         notifyExternalSessions();
         return externalSessionsSnapshot(true);
+      }
+      if (request.action === 'full-access') {
+        const info = state.externalSessionInfo;
+        const id = request.id;
+        const canGrant = () => controllers.state(id) === state && !controllers.isStopped(id) &&
+          state.externalSessionInfo?.stateful && state.externalSessionInfo.clientId === info?.clientId &&
+          externalSessionsSnapshot().sessions.some(item => item.id === id && item.sessionFullAccess === false);
+        if (request.enabled === true) {
+          if (!canGrant()) throw new Error('Check the connection and its access limit before granting Full access.');
+          const revision = state.authorityRevision;
+          const answer = await dialog.showMessageBox(host, {
+            type: 'question', message: `Give ${requesterName({external:true, name:state.agentName})} Full access for this connection?`,
+            detail: `Connection ${id.slice(0, 8)}\n\n${sessionAccessDetail}`, buttons: ['Cancel', 'Give Full access'], defaultId: 0, cancelId: 0,
+          });
+          if (answer.response !== 1) return externalSessionsSnapshot();
+          trusted(event, true);
+          if (!canGrant() || state.authorityRevision !== revision) throw new Error('The connection changed. Review it again.');
+        }
+        state.sessionFullAccess = request.enabled === true;
+        state.groupContextPermission.invalidate();
+        hookSessions.stop(state);
+        state.actionConsent.clear();
+        state.authorityRevision++;
+        state.externalAccessReview.cancel();
+        state.externalRun?.abort();
+        notifyExternalSessions();
+        return externalSessionsSnapshot();
       }
       const next = validateExternalScope(request.groupId);
       state.externalScopeError = undefined;
@@ -2005,7 +2049,7 @@ return function registerScopedAI(
     });
   const stopOwnedWork = async (includeBuiltIn = true) => {
     hookSessions.stop();
-    [primaryExecutionState, ...controllers.values()].forEach(state => { state.groupContextPermission.reset(); state.externalScopePending = undefined; });
+    [primaryExecutionState, ...controllers.values()].forEach(state => { state.sessionFullAccess = false; state.groupContextPermission.reset(); state.externalScopePending = undefined; });
     controllers.stop();
     if (includeBuiltIn) for (const state of controllers.values()) { state.composerQueue?.pause(); state.run?.abort(); }
     releaseAIDownloads('builtin', true);
@@ -8488,6 +8532,7 @@ return function registerScopedAI(
       state.groupContextPermission.reset();
       state.externalScopePending = undefined;
       const pages = [...state.workingTabIds];
+      state.sessionFullAccess = false;
       controllers.stopSession(id, !state.conversationId);
       uploadData.release(id);
       releaseAIProjectCommands(id);
@@ -8591,6 +8636,7 @@ return function registerScopedAI(
     clientPermissionsChanged: (clientId) => {
       for (const state of controllers.values()) {
         if (state.externalSessionInfo?.client?.id === clientId) {
+          state.sessionFullAccess = false;
           state.actionConsent.clear();
           state.authorityRevision += 1;
           state.externalRun?.abort();
@@ -8646,7 +8692,10 @@ return function registerScopedAI(
           inherited: state.groupId,
           preferred: composerPreferences.value.groupId,
         });
-      state.externalSessionInfo = { clientId: context?.clientIdentity || identity, app,
+      // Only a live, server-issued session with the same credential and relay identity can retain trust.
+      const clientId = context?.clientIdentity || identity;
+      if (!context?.sessionId || state.externalSessionInfo?.clientId !== clientId) state.sessionFullAccess = false;
+      state.externalSessionInfo = { stateful: !!context?.sessionId, clientId, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
       const target = typeof args.tabId === 'string' ? args.tabId : undefined;
       const tab = target ? scopedAITabs(access.tabs(), state.groupId).find(item => item.id === target) : undefined;

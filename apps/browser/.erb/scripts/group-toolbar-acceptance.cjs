@@ -39,5 +39,70 @@ module.exports = async ({ main, evaluate, out, runtimeDir, url, dialog }) => {
   assert(await evaluate(main, `!document.querySelector('[aria-label="Stop loading"] svg.lucide-square')`), 'Loading uses X instead of a square');
   await evaluate(main, `document.querySelector('[aria-label="Stop loading"]').click();undefined`);
   await until(`!document.querySelector('[aria-label="Stop loading"]')`);
+  // In Group View the browsed group can differ from the selected page.
+  const other = { ...tabs[0], id: 'mail', sessionId: 'mail-group', sessionName: 'Mail', url: url + '/home' };
+  await evaluate(main, `window.electron.browser.preferences('update',{favoritesLayout:'groups'})`);
+  await evaluate(main, `localStorage.setItem('user_apps',JSON.stringify([...JSON.parse(localStorage.getItem('user_apps')),${JSON.stringify(other)}]));
+    localStorage.setItem('user_last_app_id','mail');
+    localStorage.setItem('kudiumbrowser-sidebar-width','420');
+    localStorage.setItem('kudiumbrowser-spaces', JSON.stringify([{id:'default',name:'Personal',color:'iris',folders:[],selectedAppId:'mail'}]));undefined`);
+  main.reload();
+  await until(`!!document.querySelector('.sidebar-app[aria-label="Mail"]')`);
+  await evaluate(main, `document.querySelector('.sidebar-app[aria-label="Mail"]').click();undefined`);
+  await until(`!!document.querySelector('[data-sidebar-tab-id="mail"]')`);
+  await evaluate(main, `document.querySelector('[data-sidebar-tab-id="mail"]').click();undefined`);
+  await until(`document.querySelector('[aria-label="Developer group"]')?.textContent.includes('Mail')`);
+  await until(`document.querySelector('.group-view-title')?.textContent==='Mail'`);
+  await evaluate(main, `document.querySelector('.sidebar-app[aria-label="Terminal fixture"]').click();undefined`);
+  await until(`document.querySelector('.group-view-title')?.textContent==='Terminal fixture'`);
+  const heading = await evaluate(main, `(()=>{const r=document.querySelector('.group-view-terminal').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+  main.webContents.sendInputEvent({ type: 'mouseMove', ...heading });
+  await wait(240);
+  for (const type of ['mouseDown','mouseUp'])
+    main.webContents.sendInputEvent({ type, button:'left', clickCount:1, ...heading });
+  await until(`document.querySelector('[aria-label="Developer group"]')?.textContent.includes('Terminal fixture') &&
+    document.querySelector('[aria-label="Project terminal"]')?.getBoundingClientRect().height>0`);
+  assert.equal(await evaluate(main, `localStorage.getItem('user_last_app_id')`), 'mail');
+  console.log('PASS: Group View opens the browsed terminal while Mail stays selected.');
+  // Restore the same Developer panel in its own native window. Resizing the
+  // workspace must preserve the document, Developer controls and loaded CSS.
+  await evaluate(main, `localStorage.setItem('kudium-assistant-window-developer',JSON.stringify({floating:true,width:440,height:640}));undefined`);
+  const created = new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => reject(Error('Developer did not float')), 8000);
+    main.webContents.once('did-create-window', child => { clearTimeout(timeout); resolve(child); });
+  });
+  main.reload();
+  const floating = await created;
+  const inspect = code => floating.webContents.executeJavaScript(code);
+  await wait(900);
+  assert(await inspect(`!!document.querySelector('[aria-label="Developer group"]')`));
+  await inspect(`window.picker=document.querySelector('[aria-label="Developer group"]');
+    window.sheet=document.querySelector('link[rel="stylesheet"]').sheet;
+    window.detached=0;
+    new MutationObserver(records=>{for(const record of records) for(const node of record.removedNodes)
+      if(node.nodeName==='LINK') window.detached++}).observe(document.head,{subtree:true,childList:true});undefined`);
+  const divider = await evaluate(main, `(()=>{
+    const el=document.querySelector('[aria-label="Resize sidebar"]'), r=el.getBoundingClientRect();
+    return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),width:el.getAttribute('aria-valuenow')};
+  })()`);
+  const drag = (type, offset) => main.webContents.sendInputEvent({
+    type, x:divider.x-offset, y:divider.y, button:'left', clickCount:1, modifiers:['leftButtonDown'],
+  });
+  drag('mouseDown',0);
+  for (let step=1;step<=12;step++) {
+    drag('mouseMove',step*8);
+    await wait(25);
+  }
+  drag('mouseUp',96);
+  await until(`document.querySelector('[aria-label="Resize sidebar"]').getAttribute('aria-valuenow')!=='${divider.width}'`);
+  for (let step=0; step<12; step++) {
+    main.setContentSize(1260-step*24,800-step*6);
+    await wait(35);
+  }
+  assert(await inspect(`window.sheet && window.sheet===document.querySelector('link[rel="stylesheet"]').sheet &&
+    window.picker===document.querySelector('[aria-label="Developer group"]') && window.detached===0`));
+  fs.writeFileSync(path.join(out,'developer-floating-resize.png'),(await floating.capturePage()).toPNG());
+  console.log('PASS: Floating Developer kept its loaded stylesheet and controls through a Space sidebar drag and 12 native resizes.');
+  floating.close();
   console.log('PASS: native website header color propagation, narrow group hover actions, terminal order, real click and built-in group terminal. Evidence: ' + out);
 };

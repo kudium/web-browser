@@ -28,8 +28,12 @@ Switching pages in single-panel mode changes visibility while the shared
 host retains the open pages. Keep visited React content mounted across picker
 changes too. Use visibility to pause expensive or interactive work. Devices
 uses the retained page list and floating host state to distinguish switching
-from closing. Switching suspends previews and AI access. Closing the host
-releases the connections.
+from closing. Switching suspends previews and AI access. Closing the Devices tab or the host releases the connections.
+
+Developer keeps the current linked project snapshot while its editor is
+mounted. Hiding the panel pauses the project subscription. Showing it again
+refreshes the link and discards the previous editor if the folder changed.
+The main process still validates each file operation.
 
 The Panels picker uses one searchable list. Page hooks are filtered against
 the focused, unlocked website and matched to existing output by tab and
@@ -1107,12 +1111,21 @@ KUDIUM_HOOK_PANEL_HEIGHT_EVIDENCE to retain light/dark captures at 760/360px.
 ## Pinned panel pages
 
 Pin available pages with the quiet Pin control in the existing Active picker.
-Pinned pages use one horizontally scrolling navigation row beneath the shared
-header. Tabs sit in one compact segmented strip, with a subtle selected surface,
-full-title tooltips and long labels truncated only above 220px. Newly pinned pages appear first and scroll into view. Each tab reveals an overlay Unpin control
-on hover or keyboard focus without changing its width or opening the page.
+In Single panel mode, `SidebarPageTabs` combines the open pages and saved pins
+in one horizontal strip above the active header. Keep the strip mounted in the
+shared dock. Switch open pages on primary mouse press and leave hidden columns
+attached in place. Touch and keyboard activation use the normal button path.
+Use the open page list for
+built-in and independent native pages. Devices, Autofill, Recent tabs and
+page hooks share one host and report their selection through the existing picker.
+Pinned tabs appear first and only once. Close removes the open page and keeps
+its pin. Right-click a tab to pin or unpin it. Multiple panels and floating
+feature windows keep their own pin strip beneath the picker.
+
+Tabs sit in one compact segmented strip, with a subtle selected surface,
+full-title tooltips and long labels truncated only above 220px. Newly pinned pages appear first and scroll into view. The 24 px single-panel tabs reserve a fixed 20 px action slot. The active tab keeps its Close control visible. Other tabs reveal Close or Unpin on hover or keyboard focus. Labels and controls stay in place throughout.
 Group targeting stays in that header. Left/Right, Home and End move
-between pins, with visible keyboard focus. Right-click or Shift+F10 offers Unpin
+between tabs, with visible keyboard focus. Right-click or Shift+F10 offers Unpin
 and Move left/right through the shared lazy native menu. No work runs when a
 menu opens. Pinning does not activate a panel or load its values.
 

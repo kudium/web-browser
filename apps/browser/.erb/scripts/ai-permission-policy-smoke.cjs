@@ -40,7 +40,7 @@ const build = require('esbuild').build({
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:()=>ipcRenderer.invoke('ai-external-sessions')});`,
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:r=>ipcRenderer.invoke('ai-external-sessions',r)});`,
 );
 let host, view, dispose;
 const clients = [];
@@ -104,9 +104,12 @@ const clients = [];
     contents: (id) => (id === tab.id ? view.webContents : undefined),
   });
   const reviews = [];
+  let trustConnection = false;
   let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
+    if (trustConnection && options.buttons?.[2] === 'Full access for this connection')
+      return { response: 2, checkboxChecked: false };
     if (holdActionReview && options.message.startsWith('Allow Limited Muse to type')) {
       return new Promise((resolve,reject) => {
         options.signal.addEventListener('abort', () => reject(options.signal.reason), {once:true});
@@ -326,6 +329,28 @@ const clients = [];
   assert.equal(stageAccess.groupContextPolicy,'always-allow');
   assert.equal(reviews.length,0,'Full access on a continuing connection adds no typing, click or run prompts');
   assert.equal(await view.webContents.executeJavaScript('document.querySelector(\'input[type="text"]\').value'),'viddy.ns.cloudflare.com');
+  await evaluate("test.permissions('standard')");
+  const first = await connect(configuration.headers);
+  const second = await connect(configuration.headers);
+  trustConnection = true;
+  await click(first);
+  trustConnection = false;
+  assert.equal((await call(first,'get_access')).effectiveMode, 'full');
+  assert.equal((await call(second,'get_access')).effectiveMode, 'standard');
+  assert.equal((await evaluate('test.permissions()')).mode, 'standard');
+  const granted = (await evaluate('test.sessions()')).sessions.filter(s=>s.sessionFullAccess);
+  assert.equal(granted.length,1);
+  const changeTrust = enabled => evaluate(`test.sessions(${JSON.stringify({action:'full-access',id:granted[0].id,enabled})})`);
+  reviews.length = 0;
+  await click(first);
+  assert.equal(reviews.length,0);
+  await changeTrust(false);
+  await click(first);
+  assert.equal(reviews.length,1,'Revoking connection access brings reviews back');
+  await changeTrust(true);
+  assert.equal((await call(first,'get_access')).effectiveMode,'full');
+  assert.equal((await call(second,'get_access')).effectiveMode,'standard');
+  console.log('PASS connection-only Full access, isolated same-name clients and settings revocation');
   console.log(
     'PASS shared permission policy: Full private-context clicks/navigation/uploads, no-op access requests, capped-client display and escalation denial, concrete-only Standard upload review, Standard repeated-action reuse and session/permission isolation, stale review cancellation, continuing Full-access nameserver typing without prompts, persisted mode.',
   );

@@ -37,6 +37,7 @@ import type {
 /** Keep every host keyed and mounted while arranging open pages in opening order. */
 export function SidebarPageColumns({
   pages,
+  tabs,
   children,
   selectedPage,
   activation,
@@ -59,6 +60,7 @@ export function SidebarPageColumns({
   onDraggingChange,
 }: {
   pages?: readonly SidebarPage[];
+  tabs?: ReactNode;
   selectedPage?: SidebarPage;
   activation?: number;
   children: ReactNode;
@@ -129,6 +131,10 @@ export function SidebarPageColumns({
     top: topTarget,
     bottom: bottomTarget,
   };
+  // A single dock has one tab strip. Keep it outside the individual page
+  // portals so switching pages preserves pointer targets, focus and scroll.
+  const tabTarget = layoutMode === 'single' && pages?.length
+    ? targets[position(pages[0])] : undefined;
   const displayWidths: SidebarPageWidths = { ...widths };
   for (const dock of PANEL_DOCK_POSITIONS) {
     const group = pages?.filter((page) => position(page) === dock) || [];
@@ -151,6 +157,9 @@ export function SidebarPageColumns({
           ),
     );
   }
+  const scrollPages = layoutMode === 'multiple' ? pages : undefined;
+  const scrollPage = scrollPages && selectedPage;
+  const scrollActivation = scrollPages && activation;
   useLayoutEffect(() => {
     const dockTargets = {
       right: root.current,
@@ -160,9 +169,9 @@ export function SidebarPageColumns({
     };
     const keepSelectedVisible = () => {
       const page =
-        selectedPage && pages?.includes(selectedPage)
-          ? selectedPage
-          : pages?.at(-1);
+        scrollPage && scrollPages?.includes(scrollPage)
+          ? scrollPage
+          : scrollPages?.at(-1);
       if (!page) return;
       const group = dockTargets[position(page)] || root.current;
       const scroller = group?.parentElement;
@@ -204,9 +213,9 @@ export function SidebarPageColumns({
     scrollers.forEach((scroller) => observer.observe(scroller!));
     return () => observer.disconnect();
   }, [
-    pages,
-    selectedPage,
-    activation,
+    scrollPages,
+    scrollPage,
+    scrollActivation,
     dockPosition,
     pageDocks,
     bottomTarget,
@@ -228,6 +237,7 @@ export function SidebarPageColumns({
   });
   return (
     <div className="sidebar-page-columns" ref={setRoot}>
+      {tabs && tabTarget && createPortal(tabs, tabTarget)}
       {dragging && dropHost && (
         <PanelDropLayer
           page={dragging}
@@ -321,7 +331,7 @@ export function SidebarPageColumns({
           <RetainedColumn
             key={id}
             page={id}
-            sequence={groupPages.join(' ')}
+            sequence={layoutMode === 'single' ? '' : groupPages.join(' ')}
             target={groupTarget || rightTarget}
             fallback={root}
             width={width}
@@ -451,7 +461,9 @@ function RetainedColumn({
         : null;
     const area = target || fallback.current;
     if (!area) return;
-    container.dataset.columnPage = page;
+    if (container.dataset.columnPage !== page) container.dataset.columnPage = page;
+    // Only multi-column ordering requires moving already attached shells.
+    if (!sequence && container.parentElement === area) return;
     const group = sequence.split(' ');
     const index = group.indexOf(page);
     const previous =

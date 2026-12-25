@@ -22,6 +22,104 @@ export function focusSidebarPanel(panel: string) {
   return true;
 }
 
+// Keep loaded stylesheets attached. Replacing a link, even with the same URL,
+// leaves the detached window unstyled until Chromium loads it again.
+function mirrorPanelAppearance(
+  target: Document,
+  source: Element | null,
+  theme: HTMLElement,
+) {
+  const copies = new Map<Element, Element>();
+  const syncAttribute = (
+    element: Element,
+    name: string,
+    value: string | null,
+  ) => {
+    if (element.getAttribute(name) === value) return;
+    if (value === null) element.removeAttribute(name);
+    else element.setAttribute(name, value);
+  };
+  const syncAttributes = (from: Element, to: Element) => {
+    for (const name of to.getAttributeNames()) {
+      if (!from.hasAttribute(name)) to.removeAttribute(name);
+    }
+    for (const name of from.getAttributeNames()) {
+      let value = from.getAttribute(name);
+      if (name === 'href' && from instanceof HTMLLinkElement) value = from.href;
+      if (name === 'class' && to === theme)
+        value += ' assistant-floating-theme';
+      syncAttribute(to, name, value);
+    }
+  };
+  const syncSheets = () => {
+    const sheets = document.head.querySelectorAll(
+      'style,link[rel="stylesheet"]',
+    );
+    const current = new Set(sheets);
+    for (const [node, copy] of copies) {
+      if (!current.has(node)) {
+        copy.remove();
+        copies.delete(node);
+      }
+    }
+    let previous: Element | undefined;
+    for (const node of sheets) {
+      let copy = copies.get(node);
+      if (!copy) {
+        copy = target.createElement(node.localName);
+        copies.set(node, copy);
+      }
+      syncAttributes(node, copy);
+      if (node.localName === 'style' && copy.textContent !== node.textContent)
+        copy.textContent = node.textContent;
+      if (
+        copy.parentNode !== target.head ||
+        (previous && previous.nextElementSibling !== copy)
+      )
+        target.head.insertBefore(
+          copy,
+          previous ? previous.nextSibling : target.head.firstChild,
+        );
+      previous = copy;
+    }
+  };
+  const rootAttributes = [
+    'data-platform',
+    'data-chrome-glass',
+    'data-assistant-glass',
+    'style',
+  ];
+  const syncTheme = () => {
+    for (const name of rootAttributes)
+      syncAttribute(
+        target.documentElement,
+        name,
+        document.documentElement.getAttribute(name),
+      );
+    if (source) syncAttributes(source, theme);
+    if (!theme.classList.contains('assistant-floating-theme'))
+      theme.classList.add('assistant-floating-theme');
+  };
+  syncSheets();
+  syncTheme();
+  const sheets = new MutationObserver(syncSheets);
+  sheets.observe(document.head, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+  });
+  const appearance = new MutationObserver(syncTheme);
+  appearance.observe(document.documentElement, {
+    attributeFilter: rootAttributes,
+  });
+  if (source) appearance.observe(source, { attributes: true });
+  return () => {
+    sheets.disconnect();
+    appearance.disconnect();
+  };
+}
+
 /** Adopt a stable portal container so editors and streams never remount. */
 export function SidebarPanelHost({
   id: panel,
@@ -102,48 +200,13 @@ export function SidebarPanelHost({
     setError('');
     setVisited(true);
     child.document.title = `${title} — Kudium Browser`;
-    const styles = child.document.createElement('div');
-    child.document.head.appendChild(styles);
     const theme = child.document.createElement('div');
     child.document.body.appendChild(theme);
-    const sync = () => {
-      styles.replaceChildren(
-        ...Array.from(
-          document.head.querySelectorAll('style,link[rel="stylesheet"]'),
-        ).map((node) => {
-          const copy = node.cloneNode(true) as HTMLElement;
-          if (node instanceof HTMLLinkElement)
-            copy.setAttribute('href', node.href);
-          return copy;
-        }),
-      );
-      const root = child.document.documentElement;
-      root.dataset.platform = document.documentElement.dataset.platform;
-      root.dataset.chromeGlass = document.documentElement.dataset.chromeGlass;
-      root.dataset.assistantGlass =
-        document.documentElement.dataset.assistantGlass;
-      root.style.cssText = document.documentElement.style.cssText;
-      const source = dock.current?.closest('.radix-themes');
-      if (source) {
-        Array.from(theme.attributes).forEach((attr) =>
-          theme.removeAttribute(attr.name),
-        );
-        Array.from(source.attributes).forEach((attr) =>
-          theme.setAttribute(attr.name, attr.value),
-        );
-      }
-      theme.classList.add('assistant-floating-theme');
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.head, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-    observer.observe(document.documentElement, { attributes: true });
-    const source = dock.current?.closest('.radix-themes');
-    if (source) observer.observe(source, { attributes: true });
+    const stopAppearance = mirrorPanelAppearance(
+      child.document,
+      dock.current?.closest('.radix-themes') ?? null,
+      theme,
+    );
     theme.appendChild(container);
     setPanelDocument(child.document);
     const stopFocusModality = installFocusModality(child.document);
@@ -179,7 +242,7 @@ export function SidebarPanelHost({
       finished = true;
       save(shuttingDown.current);
       clearInterval(timer);
-      observer.disconnect();
+      stopAppearance();
       stopFocusModality();
       windows.delete(panel);
       dock.current?.appendChild(container);
@@ -258,7 +321,7 @@ export function SidebarPanelHost({
               <AssistantPanelVisibilityContext.Provider
                 value={floating || (active && visible)}
               >
-                {visited && children}
+                {(active || visited) && children}
               </AssistantPanelVisibilityContext.Provider>
             </AssistantPanelWindowContext.Provider>
             <div className="ai-overlay-layer" ref={setOverlay} />

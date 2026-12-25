@@ -44,7 +44,7 @@ import { FolderOpen } from 'lucide-react';
 
 export function DeveloperSidebar({
   active: requestedActive,
-  openTerminalRequest = 0,
+  openTerminalRequest,
   focusedTabId,
   onFocusTab,
   onTabContextMenu,
@@ -52,7 +52,7 @@ export function DeveloperSidebar({
   onManageGroup,
 }: {
   active: boolean;
-  openTerminalRequest?: number;
+  openTerminalRequest?: { groupId: string };
   focusedTabId?: string;
   onFocusTab?: (id: string) => void;
   onTabContextMenu?: (id: string) => void;
@@ -93,7 +93,9 @@ export function DeveloperSidebar({
   const focused = appList.find(
     (tab) => tab.id === (focusedTabId ?? ScreenManager.getLastAppId()),
   );
-  const selectedGroup = focused ? aiGroupId(focused) : selected;
+  // Group View can browse another group without selecting a browser tab.
+  // Resolve the shortcut through the same unlocked options as the picker.
+  const selectedGroup = openTerminalRequest?.groupId ?? (focused ? aiGroupId(focused) : selected);
   const source = options.find((option) => option.id === selectedGroup)?.group;
   const [views, setViews] = useState(readDeveloperViews);
   const [railHost, setRailHost] = useState<HTMLElement | null>(null);
@@ -216,7 +218,7 @@ export function DeveloperSidebar({
     count: 0,
   });
   const [terminalReset, setTerminalReset] = useState(0);
-  const handledTerminalRequest = useRef(0);
+  const handledTerminalRequest = useRef<typeof openTerminalRequest>(undefined);
   useEffect(() => {
     if (
       !active ||

@@ -56,7 +56,7 @@ it('opens the focused group terminal when requested from the sidebar shortcut', 
   pages.mockResolvedValue([]);
   render(
     <Theme>
-      <DeveloperSidebar active focusedTabId="home" openTerminalRequest={1} />
+      <DeveloperSidebar active focusedTabId="home" openTerminalRequest={{ groupId: JSON.stringify(['work', 'default']) }} />
     </Theme>
   );
   await waitFor(() =>
@@ -65,6 +65,35 @@ it('opens the focused group terminal when requested from the sidebar shortcut', 
       expect.objectContaining({ action: 'show' })
     )
   );
+});
+it('targets the browsed group without navigating the active page or falling back to its terminal', async () => {
+  pages.mockResolvedValue([]);
+  const onFocusTab = jest.fn();
+  const groupId = JSON.stringify(['services', 'default']);
+  mockTabs.push({ ...mockTabs[0], id: 'docs', sessionId: 'services', sessionName: 'Services' });
+  const contentFor = (request?: { groupId: string }) => (
+    <Theme>
+      <DeveloperSidebar active focusedTabId="home" onFocusTab={onFocusTab} openTerminalRequest={request} />
+    </Theme>
+  );
+  try {
+    const { rerender } = render(contentFor({ groupId: 'missing' }));
+    const terminal = window.electron.siteDeveloper.terminal as jest.Mock;
+    const shown = () => terminal.mock.calls.filter(([, action]) => action.action === 'show').map(([group]) => group);
+    expect(shown()).toEqual([]);
+    const request = { groupId };
+    rerender(contentFor(request));
+    await waitFor(() => expect(shown()).toEqual([groupId]));
+    rerender(contentFor(request));
+    expect(shown()).toEqual([groupId]);
+    expect(onFocusTab).not.toHaveBeenCalled();
+    rerender(contentFor({ groupId }));
+    await waitFor(() => expect(shown()).toEqual([groupId, groupId]));
+    rerender(contentFor());
+    expect(screen.getByRole('button', { name: 'Developer group' }).textContent).toContain('Work');
+  } finally {
+    mockTabs.pop();
+  }
 });
 beforeEach(() => {
   jest.clearAllMocks();
