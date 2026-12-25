@@ -27,7 +27,7 @@ it('shows compact folder groups as bounded icon stacks while preserving their cu
   const tabs=[item,{...item,id:'two',icon:'inbox'}, {...item,id:'three',icon:'calendar'}, {...item,id:'four',icon:'fourth'}];
   const view=render(<GroupIcon item={item} tabs={tabs} compact expanded />);
   const stack=view.container.querySelector('.compact-group-stack.group-icons');
-  expect(stack).not.toBeNull();expect(stack?.children).toHaveLength(3);
+  expect(stack).not.toBeNull();expect(stack?.children).toHaveLength(4);
   view.rerender(<GroupIcon item={{...item,sessionIconEmoji:'💼'}} tabs={tabs} compact />);
   expect(view.container.querySelector('.compact-group-stack')?.textContent).toBe('💼');
   view.rerender(<GroupIcon item={item} tabs={tabs} expanded />);
@@ -40,7 +40,9 @@ it('uses up to four distinct sidebar icons and respects a custom group icon', ()
   const tabs = ['docs', 'docs', 'mail', 'chat', 'calendar', 'code'].map((icon, index) => ({
     ...item, id: String(index), icon,
   }));
-  const view = render(<GroupIcon item={item} tabs={tabs} sidebarStack />);
+  const view = render(<GroupIcon item={item} tabs={tabs} />);
+  expect(view.container.querySelector('.group-icons')?.textContent).toBe('docsmailchatcalendar');
+  view.rerender(<GroupIcon item={item} tabs={tabs} sidebarStack />);
   expect(view.container.querySelector('.sidebar-stack')?.textContent).toBe('docsmailchatcalendar');
   view.rerender(<GroupIcon item={item} tabs={tabs} sidebarStack compact />);
   expect(view.container.querySelector('.sidebar-stack')?.children).toHaveLength(4);

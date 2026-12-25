@@ -46,6 +46,7 @@ import {
   WebContentsView,
   webContents,
   RestoreOptions,
+  screen,
   session as electronSession,
 } from 'electron';
 import {
@@ -270,7 +271,7 @@ export function registerElectronBrowser(
       dismissAppToast(`website-fullscreen-${owner.id}`);
     }
     activityLayoutChanges.emit('change');
-  });
+  }, screen);
   fullscreen.watch(window);
   const websiteTabs = new Map<
     string,

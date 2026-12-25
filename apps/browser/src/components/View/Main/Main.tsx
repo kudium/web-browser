@@ -177,7 +177,10 @@ import { HookEditingBar } from '../../UI/HookEditingBar';
 import { ChromeIconButton } from '../../UI/ChromeIconButton';
 import { sidebarShortcutPages, contextualShortcutActions, triggerShortcutControl, subscribeFeatureShortcuts } from '../../../browser/featureShortcuts';
 import { requestFocusedDeveloperFind } from '../../../utils/developerFind';
-import type { ShortcutAction } from '../../../browser/shortcuts';
+import { groupDigits, groupLetters, groupSlotAction, groupSlots, isGroupShortcut, type GroupShortcut, type ShortcutAction } from '../../../browser/shortcuts';
+import { useGroupSlots } from '../../../utils/hooks/useGroupSlots';
+import { getShortcutBindings } from '../../../utils/hooks/useShortcutBinding';
+import { ShortcutHint, shortcutPresentation } from '../../UI/ShortcutHint';
 import { resetShortcutHints } from '../../../utils/shortcutHints';
 import { AIWorkingTabsBadge, type AIWorkingTab } from '../../UI/AIWorkingTabsBadge';
 import { activeAIByTab, updateAIActivities, type AIActivity } from '../../../browser/aiActivities';
@@ -237,6 +240,7 @@ import { SpaceTitleButton } from '../../UI/SpaceTitleButton';
 import { favoriteMarkers } from '../../../utils/favoriteMarkers';
 import { SpaceHeading } from '../../UI/SpaceHeading';
 import { FavoritesLayout } from '../../UI/FavoritesLayout';
+import { GroupTabFilter } from '../../UI/GroupTabFilter';
 import { SpaceSearchResults } from '../../UI/SpaceSearchResults';
 import { SpaceSearchModes, savedSpaceSearchMode, saveSpaceSearchMode } from '../../UI/SpaceSearchModes';
 import {
@@ -1283,6 +1287,11 @@ export function Main() {
         current && !(current === 'favorites' && selected?.tabFavorite)) chooseSection();
     lastPage.current = { space: active.id, id: selected?.id };
   }, [active.id, selected?.id]);
+  const groupKeys = useGroupSlots(
+    active.id, tabGroups, active.folders,
+    showUnpinnedGroups || windowWorkspace.state()?.kind === 'temporary',
+    !!windowWorkspace.state()?.private || windowWorkspace.state()?.kind === 'temporary',
+  );
   const scopedGroups = resolvedScope.groups;
   const scopedCollections = resolvedScope.collections;
   const scopeSummary = useMemo(() => {
@@ -1349,6 +1358,11 @@ export function Main() {
         })),
     [appList, active.id, scopeActive, resolvedScope, states, groupAccess],
   );
+  const [columnQuery, setColumnQuery] = useState('');
+  useLayoutEffect(() => { setColumnQuery(''); }, [active.id, groupView]);
+  const filteringColumn = groupView && !!columnQuery.trim();
+  const filteringTree = filteringGroups || filteringColumn;
+  const treeQuery = groupView ? columnQuery : groupSearchValue;
   const filteredGroups = useMemo(
     () =>
       filterSpaceGroups(
@@ -1361,7 +1375,7 @@ export function Main() {
             ]
           : scopedGroups).filter(group => !groupSearchGroupId || groupKey(group) === groupSearchGroupId),
         active.folders,
-        groupSearchValue || '',
+        treeQuery || '',
         groupSearchGroupId ? scopedSearchTabs : []
       ),
     [
@@ -1369,7 +1383,7 @@ export function Main() {
       scopeActive,
       active.folders,
       active.id,
-      groupSearchValue,
+      treeQuery,
       groupSearchGroupId,
       filteringGroups,
       favorites,
@@ -2289,12 +2303,68 @@ export function Main() {
   );
 
   useEffect(() => { resetShortcutHints(document); }, [active.id, selected?.id]);
-  const featureShortcutHandlers = useRef({ toggleSidebarPane, applySpaceMenuChoice });
-  featureShortcutHandlers.current = { toggleSidebarPane, applySpaceMenuChoice };
+  const navigateGroup = (action: GroupShortcut) => {
+    const quick = action === 'show-quick-tabs';
+    const favoritesList = action === 'show-favorites';
+    const browse = spaceLayout.layout === 'groups';
+    let target: IApp | undefined;
+    if (!quick && !favoritesList) {
+      if (action === 'next-group' || action === 'previous-group') {
+        const current = browse && sidebarGroupId ? sidebarGroupId : selected && groupKey(selected);
+        const available = groupKeys.ordered.filter(item =>
+          !lockedGroup(item) && (!scopeActive || resolvedScope.included.has(groupKey(item))));
+        const index = available.findIndex(item => groupKey(item) === current);
+        const next = action === 'next-group' ? index + 1 : index < 0 ? -1 : index - 1;
+        target = available.at(next === available.length ? 0 : next);
+      } else {
+        const n = groupSlots.find(slot => groupSlotAction(slot) === action);
+        if (n) target = groupKeys.slots.get(n);
+      }
+      if (!target || lockedGroup(target)) {
+        setMoveMessage(target ? 'Unlock this group before switching to it.' : 'No group assigned to this shortcut.');
+        return;
+      }
+    }
+    closePreview();
+    setRevealRequest(undefined);
+    setGroupSearch({ spaceId: active.id, value: null });
+    setColumnQuery('');
+    if (scopeActive && (!target || !resolvedScope.included.has(groupKey(target)))) changeScope(EMPTY_SPACE_SCOPE);
+    if (target?.folderId) {
+      const folderId = target.folderId;
+      setCollapsedFolders(previous => previous.includes(folderId) ? previous.filter(id => id !== folderId) : previous);
+    }
+    if (target && (!browse || (scopeActive && resolvedScope.included.has(groupKey(target))))) {
+      selectGroup(target);
+      return;
+    }
+    setCompact(false);
+    setDownloadsOpen(false);
+    if (browse) {
+      chooseSection(target ? { groupId: groupKey(target) } : quick ? 'quick' : 'favorites');
+    }
+    browser.command({ id: '', action: 'focus-chrome' });
+    const selector = target
+      ? `.favorites-column [data-sidebar-group-id="${CSS.escape(groupKey(target))}"]`
+      : browse ? `.group-view-system [title="${quick ? 'Quick Tabs' : 'Favorites'}"]`
+      : quick ? '.quick-tabs-heading' : '.favorites-grid [data-favorite-key]';
+    requestAnimationFrame(() => {
+      if (SpaceManager.activeId() !== active.id) return;
+      const button = document.querySelector<HTMLElement>(selector);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: 'nearest' });
+    });
+  };
+  const featureShortcutHandlers = useRef({ toggleSidebarPane, applySpaceMenuChoice, navigateGroup });
+  featureShortcutHandlers.current = { toggleSidebarPane, applySpaceMenuChoice, navigateGroup };
   useEffect(
     () =>
       subscribeFeatureShortcuts((action, sourceDocument) => {
         if (action === 'shortcut-hints-start' || action === 'shortcut-hints-end') return;
+        if (isGroupShortcut(action)) {
+          featureShortcutHandlers.current.navigateGroup(action);
+          return;
+        }
         if (action === 'space-search') {
           setCompact(false);
           activateSidebarPage(active.id);
@@ -3558,12 +3628,50 @@ export function Main() {
     }
     finishDrag();
   };
+  const groupSlotMenu = (item: IApp) => {
+    const id = groupKey(item);
+    const assign = (slot?: typeof groupSlots[number]) => {
+      if (SpaceManager.activeId() !== active.id) return;
+      try { groupKeys.assign(id, slot); }
+      catch { setMoveMessage('Could not save the group shortcut.'); }
+    };
+    const renderSlot = (slot: typeof groupSlots[number]) => {
+      const owner = groupKeys.slots.get(slot);
+      const pinned = groupKeys.assignments[slot] === id;
+      const binding = shortcutPresentation(getShortcutBindings()[groupSlotAction(slot)]?.[0]);
+      const name = owner && (lockedGroup(owner) ? 'Locked group' : owner.sessionName || owner.name);
+      return (
+        <ContextMenu.Item key={slot} disabled={pinned}
+          sublabel={binding?.label || 'Set keys in Keyboard Shortcuts'}
+          onSelect={() => assign(slot)}>
+          {`${slot}  ${pinned ? 'Assigned here' : owner && groupKey(owner) === id ? 'Pin current shortcut' : name || 'Available'}`}
+        </ContextMenu.Item>
+      );
+    };
+    return (
+      <ContextMenu.Sub>
+        <ContextMenu.SubTrigger>Group shortcut</ContextMenu.SubTrigger>
+        <ContextMenu.SubContent>
+          {groupDigits.map(renderSlot)}
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger>Letters</ContextMenu.SubTrigger>
+            <ContextMenu.SubContent>{groupLetters.map(renderSlot)}</ContextMenu.SubContent>
+          </ContextMenu.Sub>
+          <ContextMenu.Separator />
+          <ContextMenu.Item disabled={!Object.values(groupKeys.assignments).includes(id)} onSelect={() => assign()}>
+            Use sidebar order
+          </ContextMenu.Item>
+        </ContextMenu.SubContent>
+      </ContextMenu.Sub>
+    );
+  };
   const renderGroupMenu = (item: IApp) => {
     const locked = lockedGroup(item);
     const protectedGroup = groupAccess.protected.includes(groupKey(item));
     return (
       <ContextMenu.Content>
         <ContextMenu.Label>{item.sessionName || item.name}</ContextMenu.Label>
+        {!locked && !item.favorite && (item.spaceId || 'default') === active.id && groupSlotMenu(item)}
         {!item.favorite && (item.spaceId || 'default') === active.id && <ContextMenu.Item onSelect={() => focusGroup(item)}>Focus group</ContextMenu.Item>}
         {!locked && (
           <ContextMenu.Item
@@ -3929,99 +4037,127 @@ export function Main() {
       setMoveMessage(String(error));
     }
   };
-  const renderQuickTabs = () => (
-    <section className="quick-tabs" aria-label="Quick tabs" data-empty={!quickTabs.length || undefined}>
-      <div className="quick-tabs-heading-row">
+  const searchableTabText = (tab: IApp) => [
+    tab.customName, tab.name, states[tab.id]?.title, states[tab.id]?.url || tab.url,
+  ].join(' ');
+  const setLinksCollapsed = (id: string, collapsed: boolean) => {
+    const current = AppManager.getBy('id', id);
+    if (current && !current.archived) AppManager.update('id', id, { ...current, tabLinksCollapsed: collapsed });
+  };
+  const renderQuickTab = ({ tab }: TabBranch) => {
+    const title = tab.customName || states[tab.id]?.title || tab.name;
+    return (
+      <div
+        key={tab.id}
+        className={`sidebar-group-tab ${selected?.id === tab.id ? 'active' : ''}`}
+        data-shown={shownBeside.has(tab.id) || undefined}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          showTabContextMenu(tab.id, false, 'folder');
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            event.stopPropagation();
+            showTabContextMenu(tab.id, false, 'folder');
+          }
+        }}
+      >
+        <div
+          className="sidebar-group-tab-select"
+          data-sidebar-tab-id={tab.id}
+          title={[title, aiHoverLabel(tab), states[tab.id]?.url || tab.url].filter(Boolean).join('\n')}
+          role="button"
+          tabIndex={0}
+          aria-current={selected?.id === tab.id ? 'page' : undefined}
+          onClick={() => {
+            closePreview();
+            select(tab);
+          }}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              closePreview();
+              select(tab);
+            }
+          }}
+        >
+          <TabIcon tab={tab} activity={tabActivity(tab)} />
+          <span>{sidebarLabel(title)}</span>
+        </div>
+        <KeepInGroupPicker
+          title={title}
+          groups={keepDestinations}
+          onKeep={(group) => keepQuickTab(tab, group)}
+        />
         <button
           type="button"
-          className="quick-tabs-heading"
-          aria-label="New quick tab"
-          title="New quick tab · Closes when unused"
-          onClick={openQuickTab}
+          className="sidebar-group-tab-close"
+          aria-label={`Close ${title}`}
+          title="Close"
+          onClick={(event) => {
+            event.stopPropagation();
+            closePageTab(tab);
+          }}
         >
-          <span>{groupView && !quickTabs.length ? 'New quick tab' : 'Quick tabs'}</span>
-          <span className="quick-tabs-add-icon" aria-hidden="true">
-            <Plus size={14} />
-          </span>
+          <X size={13} />
         </button>
-        {quickTabs.length > 0 && (
-          <button
-            type="button"
-            className="quick-tabs-clear"
-            aria-label="Close all quick tabs"
-            title="Close all quick tabs"
-            onClick={closeAllQuickTabs}
-          >
-            <BrushCleaning size={14} />
-          </button>
-        )}
       </div>
-      {quickTabs.length > 0 && (
-        <div className="sidebar-group-tabs quick-tabs-list">
-          {quickTabs.map((tab) => {
-            const title = tab.customName || states[tab.id]?.title || tab.name;
-            return (
-              <div
-                key={tab.id}
-                className={`sidebar-group-tab ${selected?.id === tab.id ? 'active' : ''}`}
-                data-shown={shownBeside.has(tab.id) || undefined}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  showTabContextMenu(tab.id, false, 'folder');
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    showTabContextMenu(tab.id, false, 'folder');
-                  }
-                }}
+    );
+  };
+  const quickTabList = (visible: IApp[], filtering = false) => visible.length > 0 && (
+    <div className="sidebar-group-tabs quick-tabs-list">
+      {folderTabBranches(visible, nestedLinkTabs && !filtering).map(branch => (
+        <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderQuickTab}
+          activeTabId={selected?.id} color={states[branch.tab.id]?.themeColor}
+          onCollapsedChange={setLinksCollapsed} />
+      ))}
+    </div>
+  );
+  const renderQuickTabs = () => (
+    <section className="quick-tabs" aria-label="Quick tabs" data-empty={!quickTabs.length || undefined}>
+      {groupView ? (
+        <GroupTabFilter kind="quick tabs" title="Quick tabs" items={quickTabs}
+          searchableText={searchableTabText} reveal={!!revealRequest} onAdd={openQuickTab}
+          actions={quickTabs.length > 0 && (
+            <button type="button" className="chrome-icon-button" aria-label="Close all quick tabs"
+              title="Close all quick tabs" onClick={closeAllQuickTabs}>
+              <BrushCleaning size={14} />
+            </button>
+          )}>
+          {quickTabList}
+        </GroupTabFilter>
+      ) : (
+        <>
+          <div className="quick-tabs-heading-row">
+            <button
+              type="button"
+              className="quick-tabs-heading"
+              aria-label="New quick tab"
+              title="New quick tab · Closes when unused"
+              onClick={openQuickTab}
+            >
+              <span>Quick tabs</span>
+              <span className="quick-tabs-add-icon" aria-hidden="true">
+                <Plus size={14} />
+              </span>
+            </button>
+            {quickTabs.length > 0 && (
+              <button
+                type="button"
+                className="quick-tabs-clear"
+                aria-label="Close all quick tabs"
+                title="Close all quick tabs"
+                onClick={closeAllQuickTabs}
               >
-                <div
-                  className="sidebar-group-tab-select"
-                  data-sidebar-tab-id={tab.id}
-                  title={[title, aiHoverLabel(tab), states[tab.id]?.url || tab.url].filter(Boolean).join('\n')}
-                  role="button"
-                  tabIndex={0}
-                  aria-current={selected?.id === tab.id ? 'page' : undefined}
-                  onClick={() => {
-                    closePreview();
-                    select(tab);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      closePreview();
-                      select(tab);
-                    }
-                  }}
-                >
-                  <TabIcon tab={tab} activity={tabActivity(tab)} />
-                  <span>{sidebarLabel(title)}</span>
-                </div>
-                <KeepInGroupPicker
-                  title={title}
-                  groups={keepDestinations}
-                  onKeep={(group) => keepQuickTab(tab, group)}
-                />
-                <button
-                  type="button"
-                  className="sidebar-group-tab-close"
-                  aria-label={`Close ${title}`}
-                  title="Close"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closePageTab(tab);
-                  }}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                <BrushCleaning size={14} />
+              </button>
+            )}
+          </div>
+          {quickTabList(quickTabs)}
+        </>
       )}
     </section>
   );
@@ -4050,6 +4186,7 @@ export function Main() {
   );
   const renderGroup = (item: IApp, tabsOnly = false) => {
     const navigationRow = groupView && !item.favorite && !tabsOnly;
+    const slot = !item.favorite && !tabsOnly ? groupKeys.byGroup.get(groupKey(item)) : undefined;
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
     );
@@ -4219,7 +4356,7 @@ export function Main() {
                     </div>
 );
     };
-    const tabList = () => (
+    const tabList = (visible = groupPreviewTabs, filtering = false) => (
       <div
         id={`group-tabs-${item.id}`}
         className="sidebar-group-content"
@@ -4234,7 +4371,7 @@ export function Main() {
             onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
             onDrop={event => dropTab(event, item, 'horizontal', null)}
           >
-            {folderTabBranches(groupPreviewTabs, nestedLinkTabs).map(branch => (
+            {folderTabBranches(visible, nestedLinkTabs && !filtering).map(branch => (
               <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderFolderTab}
                 activeTabId={selected?.id}
                 color={states[branch.tab.id]?.themeColor}
@@ -4249,16 +4386,13 @@ export function Main() {
                     select(child);
                   } catch (error) { setMoveMessage(String(error)); }
                 }}
-                onCollapsedChange={(id, collapsed) => {
-                  const current = AppManager.getBy('id', id);
-                  if (current && !current.archived) AppManager.update('id', id, { ...current, tabLinksCollapsed: collapsed });
-                }}
+                onCollapsedChange={setLinksCollapsed}
                 onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
                 onDrop={event => dropTab(event, branch.tab, 'horizontal',
                   event.currentTarget.dataset.reorderSlot ? null : branch.tab.id)}
               />
             ))}
-            <button
+            {!filtering && <button
               type="button"
               className="new-tab-button sidebar-group-add-tab"
               aria-label={`Add tab in ${item.sessionName || item.name}`}
@@ -4271,12 +4405,25 @@ export function Main() {
             >
               <Plus size={16} aria-hidden="true" />
               <span>Add tab</span>
-            </button>
+            </button>}
           </div>
         </div>
       </div>
     );
-    if (tabsOnly) return locked ? null : tabList();
+    if (tabsOnly) return locked ? (
+      <div className="group-view-title"><span>{item.sessionName || item.name}</span></div>
+    ) : (
+      <GroupTabFilter
+        title={item.sessionName || item.name}
+        actions={renderTerminalButton(item, true)}
+        onAdd={() => openGroupTab(item)}
+        items={groupPreviewTabs}
+        reveal={!!revealRequest}
+        searchableText={tab => searchableTabText(tab) + ' ' + (tabLabels?.get(tab.id) || '')}
+      >
+        {tabList}
+      </GroupTabFilter>
+    );
     return (
       <ContextMenu.Root key={item.id} menu={() => renderGroupMenu(item)} onOpenChange={setMenuOpen}>
         <div
@@ -4421,6 +4568,7 @@ export function Main() {
                   compact={compact || !!item.favorite}
                   expanded={expanded}
                 />
+                {slot && !locked && <ShortcutHint action={groupSlotAction(slot)} />}
                 {item.favorite && !locked && favoriteMarks.has(favoriteKey(item, 'group')) && (
                   <span className="favorite-marker" aria-hidden="true">{favoriteMarks.get(favoriteKey(item, 'group'))}</span>
                 )}
@@ -4502,7 +4650,7 @@ export function Main() {
     );
   };
   const renderApp = (item: IApp) => renderGroup(item);
-  const renderFavorites = () => (
+  const renderFavorites = (items = favoriteItems) => (
     <nav
       className="favorites-grid"
       data-focus-hidden={scopeActive || undefined}
@@ -4528,7 +4676,7 @@ export function Main() {
         if (target) AppManager.set(reorderFavorites(AppManager.getAll(), items[index].key, target.key, after));
       }}
     >
-      {!scopeActive && favoriteItems.map(({ tab, kind }) => kind === 'group' ? renderApp(tab) : (
+      {!scopeActive && items.map(({ tab, kind }) => kind === 'group' ? renderApp(tab) : (
         <FavoriteTab key={`tab:${tab.id}`} tab={tab} activity={tabActivity(tab)} aiLabel={aiHoverLabel(tab)}
           selected={focusedTab?.id === tab.id} locked={lockedGroup(tab)}
           shown={shownBeside.has(tab.id)}
@@ -5965,22 +6113,24 @@ export function Main() {
                 layoutMenu={() => spaceLayout.menu(active.id)}
                 onReset={() => spaceLayout.change(active.id, 'default')}
                 onChange={async layout => spaceLayout.change(active.id, layout)}
+                groupFilter={{
+                  query: columnQuery,
+                  update: setColumnQuery,
+                }}
                 groupPanel={groupView && (
-                  <div ref={groupPane} className={section === 'favorites' ? 'group-view-tabs' : 'group-view-tabs sidebar-apps'} key={section === 'group' && selectedGroup ? groupKey(selectedGroup) : section}>
+                  <div ref={groupPane} className={section === 'favorites' ? 'group-view-tabs' : 'group-view-tabs sidebar-apps'} key={`${active.id}:${section}:${section === 'group' && selectedGroup ? groupKey(selectedGroup) : ''}`}>
                     {section === 'quick' ? renderQuickTabs() : section === 'favorites' ? (
-                      <>
-                        <div className="group-view-title">Favorites</div>
-                        {favoriteItems.length ? renderFavorites() : <div className="group-view-empty">No favorites yet</div>}
-                      </>
-                    ) : selectedGroup && (
-                      <>
-                        <div className="group-view-title">
-                          <span>{selectedGroup.sessionName || selectedGroup.name}</span>
-                          {!lockedGroup(selectedGroup) && renderTerminalButton(selectedGroup, true)}
-                        </div>
-                        {renderGroup(selectedGroup, true)}
-                      </>
-                    )}
+                      <GroupTabFilter kind="favorites" title="Favorites" items={favoriteItems}
+                        reveal={!!revealRequest}
+                        searchableText={({ tab, kind }) => {
+                          if (lockedGroup(tab)) return 'Locked group';
+                          return kind === 'group'
+                            ? [tab.sessionName || tab.name, tab.sessionSlug].join(' ')
+                            : [tab.sessionName, searchableTabText(tab)].join(' ');
+                        }}>
+                        {items => items.length ? renderFavorites(items) : <div className="group-view-empty">No favorites yet</div>}
+                      </GroupTabFilter>
+                    ) : selectedGroup && renderGroup(selectedGroup, true)}
                   </div>
                 )}
                 onAutoSwitch={shown => {
@@ -6031,14 +6181,17 @@ export function Main() {
                         <button type="button" className="sidebar-app" title="Favorites" aria-pressed={section === 'favorites'}
                           onDragOver={favoriteDropHandlers.onDragOver} onDrop={favoriteDropHandlers.onDrop}
                           onClick={() => { closePreview(); chooseSection('favorites'); }}>
-                          <Star size={17}/><span>Favorites</span>
+                          <Star size={17}/><span>Favorites</span><ShortcutHint action="show-favorites" />
                         </button>
                         <button type="button" className="sidebar-app" title="Quick Tabs" aria-pressed={section === 'quick'}
                           onClick={() => { closePreview(); chooseSection('quick'); }}>
-                          <Zap size={17}/><span>Quick Tabs</span>
+                          <Zap size={17}/><span>Quick Tabs</span><ShortcutHint action="show-quick-tabs" />
                         </button>
                       </div>
                     ) : !filteringGroups && !scopeActive && !compact && renderQuickTabs()}
+                    {filteringColumn && !filteredGroups.length && (
+                      <div className="group-view-empty" role="status">No matching groups</div>
+                    )}
                     {filteringGroups && !filteredGroups.length && (
                       <button type="button" className="new-tab-button space-search-tabs-offer" onClick={() => {
                         setSpaceSearchMode('tabs'); saveSpaceSearchMode('tabs');
@@ -6070,7 +6223,7 @@ export function Main() {
                       {filteredGroups
                         .filter(
                           (item) =>
-                            (filteringGroups || scopeActive ||
+                            (filteringTree || scopeActive ||
                               !showUnpinnedGroups ||
                               item.pinned !== false) &&
                             !item.folderId
@@ -6090,7 +6243,7 @@ export function Main() {
                     {scopedCollections
                       .filter(
                         (folder) =>
-                          !filteringGroups ||
+                          !filteringTree ||
                           filteredGroupsByCollection.has(folder.id)
                       )
                       .map((folder) => (
@@ -6264,9 +6417,9 @@ export function Main() {
                             <ContextMenu.Trigger>
                               <div
                                 className="folder-header"
-                                draggable={!filteringGroups}
+                                draggable={!filteringTree}
                                 onDragStart={(event) => {
-                                  if (filteringGroups || dragged) { event.preventDefault(); return; }
+                                  if (filteringTree || dragged) { event.preventDefault(); return; }
                                   event.stopPropagation(); preview.close();
                                   event.dataTransfer.effectAllowed = 'move';
                                   event.dataTransfer.setData(COLLECTION_DRAG_MIME, `${active.id}:${folder.id}`);
@@ -6277,7 +6430,7 @@ export function Main() {
                                 onDragEnd={() => { reorderPreview.end(); setCollectionDrag(undefined); setCollectionDrop(undefined); }}
                                 style={focusColorStyle(folder.focusColor)}
                                 data-background-color={!!focusColorStyle(folder.focusColor) || undefined}
-                                data-focused={!filteringGroups && focusedCollectionId === folder.id || undefined}
+                                data-focused={!filteringTree && focusedCollectionId === folder.id || undefined}
                                 onMouseEnter={(event) => {
                                   if (
                                     folderHoverPreviews &&
@@ -6300,7 +6453,7 @@ export function Main() {
                                   type="button"
                                   className="folder-heading"
                                   aria-current={
-                                    !filteringGroups &&
+                                    !filteringTree &&
                                     (compact || collapsedFolders.includes(folder.id)) &&
                                     focusedCollectionId === folder.id
                                       ? 'page'
@@ -6309,7 +6462,7 @@ export function Main() {
                                   aria-label={folder.name}
                                   title={compact || groupView ? folder.name : undefined}
                                   aria-haspopup={compact || scopeActive ? 'dialog' : undefined}
-                                  aria-expanded={compact ? preview.target?.kind === 'folder' && preview.target.id === folder.id : filteringGroups || scopeActive || !collapsedFolders.includes(folder.id)}
+                                  aria-expanded={compact ? preview.target?.kind === 'folder' && preview.target.id === folder.id : filteringTree || scopeActive || !collapsedFolders.includes(folder.id)}
                                   aria-controls={compact ? undefined : `folder-content-${folder.id}`}
                                   onKeyDown={(event) => {
                                     if (compact || scopeActive) {
@@ -6391,7 +6544,7 @@ export function Main() {
                                   </span>
                                   <SidebarFolderLabel
                                     title={folder.name}
-                                    expanded={filteringGroups || scopeActive || !collapsedFolders.includes(folder.id)}
+                                    expanded={filteringTree || scopeActive || !collapsedFolders.includes(folder.id)}
                                     showChevron={!compact}
                                   />
                                 </button>
@@ -6427,24 +6580,24 @@ export function Main() {
                           <div
                             id={`folder-content-${folder.id}`}
                             className="folder-content"
-                            data-collapsed={compact || (!filteringGroups && !scopeActive && collapsedFolders.includes(folder.id))}
-                            aria-hidden={compact || (!filteringGroups && !scopeActive && collapsedFolders.includes(folder.id))}
+                            data-collapsed={compact || (!filteringTree && !scopeActive && collapsedFolders.includes(folder.id))}
+                            aria-hidden={compact || (!filteringTree && !scopeActive && collapsedFolders.includes(folder.id))}
                             // React 18 types do not yet expose the native inert attribute.
                             // eslint-disable-next-line react/jsx-props-no-spreading
-                            {...((compact || (!filteringGroups && !scopeActive &&
+                            {...((compact || (!filteringTree && !scopeActive &&
                             collapsedFolders.includes(folder.id)))
                               ? { inert: true }
                               : {})}
                           >
                             <div className="folder-content-inner">
-                              {!compact && (filteringGroups || scopeActive ||
+                              {!compact && (filteringTree || scopeActive ||
                                 !collapsedFolders.includes(folder.id)) &&
                                 (filteredGroupsByCollection.get(folder.id) || []).map(renderApp)}
                             </div>
                           </div>
                         </div>
                       ))}
-                    {!scopeActive && !filteringGroups &&
+                    {!scopeActive && !filteringTree &&
                       (showUnpinnedGroups ||
                         windowWorkspace.state()?.kind === 'temporary') && (
                         <div

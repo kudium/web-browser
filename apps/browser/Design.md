@@ -105,7 +105,10 @@ Group View reuses the existing collection tree on the left and the selected
 group's nested tab rows on the right. Expanding a folder, browsing a group or
 switching spaces keeps the current page or split visible. A remembered tab can
 guide the sidebar without loading a page. Favorites and Quick Tabs are navigation
-choices only. Opening a favorite tab keeps the Favorites list mounted. Show tab
+choices only. In Group View, both use the same inline heading search as the
+browsed group. Keep the heading fixed while the results scroll. Quick tabs
+use the shared collapsible link branches when nesting is enabled. Search shows
+matching children without changing the saved expansion state. Opening a favorite tab keeps the Favorites list mounted. Show tab
 in group reveals its parent group instead. Keep the full search and focus views and preserve the underlying
 group display modes. The expanded first column shows each group’s Folder or Stack
 icon. Only the collapsed rail forces stacks. Sidebar stacks use the Favorites
@@ -113,6 +116,13 @@ grid with up to four distinct tab icons, a centered single icon and precedence
 for custom group images or emoji. Below 336px of available space use an icon rail. Wider
 layouts have a per-space collapse button. Check with
 `node .erb/scripts/background-electron.cjs browser-ui-smoke.cjs --space-sidebar-only --group-view`.
+Keep group numbers in the shared shortcut hint overlay so row labels retain
+their full width. Reserve 0 for Favorites and 1 for Quick Tabs. Fill 2 through
+9, then Shift plus letters in sidebar order after applying the space's explicit
+assignments. Skip P, Q and T for existing commands. Center each hint on its
+row, aligned to the trailing edge or centered in the icon rail. Filtering and
+collapsing collections must keep these assignments stable.
+
 The browser-preferences.json file and the reviewed
 AI get_preferences/set_preferences tools use that same field. Import the legacy
 renderer layout only when no file preference exists; retain search and tab identity.
@@ -1111,7 +1121,7 @@ Reviewed 62 native Electron renderer layouts using the production AISidebar, Gro
 
 ### AI chat group icon alignment
 
-Keep the chat group identity within its centered 18px icon slot. Scale automatic stacked tab icons and their offsets together so the stack fits the slot without touching the label. Use the same centered slot for custom images, emoji and fallback icons; retain the larger shared group icons in picker results and other surfaces.
+Keep the chat group identity within its centered 18px icon slot. Use the shared two-column grid for up to four distinct tab icons. Scale its cells to the slot without touching the label. Use the same centered slot for custom images, emoji and fallback icons; retain the larger shared group icons in picker results and other surfaces.
 
 Eighty Electron layout checks passed at 240px, 300px, 320px, 368px, 480px and 640px in light/dark appearance. Assertions verify icon containment, matching icon/label centers, label clearance, existing control width caps and picker bounds. Captured states include selected stacked icons, keyboard focus, all three open pickers and working/disabled controls; image, emoji and fallback groups were additionally checked at 240px, 368px and 640px. Screenshot inspection covered narrow/standard controls, group menus, focus, disabled controls and the different identities. Production build, script syntax and diff checks pass. Dedicated hover, saved-profile startup, physical touch and Windows/Linux were not retested. Evidence: `docs/evidence/ai-composer-group-icons/`; repeat with `.erb/scripts/ai-composer-smoke.cjs --group-icons`.
 

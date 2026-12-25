@@ -1,5 +1,5 @@
 import { browser } from '../browser/client';
-import { matchShortcut } from '../browser/shortcuts';
+import { isGroupShortcut, matchShortcut } from '../browser/shortcuts';
 import {
   contextualShortcutActions,
   sidebarShortcutPages,
@@ -108,9 +108,14 @@ function createController(doc: Document): Controller {
     const nativeHints: NativeShortcutHint[] = [];
     rows.forEach(({ badge, rect, target }) => {
       const { width, height } = badge.getBoundingClientRect();
+      // Group rows share a trailing column. On the icon rail the hint takes
+      // the icon's place while the modifier is held.
+      const row = target.matches('.sidebar-app');
+      const rail = row && rect.width < 65;
+      const x = rail ? rect.left + (rect.width - width) / 2 : rect.right - width + (row ? -6 : 2);
       const left = Math.max(
         0,
-        Math.min(win.innerWidth - width, rect.right - width + 2),
+        Math.min(win.innerWidth - width, x),
       );
       // Overlap the control's corner, not its icon. Never move badges into
       // disconnected lanes when neighboring headers are close together.
@@ -119,10 +124,11 @@ function createController(doc: Document): Controller {
         0,
         Math.min(
           win.innerHeight - height,
-          bottomCorner ? rect.bottom - 5 : rect.top - height + 5,
+          row ? rect.top + (rect.height - height) / 2 : bottomCorner ? rect.bottom - 5 : rect.top - height + 5,
         ),
       );
-      target.dataset.shortcutHintAttached = 'true';
+      if (row && !rail) target.style.setProperty('--group-hint-width', `${Math.ceil(width) + 6}px`);
+      target.dataset.shortcutHintAttached = rail ? 'rail' : 'true';
       badge.style.left = `${left}px`;
       badge.style.top = `${top}px`;
       nativeHints.push({
@@ -216,6 +222,7 @@ function createController(doc: Document): Controller {
         action &&
         (sidebarShortcutPages[action] ||
           contextualShortcutActions.has(action) ||
+          isGroupShortcut(action) ||
           action === 'space-search' ||
           action === 'today-todos')
       ) {

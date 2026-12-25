@@ -1,4 +1,5 @@
-import type { BrowserWindow, WebContents, WebContentsView, View, Rectangle } from 'electron';
+import type { BrowserWindow, WebContents, WebContentsView, View, Rectangle, Screen } from 'electron';
+import { FullscreenPlacement } from './fullscreenPlacement';
 import { onWindowClosed } from './windowLifecycle';
 
 const fullscreenOwners = new WeakSet<BrowserWindow>();
@@ -15,14 +16,18 @@ export const websiteFullscreenPreferences = {
 export class WebsiteFullscreen {
   private entries = new Map<WebContents, Entry>();
   private watched = new Map<BrowserWindow, () => void>();
+  private placements = new WeakMap<BrowserWindow, FullscreenPlacement>();
   private presentations = new Map<BrowserWindow, Presentation>();
   private exiting = new WeakMap<BrowserWindow, Entry>();
   private pending = new WeakMap<BrowserWindow, { entry: Entry; time: number }>();
-  constructor(private changed: (window: BrowserWindow, active: boolean, contents: WebContents) => void = () => {}) {}
+  constructor(private changed: (window: BrowserWindow, active: boolean, contents: WebContents) => void = () => {}, private displays?: Screen) {}
   active(window: BrowserWindow) { return this.presentations.has(window); }
   contents(window: BrowserWindow) { return this.presentations.get(window)?.entry.contents; }
   watch(window: BrowserWindow) {
     if (this.watched.has(window)) return;
+    if (process.platform === 'darwin' && this.displays) {
+      this.placements.set(window, new FullscreenPlacement(window, this.displays));
+    }
     const enter = () => {
       this.exiting.delete(window);
       const pending = this.pending.get(window);
@@ -37,7 +42,10 @@ export class WebsiteFullscreen {
         !window.isFullScreen() && !window.isSimpleFullScreen();
       this.presentations.set(window, { entry, simple, saved: new Map() });
       fullscreenOwners.add(window);
-      if (simple) window.setSimpleFullScreen(true);
+      if (simple) {
+        this.placements.get(window)?.enter();
+        window.setSimpleFullScreen(true);
+      }
       this.present(window);
       this.changed(window, true, entry.contents);
       if (!entry.contents.isDestroyed()) entry.contents.focus();
@@ -73,6 +81,8 @@ export class WebsiteFullscreen {
       window.removeListener('leave-html-full-screen', leave);
       window.removeListener('leave-full-screen', nativeLeave);
       window.removeListener('resize', resize);
+      this.placements.get(window)?.dispose();
+      this.placements.delete(window);
       this.watched.delete(window);
     };
     window.on('enter-html-full-screen', enter);
@@ -140,7 +150,10 @@ export class WebsiteFullscreen {
     this.presentations.delete(window);
     fullscreenOwners.delete(window);
     if (!window.isDestroyed()) {
-      if (presentation.simple && window.isSimpleFullScreen()) window.setSimpleFullScreen(false);
+      if (presentation.simple && window.isSimpleFullScreen()) {
+        window.setSimpleFullScreen(false);
+        this.placements.get(window)?.leave();
+      }
       for (const [child, saved] of presentation.saved) if (window.contentView.children.includes(child)) {
         // A destroyed WebContentsView may still be in the parent's child list.
         if (child === presentation.entry.view && presentation.entry.contents.isDestroyed()) continue;

@@ -4,12 +4,13 @@ const fs = require('fs'), path = require('path'), os = require('os'), http = req
 const iconReview = process.argv.includes('--group-icons');
 if(iconReview)process.argv.push('--controls');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudiumbrowser-ai-composer-'));
-const out = path.resolve(iconReview?'docs/evidence/ai-composer-group-icons':process.argv.includes('--controls')?'docs/evidence/ai-composer-controls':'docs/evidence/ai-composer');
+const out = process.env.KUDIUMBROWSER_SMOKE_OUTPUT || path.resolve(iconReview?'docs/evidence/ai-composer-group-icons':process.argv.includes('--controls')?'docs/evidence/ai-composer-controls':'docs/evidence/ai-composer');
 fs.mkdirSync(out, { recursive: true });
 app.setPath('userData', path.join(root, 'profile'));
 const build = require('esbuild').buildSync;
-build({ entryPoints: ['src/main/ai.ts'], bundle: true, minify: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'ai.cjs') });
-build({ entryPoints: ['src/main/groupLocks.ts'], bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'groupLocks.cjs') });
+// Bundle main-process handlers together so Electron logging registers its IPC once.
+build({ stdin: { contents: "export { registerAI, initializeLocalStorage } from './src/main/ai'; export { registerGroupLocks } from './src/main/groupLocks';", resolveDir: process.cwd() },
+  bundle: true, minify: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'ai.cjs') });
 build({ entryPoints: ['src/main/preload.ts'], bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'preload.cjs') });
 const groups = [
   {id:'work',sessionId:'work',sessionName:'Work',sessionSlug:'work',sessionIconEmoji:'💼',name:'Project',url:'https://example.com',icon:''},
@@ -18,8 +19,9 @@ const groups = [
 if(process.argv.includes('--controls'))groups[1].sessionName='Create a short KudiTrust feature video by telling the complete project story with a very long group name';
 if(iconReview){
  const icon=color=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="6" fill="${color}"/><path d="M8 16h16M16 8v16" stroke="white" stroke-width="3"/></svg>`);
- delete groups[1].sessionIconEmoji;groups[1].icon=icon('#e85040');
+ delete groups[1].sessionIconEmoji;groups[1].groupDisplay='stack';groups[1].icon=icon('#e85040');
  groups.push({...groups[1],id:'home-second',name:'Second page',url:'https://second.example.org',icon:icon('#3985dd')},{...groups[1],id:'home-third',name:'Third page',url:'https://third.example.org',icon:icon('#36a76f')},
+ {...groups[1],id:'home-fourth',name:'Fourth page',url:'https://fourth.example.org',icon:icon('#ad7aea')},
  {id:'image',sessionId:'image',sessionName:'Image group',sessionSlug:'image',sessionIconImage:icon('#3985dd'),name:'Image',url:'https://image.example.org',icon:''},
  {id:'fallback',sessionId:'fallback',sessionName:'Fallback group',sessionSlug:'fallback',name:'Fallback',url:'https://fallback.example.org',icon:''});
 }
@@ -34,8 +36,13 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const endpoint=`http://127.0.0.1:${provider.address().port}/v1`;
  const win=new BrowserWindow({show:false,width:560,height:680,webPreferences:{preload:path.join(root,'preload.cjs'),contextIsolation:true}});
  let tabs=groups.slice();const access={tabs:()=>tabs,focused:()=>tabs[0]?.id,contents:()=>undefined};
- const register=require(path.join(root,'ai.cjs')).registerAI;
- require(path.join(root,'groupLocks.cjs')).registerGroupLocks(contents=>contents===win.webContents,{available:async()=>false,authenticate:async()=>{throw new Error('OS authentication is outside this fixture');}});
+ const { ipcMain } = require('electron');
+ ipcMain.handle('browser-storage-ready', () => ({available:true, needsRecovery:false}));
+ ipcMain.handle('managed-workspace', () => null);
+ ipcMain.handle('browser-native-tooltip', () => undefined);
+ const { registerAI: register, initializeLocalStorage } = require(path.join(root,'ai.cjs'));
+ await initializeLocalStorage();
+ require(path.join(root,'ai.cjs')).registerGroupLocks(contents=>contents===win.webContents,{available:async()=>false,authenticate:async()=>{throw new Error('OS authentication is outside this fixture');}});
  let dispose=register(win,access);
  win.webContents.on('console-message',({level,message})=>{if(['warning','error'].includes(level)&&!message.includes('defaultProps')&&!message.includes('password-manager'))console.log('RENDER',message)});
  await win.loadFile(path.join(root,'index.html'));await wait(300);
@@ -44,9 +51,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const input=async text=>{await run(`(()=>{const e=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(text)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);await wait(70)};
  const shot=async name=>{await wait(160);fs.writeFileSync(path.join(out,name+'.png'),(await win.webContents.capturePage()).toPNG())};
  const layout=async()=>run(`(()=>{const c=document.querySelector('.ai-composer'),r=c.getBoundingClientRect(),buttons=[...c.querySelectorAll('button')].map(b=>({label:b.getAttribute('aria-label'),...Object.fromEntries(['left','right','top','bottom','height'].map(k=>[k,b.getBoundingClientRect()[k]]))}));return {r:{left:r.left,right:r.right,bottom:r.bottom},buttons,overflow:c.scrollWidth>c.clientWidth,height:innerHeight}})()`);
- const checkLayout=async()=>{const result=await layout();assert(!result.overflow,'Composer horizontal overflow '+JSON.stringify(result));for(const b of result.buttons){assert(b.left>=result.r.left&&b.right<=result.r.right,`Button outside composer ${JSON.stringify(b)}`);assert(b.bottom<=result.height-20,`Unreachable action ${b.label}`)}const plus=result.buttons.find(b=>b.label==='Attach images or files'),send=result.buttons.find(b=>b.label==='Send AI task'||b.label==='Stop AI task');assert(Math.abs(plus.top-send.top)<1,'Send and attach vertical alignment');
+ const checkLayout=async()=>{const result=await layout();assert(!result.overflow,'Composer horizontal overflow '+JSON.stringify(result));for(const b of result.buttons){assert(b.left>=result.r.left&&b.right<=result.r.right,`Button outside composer ${JSON.stringify(b)}`);assert(b.bottom<=result.height-20,`Unreachable action ${b.label}`)}const plus=result.buttons.find(b=>b.label==='Attach context'),send=result.buttons.find(b=>b.label==='Send AI task'||b.label==='Stop AI task');assert(Math.abs(plus.top-send.top)<1,'Send and attach vertical alignment');
  const detail=await run(`(()=>{const c=document.querySelector('.ai-composer'),strip=c.querySelector('.ai-attachments'),tiles=[...c.querySelectorAll('.ai-attachment')].map(el=>{const r=el.getBoundingClientRect();return {top:r.top,height:r.height}});return {width:document.querySelector('.ai-sidebar').clientWidth,tiles,strip:strip?.getBoundingClientRect().height,above:!strip||strip.getBoundingClientRect().bottom<=c.querySelector('textarea').getBoundingClientRect().top}})()`);
- if(detail.width>300) for(const b of result.buttons.filter(b=>['AI permissions','AI scope','AI model'].includes(b.label)))assert(Math.abs(b.top-plus.top)<1,'All footer controls must share one row');
+ const wraps = await run(`document.querySelector('.ai-composer-controls').matches(':has(.chat-dictation):has(.ai-send-button + .ai-send-button)') && document.querySelector('.ai-composer').clientWidth <= 310`);
+ if (wraps) assert(result.buttons.filter(b=>['Send AI task','Stop AI task'].includes(b.label)).every(b=>Math.abs(b.top - plus.top)<1), 'Stop and queue stay aligned');
+ if (detail.width > 300) for (const b of result.buttons.filter(b => ['AI permissions','AI scope','AI model'].includes(b.label))) {
+   if (wraps && b.label !== 'AI model') assert(b.bottom <= plus.top, 'Scope and permissions sit above the working controls');
+   else assert(Math.abs(b.top - plus.top) < 1, 'Footer controls align with Attach');
+ }
  if(detail.tiles.length){assert(detail.above,'Thumbnails precede prompt');assert(detail.strip<=68,'Compact thumbnail strip');assert(detail.tiles.every(t=>t.height<=56&&Math.abs(t.top-detail.tiles[0].top)<1),'Attachments share one thumbnail row');}
  return result};
  await run(`window.electron.ai.settings({endpoint:${JSON.stringify(endpoint)},model:'gpt-4.1',key:'fixture-only',remember:false})`);await wait(200);
@@ -61,10 +73,20 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
    for(let i=0;i<data.length;i++)for(let j=i+1;j<data.length;j++)if(Math.abs(data[i].top-data[j].top)<1)assert(data[i].right<=data[j].left+0.5||data[j].right<=data[i].left+0.5,'Overlapping controls '+JSON.stringify(data));
    assert((name.startsWith('icon-')||data[1].title.includes(reading.name))&&data[2].title.includes(longModel),'Full labels remain available in titles');if(iconReview){
     const icons=await run(`(()=>{const b=document.querySelector('.ai-group-picker'),slot=b.querySelector('.group-icon-slot'),label=b.querySelector('.group-picker-label');const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,center:r.top+r.height/2}};return {button:rect(b),slot:rect(slot),label:rect(label),icons:[...slot.children].map(rect)}})()`);
+    if (name === 'long-labels') assert.equal(icons.icons.length, 4, 'Four distinct tabs share the scope tile');
     assert(Math.abs(icons.slot.center-icons.button.center)<0.5,'Group icon slot must be centered');
-    assert(Math.abs(icons.slot.center-icons.label.center)<0.5,'Group icon and label centers must match');
+    if (icons.label.right > icons.label.left) {
+      assert(Math.abs(icons.slot.center-icons.label.center)<0.5,'Group icon and label centers must match');
+      assert(icons.slot.right<=icons.label.left,'Icon must not overlap label');
+    } else {
+      assert(Math.abs(icons.slot.left + icons.slot.right - icons.button.left - icons.button.right) < 1, 'Icon-only scope is centered');
+    }
     for(const r of icons.icons)assert(r.left>=icons.slot.left-0.5&&r.right<=icons.slot.right+0.5&&r.top>=icons.slot.top-0.5&&r.bottom<=icons.slot.bottom+0.5,'Icon must fit its slot '+JSON.stringify(icons));
-    assert(icons.slot.right<=icons.label.left,'Icon must not overlap label');
+    for (const [index, icon] of icons.icons.entries()) {
+      assert(icon.right > icon.left && icon.bottom > icon.top, 'All group icons are visible');
+      assert(!icons.icons.slice(0, index).some(other => icon.left < other.right && other.left < icon.right &&
+        icon.top < other.bottom && other.top < icon.bottom), 'Group icons do not overlap');
+    }
     data.push({icons});
    }
    checks.push({name,width,theme,data});await shot(`${theme}-${width}-${name}`);
@@ -72,9 +94,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   for(const theme of ['light','dark'])for(const width of [240,300,320,368,480,640]){
    win.setSize(width+48,680);await run(`document.querySelector('.ai-sidebar').style.setProperty('--ai-sidebar-width','${width}px');window.setFixtureTheme('${theme}')`);win.show();win.focus();win.webContents.focus();await wait(180);
    await controlsCheck('long-labels',width,theme);
-   await run("document.querySelector('.ai-access-picker').focus()");win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});await wait(80);assert(await run("document.activeElement.classList.contains('ai-group-picker')"));await controlsCheck('keyboard-focus',width,theme);
+   await run("document.querySelector('.ai-access-picker').focus()");win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab',modifiers:['shift']});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab',modifiers:['shift']});await wait(80);assert(await run("document.activeElement.classList.contains('ai-group-picker')"));await controlsCheck('keyboard-focus',width,theme);
    for(const label of ['AI permissions','AI scope','AI model']){
-    await click(label);const popup=await run(`(()=>{const r=document.querySelector('.group-picker').getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight}})()`);assert(popup.left>=0&&popup.right<=popup.width&&popup.bottom<=popup.height,'Picker clipped '+JSON.stringify(popup));await shot(`${theme}-${width}-${label.split(' ').pop()}-menu`);checks.push({name:label,width,theme,popup});await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await wait(80);
+    await click(label);await wait(220);const popup=await run(`(()=>{const r=document.querySelector('.group-picker').getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight}})()`);assert(popup.left>=0&&popup.right<=popup.width&&popup.bottom<=popup.height,'Picker clipped '+JSON.stringify(popup));await shot(`${theme}-${width}-${label.split(' ').pop()}-menu`);checks.push({name:label,width,theme,popup});await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await wait(80);
    }
   }
   for(const theme of ['light','dark']){

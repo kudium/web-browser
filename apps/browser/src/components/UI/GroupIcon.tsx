@@ -56,12 +56,10 @@ export function GroupIcon({
       </span>
     );
   }
-  // Sidebar and Favorites tiles have four cells. Other surfaces use a three-icon fan.
+  // Sidebar stacks also frame a single icon. Other controls keep singles unframed.
   const tile = sidebarStack && !custom;
-  const icons = custom ? [] : groupIconTabs(item, tabs, item.favorite || tile ? 4 : 3);
-  const mixed =
-    (tile || !compact || item.favorite || compactFolder) &&
-    icons.length > 1;
+  const icons = custom ? [] : groupIconTabs(item, tabs, 4);
+  const mixed = icons.length > 1;
   const classes = [
     'group-icon-slot',
     (mixed || tile) && 'group-icons',

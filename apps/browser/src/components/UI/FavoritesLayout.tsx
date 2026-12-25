@@ -3,6 +3,7 @@ import { spaceLayoutMenu, isSpaceLayout } from '../../browser/spaceLayout';
 import type { NativeMenuItem } from '../../browser/nativeUi';
 import { MoreHorizontal, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { browser } from '../../browser/client';
+import { ColumnFilter } from './ColumnFilter';
 import { GroupRailContext } from './GroupIcon';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import type { BrowserPreferences } from '../../browser/preferences';
@@ -20,9 +21,10 @@ const shownKey = 'kudiumbrowser-favorites-shown';
 const SETTLE_MS = 600;
 
 /** Retain both navigation trees while changing their presentation. */
-export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favorites, children, enabled, layout, onChange, onListMode, onAutoSwitch, dropHandlers, onWidgetColumns }: {
+export function FavoritesLayout({ groupFilter, groupPanel, layoutMenu, onReset, spaceId, favorites, children, enabled, layout, onChange, onListMode, onAutoSwitch, dropHandlers, onWidgetColumns }: {
   onWidgetColumns?: (columns:WidgetColumns|null)=>void;
   groupPanel?: ReactNode;
+  groupFilter?: { query: string; update: (query: string) => void };
   layoutMenu?: () => NativeMenuItem;
   onReset?: () => void;
   spaceId?: string;
@@ -72,6 +74,10 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
   const list = groups || enabled && (layout === 'list' || (automatic && roomy));
   const [collapsedGroups, setCollapsedGroups] = useState(false);
   const firstColumn = useRef<HTMLDivElement>(null);
+  const canFilter = groups && !collapsedGroups && !!groupFilter;
+  useLayoutEffect(() => {
+    if (!canFilter && groupFilter?.query) groupFilter.update('');
+  }, [canFilter, groupFilter]);
   const leftWidgets = useRef<HTMLDivElement>(null);
   const rightWidgets = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -167,7 +173,15 @@ export function FavoritesLayout({ groupPanel, layoutMenu, onReset, spaceId, favo
             onClick={() => { localStorage.setItem(railKey, String(!rail)); setRail(!rail); }}>
             {rail ? <PanelLeftOpen size={15}/> : <PanelLeftClose size={15}/>}
           </button>}
-          <span>{groups ? 'Groups' : 'Favorites'}</span>
+          {canFilter && groupFilter ? (
+            <ColumnFilter kind="groups" title="Groups" query={groupFilter.query}
+              update={value => {
+                groupFilter.update(value);
+                const list = firstColumn.current?.querySelector('.sidebar-apps');
+                if (list) list.scrollTop = 0;
+              }}
+            />
+          ) : <span>{groups ? 'Groups' : 'Favorites'}</span>}
           <button type="button" className="chrome-icon-button workspace-row-action" aria-label={groups ? 'Sidebar layout options' : 'Favorites layout options'} aria-haspopup="menu" disabled={pending} onClick={() => void showMenu()}><MoreHorizontal size={14} /></button>
         </div>}
         {groups ? <GroupRailContext.Provider value={collapsedGroups}>{children}</GroupRailContext.Provider> : favorites}

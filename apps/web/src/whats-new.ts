@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.70', date: '2026-12-25', title: 'Find groups and tabs without leaving your page',
+    highlights: [
+      ['Search in place', 'Click a heading in Group View to filter groups, tabs, Favorites or Quick Tabs. Add a tab from the group header.'],
+      ['Browse nested Quick Tabs', 'Expand related tabs together. Compact grids of site icons make stacks easier to recognize across the sidebar.'],
+      ['Jump between groups', 'Press Command+Option+0 for Favorites, 1 for Quick Tabs or 2 through 9 for groups. Later groups use Command+Option+Shift and a letter. Hold Command to see the shortcuts.'],
+      ['Choose your own shortcuts', 'Right-click a group and choose Group shortcut to reserve a number or letter for that space. Command+Option+Up or Down cycles through groups.'],
+      ['Stay on the same display', 'If macOS sends the browser to another monitor when you exit full screen, Kudium moves it back to the original display while it remains connected.'],
+    ],
+  },
+  {
     version: '1.0.69', date: '2026-12-25', title: 'Switch panels without losing your place',
     highlights: [
       ['Open panels as tabs', 'Choose Single panel in Panel options. Switch on mouse press, close a tab or right-click to pin it. Labels stay in place when you hover.'],

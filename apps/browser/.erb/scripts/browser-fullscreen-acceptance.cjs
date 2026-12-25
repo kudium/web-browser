@@ -66,6 +66,16 @@ module.exports = async ({ main, evaluate, out, url }) => {
     await checkPage('restored');
     fs.writeFileSync(path.join(out,'website-'+index+'.png'),(await contents.capturePage()).toPNG());
     fs.writeFileSync(path.join(out,'restored-'+index+'.png'),(await main.capturePage()).toPNG());
+    if (process.platform === 'darwin' && display.id !== screen.getPrimaryDisplay().id) {
+      // Reproduce a wrong-display return without switching the user's macOS Space.
+      const primary = screen.getPrimaryDisplay().workArea;
+      main.emit('enter-full-screen');
+      main.setBounds({ ...original, x: primary.x + 12, y: primary.y + 12 });
+      assert.equal(screen.getDisplayMatching(main.getBounds()).id, screen.getPrimaryDisplay().id);
+      main.emit('leave-full-screen');
+      await until(() => JSON.stringify(main.getBounds()) === JSON.stringify(original), 'secondary display correction');
+      console.log('PASS: corrected wrong-display exit to', original);
+    }
     console.log('PASS: website fullscreen and browser restoration on',display.bounds);
   }
 };

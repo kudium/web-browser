@@ -1,3 +1,26 @@
+export const groupDigits = [2, 3, 4, 5, 6, 7, 8, 9] as const;
+// Shift avoids existing Option shortcuts. Reserve P (Devices), Q (macOS logout) and T (Quick Tab).
+export const groupLetters = [
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+  'N', 'O', 'R', 'S', 'U', 'V', 'W', 'X', 'Y', 'Z',
+] as const;
+export const groupSlots = [...groupDigits, ...groupLetters] as const;
+export type GroupSlot = (typeof groupSlots)[number];
+export const groupSlotAction = (slot: GroupSlot) => `group-slot-${slot}` as const;
+const groupShortcuts = [
+  { id: 'previous-group', title: 'Previous group', keys: ['Mod+Alt+ArrowUp'] },
+  { id: 'next-group', title: 'Next group', keys: ['Mod+Alt+ArrowDown'] },
+  { id: 'show-favorites', title: 'Show Favorites', keys: ['Mod+Alt+Digit0'] },
+  { id: 'show-quick-tabs', title: 'Show Quick Tabs', keys: ['Mod+Alt+Digit1'] },
+  ...groupSlots.map(slot => ({
+    id: groupSlotAction(slot), title: `Go to group ${slot}`,
+    keys: [typeof slot === 'number' ? `Mod+Alt+Digit${slot}` : `Mod+Alt+Shift+Key${slot}`],
+  })),
+] as const;
+export type GroupShortcut = (typeof groupShortcuts)[number]['id'];
+const groupActions = new Set<string>(groupShortcuts.map(action => action.id));
+export const isGroupShortcut = (action: string): action is GroupShortcut => groupActions.has(action);
+
 /** Application-scoped physical key bindings; Mod means Command on macOS. */
 export const shortcutActions = [
   { id: 'new-window', title: 'New browser window', keys: ['Mod+KeyN'] },
@@ -19,6 +42,7 @@ export const shortcutActions = [
   { id: 'picture-in-picture', title: 'Toggle picture in picture', keys: ['Mod+Alt+KeyV'] },
   { id: 'address-extensions', title: 'Toggle address bar extensions', keys: ['Mod+Alt+KeyB'] },
   { id: 'switch-group', title: 'Open group picker', keys: ['Mod+Alt+KeyG'] },
+  ...groupShortcuts,
   { id: 'space-search', title: 'Search tabs and groups in the current space', keys: ['Mod+Alt+KeyF'] },
   { id: 'history', title: 'Browsing history', keys: ['Mod+KeyY'] },
   {
@@ -89,6 +113,7 @@ export const defaultShortcuts = Object.fromEntries(
 ) as ShortcutBindings;
 // Older exported snapshots predate these actions. Existing keys remain required.
 const addedActions = new Set<ShortcutAction>([
+  ...groupShortcuts.map(action => action.id),
   'ai-sidebar', 'browser-options', 'reload-options', 'panels-sidebar', 'devices-panel',
   'developer-sidebar', 'activity-sidebar', 'email-sidebar', 'notes-sidebar',
   'today-todos', 'tasks-sidebar',
