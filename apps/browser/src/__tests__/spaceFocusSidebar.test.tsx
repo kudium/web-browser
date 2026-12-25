@@ -63,6 +63,8 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     searchingGroups: false,
     collapsedSpaces: [],
     filteringGroups: false,
+    filteringTree: false,
+    filteringColumn: false,
     groupSearchGroupId: undefined,
     listingSpaceTabs: false,
     tabResultHandlers: {},
@@ -97,7 +99,7 @@ function fixture(node: ts.Node, extra: Record<string, unknown> = {}) {
     revealSearchTab: jest.fn(),
     favoriteDropHandlers: {},
     favoriteDrag: { current: undefined },
-    favoriteItems: items.map(tab => ({ tab, kind: 'group' })),
+    items: items.map(tab => ({ tab, kind: 'group' })),
     openNewGroup: jest.fn(),
     SpaceSearchResults: ({ tabs }: any) => (
       <div>
@@ -136,6 +138,7 @@ test('focus reveals included unpinned groups once and keeps all three bottom con
   fireEvent.click(screen.getByRole('button', { name: 'Add tab' }));
   expect(openGroupTab).toHaveBeenCalledWith(items[1]);
   context.filteringGroups = true;
+  context.filteringTree = true;
   context.searchResults = [{ id: 'result', name: 'Matching tab' }];
   view.rerender(<Component />);
   expect(screen.queryByText('Matching tab')).toBeNull();

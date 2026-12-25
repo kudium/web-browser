@@ -4410,9 +4410,8 @@ export function Main() {
         </div>
       </div>
     );
-    if (tabsOnly) return locked ? (
-      <div className="group-view-title"><span>{item.sessionName || item.name}</span></div>
-    ) : (
+    if (tabsOnly && locked) return null;
+    if (tabsOnly) return (
       <GroupTabFilter
         title={item.sessionName || item.name}
         actions={renderTerminalButton(item, true)}

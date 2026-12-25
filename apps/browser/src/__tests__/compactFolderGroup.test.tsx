@@ -6,6 +6,7 @@ import path from 'path';
 import vm from 'vm';
 import ts from 'typescript';
 import { tabTooltip } from '../utils/tabTooltip';
+import { GroupTabFilter } from '../components/UI/GroupTabFilter';
 import { GroupIcon } from '../components/UI/GroupIcon';
 import { SidebarFolderLabel } from '../components/UI/SidebarFolderLabel';
 import { TabIcon } from '../components/UI/TabIcon';
@@ -94,6 +95,10 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     groupsShownBeside: new Set(),
     favoriteMarks: new Map(),
     favoriteKey: (tab: any) => tab.id,
+    GroupTabFilter,
+    revealRequest: undefined,
+    groupKeys: { byGroup: new Map() },
+    setLinksCollapsed: jest.fn(),
     groupKey: (tab: any) => tab.sessionId,
     aiGroupId: (tab: any) => tab.sessionId,
     lockedGroup: () => false,

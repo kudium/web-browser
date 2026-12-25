@@ -67,6 +67,8 @@ function fixture() {
     groupView: false,
     folder: { id: 'docs', name: 'Documents' },
     filteringGroups: false,
+    filteringTree: false,
+    filteringColumn: false,
     collapsedFolders: [],
     focusedCollectionId: 'docs',
     preview,

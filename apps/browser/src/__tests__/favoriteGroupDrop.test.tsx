@@ -102,7 +102,7 @@ function fixture(favorites: IApp[] = []) {
     Error,
     favorites,
     favoriteTabs: [],
-    favoriteItems: favorites.map(tab => ({ key: favoriteKey(tab, 'group'), kind: 'group', tab })),
+    items: favorites.map(tab => ({ key: favoriteKey(tab, 'group'), kind: 'group', tab })),
     favoriteDrag: { current: undefined },
     reorderFavorites,
     favoriteKey,
