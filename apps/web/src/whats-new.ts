@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.71', date: '2026-12-26', title: 'Close nested tabs and keep your place',
+    highlights: [
+      ['Close a child tab', 'Command+W closes a nested tab and moves its children up one level. On a main tab, the same shortcut unloads the page and keeps the tab saved.'],
+      ['Undo with Command+Shift+T', 'Reopen a closed tab under its original parent. Nested Quick Tabs can be reopened in the same window while their parent stays open.'],
+      ['Trust one AI connection', 'Choose Always allow for this connection (Full access) on eligible prompts to allow supported actions across permitted sites, including posting and uploads. Revoke access in External AI settings or disconnect to end it.'],
+      ['Fewer prompts for replies', 'Payment words in X reply drafts and quoted posts are less likely to trigger transaction warnings. Payments and account deletion still require approval.'],
+    ],
+  },
+  {
     version: '1.0.70', date: '2026-12-25', title: 'Find groups and tabs without leaving your page',
     highlights: [
       ['Search in place', 'Click a heading in Group View to filter groups, tabs, Favorites or Quick Tabs. Add a tab from the group header.'],

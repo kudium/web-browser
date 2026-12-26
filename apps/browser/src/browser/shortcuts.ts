@@ -77,7 +77,7 @@ export const shortcutActions = [
   { id: 'find', title: 'Find in page', keys: ['Mod+KeyF'] },
   {
     id: 'close-tab',
-    title: 'Unload tab and return to previous tab',
+    title: 'Unload main tab or close nested tab',
     keys: ['Mod+KeyW'],
   },
   { id: 'remove-tab', title: 'Remove tab', keys: ['Mod+Shift+KeyW'] },

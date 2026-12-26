@@ -71,7 +71,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       assert.equal(await run(`document.querySelectorAll('.favorites-column .sidebar-group-tab').length`), 0);
     };
     const quick = group('quick:default', 'Quick tabs', [['Research', icons.blue], ['Linked article', icons.red], ['Notes', icons.green]])
-      .map((tab, i) => ({ ...tab, quickTabUsedAt: Date.now(), ...(i === 1 && { openerTabId: 'quick:default-0' }) }));
+      .map((tab, i) => ({ ...tab, quickTabUsedAt: Date.now(), ...(i === 1 && { openerTabId: 'quick:default-0', customName: 'Linked article' }) }));
     await run(`localStorage.setItem('kudiumbrowser-quick-tabs',${JSON.stringify(JSON.stringify(quick))});
       localStorage.setItem('kudiumbrowser-sidebar-width','420');
       localStorage.setItem('user_apps',JSON.stringify(JSON.parse(localStorage.getItem('user_apps')).map(tab =>
@@ -283,6 +283,12 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await hover('.quick-tabs-list .folder-tab-branch-header');
       await click(toggle);
       await until(`!!document.querySelector('${child}')`, 'expand quick links');
+      await hover(child);
+      await click(`.quick-tabs-list .sidebar-group-tab:has(${child}) .sidebar-group-tab-close`);
+      await until("!JSON.parse(localStorage.getItem('kudiumbrowser-quick-tabs')).some(t=>t.id==='quick:default-1')", 'remove nested quick tab');
+      main.webContents.send('browser-shortcut','reopen-tab');
+      await until("JSON.parse(localStorage.getItem('kudiumbrowser-quick-tabs')).some(t=>t.id==='quick:default-1' && t.parentTabId==='quick:default-0')", 'restore nested quick tab');
+      assert(await run("!JSON.parse(localStorage.getItem('user_apps')).some(t=>t.id==='quick:default-1')"), 'Quick undo stays out of saved groups');
       await click('.sidebar-app[aria-label="Mail"]');
       await click('.group-rail-toggle');
       await until("document.querySelector('.favorites-column').offsetWidth < 60", 'rail');

@@ -732,7 +732,7 @@ app
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
     if (process.argv.includes('--tab-switcher-only')) {
-      await require('./tab-switcher-acceptance.cjs')({main,evaluate,out,url,MenuBuilder:require(path.join(runtimeDir,'electronBrowser.js')).MenuBuilder});
+      await require('./tab-switcher-acceptance.cjs')({main,evaluate,out,url,runtimeDir,MenuBuilder:require(path.join(runtimeDir,'electronBrowser.js')).MenuBuilder});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.exit(0);return;
     }
     if (process.argv.includes('--production-assets-only')) {

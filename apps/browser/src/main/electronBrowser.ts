@@ -1889,7 +1889,8 @@ export function registerElectronBrowser(
     scroll: { x: number; y: number },
     manual = false,
     force = false,
-    completed?: (unloaded: boolean) => void
+    completed?: (unloaded: boolean) => void,
+    closingNested = false
   ) => {
     const contents = view.webContents;
     const item = configurations.get(id);
@@ -1922,10 +1923,10 @@ export function registerElectronBrowser(
         return;
       }
       showBrowserDialog(window, {
-        message: 'Unload this tab with unsaved changes?',
-        detail:
+        message: closingNested ? 'Close this nested tab with unsaved changes?' : 'Unload this tab with unsaved changes?',
+        detail: closingNested ? 'Unsaved page changes will be lost.' :
           'The tab stays saved in its group, but unsaved page changes will be lost.',
-        buttons: ['Cancel', 'Unload Tab'],
+        buttons: ['Cancel', closingNested ? 'Close Tab' : 'Unload Tab'],
         defaultId: 0,
         cancelId: 0,
       })
@@ -2089,10 +2090,20 @@ export function registerElectronBrowser(
     )
       return;
     if (targetGroup && isGroupLocked(targetGroup) && request.action !== 'unload-space-groups') return;
-    if (request.action === 'unload-tab') {
+    if (request.action === 'unload-tab' || request.action === 'close-nested-tab') {
       const item = configurations.get(request.id);
       const view = views.get(request.id);
       if (!item || windows?.visibleElsewhere(window, request.id)) return;
+      if (request.action === 'close-nested-tab') {
+        const finish = (closed: boolean) => {
+          if (closed && !window.isDestroyed()) window.webContents.send('browser-tab-request', {
+            action: 'nested-tab-closed', id: request.id, sourceId: item.parentTabId ?? item.openerTabId,
+          });
+        };
+        if (view) unloadTab(request.id, view, { x: 0, y: 0 }, true, false, finish, true);
+        else finish(true);
+        return;
+      }
       if (view) unloadTab(request.id, view, { x: 0, y: 0 }, true);
       else resetUnloadedHistory(request.id, item, lastStates.get(request.id));
       return;

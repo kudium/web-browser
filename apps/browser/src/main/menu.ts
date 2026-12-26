@@ -157,7 +157,7 @@ export default class MenuBuilder {
           const host = this.actionWindow();
           if (!host.isDestroyed()) openLocalDocuments(host).catch(() => {});
         } },
-        this.action('Unload Tab', 'close-tab'),
+        this.action('Unload Main Tab or Close Nested Tab', 'close-tab'),
         this.action('Remove Tab', 'remove-tab'),
         {
           label: 'Close Window',

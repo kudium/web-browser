@@ -108,7 +108,7 @@ const clients = [];
   let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
-    if (trustConnection && options.buttons?.[2] === 'Full access for this connection')
+    if (trustConnection && options.buttons?.[2] === 'Always allow for this connection (Full access)')
       return { response: 2, checkboxChecked: false };
     if (holdActionReview && options.message.startsWith('Allow Limited Muse to type')) {
       return new Promise((resolve,reject) => {
@@ -148,9 +148,9 @@ const clients = [];
     }
     return value;
   };
-  const click = async (client) => {
+  const click = async (client, label = 'Continue') => {
     const page = await call(client, 'read_page', { tabId: 'page' });
-    const control = page.elements.find((item) => item.label === 'Continue');
+    const control = page.elements.find((item) => item.label === label);
     assert(control, 'Fixture button is visible');
     return call(client, 'click', {
       tabId: 'page',
@@ -330,11 +330,25 @@ const clients = [];
   assert.equal(reviews.length,0,'Full access on a continuing connection adds no typing, click or run prompts');
   assert.equal(await view.webContents.executeJavaScript('document.querySelector(\'input[type="text"]\').value'),'viddy.ns.cloudflare.com');
   await evaluate("test.permissions('standard')");
+  // HTTPS is served entirely by this fixture's protocol handler.
+  tab.url = 'https://x.com/compose/post';
+  await view.webContents.loadURL(tab.url);
   const first = await connect(configuration.headers);
   const second = await connect(configuration.headers);
+  await view.webContents.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',
+    '<div role="dialog"><h2>Reply</h2><article><span data-testid="tweetText">Payment information</span></article><div role="textbox" aria-label="Post your reply" contenteditable="true">Subscribe to read about payment</div><button>Reply</button></div>')`);
   trustConnection = true;
-  await click(first);
+  await click(first, 'Post your reply');
   trustConnection = false;
+  assert(reviews.at(-1).detail.includes('Access ends on disconnect'));
+  reviews.length = 0;
+  await click(first, 'Post your reply');
+  await click(first, 'Reply');
+  assert.equal(reviews.length, 0, 'Repeating a post on the trusted connection does not ask again');
+  await view.webContents.executeJavaScript("document.querySelector('h2').textContent='Confirm payment'");
+  await click(first, 'Post your reply');
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel', 'Allow once'], 'A payment still requires review');
+  await view.webContents.executeJavaScript("document.querySelector('[role=dialog]').remove()");
   assert.equal((await call(first,'get_access')).effectiveMode, 'full');
   assert.equal((await call(second,'get_access')).effectiveMode, 'standard');
   assert.equal((await evaluate('test.permissions()')).mode, 'standard');

@@ -3,7 +3,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
+module.exports = async ({ main, evaluate, out, url, runtimeDir, MenuBuilder }) => {
   new MenuBuilder({mainWindow:main}).buildMenu();
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const until = async (expression) => {
@@ -242,11 +242,38 @@ module.exports = async ({ main, evaluate, out, url, MenuBuilder }) => {
   await until(`!document.querySelector('.horizontal-tab.active')`);
   await choose('other');
   assert.equal(await active(),'other','Explicit selection can reopen an unloaded tab');
-  const freshTabs=tabs.map(tab=>({...tab,id:'fresh-'+tab.id,url:url+'/fresh-'+tab.id,sessionId:'fresh-fixture',sessionName:'Fresh fixture',parentTabId:tab.id==='one'?undefined:'fresh-one'}));
+  const freshTabs=tabs.map(tab=>({...tab,id:'fresh-'+tab.id,url:url+'/fresh-'+tab.id,sessionId:'fresh-fixture',sessionName:'Fresh fixture',parentTabId:tab.id==='one'?undefined:tab.id==='two'?'fresh-one':'fresh-two'}));
   await evaluate(main,`localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(freshTabs))});localStorage.setItem('user_last_app_id','fresh-one');undefined`);
   await main.reload();
   await until(`!!document.querySelector('[data-tab-motion="horizontal-fresh-one"].active')`);
-  await unload('fresh-one');
+  await choose('fresh-two');
+  const storedTab = id => `JSON.parse(localStorage.getItem('user_apps')).find(t=>t.id===${JSON.stringify(id)})`;
+  const findChild = () => webContents.getAllWebContents().find(w=>!w.isDestroyed() && w.getURL()===url+'/fresh-two' && !w.isLoadingMainFrame());
+  for (let i=0;i<100 && !findChild();i++) await wait(30);
+  const childPage = findChild();
+  assert(childPage);
+  await childPage.executeJavaScript("window.guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',window.guard);undefined");
+  const dialogs = require(path.join(runtimeDir,'dialogs.js'));
+  const originalDialog = dialogs.showBrowserDialog;
+  let asked = false;
+  dialogs.showBrowserDialog = async () => { asked=true; return {response:0}; };
+  main.webContents.send('browser-shortcut','close-tab');
+  for (let i=0;i<100 && !asked;i++) await wait(30);
+  dialogs.showBrowserDialog = originalDialog;
+  assert(asked && !childPage.isDestroyed(), 'Cancelling preserves the live nested page');
+  assert.equal(await evaluate(main,storedTab('fresh-three')+'.parentTabId'),'fresh-two');
+  await childPage.executeJavaScript("window.removeEventListener('beforeunload',window.guard);undefined");
+  main.webContents.send('browser-shortcut','close-tab');
+  await until(storedTab('fresh-two')+'.archived');
+  assert.equal(await evaluate(main,storedTab('fresh-three')+'.parentTabId'),'fresh-one');
+  assert.equal(await evaluate(main,'!!'+storedTab('fresh-three')+'.archived'),false);
+  main.webContents.send('browser-shortcut','reopen-tab');
+  await until(`!!document.querySelector('[data-tab-motion="horizontal-fresh-two"].active')`);
+  assert.equal(await evaluate(main,storedTab('fresh-two')+'.parentTabId'),'fresh-one');
+  await choose('fresh-one');
+  main.webContents.send('browser-shortcut','close-tab');
+  assert.equal(await evaluate(main,'!!'+storedTab('fresh-one')+'.archived'),false);
+  console.log('PASS: nested close, cancellation, child promotion and undo');
   await until(`!!document.querySelector('[data-tab-motion="horizontal-fresh-two"].active')`);
   assert.equal(await active(),'two','Empty recent history falls back to the next tab in the same group');
   for(const placement of ['sidebar','header']) {

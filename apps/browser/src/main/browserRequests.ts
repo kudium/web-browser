@@ -170,6 +170,7 @@ const commands = new Set<BrowserCommand['action']>([
   'unload-other-groups',
   'unload-space-groups',
   'unload-tab',
+  'close-nested-tab',
   'open-site-developer',
   'toggle-site-hook',
   'run-site-hook',

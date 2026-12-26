@@ -919,13 +919,19 @@ export function actAIPage(
     // A post draft can discuss payments. Inspect the surrounding dialog and
     // its inputs, but keep the editable message itself out of the risk label.
     let formText = form?.textContent?.slice(0, 4000) || '';
-    if (form && /^(post|publish|reply)$/i.test(actionLabel) &&
-        form.querySelector('textarea, [contenteditable="true"]')) {
+    const composer = 'textarea, [contenteditable="true"], [contenteditable="plaintext-only"]';
+    const posting = /^(?:post(?: your (?:reply|response))?|publish|reply)$/i.test(actionLabel.trim());
+    if (form && posting && form.querySelector(composer)) {
+      // X places the quoted post in the same dialog as the reply editor.
+      // Only omit its prose, never the target, transaction controls or headings.
+      const quote = location.hostname === 'x.com' ? '[data-testid="tweetText"]' : '';
       const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
       formText = '';
       for (let text = walker.nextNode(); text && formText.length < 4000; text = walker.nextNode()) {
-        if (!text.parentElement?.closest('textarea, [contenteditable="true"]'))
-          formText += ' ' + (text.nodeValue || '').slice(0, 4000 - formText.length);
+        const parent = text.parentElement;
+        if (parent?.closest(composer)) continue;
+        if (quote && parent?.closest(quote) && !parent.closest('button, a, [role="button"], label, h1, h2, h3, [role="heading"]')) continue;
+        formText += ' ' + (text.nodeValue || '').slice(0, 4000 - formText.length);
       }
     }
     const context = `${label} ${node.getAttribute('href') || ''} ${formText} ${Array.from(form?.querySelectorAll('input') || [])

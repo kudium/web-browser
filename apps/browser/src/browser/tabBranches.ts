@@ -87,3 +87,25 @@ export function dismissTabLinks(tabs: IApp[], sourceId: string) {
 export function branchDescendants(branch: TabBranch): IApp[] {
   return branch.children.flatMap(child => [child.tab, ...branchDescendants(child)]);
 }
+
+/** Only live, same-group links shown by the tree qualify for nested close.
+ * In particular, a stale opener or a malformed cycle must not remove a root. */
+export function nestedTabParent(tabs: IApp[], tab: IApp) {
+  const id = tabParentId(tab);
+  if (!id || tab.archived) return undefined;
+  const members = tabs.filter(item => !item.archived && item.sessionId === tab.sessionId &&
+    (item.spaceId || 'default') === (tab.spaceId || 'default'));
+  const parent = members.find(item => item.id === id);
+  if (!parent || tabBranches(members).some(root => root.tab.id === tab.id)) return undefined;
+  return parent;
+}
+
+export function closeTabInTree(tabs: IApp[], tab: IApp, parent: IApp | undefined) {
+  return tabs.map(item => {
+    if (item.id === tab.id) return { ...item, archived: true };
+    if (parent && !item.archived && tabParentId(item) === tab.id &&
+        item.sessionId === tab.sessionId && (item.spaceId || 'default') === (tab.spaceId || 'default'))
+      return { ...item, parentTabId: parent.id };
+    return item;
+  });
+}

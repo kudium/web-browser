@@ -2,7 +2,7 @@ import {isDeviceLink} from '../../../browser/devices';
 import { useReorderPresentation } from '../../../utils/hooks/useReorderPresentation';
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
-import { folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
+import { closeTabInTree, nestedTabParent, folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
 import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink, tabLinkMarkdown } from '../../../browser/tabReferences';
 import { parseAIFollowUp, aiFollowUpLink } from '../../../browser/aiFollowUps';
 import { localDay } from '../../../browser/todos';
@@ -41,6 +41,7 @@ import {
   isQuickTab,
   quickTabSource,
   quickTabStore,
+  QUICK_TAB_LIMIT,
   type QuickTabClose,
 } from '../../../utils/quickTabs';
 import { TabThumbnail } from '../../UI/TabThumbnail';
@@ -1918,25 +1919,8 @@ export function Main() {
       await applySpaceMenuChoice(choice, target);
     }
   };
-  const closePageTab = useCallback((item: IApp) => {
-    const current = AppManager.getBy('id', item.id);
-    if (!current || current.archived) return;
-    AppManager.update('id', current.id, { ...current, archived: true });
-    // Quick tabs are gone once closed; there is nothing to undo.
-    if (!isQuickTab(current)) setClosedGroupUndo({
-      kind: 'tab',
-      ids: [current.id],
-      selectedId: current.id,
-      name: current.customName || current.name,
-    });
-    requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLButtonElement>(
-          '.horizontal-tab.active .horizontal-tab-select'
-        )
-        ?.focus({ preventScroll: true });
-    });
-  }, []);
+  // Quick tabs never enter the archive. Keep nested undo local to this window.
+  const quickUndo = useRef<IApp[]>([]);
   const selectGroup = useCallback(
     (item: IApp) => select(rememberedGroupTab(appList, item)),
     [appList, select]
@@ -2039,12 +2023,43 @@ export function Main() {
   useEffect(() => setQuickAccessOpen(false), [active.id, sidebarPage]);
   const tabSwitcherRef = useRef(tabSwitcher);
   tabSwitcherRef.current = tabSwitcher;
-  const unloadPageTab = (item: IApp) => {
-    tabSwitcherRef.current.remove([item.id], false);
-    setClosedTabs((previous) => new Set([...previous, item.id]));
-    setSplit((previous) => withoutSleepingPage(previous, item.id));
-    browser.command({ id: item.id, action: 'unload-tab' });
-  };
+  const closePageTab = useCallback((item: IApp, mode: 'close' | 'shortcut' | 'approved' = 'close', expectedParent?: string) => {
+    const tabs = AppManager.getAll();
+    const current = tabs.find(tab => tab.id === item.id);
+    if (!current || current.archived || lockedGroup(current)) return;
+    const parent = nestedTabParent(tabs, current);
+    if (expectedParent && parent?.id !== expectedParent) return;
+    // The native page can veto a close. Recheck its parent after the dialog.
+    if (mode !== 'approved' && parent) {
+      browser.command({ id: current.id, action: 'close-nested-tab' });
+      return;
+    }
+    if (mode === 'shortcut') {
+      tabSwitcherRef.current.remove([current.id], false);
+      setClosedTabs(previous => new Set([...previous, current.id]));
+      setSplit(previous => withoutSleepingPage(previous, current.id));
+      browser.command({ id: current.id, action: 'unload-tab' });
+      return;
+    }
+    AppManager.set(closeTabInTree(tabs, current, parent));
+    if (parent && isQuickTab(current)) {
+      quickUndo.current = [{ ...current, parentTabId: parent.id, archivedAt: Date.now() },
+        ...quickUndo.current.filter(tab => tab.id !== current.id)].slice(0, QUICK_TAB_LIMIT);
+    }
+    if (!isQuickTab(current)) setClosedGroupUndo({
+      kind: 'tab',
+      ids: [current.id],
+      selectedId: current.id,
+      name: current.customName || current.name,
+    });
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          '.horizontal-tab.active .horizontal-tab-select'
+        )
+        ?.focus({ preventScroll: true });
+    });
+  }, []);
   const tabSwitcherOpen = !!tabSwitcher.shown;
   useEffect(() => {
     if (tabSwitcherOpen) browser.command({ id: '', action: 'focus-chrome' });
@@ -2516,10 +2531,20 @@ export function Main() {
           });
         }
         if (action === 'reopen-tab') {
-          const closed = lastArchivedTab(AppManager.getAll(), active.id);
-          if (closed) {
-            select(AppManager.restore(closed));
-          }
+          const tabs = AppManager.getAll();
+          const closed = lastArchivedTab(tabs, active.id);
+          const quick = quickUndo.current.find(tab => tab.spaceId === active.id &&
+            !tabs.some(open => open.id === tab.id) && nestedTabParent(tabs, tab));
+          if (quick && (!closed || (quick.archivedAt || 0) >= (closed.archivedAt || 0))) {
+            if (tabs.filter(tab => isQuickTab(tab) && tab.spaceId === active.id).length >= QUICK_TAB_LIMIT) {
+              setMoveMessage('Close a Quick Tab before reopening this one.');
+              return;
+            }
+            const restored = { ...quick, archivedAt: undefined, openerTabId: undefined, restorationId: crypto.randomUUID() };
+            AppManager.add(restored, quick.parentTabId || undefined);
+            quickUndo.current = quickUndo.current.filter(item => item !== quick);
+            select(restored);
+          } else if (closed) select(AppManager.restore(closed));
         }
         if (action === 'sidebar' || action === 'sidebar-or-save') {
           setDownloadsOpen(false);
@@ -2533,7 +2558,7 @@ export function Main() {
           );
           tabSwitcherRef.current.handle('tab-switcher-commit');
         }
-        if (action === 'close-tab' && selected) unloadPageTab(selected);
+        if (action === 'close-tab' && selected) closePageTab(selected, 'shortcut');
         if (action === 'remove-tab' && selected) {
           try {
             AppManager.set(
@@ -2553,6 +2578,7 @@ export function Main() {
       active.id,
       openNewGroup,
       selected,
+      closePageTab,
       addressBarPlacement,
       switchableTabs,
       select,
@@ -2900,7 +2926,9 @@ export function Main() {
           );
           if (group) selectGroup(group);
         }
-        if (item && request.action === 'close') closePageTab(item);
+        if (item && request.action === 'close') closePageTab(item, 'approved');
+        if (item && request.action === 'nested-tab-closed' && request.sourceId)
+          closePageTab(item, 'approved', request.sourceId);
       }),
     [select, selectGroup, closedGroups, closeGroup, closePageTab]
   );
@@ -4029,6 +4057,7 @@ export function Main() {
   };
   /** Close this space's quick tabs at once; their shared login is kept. */
   const closeAllQuickTabs = () => {
+    quickUndo.current = quickUndo.current.filter(tab => tab.spaceId !== active.id);
     const ids = new Set(quickTabs.map((tab) => tab.id));
     if (!ids.size) return;
     try {

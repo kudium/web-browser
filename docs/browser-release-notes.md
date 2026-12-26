@@ -1,9 +1,8 @@
-Find groups and tabs faster in Group View without leaving the page you are reading.
+Close nested tabs with Command+W and keep your main tabs saved.
 
-- Click a column heading to filter groups, tabs, Favorites or Quick Tabs. Add a tab from the group header.
-- Browse nested Quick Tabs and recognize groups by their compact grid of site icons.
-- Press Command+Option+0 for Favorites, 1 for Quick Tabs or 2 through 9 for groups. For later groups, add Shift and use a letter. Hold Command to see the keys beside each row.
-- Right-click a group and choose Group shortcut to assign a digit or letter in that space. Use Command+Option+Up or Down to cycle through groups.
-- On macOS, Kudium restores the window to the display where you left full screen if the system returns it to another connected display.
+- Closing a nested tab moves its direct children up one level. Canceling an unsaved-changes warning keeps the branch intact.
+- Press Command+Shift+T to reopen a closed child under its original parent. Nested Quick Tabs can be reopened in the same window while their parent is open. They stay out of the archive.
+- On eligible external AI prompts, choose “Always allow for this connection (Full access)” to approve supported actions across permitted sites, including posting and uploading files. Revoke access in External AI settings or disconnect to end it.
+- X reply drafts and quoted posts mentioning payments are less likely to trigger a transaction warning. Financial transactions and account deletion still need individual approval.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.

@@ -668,7 +668,7 @@ return function registerScopedAI(
   let { accessMode } = composerPreferences.value;
   let taskAccessMode: AIAccessMode | undefined;
   const externalAccessReview = new MCPAccessReview();
-  const sessionAccessDetail = 'Full access lets this connection act without asking, including posting and uploading files. Protected actions still require approval. Access ends on disconnect. Change it in External AI settings.';
+  const sessionAccessDetail = 'Full access lets this connection act across permitted sites, including posting and uploading files. Protected actions still require approval. Access ends on disconnect. Revoke it in External AI settings.';
   const effectiveAccessMode = () => {
     const state = executionState();
     const client = state.externalClient;
@@ -985,7 +985,7 @@ return function registerScopedAI(
           const prompt = {
             ...options,
             detail: reviewDetail,
-            ...(offerFull ? { buttons: [...options.buttons!, external ? 'Full access for this connection' : AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
+            ...(offerFull ? { buttons: [...options.buttons!, external ? 'Always allow for this connection (Full access)' : AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
             ...(privateReview
               ? {
                   title: 'Allow AI action',

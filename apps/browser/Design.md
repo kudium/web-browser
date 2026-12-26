@@ -302,6 +302,11 @@ never scroll to a row merely because the pointer enters it. Check clipped first
 and last visible rows with
 `env -u ELECTRON_RUN_AS_NODE npx electron .erb/scripts/sidebar-preview-pointer-smoke.cjs`.
 
+Command+W unloads a top-level tab and closes a live nested tab. Preserve
+unsaved-change cancellation before removing a child. Promote its direct children
+to its parent without changing their Chromium openers. Command+Shift+T reopens
+the closed tab under its original parent while that parent is available.
+
 Nested tab headers own hover and keyboard focus across the title, Close, Add and
 Collapse controls, while retaining one background on the tab row. Size the title
 fade for every available control and keep favicons visible. Child hover must not
@@ -347,7 +352,10 @@ section; quick tabs stay reachable from the tab strip.
 - Each space's quick tabs behave like one group. They are kept on this Mac in
   their own `kudiumbrowser-quick-tabs` list (`src/utils/quickTabs.ts`, merged by
   `AppManager`) and come back after a reload or restart, but are never synced,
-  archived or listed as a group. Closing one removes it without Undo.
+  archived or listed as a group. Closing a top-level Quick Tab removes it without Undo.
+  Nested Quick Tabs can be reopened with Command+Shift+T in the same window
+  while their parent remains open. Keep this history in memory and clear it
+  when closing all Quick Tabs in the space.
 - They share one lasting `quick-<space>` login, like a group's, kept after the
   last quick tab closes and after quitting. Private and temporary windows keep
   quick tabs in memory with a `disposable:quick-…` login per window load instead;

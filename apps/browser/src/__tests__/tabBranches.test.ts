@@ -1,4 +1,4 @@
-import { tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
+import { closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
 import type { IApp } from '../types';
 const tab = (id: string, openerTabId?: string, sessionId = 'group'): IApp => ({ id, openerTabId, sessionId, name:id, url:'https://example.com', icon:'' });
 it('nests source links in opening order and includes deeper children for dismissal', () => {
@@ -64,4 +64,25 @@ it('rejects cycles, missing parents, and cross-group or cross-space nesting', ()
   expect(() => setTabParent(tabs, 'child', 'missing')).toThrow('same tab group');
   expect(() => setTabParent(tabs, 'child', 'other')).toThrow('same tab group');
   expect(() => setTabParent(tabs, 'child', 'space')).toThrow('same tab group');
+});
+
+it('promotes only live direct children on nested close and retains the opener for undo', () => {
+  const child = tab('child', 'root');
+  const tabs = [tab('root'), child, tab('deep','child'), tab('deeper','deep'),
+    { ...tab('moved','child'), parentTabId: null }, tab('other','child','other'),
+    { ...tab('archived','child'), archived:true }, { ...tab('away','child'), spaceId:'other' }];
+  const parent = nestedTabParent(tabs, child);
+  expect(parent).toBe(tabs[0]);
+  const result = closeTabInTree(tabs, child, parent);
+  expect(result[1]).toMatchObject({ archived: true, openerTabId:'root' });
+  expect(result[2]).toMatchObject({ parentTabId:'root', openerTabId:'child' });
+  expect(result.slice(3)).toEqual(tabs.slice(3));
+  expect(tabBranches(result.filter(item => !item.archived))[0].children.map(node=>node.tab.id)).toEqual(['deep']);
+});
+
+it('never treats an orphan, cycle, manually detached tab or foreign group as a nested close', () => {
+  const tabs = [tab('root'), tab('missing','gone'), tab('a','b'), tab('b','a'),
+    { ...tab('detached','root'), parentTabId:null }, tab('foreign','root','elsewhere'),
+    { ...tab('gone'), archived:true }];
+  for (const item of tabs) expect(nestedTabParent(tabs,item)).toBeUndefined();
 });
