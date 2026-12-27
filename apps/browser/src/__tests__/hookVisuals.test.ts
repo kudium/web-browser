@@ -80,7 +80,22 @@ it('ships runnable examples using only accepted API inputs and isolated script c
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   for (const example of hookVisualExamples) {
     let calls = 0;
+    const style = {colorScheme:'normal'};
+    const cleanup: Array<() => void> = [];
     await new AsyncFunction('context', pageHookBody(example.source))({
+      document: {documentElement:{style}},
+      onCleanup: (callback: () => void) => cleanup.push(callback),
+      ambient: {
+        current: {brightness:0.1},
+        onChange: (callback: (value:{brightness:number}) => void) => {
+          expect(style.colorScheme).toBe('dark');
+          callback({brightness:0.5});
+          expect(style.colorScheme).toBe('dark');
+          callback({brightness:0.9});
+          expect(style.colorScheme).toBe('light');
+          calls++;
+        },
+      },
       appearance: {
         set: (value: unknown) => {
           validateHookAppearance(value);
@@ -96,6 +111,8 @@ it('ships runnable examples using only accepted API inputs and isolated script c
       },
     });
     expect(calls).toBeGreaterThan(0);
+    cleanup.forEach(dispose => dispose());
+    expect(style.colorScheme).toBe('normal');
   }
 });
 it('keeps scene documents nonce-protected and escapes script terminators', () => {

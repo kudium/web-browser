@@ -77,10 +77,9 @@ export function registerDeviceWindow(
         for (const [key] of hosts)
           trusted(key)?.host.webContents.send('devices-changed');
       },
-      (key) => {
-        const win = trusted(key)?.host;
-        return !!win && win.isVisible() && !win.isMinimized();
-      },
+      // macOS reports a covered window, or one on another Space, as hidden.
+      // Only a closed window ends access. The panel suspends itself.
+      (key) => !!trusted(key),
     );
     app.once('before-quit', (event) => {
       if (
@@ -117,6 +116,18 @@ export function registerDeviceWindow(
         return { prefs: service.state.prefs, phones: [] };
       }
       if (r.action === 'preferences') throw Error('Use Preferences.');
+      // The working list may be open in another window or with the panel hidden.
+      if (r.action === 'stop-ai') {
+        service.stopAI();
+        return service.read(key);
+      }
+      if (r.action === 'reveal') {
+        const target = trusted(service.window ?? key)?.host ?? entry.host;
+        if (target.isMinimized()) target.restore();
+        target.show();
+        target.webContents.send('device-reveal');
+        return service.read(key);
+      }
       if (r.action === 'shutdown') {
         service.checkSetup(key);
         const phones = service
@@ -193,8 +204,13 @@ export function registerDeviceWindow(
     });
   }
   const hide = () => service.hide(id);
-  host.on('hide', hide);
-  host.on('minimize', hide);
+  // Closing one of several windows hides it instead. A covered window also
+  // emits 'hide', so only an actual close ends the connection.
+  host.on('close', () => {
+    setImmediate(() => {
+      if (!host.isDestroyed() && !host.isVisible()) hide();
+    });
+  });
   host.webContents.on('did-start-navigation', (_event, _url, inPlace, main) => {
     if (main && !inPlace) hide();
   });

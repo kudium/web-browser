@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   MessageCircle,
   ScrollText,
+  Smartphone,
   Sparkles,
   Square,
 } from 'lucide-react';
@@ -35,6 +36,8 @@ export interface AIWorkingTab {
   conversationId?: string;
   active?: boolean;
   waitingForReply?: boolean;
+  /** Work inside a built-in panel instead of a tab. */
+  panel?: 'devices';
 }
 
 export function AIWorkingTabsBadge({
@@ -84,6 +87,7 @@ export function AIWorkingTabsBadge({
   useEffect(() => {
     if (!tabs.length && !waitingForReply) close();
   }, [tabs.length, waitingForReply]);
+  const kind = tabs.some((tab) => tab.panel) ? 'page' : 'tab';
   const working =
     !waitingForReply &&
     tabs.some((tab) => tab.active || tab.id === activeTabId);
@@ -132,12 +136,12 @@ export function AIWorkingTabsBadge({
             title={
               waitingForReply
                 ? 'AI needs your reply'
-                : `Active AI tabs (${tabs.length})`
+                : `Active AI (${tabs.length})`
             }
             aria-label={
               waitingForReply
                 ? 'AI needs your reply'
-                : `View active AI tabs (${tabs.length})`
+                : `View active AI (${tabs.length})`
             }
           >
             {waitingForReply ? (
@@ -152,7 +156,7 @@ export function AIWorkingTabsBadge({
               <Sparkles size={13} aria-hidden="true" />
             )}
             <span className="ai-working-tabs-label">
-              {waitingForReply ? 'Needs your reply' : 'Active AI tabs'}
+              {waitingForReply ? 'Needs your reply' : 'Active AI'}
             </span>
             <span className="ai-working-tabs-count" aria-hidden="true">
               {tabs.length > 99 ? '99+' : tabs.length}
@@ -165,7 +169,7 @@ export function AIWorkingTabsBadge({
         side={children ? 'bottom' : 'top'}
         align="end"
         sideOffset={8}
-        aria-label="Active AI tabs"
+        aria-label="Active AI"
         onPointerEnter={() => {
           hovering.current = true;
           clearTimeout(timer.current);
@@ -185,9 +189,9 @@ export function AIWorkingTabsBadge({
         }}
       >
         <div className="ai-working-tabs-heading">
-          <strong>Working pages</strong>
+          <strong>Active AI</strong>
           <span>
-            {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}
+            {tabs.length} {kind + (tabs.length === 1 ? '' : 's')}
           </span>
         </div>
         <div className="ai-working-tabs-list">
@@ -215,6 +219,10 @@ export function AIWorkingTabsBadge({
                       thumbnail={tab.thumbnail}
                     />
                   </span>
+                ) : tab.panel ? (
+                  <span className="ai-working-tab-panel">
+                    <Smartphone size={16} aria-hidden="true" />
+                  </span>
                 ) : (
                   <AppIcon
                     icon={tab.icon || ''}
@@ -231,7 +239,9 @@ export function AIWorkingTabsBadge({
                     }
                   >
                     {(tab.waitingForReply ?? waitingForReply)
-                      ? 'Waiting for your reply'
+                      ? tab.panel
+                        ? 'Waiting for your review'
+                        : 'Waiting for your reply'
                       : tab.agentName ||
                         (tab.id === activeTabId
                           ? 'Active now'

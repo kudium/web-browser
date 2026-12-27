@@ -107,4 +107,7 @@ exports.default = async (context) => {
       : path.join(context.appOutDir, 'resources');
   const arch = require('builder-util').Arch[context.arch];
   verifyPackagedDependencies(resources, platform, arch);
+  if (platform === 'darwin') {
+    require('./mac-browser-registration.cjs').prepare(path.join(resources, '..', 'Info.plist'));
+  }
 };

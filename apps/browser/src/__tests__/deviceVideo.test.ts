@@ -63,6 +63,32 @@ it('primes a viewer on a static display without replacing a newer frame', async 
   stream.replay();
   expect(await stream.read(signal)).toBeUndefined();
 });
+it('serves AI a current live JPEG without consuming it and rejects stale or H.264 video', async () => {
+  const stream = Object.create(DeviceStream.prototype) as DeviceStream;
+  const jpeg = Buffer.from('jpeg');
+  const frame = {
+    bytes: Buffer.concat([Buffer.from('KDVJ'), Buffer.alloc(20), jpeg]),
+    width: 2,
+    height: 4,
+  };
+  const at = performance.now();
+  Object.assign(stream, {
+    close: jest.fn(),
+    latest: frame,
+    newest: { frame, at },
+  });
+  expect(stream.still()).toEqual(jpeg);
+  expect(await stream.read(new AbortController().signal)).toBe(frame);
+  Object.assign(stream, { newest: { frame, at: at - 5000 } });
+  expect(stream.still()).toBeUndefined();
+  const h264 = { ...frame, bytes: Buffer.from(frame.bytes) };
+  h264.bytes.write('KDVH');
+  Object.assign(stream, { newest: { frame: h264, at: performance.now() } });
+  expect(stream.still()).toBeUndefined();
+  Object.assign(stream, { newest: { frame, at: performance.now() } });
+  stream.stop();
+  expect(stream.still()).toBeUndefined();
+});
 it('isolates active helper directories and recycles closed slots', async () => {
   const bridge = new LocalDeviceBridge();
   const second = bridge.fork();
@@ -135,9 +161,32 @@ it('starts USB video on cable connection without restarting the control session'
     connection: 'wifi',
   };
   Object.assign(bridge, { active: target, catalog: { targets: [target] } });
+  Object.defineProperty(bridge, 'root', { value: '/state' });
   const open = jest.spyOn(DeviceStream, 'open').mockResolvedValue(undefined);
   const signal = new AbortController().signal;
-  expect(bridge.videoFrame(signal, 'jpeg')).toBeUndefined();
+  const stop = jest.fn();
+  let phone: { closed: boolean } | undefined;
+  const wifi = jest
+    .spyOn(DeviceStream, 'phone')
+    .mockImplementation(async () => phone as unknown as DeviceStream);
+  const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+  const ask = async () => {
+    expect(bridge.videoFrame(signal, 'jpeg')).toBeUndefined();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  // The runner is not ready, then refuses, then answers. USB is never tried.
+  await ask();
+  await ask();
+  expect(wifi).toHaveBeenCalledTimes(1);
+  phone = { closed: true };
+  now.mockReturnValue(12_000);
+  await ask();
+  phone = Object.assign({ closed: false }, { live: false, stop });
+  now.mockReturnValue(14_000);
+  await ask();
+  now.mockReturnValue(16_000);
+  await ask();
+  expect(wifi).toHaveBeenCalledTimes(3);
   expect(open).not.toHaveBeenCalled();
   Object.assign(bridge, {
     catalog: { targets: [{ ...target, connection: 'usb' }] },
@@ -145,6 +194,9 @@ it('starts USB video on cable connection without restarting the control session'
   await bridge.videoFrame(signal, 'jpeg');
   expect(open).toHaveBeenCalledTimes(1);
   expect(open.mock.calls[0][0]).toBe('deadbeef');
+  expect(stop).toHaveBeenCalledTimes(1);
+  now.mockRestore();
+  wifi.mockRestore();
   bridge.stopVideo();
 });
 
@@ -184,4 +236,35 @@ it('uses one controlled wheel path only with live, matched portrait iPhone geome
   geometry.frame({ width: 844, height: 390 });
   await bridge.scroll('up', signal);
   expect(input).toHaveBeenLastCalledWith({ direction: 'up' }, signal);
+});
+
+it('ends the wait early only for a running app whose main animation is over', async () => {
+  const bridge = new LocalDeviceBridge();
+  const signal = new AbortController().signal;
+  let frame = 0;
+  const input = jest.fn().mockResolvedValue(undefined);
+  // Each new picture moves 1% of the screen, like the end of the iOS zoom.
+  Object.assign(bridge, {
+    active: { platform: 'ios', kind: 'device' },
+    preview: {},
+    input,
+    still: () => Buffer.from([frame++]),
+    bitmap: (still: Buffer) =>
+      Buffer.alloc(1000).fill(still[0] % 2 ? 255 : 0, 0, 10),
+  });
+  const waited = async (opening?: boolean) => {
+    const start = performance.now();
+    await bridge.settle(signal, opening);
+    return performance.now() - start;
+  };
+  await bridge.run(['open', 'org.example.app'], signal);
+  expect(input).toHaveBeenCalledWith({ open: 'org.example.app' }, signal);
+  expect(await waited(true)).toBeLessThan(600);
+  expect(await waited()).toBeGreaterThan(900);
+  // A slow open launched a closed app, which may still show its splash.
+  const now = jest.spyOn(performance, 'now');
+  now.mockReturnValueOnce(0).mockReturnValueOnce(1500);
+  await bridge.run(['open', 'org.example.app'], signal);
+  now.mockRestore();
+  expect(await waited(true)).toBeGreaterThan(900);
 });

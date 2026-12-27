@@ -19,6 +19,7 @@ import { IApp } from '../../types';
 import { browser } from '../../browser/client';
 import { AppManager } from '../../utils/AppManager';
 import { SpaceManager } from '../../utils/SpaceManager';
+import { ApplyButton } from './ApplyButton';
 import { GroupSettings, updateGroupSettings } from '../../utils/groupSettings';
 import { groupKey, loginProfileKey, groupTabs } from '../../utils/groups';
 import { GroupPicker } from './GroupPicker';
@@ -38,7 +39,7 @@ import { setDeveloperView } from '../../browser/developerViews';
 import { DeveloperProjectSection } from './DeveloperProjectSection';
 
 function GroupEditorContent({
-  item,
+  item: originalItem,
   close,
   onPersonalDataChange,
   creating = false,
@@ -52,6 +53,9 @@ function GroupEditorContent({
   onCreated?: (tab: IApp) => void;
   droppedProject?: Extract<SidebarDropResult, { kind: 'project' }>;
 }) {
+  const [appliedItem, setAppliedItem] = useState<IApp>();
+  const item = appliedItem ?? originalItem;
+  const [saving, setSaving] = useState(false);
   const [tabChanges, setTabChanges] = useState<GroupTabChanges>({
     edits: {},
     added: [],
@@ -146,6 +150,221 @@ function GroupEditorContent({
         .map((tab) => tab.sessionName || tab.name)
     ),
   ];
+  const save = async (keepOpen: boolean) => {
+    if (saving || linking) return false;
+    setSaving(true);
+    try {
+      if (
+        !draft.slug ||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(draft.slug) ||
+        draft.slug.length > 60
+      )
+        throw new Error(
+          'Use a reference with lowercase letters, numbers and hyphens (up to 60 characters).'
+        );
+      if (
+        aiGroups(AppManager.getAll()).some(
+          (group) =>
+            group.id !== aiGroupId(item) && group.slug === draft.slug
+        )
+      )
+        throw new Error('That group reference is already used.');
+      if (!draft.name.trim()) throw new Error('Enter a group name.');
+      if (!spaces.some((entry) => entry.id === draft.spaceId))
+        throw new Error('Choose an existing space.');
+      if (
+        draft.folderId &&
+        draft.placement !== 'favorite' &&
+        !spaces
+          .find((entry) => entry.id === draft.spaceId)
+          ?.folders.some((collection) => collection.id === draft.folderId)
+      )
+        throw new Error('Choose an existing collection.');
+      const selectedProfile = chosenProfile;
+      const connection = connections[selectedProfile];
+      checkConnectionEdit(connection);
+      if (!creating && selectedProfile !== loginProfileKey(item)) {
+        if (
+          draft.sessionMode !== 'collection' &&
+          !loginOptions.some((option) => option.id === draft.loginProfileId)
+        )
+          throw new Error('Choose an available group.');
+        const approved = await browser.confirm({
+          message: 'Change this group’s browser session?',
+          detail:
+            'Its tabs will reload using the chosen browser storage. Shared groups will see the same cookies, logins and local website data. Names and tab groups remain separate. Existing storage is retained.',
+          confirm: 'Change session',
+        });
+        if (!approved) return false;
+      }
+      const pendingUrl = pendingTabAddress.trim()
+        ? websiteAddress(pendingTabAddress)
+        : undefined;
+      const addedTabs = [
+        ...tabChanges.added,
+        ...(pendingUrl ? [{
+          id: crypto.randomUUID(),
+          name: new URL(pendingUrl).hostname,
+          url: pendingUrl,
+        }] : []),
+      ];
+      let source =
+        creating && droppedProject
+          ? (
+              await window.electron.siteDeveloper.createDroppedGroup({
+                token: droppedProject.token,
+                name: draft.name.trim(),
+                slug: draft.slug,
+                spaceId: draft.spaceId,
+              })
+            ).tab
+          : item;
+      const additions = addedTabs.map((tab) => ({
+        ...source,
+        customIconEmoji: undefined,
+        customIconImage: undefined,
+        focusColor: undefined,
+        ...tab,
+        name: tab.name.trim() || new URL(websiteAddress(tab.url)).hostname,
+        customName: tab.name.trim() || undefined,
+        url: websiteAddress(tab.url),
+        archived: false,
+      }));
+      if (creating && additions.length)
+        source = { ...additions.shift()!, id: source.id };
+      // Save first, so tabs never load through the previous connection.
+      if (connection) {
+        Object.entries(tabChanges.edits).forEach(([id, edit]) => {
+          const saved = AppManager.getAll().find((tab) => tab.id === id);
+          if (
+            edit.url !== undefined &&
+            edit.url !== saved?.url &&
+            !tabChanges.removed.includes(id)
+          )
+            websiteAddress(edit.url);
+        });
+        const { advanced } = await browser.preferences('get');
+        await browser.preferences('update', {
+          advanced: applyConnectionEdit(
+            advanced,
+            selectedProfile,
+            connection
+          ),
+        });
+      }
+      const current = AppManager.getAll().map((tab) => {
+        const edit = tabChanges.edits[tab.id];
+        const patch = edit && {
+          ...edit,
+          ...(edit.customName !== undefined
+            ? { customName: edit.customName.trim() }
+            : {}),
+          ...(edit.url !== undefined &&
+          edit.url !== tab.url &&
+          !tabChanges.removed.includes(tab.id)
+            ? { url: websiteAddress(edit.url) }
+            : {}),
+        };
+        return tabChanges.removed.includes(tab.id)
+          ? { ...tab, archived: true }
+          : { ...tab, ...patch };
+      });
+      if (
+        !creating &&
+        !groupTabs(current, source).some((tab) => !tab.archived) &&
+        !additions.length
+      )
+        current.push({
+          ...source,
+          id: crypto.randomUUID(),
+          name: 'New tab',
+          customName: undefined,
+          url: 'about:blank',
+          archived: false,
+        });
+      let updated = updateGroupSettings(
+        creating
+          ? [...current, source, ...additions]
+          : [...current, ...additions],
+        source,
+        {
+          ...draft,
+          loginProfileId: selectedProfile,
+          sessionMode:
+            draft.folderId && draft.placement !== 'favorite'
+              ? draft.sessionMode
+              : 'separate',
+          name: draft.name.trim(),
+          homeURL: '',
+        }
+      );
+      if (tabChanges.order) {
+        const ordered = tabChanges.order
+          .map((id) =>
+            updated.find(
+              (tab) =>
+                tab.id ===
+                (creating && id === addedTabs[0]?.id
+                  ? source.id
+                  : id)
+            )
+          )
+          .filter((tab): tab is IApp => !!tab);
+        const ids = new Set(ordered.map((tab) => tab.id));
+        let index = 0;
+        updated = updated
+          .map((tab) => {
+            if (!ids.has(tab.id)) return tab;
+            const next = ordered[index];
+            index += 1;
+            return next;
+          })
+          .map((tab, position) => ({ ...tab, position: position + 1 }));
+      }
+      AppManager.set(updated);
+      setPendingTabAddress('');
+      if (creating) {
+        const created = updated.find((tab) => tab.id === source.id)!;
+        if (managed || (projectFolder && projectFolder !== droppedProject?.folder)) {
+          try {
+            await window.electron.siteDeveloper.project(
+              created.id,
+              managed ? 'workspace' : 'link',
+              undefined,
+              managed ? undefined : projectFolder
+            );
+          } catch (reason) {
+            AppManager.set(
+              AppManager.getAll().filter(
+                (tab) => tab.sessionId !== source.sessionId
+              )
+            );
+            throw reason;
+          }
+        }
+        window.electron?.telemetry?.feature('group_created');
+        setTabChanges({ added: [], edits: {}, removed: [] });
+        onCreated?.(created);
+      } else if (keepOpen) {
+        setTabChanges({ added: [], edits: {}, removed: [] });
+        setConnections({});
+        setError('');
+        const saved = updated.find(tab => tab.id === source.id);
+        if (saved) setAppliedItem(saved);
+      } else close();
+      return true;
+    } catch (reason) {
+      setError(
+        String(reason instanceof Error ? reason.message : reason).replace(
+          /^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/,
+          ''
+        )
+      );
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
   if (showPersonalData)
     return (
       <div className="group-personal-data">
@@ -165,209 +384,9 @@ function GroupEditorContent({
   return (
     <form
       className="group-editor"
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        try {
-          if (
-            !draft.slug ||
-            !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(draft.slug) ||
-            draft.slug.length > 60
-          )
-            throw new Error(
-              'Use a reference with lowercase letters, numbers and hyphens (up to 60 characters).'
-            );
-          if (
-            aiGroups(AppManager.getAll()).some(
-              (group) =>
-                group.id !== aiGroupId(item) && group.slug === draft.slug
-            )
-          )
-            throw new Error('That group reference is already used.');
-          if (!draft.name.trim()) throw new Error('Enter a group name.');
-          if (!spaces.some((entry) => entry.id === draft.spaceId))
-            throw new Error('Choose an existing space.');
-          if (
-            draft.folderId &&
-            draft.placement !== 'favorite' &&
-            !spaces
-              .find((entry) => entry.id === draft.spaceId)
-              ?.folders.some((collection) => collection.id === draft.folderId)
-          )
-            throw new Error('Choose an existing collection.');
-          const selectedProfile = chosenProfile;
-          const connection = connections[selectedProfile];
-          checkConnectionEdit(connection);
-          if (!creating && selectedProfile !== loginProfileKey(item)) {
-            if (
-              draft.sessionMode !== 'collection' &&
-              !loginOptions.some((option) => option.id === draft.loginProfileId)
-            )
-              throw new Error('Choose an available group.');
-            const approved = await browser.confirm({
-              message: 'Change this group’s browser session?',
-              detail:
-                'Its tabs will reload using the chosen browser storage. Shared groups will see the same cookies, logins and local website data. Names and tab groups remain separate. Existing storage is retained.',
-              confirm: 'Change session',
-            });
-            if (!approved) return;
-          }
-          const pendingUrl = pendingTabAddress.trim()
-            ? websiteAddress(pendingTabAddress)
-            : undefined;
-          const addedTabs = [
-            ...tabChanges.added,
-            ...(pendingUrl ? [{
-              id: crypto.randomUUID(),
-              name: new URL(pendingUrl).hostname,
-              url: pendingUrl,
-            }] : []),
-          ];
-          let source =
-            creating && droppedProject
-              ? (
-                  await window.electron.siteDeveloper.createDroppedGroup({
-                    token: droppedProject.token,
-                    name: draft.name.trim(),
-                    slug: draft.slug,
-                    spaceId: draft.spaceId,
-                  })
-                ).tab
-              : item;
-          const additions = addedTabs.map((tab) => ({
-            ...source,
-            customIconEmoji: undefined,
-            customIconImage: undefined,
-            focusColor: undefined,
-            ...tab,
-            name: tab.name.trim() || new URL(websiteAddress(tab.url)).hostname,
-            customName: tab.name.trim() || undefined,
-            url: websiteAddress(tab.url),
-            archived: false,
-          }));
-          if (creating && additions.length)
-            source = { ...additions.shift()!, id: source.id };
-          // Save first, so tabs never load through the previous connection.
-          if (connection) {
-            Object.entries(tabChanges.edits).forEach(([id, edit]) => {
-              const saved = AppManager.getAll().find((tab) => tab.id === id);
-              if (
-                edit.url !== undefined &&
-                edit.url !== saved?.url &&
-                !tabChanges.removed.includes(id)
-              )
-                websiteAddress(edit.url);
-            });
-            const { advanced } = await browser.preferences('get');
-            await browser.preferences('update', {
-              advanced: applyConnectionEdit(
-                advanced,
-                selectedProfile,
-                connection
-              ),
-            });
-          }
-          const current = AppManager.getAll().map((tab) => {
-            const edit = tabChanges.edits[tab.id];
-            const patch = edit && {
-              ...edit,
-              ...(edit.customName !== undefined
-                ? { customName: edit.customName.trim() }
-                : {}),
-              ...(edit.url !== undefined &&
-              edit.url !== tab.url &&
-              !tabChanges.removed.includes(tab.id)
-                ? { url: websiteAddress(edit.url) }
-                : {}),
-            };
-            return tabChanges.removed.includes(tab.id)
-              ? { ...tab, archived: true }
-              : { ...tab, ...patch };
-          });
-          if (
-            !creating &&
-            !groupTabs(current, source).some((tab) => !tab.archived) &&
-            !additions.length
-          )
-            current.push({
-              ...source,
-              id: crypto.randomUUID(),
-              name: 'New tab',
-              customName: undefined,
-              url: 'about:blank',
-              archived: false,
-            });
-          let updated = updateGroupSettings(
-            creating
-              ? [...current, source, ...additions]
-              : [...current, ...additions],
-            source,
-            {
-              ...draft,
-              loginProfileId: selectedProfile,
-              sessionMode:
-                draft.folderId && draft.placement !== 'favorite'
-                  ? draft.sessionMode
-                  : 'separate',
-              name: draft.name.trim(),
-              homeURL: '',
-            }
-          );
-          if (tabChanges.order) {
-            const ordered = tabChanges.order
-              .map((id) =>
-                updated.find(
-                  (tab) =>
-                    tab.id ===
-                    (creating && id === addedTabs[0]?.id
-                      ? source.id
-                      : id)
-                )
-              )
-              .filter((tab): tab is IApp => !!tab);
-            const ids = new Set(ordered.map((tab) => tab.id));
-            let index = 0;
-            updated = updated
-              .map((tab) => {
-                if (!ids.has(tab.id)) return tab;
-                const next = ordered[index];
-                index += 1;
-                return next;
-              })
-              .map((tab, position) => ({ ...tab, position: position + 1 }));
-          }
-          AppManager.set(updated);
-          setPendingTabAddress('');
-          if (creating) {
-            const created = updated.find((tab) => tab.id === source.id)!;
-            if (managed || (projectFolder && projectFolder !== droppedProject?.folder)) {
-              try {
-                await window.electron.siteDeveloper.project(
-                  created.id,
-                  managed ? 'workspace' : 'link',
-                  undefined,
-                  managed ? undefined : projectFolder
-                );
-              } catch (reason) {
-                AppManager.set(
-                  AppManager.getAll().filter(
-                    (tab) => tab.sessionId !== source.sessionId
-                  )
-                );
-                throw reason;
-              }
-            }
-            window.electron?.telemetry?.feature('group_created');
-            setTabChanges({ added: [], edits: {}, removed: [] });
-            onCreated?.(created);
-          } else close();
-        } catch (reason) {
-          setError(
-            String(reason instanceof Error ? reason.message : reason).replace(
-              /^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/,
-              ''
-            )
-          );
-        }
+        void save(false);
       }}
     >
       <div className="group-editor-content">
@@ -826,7 +845,10 @@ function GroupEditorContent({
         <Button type="button" variant="soft" color="gray" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" disabled={linking}>
+        {!creating && (
+          <ApplyButton disabled={linking || saving} onApply={() => save(true)} />
+        )}
+        <Button type="submit" disabled={linking || saving}>
           {creating ? 'Create group' : 'Save changes'}
         </Button>
       </div>

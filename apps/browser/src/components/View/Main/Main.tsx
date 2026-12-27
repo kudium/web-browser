@@ -1,3 +1,5 @@
+import { AmbientLight } from '../../UI/AmbientLight';
+import type { AmbientSettings } from '../../../browser/ambient';
 import {isDeviceLink} from '../../../browser/devices';
 import { useReorderPresentation } from '../../../utils/hooks/useReorderPresentation';
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
@@ -57,8 +59,8 @@ import {
 import { activeCollectionId } from '../../../utils/collectionGroups';
 import { duplicateGroup } from '../../../utils/tabMoves';
 import { resolveAppTheme, appThemeStyle } from '../../../utils/appTheme';
-import { safeWorkspaceAppearance, type WorkspaceAppearance } from '../../../browser/workspaceAppearance';
-import { SpaceThemeContext } from '../../../utils/spaceTheme';
+import { panelModeFor, randomSpaceBackground, safeWorkspaceAppearance, type WorkspaceAppearance } from '../../../browser/workspaceAppearance';
+import { useSpaceWebsiteColor } from '../../../utils/spaceTheme';
 import { websiteThemeStyle } from '../../../utils/websiteTheme';
 import { sidebarLabel } from '../../../utils/sidebarLabel';
 import { BrowserOptionsMenu } from '../../UI/BrowserOptionsMenu';
@@ -66,7 +68,6 @@ import {
   CSSProperties,
   lazy,
   Suspense,
-  useContext,
   useCallback,
   DragEvent,
   useEffect,
@@ -125,6 +126,7 @@ import { SpaceQuickAccess } from '../../UI/SpaceQuickAccess';
 import { BrowserNotice } from '../../UI/BrowserNotice';
 import { StorageRecoveryBanner } from '../../UI/StorageRecoveryBanner';
 import { AppUpdateBanner } from '../../UI/AppUpdateBanner';
+import { ApplyButton } from '../../UI/ApplyButton';
 import { SpaceSettingsForm } from '../../UI/SpaceSettingsForm';
 import { EmptySpaceWelcome } from '../../UI/EmptySpaceWelcome';
 import { EmptyState } from '../../UI/EmptyState';
@@ -184,6 +186,7 @@ import { getShortcutBindings } from '../../../utils/hooks/useShortcutBinding';
 import { ShortcutHint, shortcutPresentation } from '../../UI/ShortcutHint';
 import { resetShortcutHints } from '../../../utils/shortcutHints';
 import { AIWorkingTabsBadge, type AIWorkingTab } from '../../UI/AIWorkingTabsBadge';
+import { usePanelActivities } from '../../../utils/hooks/usePanelActivities';
 import { activeAIByTab, updateAIActivities, type AIActivity } from '../../../browser/aiActivities';
 import { PictureInPictureButton } from '../../UI/PictureInPictureButton';
 import { useCollapsedItems } from '../../../utils/useCollapsedItems';
@@ -291,6 +294,7 @@ import { InlineTabName } from '../../UI/InlineTabName';
 import { CommandPalette } from '../../UI/CommandPalette';
 import {
   SpaceManager,
+  newSpaceDefaults,
   useSpaces,
   SpaceColor,
 } from '../../../utils/SpaceManager';
@@ -334,6 +338,7 @@ export function Main() {
   const [aiActivities, setAIActivities] = useState<Record<string, AIActivity>>({});
   const aiNeedsReply = Object.values(aiActivities).some(activity => activity.feedbackId);
   const activeAI = useMemo(() => activeAIByTab(aiActivities), [aiActivities]);
+  const panelActivities = usePanelActivities();
   const aiActivityTab = activeAI.keys().next().value;
   const aiWorkingTabIds = new Set(Object.values(aiActivities).flatMap(activity => activity.workingTabIds));
   // The tab where the AI needs the person (a hand-off or a question about it).
@@ -709,11 +714,14 @@ export function Main() {
   const [spaceIconImage, setSpaceIconImage] = useState('');
   const [spaceEmoji, setSpaceEmoji] = useState('');
   const [spaceCustomColor, setSpaceCustomColor] = useState('');
+  const [spaceDefaultGradient, setSpaceDefaultGradient] = useState<string>();
   const [spaceFrameTint, setSpaceFrameTint] = useState('');
   const [spaceAppearance, setSpaceAppearance] = useState<WorkspaceAppearance>();
   const [browserAppearance, setBrowserAppearance] = useState<WorkspaceAppearance | undefined>(() => window.electron?.appTheme?.initialAppearance);
+  const [spaceAmbient, setSpaceAmbient] = useState<AmbientSettings>();
   const [spaceUseWebsiteColors, setSpaceUseWebsiteColors] = useState(false);
   const [spaceColor, setSpaceColor] = useState<SpaceColor>('iris');
+  const lastSpaceSuggestion = useRef<WorkspaceAppearance | undefined>(undefined);
   const openCreateSpace = () => {
     setEditingSpace(undefined);
     setSpaceName('');
@@ -722,9 +730,13 @@ export function Main() {
     setSpaceEmoji('');
     setSpaceColor('iris');
     setSpaceCustomColor('');
+    setSpaceDefaultGradient(undefined);
     setSpaceFrameTint('');
-    setSpaceAppearance(undefined);
-    setSpaceUseWebsiteColors(false);
+    lastSpaceSuggestion.current = randomSpaceBackground(lastSpaceSuggestion.current);
+    const defaults = newSpaceDefaults(lastSpaceSuggestion.current);
+    setSpaceAppearance(defaults.appearance);
+    setSpaceAmbient(defaults.ambient);
+    setSpaceUseWebsiteColors(defaults.useWebsiteColors);
     setSpaceDialog(true);
   };
   const [favoriteRename, setFavoriteRename] = useState<IApp>();
@@ -738,6 +750,10 @@ export function Main() {
   const [folderName, setFolderName] = useState('');
   const [folderIcon, setFolderIcon] = useState<{ emoji: string; image: string; focusColor?: string }>({ emoji: '', image: '' });
   const [editingFolder, setEditingFolder] = useState<string>();
+  const collectionDraft = (id: string): Collection => ({
+    id, name: folderName.trim(), iconEmoji: folderIcon.emoji || undefined,
+    iconImage: folderIcon.image || undefined, focusColor: folderIcon.focusColor,
+  });
   const openCollectionSettings = (folder: Collection) => {
     preview.close();
     setEditingFolder(folder.id);
@@ -812,7 +828,7 @@ export function Main() {
   }, [aiAttention, activeAI, states, groupAccess]);
   const aiHoverLabel = (tab: IApp) =>
     activeAI.has(tab.id) && tabActivity(tab) === 'ai' ? activeAI.get(tab.id) : undefined;
-  const aiWorkingTabDetails = aiWorkingTabs.map(tab => {
+  const aiWorkingTabDetails: AIWorkingTab[] = aiWorkingTabs.map(tab => {
     const owners = Object.values(aiActivities).filter(activity => activity.workingTabIds.includes(tab.id));
     return {id:tab.id, name:tab.customName || states[tab.id]?.title || tab.name,
       icon:tab.icon, tab, url:states[tab.id]?.url || tab.url, thumbnail:tabThumbnails[tab.id],
@@ -823,12 +839,26 @@ export function Main() {
       waitingForReply:owners.some(activity => !!activity.feedbackId),
     };
   });
+  // Panels follow the tabs. Their IDs are reserved, so they open and stop
+  // through the panel that owns the work.
+  aiWorkingTabDetails.push(...panelActivities.map(activity => ({
+    ...activity, panel:'devices' as const, active:!activity.waitingForReply, agentIds:[activity.id],
+  })));
   const stopAIWorkingTab = async (tab: AIWorkingTab) => {
     try {
+      if (tab.panel) {
+        await browser.devices({ action:'stop-ai' });
+        return;
+      }
       await window.electron.ai.stopWorkingTab(tab.id, tab.agentIds || []);
     } catch (error) { setMoveMessage(String(error)); }
   };
   const focusAIWorkingTab = (id: string) => {
+    if (aiWorkingTabDetails.some(item => item.id === id && item.panel)) {
+      setDownloadsOpen(false);
+      browser.devices({ action:'reveal' }).catch(error => setMoveMessage(String(error)));
+      return;
+    }
     const tab = AppManager.getAll().find(item => item.id === id);
     if (!tab || tab.archived || lockedGroup(tab)) return;
     setDownloadsOpen(false);
@@ -1272,6 +1302,11 @@ export function Main() {
     : selectedGroup ? 'group' : sidebarTab && isQuickTab(sidebarTab) ? 'quick' : 'favorites';
   const chooseSection = (next?: SidebarGroup) => {
     setSidebarSection(previous => previous[active.id] === next ? previous : { ...previous, [active.id]: next });
+  };
+  const browseSection = (next: SidebarGroup) => {
+    closePreview();
+    setRevealRequest(undefined);
+    chooseSection(next);
   };
   const groupPane = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -1760,9 +1795,11 @@ export function Main() {
       setSpaceIcon(target.icon || 'layers');
       setSpaceIconImage(target.iconImage || '');
       setSpaceEmoji(target.iconEmoji || '');
+      setSpaceAmbient(target.ambient);
       setSpaceUseWebsiteColors(target.useWebsiteColors === true);
       setSpaceColor(target.color);
       setSpaceCustomColor(target.customColor || '');
+      setSpaceDefaultGradient(target.defaultGradient);
       setSpaceFrameTint(target.frameColor || '');
       setSpaceAppearance(target.appearance);
       setSpaceDialog(true);
@@ -2183,16 +2220,14 @@ export function Main() {
     ? appList.find((tab) => tab.id === focusedPageId(split))
     : selected;
   const focusedCollectionId = activeCollectionId(tabGroups, focusedTab);
-  const spaceThemeColor = split
-    ? states[focusedPageId(split) || '']?.themeColor
-    : state?.themeColor;
-  const setSpaceTheme = useContext(SpaceThemeContext);
-  useEffect(() => {
-    setSpaceTheme({ spaceId: active.id, color: spaceThemeColor });
-    return () => setSpaceTheme(undefined);
-  }, [setSpaceTheme, active.id, spaceThemeColor]);
+  const spaceThemeColor = useSpaceWebsiteColor(
+    active,
+    split ? states[focusedPageId(split) || '']?.themeColor : state?.themeColor,
+  );
+  const tabColor = (id: string) =>
+    id === focusedTab?.id ? spaceThemeColor : states[id]?.themeColor;
   const theme = resolveAppTheme(active, spaceThemeColor, browserAppearance);
-  const startPageAccent = resolveAppTheme(active).primary;
+  const startPageAccent = theme.primary;
 
   useEffect(() => {
     if (state?.pictureInPicture?.error)
@@ -2672,6 +2707,7 @@ export function Main() {
         nativeOverlayToken: nativeOverlay.open ? nativeOverlay.token : undefined,
         panelOverlayToken: panelOverlay.open ? panelOverlay.token : undefined,
         sidebarSuspended: panelSuspended,
+        ambient: !!active.ambient,
         focusedId: geometryOnly ? undefined : selected?.id,
         apps: geometryOnly ? [] : browserLayoutApps,
         // Capture provenance alongside this layout. A page may already have
@@ -2701,6 +2737,7 @@ export function Main() {
   }, [
     appList,
     browserLayoutApps,
+    !!active.ambient,
     selected?.id,
     appList.map(tab=>`${states[tab.id]?.devToolsDock || ''}:${states[tab.id]?.devToolsFraction || .4}`).join('|'),
     split,
@@ -2819,11 +2856,13 @@ export function Main() {
           try {
             const url = new URL(request.url);
             if (!['http:', 'https:'].includes(url.protocol) && !(request.action === 'open-external' && isLocalFileURL(url.href))) return;
-            const apps = AppManager.getAll();
             const routing = request.action === 'open-sidebar' ? [] : await browser
               .preferences('get')
               .then((p) => p.linkRoutingRules || [])
               .catch(() => []);
+            // Another queued link may have added and selected a tab while
+            // routing preferences loaded. Read tabs and selection together.
+            const apps = AppManager.getAll();
             const route = resolveLinkRoute(
               url.href,
               routing,
@@ -4140,7 +4179,7 @@ export function Main() {
     <div className="sidebar-group-tabs quick-tabs-list">
       {folderTabBranches(visible, nestedLinkTabs && !filtering).map(branch => (
         <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderQuickTab}
-          activeTabId={selected?.id} color={states[branch.tab.id]?.themeColor}
+          activeTabId={selected?.id} color={tabColor(branch.tab.id)}
           onCollapsedChange={setLinksCollapsed} />
       ))}
     </div>
@@ -4213,6 +4252,22 @@ export function Main() {
       <Terminal size={13} />
     </button>
   );
+  const saveCollection = (keepOpen: boolean) => {
+    if (folderName.trim()) {
+      const createdId = editingFolder || crypto.randomUUID();
+      SpaceManager.update(active.id, {
+        folders: editingFolder
+          ? active.folders.map(folder => folder.id === editingFolder
+              ? { ...folder, ...collectionDraft(createdId) } : folder)
+          : [...active.folders, collectionDraft(createdId)],
+      });
+      if (!editingFolder && scopeActive) changeScope({ ...resolvedScope.scope, collectionIds: [...resolvedScope.scope.collectionIds, createdId] });
+      if (!keepOpen) {
+        setFolderName('');
+        setFolderDialog(false);
+      }
+    }
+  };
   const renderGroup = (item: IApp, tabsOnly = false) => {
     const navigationRow = groupView && !item.favorite && !tabsOnly;
     const slot = !item.favorite && !tabsOnly ? groupKeys.byGroup.get(groupKey(item)) : undefined;
@@ -4403,7 +4458,7 @@ export function Main() {
             {folderTabBranches(visible, nestedLinkTabs && !filtering).map(branch => (
               <FolderTabBranch key={branch.tab.id} branch={branch} renderTab={renderFolderTab}
                 activeTabId={selected?.id}
-                color={states[branch.tab.id]?.themeColor}
+                color={tabColor(branch.tab.id)}
                 onAddTab={id => {
                   const parent = AppManager.getBy('id', id);
                   if (!nestedLinkTabs || !parent || parent.archived || lockedGroup(parent)) return;
@@ -4549,8 +4604,7 @@ export function Main() {
                   const browse = () => {
                     if (lockedGroup(item) || !anchor.isConnected || SpaceManager.activeId() !== active.id) return;
                     if (navigationRow) {
-                      closePreview();
-                      chooseSection({ groupId: groupKey(item) });
+                      browseSection({ groupId: groupKey(item) });
                     } else if (folderView && !compact) {
                       closePreview();
                       groupExpansion.setExpanded(item, locked || !expanded);
@@ -4859,12 +4913,12 @@ export function Main() {
         text={aiNeedsReply ? 'Reply needed' : 'Chat'}
         className="ai-toolbar-toggle chat-toolbar-button"
         label={
-          aiNeedsReply ? 'Open Chat — AI needs your reply' : aiWorkingTabs.length
-            ? `Toggle Chat sidebar — ${aiWorkingTabs.length} active AI tabs`
+          aiNeedsReply ? 'Open Chat — AI needs your reply' : aiWorkingTabDetails.length
+            ? `Toggle Chat sidebar — ${aiWorkingTabDetails.length} active AI`
             : 'Toggle Chat sidebar'
         }
-        badgeCount={aiWorkingTabs.length}
-        tooltip={!aiWorkingTabs.length && !aiNeedsReply}
+        badgeCount={aiWorkingTabDetails.length}
+        tooltip={!aiWorkingTabDetails.length && !aiNeedsReply}
         aria-expanded={visibleSidebarPages.includes('assistant')}
         onClick={() => toggleSidebarPane('assistant')}
       /></AIWorkingTabsBadge>
@@ -4940,7 +4994,7 @@ export function Main() {
       placement={addressBarPlacement}
       translation={targetState?.translation}
       onTranslationAction={(action, translationTarget) => { if (target) browser.command({id: target.id, action, translationTarget}); }}
-      themeColor={targetState?.themeColor}
+      themeColor={target ? tabColor(target.id) : undefined}
       mediaControl={
         <PictureInPictureButton
           state={targetState?.pictureInPicture}
@@ -5499,11 +5553,11 @@ export function Main() {
         }}
         style={
           side
-            ? websiteThemeStyle(states[paneSelected.id]?.themeColor)
+            ? websiteThemeStyle(tabColor(paneSelected.id))
             : undefined
         }
         data-website-color={
-          (side && !!websiteThemeStyle(states[paneSelected.id]?.themeColor)) ||
+          (side && !!websiteThemeStyle(tabColor(paneSelected.id))) ||
           undefined
         }
         onDragOverCapture={(event) => {
@@ -5596,12 +5650,12 @@ export function Main() {
                     } ${item.tabPinned && !renaming ? 'icon-only' : ''}`}
                     key={item.id}
                     style={{
-                      ...websiteThemeStyle(tabState?.themeColor),
+                      ...websiteThemeStyle(tabColor(item.id)),
                       ...focusColorStyle(itemFocusColor(item, 'tab')),
                     }}
                     data-focus-color={!!itemFocusColor(item, 'tab') || undefined}
                     data-website-color={
-                      !!websiteThemeStyle(tabState?.themeColor) || undefined
+                      !!websiteThemeStyle(tabColor(item.id)) || undefined
                     }
                     data-shown={(split && shownTabs.has(item.id)) || undefined}
                     data-tab-motion={`horizontal-${item.id}`}
@@ -5911,6 +5965,7 @@ export function Main() {
         } as CSSProperties
       }
     >
+      {active.ambient && <AmbientLight settings={active.ambient} matchPanels={panelModeFor(theme.appearance) === 'match'} />}
       <TabActivityDescriptions />
       {sidebarHidden && <div
         className="sidebar-hover-edge"
@@ -5926,7 +5981,7 @@ export function Main() {
         hidden={sidebarHidden && !sidebarOverlay.visible}
         onPointerEnter={sidebarOverlay.enter}
         onPointerLeave={sidebarOverlay.leave}
-        onBlur={sidebarOverlay.leave}
+        onBlur={sidebarOverlay.blur}
         aria-label="Apps"
         onContextMenu={(event) => {
           if (
@@ -6208,11 +6263,11 @@ export function Main() {
                       <div className="group-view-system">
                         <button type="button" className="sidebar-app" title="Favorites" aria-pressed={section === 'favorites'}
                           onDragOver={favoriteDropHandlers.onDragOver} onDrop={favoriteDropHandlers.onDrop}
-                          onClick={() => { closePreview(); chooseSection('favorites'); }}>
+                          onClick={() => browseSection('favorites')}>
                           <Star size={17}/><span>Favorites</span><ShortcutHint action="show-favorites" />
                         </button>
                         <button type="button" className="sidebar-app" title="Quick Tabs" aria-pressed={section === 'quick'}
-                          onClick={() => { closePreview(); chooseSection('quick'); }}>
+                          onClick={() => browseSection('quick')}>
                           <Zap size={17}/><span>Quick Tabs</span><ShortcutHint action="show-quick-tabs" />
                         </button>
                       </div>
@@ -7505,6 +7560,7 @@ export function Main() {
               : 'A separate space for work, life or a project.'}
           </Dialog.Description>
           <SpaceSettingsForm
+            browserAppearance={browserAppearance}
             creating={!editingSpace}
             onPreferences={
               editingSpace
@@ -7522,11 +7578,14 @@ export function Main() {
               iconImage: spaceIconImage,
               iconEmoji: spaceEmoji,
               customColor: spaceCustomColor,
+              defaultGradient: spaceDefaultGradient,
               frameColor: spaceFrameTint,
+              ambient: spaceAmbient,
               appearance: spaceAppearance,
               useWebsiteColors: spaceUseWebsiteColors,
             }}
             onChange={(patch) => {
+              if ('ambient' in patch) setSpaceAmbient(patch.ambient);
               if ('appearance' in patch) setSpaceAppearance(patch.appearance);
               if (patch.useWebsiteColors !== undefined)
                 setSpaceUseWebsiteColors(patch.useWebsiteColors);
@@ -7538,26 +7597,15 @@ export function Main() {
               if ('iconEmoji' in patch) setSpaceEmoji(patch.iconEmoji || '');
               if ('frameColor' in patch)
                 setSpaceFrameTint(patch.frameColor || '');
+              if ('defaultGradient' in patch) setSpaceDefaultGradient(patch.defaultGradient);
               if ('customColor' in patch)
                 setSpaceCustomColor(patch.customColor || '');
             }}
             onCancel={() => setSpaceDialog(false)}
-            onSave={() => {
-              if (spaceName.trim()) {
-                const targetId =
-                  editingSpace ||
-                  SpaceManager.add(spaceName, spaceColor, spaceIcon).id;
-                SpaceManager.update(targetId, {
-                  name: spaceName.trim(),
-                  color: spaceColor,
-                  icon: spaceIcon,
-                  iconImage: spaceIconImage || undefined,
-                  iconEmoji: spaceEmoji || undefined,
-                  customColor: spaceCustomColor || undefined,
-                  frameColor: spaceFrameTint || undefined,
-                  appearance: spaceAppearance,
-                  useWebsiteColors: spaceUseWebsiteColors,
-                });
+            onSave={(keepOpen, draft) => {
+              const id = SpaceManager.saveDraft(editingSpace, draft);
+              if (keepOpen) setEditingSpace(id);
+              else {
                 setSpaceName('');
                 setSpaceDialog(false);
               }
@@ -7834,42 +7882,13 @@ export function Main() {
             {editingFolder ? 'Manage collection' : 'New collection'}
           </Dialog.Title>
           <Dialog.Description>
-            Group related tabs in {active.name}.
+            {`Group related tabs in ${active.name}.`}
           </Dialog.Description>
           <form
             className="tab-content"
             onSubmit={(event) => {
               event.preventDefault();
-              if (folderName.trim()) {
-                const createdId = editingFolder || crypto.randomUUID();
-                SpaceManager.update(active.id, {
-                  folders: editingFolder
-                    ? active.folders.map((folder) =>
-                        folder.id === editingFolder
-                          ? {
-                              ...folder,
-                              name: folderName.trim(),
-                              iconEmoji: folderIcon.emoji || undefined,
-                              iconImage: folderIcon.image || undefined,
-                              focusColor: folderIcon.focusColor,
-                            }
-                          : folder
-                      )
-                    : [
-                        ...active.folders,
-                        {
-                          id: createdId,
-                          name: folderName.trim(),
-                          iconEmoji: folderIcon.emoji || undefined,
-                          iconImage: folderIcon.image || undefined,
-                          focusColor: folderIcon.focusColor,
-                        },
-                      ],
-                });
-                if (!editingFolder && scopeActive) changeScope({ ...resolvedScope.scope, collectionIds: [...resolvedScope.scope.collectionIds, createdId] });
-                setFolderName('');
-                setFolderDialog(false);
-              }
+              saveCollection(false);
             }}
           >
             <div className="collection-editor-identity">
@@ -7883,9 +7902,13 @@ export function Main() {
                 onChange={(event) => setFolderName(event.target.value)}
               />
             </div>
-            <Button type="submit">
-              {editingFolder ? 'Save collection' : 'Create collection'}
-            </Button>
+            {editingFolder ? (
+              <div className="collection-settings-actions">
+                <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+                <ApplyButton disabled={!folderName.trim()} onApply={() => saveCollection(true)} />
+                <Button type="submit" disabled={!folderName.trim()}>Save collection</Button>
+              </div>
+            ) : <Button type="submit">Create collection</Button>}
             {editingFolder && (
               <section
                 className="collection-management-groups"

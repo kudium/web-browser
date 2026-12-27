@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import type { SpaceIconName } from '../components/UI/iconSymbols';
+import { ambientDefaults, validAmbient, type AmbientSettings } from '../browser/ambient';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { AppManager } from './AppManager';
 import { eventBus } from './EventBus';
 import { EVENT_KEY } from './constant';
@@ -7,7 +9,7 @@ import { readSavedList, writeSavedList } from './storageRecovery';
 
 import { resolveAppTheme } from './appTheme';
 import { normalizeFocusColor } from './focusColor';
-import { safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
+import { emptyWorkspaceAppearance, gradientPreset, safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
 export { spaceColorValues, primaryContrast } from './appTheme';
 
 export const DEFAULT_SPACE = 'default';
@@ -30,29 +32,7 @@ export const spaceColorNames = {
   pink: 'Pink',
 };
 export type SpaceColor = (typeof spaceColors)[number];
-export type SpaceIconName =
-  | 'home'
-  | 'work'
-  | 'explore'
-  | 'code'
-  | 'reading'
-  | 'heart'
-  | 'coffee'
-  | 'layers'
-  | 'star'
-  | 'globe'
-  | 'music'
-  | 'camera'
-  | 'game'
-  | 'rocket'
-  | 'science'
-  | 'travel'
-  | 'shopping'
-  | 'finance'
-  | 'fitness'
-  | 'sun'
-  | 'moon'
-  | 'palette';
+export type { SpaceIconName } from '../components/UI/iconSymbols';
 export interface Collection {
   id: string;
   name: string;
@@ -66,7 +46,9 @@ export interface Space {
   iconImage?: string;
   iconEmoji?: string;
   customColor?: string;
+  defaultGradient?: string;
   frameColor?: string;
+  ambient?: AmbientSettings;
   useWebsiteColors?: boolean;
   id: string;
   name: string;
@@ -74,8 +56,9 @@ export interface Space {
   folders: Collection[];
   selectedAppId?: string;
 }
+export type SpaceDraft = Omit<Space, 'id' | 'folders' | 'selectedAppId'>;
 export function spacePrimaryColor(
-  space: Pick<Space, 'color' | 'customColor' | 'useWebsiteColors'>,
+  space: Pick<Space, 'color' | 'customColor' | 'defaultGradient' | 'appearance' | 'useWebsiteColors'>,
   themeColor?: string
 ) {
   return resolveAppTheme(space, themeColor).primary;
@@ -83,7 +66,7 @@ export function spacePrimaryColor(
 export function spaceFrameColor(
   space: Pick<
     Space,
-    'color' | 'customColor' | 'frameColor' | 'useWebsiteColors'
+    'color' | 'customColor' | 'defaultGradient' | 'appearance' | 'frameColor' | 'useWebsiteColors'
   >,
   themeColor?: string
 ) {
@@ -95,6 +78,15 @@ type SelectionChange = { id: string; selectedAppId?: string } | { activeId: stri
 const selectionListeners = new Set<(change: SelectionChange) => void>();
 const notifySelection = (change: SelectionChange) =>
   selectionListeners.forEach((listener) => listener(change));
+
+// Seed new Spaces only. Missing ambient settings on a saved Space mean off.
+export function newSpaceDefaults(appearance = emptyWorkspaceAppearance()) {
+  return {
+    useWebsiteColors: true,
+    ambient: { ...ambientDefaults },
+    appearance: { ...appearance, panelMode: 'match' as const },
+  };
+}
 
 export const SpaceManager = {
   getAll(): Space[] {
@@ -150,6 +142,8 @@ export const SpaceManager = {
         ).forEach((key) => {
           if (typeof next[key] !== 'string') delete next[key];
         });
+        if (!gradientPreset(next.defaultGradient)) delete next.defaultGradient;
+        if (!validAmbient(next.ambient)) delete next.ambient;
         if (typeof next.useWebsiteColors !== 'boolean')
           delete next.useWebsiteColors;
         return next;
@@ -161,6 +155,7 @@ export const SpaceManager = {
       });
     if (!spaces.length)
       spaces.push({
+        ...newSpaceDefaults(),
         id: DEFAULT_SPACE,
         name: 'Personal',
         color: 'iris',
@@ -221,8 +216,15 @@ export const SpaceManager = {
     spaces.splice(to, 0, moved);
     SpaceManager.set(spaces);
   },
-  add(name: string, color: SpaceColor, icon: SpaceIconName = 'layers') {
+  add(
+    name: string,
+    color: SpaceColor,
+    icon: SpaceIconName = 'layers',
+    style: Omit<Space, 'id' | 'name' | 'color' | 'icon' | 'folders' | 'selectedAppId'> = {}
+  ) {
     const space = {
+      ...newSpaceDefaults(),
+      ...style,
       id: crypto.randomUUID(),
       name: name.trim(),
       color,
@@ -233,6 +235,26 @@ export const SpaceManager = {
     SpaceManager.select(space.id);
     window.electron?.telemetry?.feature('space_created');
     return space;
+  },
+  saveDraft(id: string | undefined, draft: SpaceDraft): string {
+    const style = {
+      iconImage: draft.iconImage || undefined,
+      iconEmoji: draft.iconEmoji || undefined,
+      customColor: draft.customColor || undefined,
+      defaultGradient: gradientPreset(draft.defaultGradient)?.id,
+      frameColor: draft.frameColor || undefined,
+      ambient: draft.ambient,
+      appearance: draft.appearance,
+      useWebsiteColors: draft.useWebsiteColors,
+    };
+    if (!id) return SpaceManager.add(draft.name, draft.color, draft.icon, style).id;
+    SpaceManager.update(id, {
+      ...style,
+      name: draft.name.trim(),
+      color: draft.color,
+      icon: draft.icon,
+    });
+    return id;
   },
   update(id: string, changes: Partial<Space>) {
     if (Object.keys(changes).length === 1 && 'selectedAppId' in changes) {
@@ -305,9 +327,20 @@ export function useSpaces() {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-  return {
-    spaces,
-    activeId,
-    active: spaces.find((space) => space.id === activeId) || spaces[0],
-  };
+  const active = spaces.find(space => space.id === activeId) || spaces[0];
+  useLayoutEffect(() => {
+    // The shared preference seeds a new window only. Pin the displayed space
+    // locally, including a fallback after removal, so event handlers and the
+    // sidebar agree even when another window switches spaces.
+    const current = SpaceManager.activeId();
+    if (current !== activeId && current !== active.id) return;
+    try {
+      if (window.sessionStorage.getItem(ACTIVE_SPACE_KEY) !== active.id)
+        window.sessionStorage.setItem(ACTIVE_SPACE_KEY, active.id);
+    } catch {
+      // The workspace can still render when browser storage is unavailable.
+    }
+    if (active.id !== activeId) setActiveId(active.id);
+  }, [active.id, activeId]);
+  return { spaces, activeId: active.id, active };
 }

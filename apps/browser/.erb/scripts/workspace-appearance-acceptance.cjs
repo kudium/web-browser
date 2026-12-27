@@ -12,10 +12,10 @@ esbuild.buildSync({ entryPoints: [moduleEntry], bundle: true, platform: 'node', 
 const api = require(path.join(runtime, 'native.js'));
 const preload = path.join(runtime, 'preload.cjs');
 fs.writeFileSync(preload, `const {contextBridge,ipcRenderer}=require('electron');const listen=(name,cb)=>{const fn=(_e,v)=>cb(v);ipcRenderer.on(name,fn);return()=>ipcRenderer.removeListener(name,fn)};
-contextBridge.exposeInMainWorld('electron',{hookMarketplace:{request:input=>ipcRenderer.invoke('fixture-hook',input)},appTheme:{publish:theme=>ipcRenderer.invoke('app-theme',{action:'publish',theme}),compileHook:source=>ipcRenderer.invoke('workspace-appearance-compile',source)},hookVisuals:{get:()=>ipcRenderer.invoke('hook-visuals'),request:input=>ipcRenderer.invoke('hook-visuals',input),onChange:cb=>listen('hook-visuals-changed',cb)},fixture:{load:()=>ipcRenderer.invoke('fixture-load'),save:value=>ipcRenderer.invoke('fixture-save',value)}});`);
+contextBridge.exposeInMainWorld('electron',{hookMarketplace:{request:input=>ipcRenderer.invoke('fixture-hook',input)},appTheme:{onAmbient:cb=>listen('ambient-palette',cb),publish:theme=>ipcRenderer.invoke('app-theme',{action:'publish',theme}),compileHook:source=>ipcRenderer.invoke('workspace-appearance-compile',source)},hookVisuals:{get:()=>ipcRenderer.invoke('hook-visuals'),request:input=>ipcRenderer.invoke('hook-visuals',input),onChange:cb=>listen('hook-visuals-changed',cb)},fixture:{load:()=>ipcRenderer.invoke('fixture-load'),save:value=>ipcRenderer.invoke('fixture-save',value)}});`);
 const entry = path.join(runtime, 'entry.tsx');
-fs.writeFileSync(entry, `import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';import{Theme}from'@radix-ui/themes';import'@radix-ui/themes/styles.css';import ${JSON.stringify(project+'/src/renderer/index.css')};import{SpaceSettingsForm}from ${JSON.stringify(project+'/src/components/UI/SpaceSettingsForm')};import{HookVisuals,appearanceStyleRule}from ${JSON.stringify(project+'/src/components/UI/HookVisuals')};import{resolveAppTheme}from ${JSON.stringify(project+'/src/utils/appTheme')};
-function Fixture(){const[value,setValue]=useState({id:'work',name:'Work',color:'iris',folders:[]}),[saved,setSaved]=useState(value),[editing,setEditing]=useState(true);useEffect(()=>{window.electron.fixture.load().then(data=>{if(data){setSaved(data);setValue(data)}})},[]);const theme=resolveAppTheme(saved);useEffect(()=>{window.electron.appTheme.publish(theme)},[JSON.stringify(theme)]);return <Theme appearance="dark"><div className="workspace" style={{height:'100vh',position:'relative'}}><style>{theme.appearance?.appearances.map(v=>appearanceStyleRule(v,theme)).join('')}</style><aside className="workspace-sidebar" style={{position:'relative',width:'100%',height:'100%',padding:18}}>{editing?<SpaceSettingsForm value={value} creating={false} onChange={patch=>setValue(v=>({...v,...patch}))} onCancel={()=>setEditing(false)} onSave={()=>{window.electron.fixture.save(value);setSaved(value);setEditing(false)}}/>:<div><button aria-label="Edit space" onClick={()=>setEditing(true)}>Customize Space</button><div className="sidebar-page" data-sidebar-page style={{height:350,position:'relative'}}><div className="sidebar-apps"><button>Research</button></div></div></div>}<HookVisuals groupId="research" paused={editing} theme={theme}/></aside></div></Theme>};createRoot(document.getElementById('root')).render(<Fixture/>);`);
+fs.writeFileSync(entry, `import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';import{Theme}from'@radix-ui/themes';import'@radix-ui/themes/styles.css';import ${JSON.stringify(project+'/src/renderer/index.css')};import{SpaceSettingsForm}from ${JSON.stringify(project+'/src/components/UI/SpaceSettingsForm')};import{AmbientLight}from ${JSON.stringify(project+'/src/components/UI/AmbientLight')};import{HookVisuals}from ${JSON.stringify(project+'/src/components/UI/HookVisuals')};import{resolveAppTheme}from ${JSON.stringify(project+'/src/utils/appTheme')};
+function Fixture(){const[value,setValue]=useState({id:'work',name:'Work',color:'iris',folders:[]}),[saved,setSaved]=useState(value),[editing,setEditing]=useState(true);useEffect(()=>{window.electron.fixture.load().then(data=>{if(data){setSaved(data);setValue(data)}})},[]);const theme=resolveAppTheme(saved);useEffect(()=>{window.electron.appTheme.publish(theme)},[JSON.stringify(theme)]);return <Theme appearance="dark"><div className="workspace" style={{height:'100vh',position:'relative'}}><AmbientLight settings={{frame:true,intensity:100,smooth:false,sidebar:false,toolbar:false}} matchPanels/><div className="sidebar-page-column" data-hook-panel-surface="assistant" hidden={false} style={{position:'absolute',width:1,height:1}}/><aside className="workspace-sidebar" style={{position:'relative',width:'100%',height:'100%',padding:18}}>{editing?<SpaceSettingsForm value={value} creating={false} onChange={patch=>setValue(v=>({...v,...patch}))} onCancel={()=>setEditing(false)} onSave={keepOpen=>{window.electron.fixture.save(value);setSaved(value);if(!keepOpen)setEditing(false)}}/>:<div><button aria-label="Edit space" onClick={()=>setEditing(true)}>Customize Space</button><div className="sidebar-page" data-sidebar-page style={{height:350,position:'relative'}}><div className="sidebar-apps"><button>Research</button></div></div></div>}<HookVisuals groupId="research" paused={editing} theme={theme}/></aside></div></Theme>};createRoot(document.getElementById('root')).render(<Fixture/>);`);
 esbuild.buildSync({ entryPoints: [entry], bundle: true, platform: 'browser', jsx: 'automatic', nodePaths: [project+'/node_modules'], outfile: path.join(runtime, 'ui.js') });
 fs.writeFileSync(path.join(runtime, 'index.html'), '<html><head><link rel="stylesheet" href="ui.css"></head><body style="margin:0"><div id="root"></div><script src="ui.js"></script></body></html>');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -45,9 +45,40 @@ app.whenReady().then(async()=>{
     await js("document.querySelector('summary').click();undefined");
   }
   await click('Aurora background');
-  await js("document.querySelector('button[type=submit]').click();undefined");
+  await click('Apply');
+  assert(await js("!!document.querySelector('.space-settings-form')"), 'Apply dismissed the dialog');
   await until(()=>js("getComputedStyle(document.querySelector('.workspace')).backgroundImage.includes('linear-gradient')"));
   const background=await js("getComputedStyle(document.querySelector('.workspace')).backgroundImage");
+  await click('Forest background');
+  await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel').click();undefined");
+  assert.equal(await js("getComputedStyle(document.querySelector('.workspace')).backgroundImage"),background);
+  const panelImage=()=>js("getComputedStyle(document.querySelector('[data-hook-panel-surface]')).backgroundImage");
+  assert((await panelImage()).includes(background), 'The panel did not match the applied gradient');
+  await until(()=>api.hookPanelVisualStyle(owner,'research').backgroundImage?.includes('linear-gradient'));
+  const untinted = await panelImage();
+  owner.webContents.send('ambient-palette',{left:'#000000',center:'#aaaaaa',right:'#ff0000'});
+  await until(async()=> (await panelImage()) !== untinted);
+  assert((await panelImage()).includes(background), 'Tint must preserve the gradient');
+  owner.webContents.send('ambient-palette',null);
+  await until(async()=> (await panelImage()) === untinted);
+  const glass = (chrome, panels) => js(`(()=>{
+    document.documentElement.dataset.platform='darwin';
+    const frame=document.querySelector('.workspace'),panel=document.querySelector('[data-hook-panel-surface]');
+    frame.dataset.glass='${chrome}';frame.dataset.aiGlass='${panels}';
+    const style=getComputedStyle(panel);
+    return {frame:getComputedStyle(frame).backgroundImage, panel:style.backgroundImage,
+      fill:style.backgroundColor, opacity:style.opacity, blur:style.backdropFilter};
+  })()`);
+  const translucent=await glass(true,true);
+  if(await js("matchMedia('(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference)').matches")){
+    assert(translucent.frame.includes('0.42'),JSON.stringify(translucent));
+    assert(!translucent.panel.includes(background),'The glass panel painted a second opaque gradient');
+    assert.equal(translucent.opacity,'1');
+    assert.equal(translucent.blur,'none');
+    assert.equal((await glass(true,false)).panel,untinted);
+  }
+  assert.equal((await glass(false,true)).frame,background);
+  assert.equal((await glass(false,false)).panel,untinted);
   const page=new WebContentsView({webPreferences:{sandbox:true,nodeIntegration:false}});
   await page.webContents.loadURL('data:text/html,<h1>First page</h1>');
   api.removeHookVisuals(page.webContents);
@@ -60,16 +91,28 @@ app.whenReady().then(async()=>{
   await until(()=>!!editorRequest);
   assert(editorRequest.workspace&&editorRequest.allGroups,'Appearance did not open the shared workspace hook editor');
   assert.equal(await js("document.querySelectorAll('.workspace-appearance-editor textarea').length"),0,'Appearance has a duplicate source editor');
-  const source=api.hookVisualExamples.find(example=>example.id==='decoration-canvas').source;
+  assert.equal(api.getAppTheme(owner).appearance.allowPageOverrides,false);
+  const source="await context.appearance.set({target:'panels',background:{color:'#243b38'}});\n" +
+    api.hookVisualExamples.find(example=>example.id==='decoration-canvas').source;
   const hook={id:'workspace-fixture',name:'Reactive cat',enabled:true,path:'/*',exclusions:[],before:'',after:'',css:'',workspace:source};
   const config={enabled:true,hooks:[hook]};
   await js(`window.fixtureSave=window.electron.hookMarketplace.request(${JSON.stringify({action:'global-save',config,expectedHash:hookState().globalHash})}).then(()=>window.fixtureSaved=true);undefined`);
-  await until(()=>owner.getChildWindows().some(win=>win.isVisible()));
-  const review=owner.getChildWindows().find(win=>win.isVisible());
-  await review.webContents.executeJavaScript("document.querySelector('#confirm').click();undefined");
+  // Background Electron keeps macOS modal sheets hidden. Wait for the actual
+  // confirmation control in the fixture's own sheet, even without native focus.
+  const confirmFixtureHook = async () => {
+    const sheet = () => owner.getChildWindows().find(win => win.isModal());
+    await until(async () => {
+      const dialog = sheet();
+      return dialog && !dialog.webContents.isLoading() &&
+        dialog.webContents.executeJavaScript("!!document.querySelector('#confirm')");
+    });
+    await sheet().webContents.executeJavaScript("document.querySelector('#confirm').click();undefined");
+  };
+  await confirmFixtureHook();
   await until(()=>js("window.fixtureSaved===true"));
   await js("document.querySelector('button[type=submit]').click();undefined");
   await until(()=>api.hookVisualState(owner).decorations.some(entry=>entry.scope==='workspace'));
+  await until(()=>js("getComputedStyle(document.querySelector('[data-hook-panel-surface]')).backgroundColor==='rgb(36, 59, 56)'"));
   const scene=api.hookVisualState(owner).decorations.find(entry=>entry.scope==='workspace');
   owner.focus();
   await until(()=>owner.getChildWindows().some(win=>win.isVisible()));
@@ -91,10 +134,14 @@ app.whenReady().then(async()=>{
   assert.equal(api.hookVisualState(owner).decorations.length,0,'Unreviewed output launched a scene');
   api.saveGlobalHooks('@all-groups',persisted,api.globalHookHash(api.getGlobalHooks('@all-groups')));
   assert.equal(api.hookVisualState(owner).decorations.length,1,'Reviewed output was not restored');
-  const approvedCompile=async source=>{const existing=new Set(owner.getChildWindows());const result=api.compileWorkspaceHook(owner,source);await until(()=>owner.getChildWindows().some(win=>win.isVisible()&&!existing.has(win)));const dialog=owner.getChildWindows().find(win=>win.isVisible()&&!existing.has(win));await dialog.webContents.executeJavaScript("document.querySelector('#confirm').click();undefined");return result;};
+  const approvedCompile = async source => {
+    const result = api.compileWorkspaceHook(owner, source);
+    await confirmFixtureHook();
+    return result;
+  };
   await assert.rejects(approvedCompile("await fetch('https://example.invalid/workspace-hook-test');"),/fetch|Failed|Load/i);
   await assert.rejects(approvedCompile('while(true){}'),/1 second/);
   assert.equal(await js("getComputedStyle(document.querySelector('.workspace')).backgroundImage"),background,'Failed hook changed the saved theme');
   owner.destroy();page.webContents.close();fs.rmSync(runtime,{recursive:true,force:true});
-  console.log(`PASS: compact 320/420px controls, saved gradients through navigation/reload, reviewed source, rendered canvas scene, retained scene identity, restart without duplication, shared hook lifecycle save, rejected unreviewed source changes, blocked network and execution deadline. Screenshots: ${out}`);app.quit();
+  console.log(`PASS: compact 320/420px controls, matched panel gradient and ambient tint, saved gradients through navigation/reload, reviewed source, rendered canvas scene, retained scene identity, restart without duplication, shared hook lifecycle save, rejected unreviewed source changes, blocked network and execution deadline. Screenshots: ${out}`);app.quit();
 }).catch(error=>{console.error(error);owner?.destroy();app.exit(1)});

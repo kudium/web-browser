@@ -64,7 +64,7 @@ if(r.action==='review'){window.lastReview=r;window.stage('connected')}
 if(r.action==='home'&&window.failHome)throw Error('Home is unavailable. Try again.');
 return r.action==='frame'?{...state,directTouch:!!window.direct,image:window.testImage||image}:state;
 },onDevices:cb=>{changes.add(cb);return ()=>changes.delete(cb)},onPreferences:()=>()=>{},sidebarPanels:async()=>EMPTY_SIDEBAR_PANELS},ipcRenderer:{on:()=>()=>{},sendMessage:()=>{}}};
-window.stage=s=>{state={prefs:{...deviceDefaults,enabled:s!=='off'},phones:['list','connected','pending','share','acting'].includes(s)?[phone,{name:'iPhone 17',osVersion:'27.0',kind:'simulator',platform:'ios',stopped:!window.booted,id:'stopped'},{name:'iPhone 14',osVersion:'26.1',kind:'simulator',platform:'ios',id:'running'},{name:'Android phone',platform:'android',kind:'device',id:'usb'}]:[],connected:['connected','pending','share','acting'].includes(s)?phone:undefined,acting:s==='acting',controller:s==='pending'||s==='acting'?'External AI · Assistant':undefined,pending:s==='share'?{id:'2',who:'Kudium AI',detail:'Share this image of Pixel 9?',image}:s==='pending'?{id:'1',who:'External AI · Assistant',detail:'Tap Apps on Pixel 9?',rememberLabel:'Tap controls in com.android.settings for this session'}:undefined,error:s==='error'?'The swipe was outside the active window. Wait for the screen to settle, then swipe inside the visible app.':undefined};changes.forEach(cb=>cb())};
+window.stage=s=>{state={prefs:{...deviceDefaults,enabled:s!=='off'},phones:['list','connected','pending','share','acting'].includes(s)?[phone,{name:'iPhone 17',osVersion:'27.0',kind:'simulator',platform:'ios',stopped:!window.booted,id:'stopped'},{name:'iPhone 14',osVersion:'26.1',kind:'simulator',platform:'ios',id:'running'},{name:'Android phone',platform:'android',kind:'device',id:'usb'}]:[],connected:['connected','pending','share','acting'].includes(s)?phone:undefined,acting:s==='acting',activity:s==='acting'||s==='pending'?{who:'External AI · Assistant',device:phone.name,waiting:s==='pending'}:undefined,controller:s==='pending'||s==='acting'?'External AI · Assistant':undefined,pending:s==='share'?{id:'2',who:'Kudium AI',detail:'Share this image of Pixel 9?',image}:s==='pending'?{id:'1',who:'External AI · Assistant',detail:'Tap Apps on Pixel 9?',rememberLabel:'Tap controls in com.android.settings for this session'}:undefined,error:s==='error'?'The swipe was outside the active window. Wait for the screen to settle, then swipe inside the visible app.':undefined};changes.forEach(cb=>cb())};
 const root=createRoot(document.querySelector('#root'));
 window.render=(appearance,settings=false,active=true)=>root.render(<Theme appearance={appearance}><div style={{paddingInline:18,display:'flex',flexDirection:'column',height:'100vh',background:'var(--color-background)'}}>{settings?<DeviceSettings/>:<SidebarPanels active={active} retained deviceRequest={1} state={window.panelState||EMPTY_SIDEBAR_PANELS} onClose={()=>{}}/>}</div></Theme>);
 window.render('light');
@@ -800,7 +800,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   assert(await run(`!document.querySelector('.phone-notice[role=status]')`));
   assert(
     await run(
-      "document.querySelector('.phone-identity').textContent.includes('Screenshot preview')",
+      "document.querySelector('.phone-identity').textContent.includes('Screenshots')",
     ),
   );
   await run(`window.holdSwipe=true;window.releaseSwipe=null;window.trackFallback=true;window.fallbackReads=0;

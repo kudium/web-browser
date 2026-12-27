@@ -3,7 +3,7 @@ import { nodeBinary, toolsPath, toolsPrefix } from './deviceSetup';
 import os from 'os';
 import { randomUUID } from 'crypto';
 
-import type { PhoneKey, PhoneKind } from '../browser/devices';
+import type { DeviceControl, PhoneKey, PhoneKind } from '../browser/devices';
 
 type Point = { x: number; y: number };
 type Target = { kind?: PhoneKind } & (
@@ -17,6 +17,9 @@ type Observation = {
 export type ManualInput =
   | { system: 'home' | 'back' | 'appSwitcher' }
   | { ref: string; long?: boolean }
+  | { open: string }
+  | { link: string }
+  | { control: DeviceControl }
   | { read: 'tree' | 'viewport' | 'verify' }
   | PhoneKey
   | { from: Point; to?: Point }
@@ -38,7 +41,7 @@ const worker = `
   );
   let current;
   process.on('disconnect', () => process.exit());
-  process.on('message', async ({id, path, cancel, from, to, target, direction, wheel, text, key, read, system, ref, long}) => {
+  process.on('message', async ({id, path, cancel, from, to, target, direction, wheel, text, key, read, system, ref, long, open, link, control}) => {
     if (cancel) {
       if (current?.id === cancel) current.controller.abort();
       return;
@@ -81,6 +84,22 @@ const worker = `
           return;
         }
         if(system)await client.command[system](options);
+        else if(control==='relaunch'){
+          const state=await client.command.appState(options);
+          const app=state.platform==='ios' ?
+            (state.state==='runningForeground' && state.appBundleId) : state.package;
+          if(!app || app==='com.apple.springboard')throw Error('No foreground app');
+          await client.apps.open({...options,app,relaunch:true,snapshot:false});
+        }
+        else if(control==='portrait') await client.command.orientation({...options,orientation:'portrait'});
+        else if(control==='landscape') await client.command.orientation({...options,orientation:'landscape-left'});
+        else if(control==='appearance') await client.settings.update({...options,setting:'appearance',state:'toggle'});
+        else if(control==='shake') await client.command.shake(options);
+        else if(control==='lock' || control==='unlock') await client.command.lockScreen({...options,action:control});
+        else if(control==='volume-up' || control==='volume-down') await client.command.hardwareButton({...options,button:control});
+        else if(control==='action-button') await client.command.actionButton(options);
+        else if(open) await client.apps.open({...options,app:open,snapshot:false});
+        else if(link) await client.apps.open({...options,app:link,snapshot:false});
         else if(ref) {
           if(long)await client.interactions.longPress({...options,ref,durationMs:800});
           else await client.interactions.press({...options,ref});
@@ -100,7 +119,7 @@ const worker = `
       // Some daemon versions omit details on an INVALID_ARGS response.
       // Classify locally so no raw screen content crosses the worker boundary.
       const bounds=error.code==='INVALID_ARGS' && /outside the usable area|trajectory does not fit/i.test(error.message);
-      process.send({id,ok:false,code:error.code,reason:bounds?'GESTURE_TRAJECTORY_OUT_OF_BOUNDS':error.details?.reason});
+      process.send({id,ok:false,code:error.code,reason:bounds?'GESTURE_TRAJECTORY_OUT_OF_BOUNDS':/back target_covered/.test(error.message)?'target_covered':/back swipe changed nothing/i.test(error.message)?'BACK_NO_CHANGE':/^back pressed the navigation bar/.test(error.message)?'BACK_UNVERIFIED':error.details?.reason});
     } finally {
       if (current?.id === id) current = undefined;
     }

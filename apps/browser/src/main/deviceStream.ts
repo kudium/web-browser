@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'stream';
 import { app, systemPreferences } from 'electron';
 import fs from 'fs';
 import { EmulatorFrames, emulatorSource } from './emulatorStream';
+import { iphoneScreen } from './iphoneScreen';
 import type { PhoneKind } from '../browser/devices';
 import path from 'path';
 
@@ -49,6 +50,17 @@ export class DeviceStream {
   private close?: () => void;
   private latest?: Frame;
   private displayed?: Frame;
+  private newest?: { frame: Frame; at: number; still?: Buffer };
+  // Peek without consuming the panel's next frame. The producer repeats an
+  // unchanged screen about once a second, so an older frame means a stall.
+  still() {
+    const newest = this.newest;
+    if (!this.close || !newest || performance.now() - newest.at > 1500) return;
+    // KDVJ packets carry 20 bytes of timing before a complete JPEG.
+    const { bytes } = newest.frame;
+    if (bytes.length > 24 && bytes.toString('latin1', 0, 4) === 'KDVJ')
+      return (newest.still ??= bytes.subarray(24));
+  }
   // A static emulator emits no frames. Prime a new viewer once, preferring
   // any newer frame that arrived since the last read.
   replay() {
@@ -57,19 +69,25 @@ export class DeviceStream {
   }
   private wake?: () => void;
   private started = false;
+  readonly wireless: boolean;
   private timer?: ReturnType<typeof setTimeout>;
   private constructor(
     source:
       | ChildProcessByStdio<Writable, Readable, null>
-      | NonNullable<Awaited<ReturnType<typeof emulatorSource>>>,
+      | NonNullable<Awaited<ReturnType<typeof emulatorSource>>>
+      | NonNullable<Awaited<ReturnType<typeof iphoneScreen>>>,
   ) {
-    const android = 'stream' in source;
+    const phone = 'wireless' in source ? source : undefined;
+    this.wireless = !!phone;
+    const android = 'stream' in source && !phone;
     const stop = () => this.stop();
     this.timer = setTimeout(stop, 12000);
-    const input = android ? source.stream : source.stdout;
+    const input = 'stream' in source ? source.stream : source.stdout;
     const frames =
-      android && !source.native ? new EmulatorFrames() : new VideoFrames();
-    if (android) {
+      'native' in source && !source.native
+        ? new EmulatorFrames()
+        : new VideoFrames();
+    if ('stream' in source) {
       this.close = source.close;
     } else {
       this.close = () => source.kill();
@@ -84,7 +102,14 @@ export class DeviceStream {
       if (!this.close) return;
       try {
         frames.push(data, (frame) => {
+          if (phone) {
+            // The phone's clock can differ. Time the remaining steps here.
+            if (frame.bytes.length > 24)
+              frame.bytes.writeBigUInt64BE(BigInt(Date.now()), 16);
+            phone.received();
+          }
           this.latest = frame;
+          this.newest = { frame, at: performance.now() };
           if (!this.started) {
             this.started = true;
             clearTimeout(this.timer);
@@ -98,6 +123,11 @@ export class DeviceStream {
         stop();
       }
     });
+  }
+  /** Wi-Fi iPhone video from the control runner. */
+  static async phone(id: string, stateDir: string, signal: AbortSignal) {
+    const source = await iphoneScreen(id, stateDir, signal);
+    return source ? new DeviceStream(source) : undefined;
   }
   static async open(
     id: string,
@@ -176,7 +206,7 @@ export class DeviceStream {
   }
   stop() {
     clearTimeout(this.timer);
-    this.latest = this.displayed = undefined;
+    this.latest = this.displayed = this.newest = undefined;
     const close = this.close;
     this.close = undefined;
     close?.();

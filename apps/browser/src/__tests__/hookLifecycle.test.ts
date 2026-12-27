@@ -1,3 +1,4 @@
+import { installAmbient } from '../browser/ambient';
 import { pageHookBody } from '../../../../packages/hooks/runtime';
 /* Executes the generated preload against a controlled DOM and mocked IPC. */
 /* Sequential microtask draining exercises asynchronous preload stages. */
@@ -15,7 +16,7 @@ const template = file.slice(
   file.lastIndexOf('`;')
 );
 // Autofill has its own DOM tests; this harness isolates website hook lifecycle.
-const source = new Function('installPersonalDataAutofill', 'createPersonalDataMatching', 'createAutofillPopupPlacement', 'installPageTranslation', 'pageHookBody', 'compareAutofillPriority', `return String.raw\`${template}\``)(() => {}, () => ({ score: () => 0 }), () => ({}), () => {}, pageHookBody, () => 0);
+const source = new Function('installAmbient', 'installPersonalDataAutofill', 'createPersonalDataMatching', 'createAutofillPopupPlacement', 'installPageTranslation', 'pageHookBody', 'compareAutofillPriority', `return String.raw\`${template}\``)(installAmbient, () => {}, () => ({ score: () => 0 }), () => ({}), () => {}, pageHookBody, () => 0);
 const flush = async () => {
   for (let index = 0; index < 40; index += 1) await Promise.resolve();
 };
@@ -52,6 +53,7 @@ function launch(after: string, before = '', hooks: any[] = [], css = '') {
     removeInsertedCSS,
     insertCSS,
     live:(hook:unknown,cssOnly:boolean)=>(listeners.get('site-developer-live') as any)(null,{token:'run-1',id:'live',hook,cssOnly}),
+    ambient: (enabled:boolean) => (listeners.get('ambient-enabled') as any)(null,enabled),
     osChange: (request: unknown) => (listeners.get('site-developer-os-change') as any)?.(null,request),
     toastAction: (request: unknown) => (listeners.get('site-developer-toast-action') as any)?.(null,request),
     panelAction: (request: unknown) => (listeners.get('site-developer-panel-action') as any)?.(null,request),
@@ -294,4 +296,54 @@ it('replaces just the selected hook, retaining active callbacks on CSS edits', a
  expect(document.body.dataset.other).toBe('kept');
  page.stop();
  expect(document.body.dataset.other).toBeUndefined();
+});
+
+it('delivers frozen ambient colors only while enabled and cleans up subscriptions',async()=>{
+  jest.useFakeTimers();
+  const media=document.createElement('canvas');
+  media.getBoundingClientRect=()=>({left:0,top:0,right:innerWidth,bottom:innerHeight} as DOMRect);
+  const pixels=new Uint8ClampedArray(12*6*4).fill(255);
+  const drawImage=jest.fn();
+  const getImageData=jest.fn(()=>({data:pixels}));
+  const context=jest.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage,getImageData,clearRect:jest.fn()} as any);
+  const originals=[document.elementsFromPoint,window.matchMedia,window.requestIdleCallback,window.cancelIdleCallback] as const;
+  document.elementsFromPoint=jest.fn(()=>[media]);
+  window.matchMedia=jest.fn(()=>({matches:false,addEventListener:jest.fn(),removeEventListener:jest.fn()} as any));
+  window.requestIdleCallback=fn=>window.setTimeout(()=>fn({} as IdleDeadline),1);
+  window.cancelIdleCallback=window.clearTimeout;
+  const runtime=launch(`
+    const off=context.ambient.onChange(()=>document.title='unsubscribed');
+    off();
+    context.ambient.onChange(sample=>{
+      if(sample && (!Object.isFrozen(sample) || sample!==context.ambient.current)) throw Error('Invalid ambient state');
+      document.body.dataset.ambient=sample ? sample.left : 'none';
+    });
+  `);
+  try {
+    await flush();
+    jest.advanceTimersByTime(2000);
+    expect(drawImage).not.toHaveBeenCalled();
+    runtime.ambient(true);
+    jest.advanceTimersByTime(200);
+    expect(drawImage).toHaveBeenCalledWith(media,0,0,12,6);
+    expect(document.body.dataset.ambient).toBe('#ffffff');
+    expect(document.title).not.toBe('unsubscribed');
+    getImageData.mockImplementation(()=>{throw new DOMException('tainted','SecurityError')});
+    jest.advanceTimersByTime(4000);
+    expect(document.body.dataset.ambient).toBe('none');
+    expect(drawImage).toHaveBeenCalledTimes(2);
+    runtime.ambient(false);
+    runtime.stop();
+    getImageData.mockImplementation(()=>({data:pixels}));
+    runtime.ambient(true);
+    jest.advanceTimersByTime(200);
+    expect(drawImage).toHaveBeenCalledTimes(3);
+    expect(document.body.dataset.ambient).toBe('none');
+  } finally {
+    runtime.ambient(false);
+    [document.elementsFromPoint,window.matchMedia,window.requestIdleCallback,window.cancelIdleCallback]=originals;
+    delete document.body.dataset.ambient;
+    context.mockRestore();
+    jest.useRealTimers();
+  }
 });

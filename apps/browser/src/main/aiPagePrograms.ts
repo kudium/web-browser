@@ -916,34 +916,41 @@ export function actAIPage(
     const form = node.closest('form, [role="dialog"], [role="alertdialog"]');
     const control = node.closest('button, a, [role="button"], [role="menuitem"], input') || node;
     const actionLabel = labelFor(control);
-    // A post draft can discuss payments. Inspect the surrounding dialog and
-    // its inputs, but keep the editable message itself out of the risk label.
-    let formText = form?.textContent?.slice(0, 4000) || '';
-    const composer = 'textarea, [contenteditable="true"], [contenteditable="plaintext-only"]';
-    const posting = /^(?:post(?: your (?:reply|response))?|publish|reply)$/i.test(actionLabel.trim());
-    if (form && posting && form.querySelector(composer)) {
-      // X places the quoted post in the same dialog as the reply editor.
-      // Only omit its prose, never the target, transaction controls or headings.
-      const quote = location.hostname === 'x.com' ? '[data-testid="tweetText"]' : '';
+    const transaction = /\b(?:pay|payment|purchase|buy|sell|transfer|checkout|donate|withdraw|withdrawal|swap|stake|unstake|subscribe|remit|refund|wire|transaction|send (?:funds|money|crypto)|sign (?:message|request)|approve (?:token|spending)|delete account|close account)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i;
+    // Draft prose is not a transaction signal, regardless of which step the
+    // composer is on. Keep the actual target, headings and payment fields.
+    const composer = 'textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]';
+    const hasEditor = !!form?.querySelector(composer);
+    let formText = hasEditor ? '' : form?.textContent?.slice(0, 4000) || '';
+    if (form && hasEditor) {
       const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
-      formText = '';
       for (let text = walker.nextNode(); text && formText.length < 4000; text = walker.nextNode()) {
         const parent = text.parentElement;
-        if (parent?.closest(composer)) continue;
-        if (quote && parent?.closest(quote) && !parent.closest('button, a, [role="button"], label, h1, h2, h3, [role="heading"]')) continue;
+        if (!parent) continue;
+        const interactive = parent.closest('button, a, [role="button"], label, h1, h2, h3, [role="heading"]');
+        if (!interactive && parent.closest(composer + ', blockquote, [data-testid="tweetText"]')) continue;
         formText += ' ' + (text.nodeValue || '').slice(0, 4000 - formText.length);
       }
     }
-    const context = `${label} ${node.getAttribute('href') || ''} ${formText} ${Array.from(form?.querySelectorAll('input') || [])
-      .map((input) => `${input.name} ${input.autocomplete}`)
+    const context = `${label} ${control.getAttribute('href') || ''} ${control.getAttribute('formaction') || ''} ${form?.getAttribute('action') || ''} ${formText} ${Array.from(form?.querySelectorAll('input') || [])
+      .map((input) => `${input.name} ${input.autocomplete} ${input.getAttribute('aria-label') || ''}`)
       .join(' ')}`;
-    const transaction = /\b(?:pay|payment|purchase|buy|sell|transfer|checkout|donate|withdraw|withdrawal|swap|stake|unstake|subscribe|remit|refund|wire|transaction|send (?:funds|money|crypto)|sign (?:message|request)|approve (?:token|spending)|delete account|close account)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i;
     const financialAction = transaction.test(actionLabel) ||
       (transaction.test(context) && (control.matches('button, [role="button"], input[type="submit"], input[type="image"]') || !!form)) ||
-      (/^(?:confirm|approve|sign|send|submit|continue)$/i.test(actionLabel) &&
-        /wallet|crypto|checkout|payment|transaction|transfer|withdraw|banking|order summary|total due/i.test(
+      (/^(?:confirm|approve|sign|send|submit|continue|next)$/i.test(actionLabel) &&
+        /wallet|crypto|checkout|payment|transaction|transfer|withdraw|banking|order summary|total due|delete account|close account/i.test(
           document.title + ' ' + location.pathname + ' ' + (document.querySelector('h1')?.textContent || '')
         ));
+    // Match a reviewed control independently of pointer position, the AI's
+    // stated goal and the user's editable draft. Distinguish different forms
+    // and transaction contexts even if their buttons have identical labels.
+    const reviewTarget = JSON.stringify([
+      control.tagName, control.getAttribute('role'), control.getAttribute('type'),
+      actionLabel, control.getAttribute('href'), control.getAttribute('formaction'),
+      form?.getAttribute('action'), form?.getAttribute('aria-label'),
+      form?.querySelector('h1,h2,h3,[role="heading"],legend')?.textContent?.trim().slice(0, 180),
+      financialAction ? context.match(new RegExp(transaction.source, 'gi')) : undefined,
+    ]);
     const sensitiveAction =
       /\b(?:delete|remove|erase|destroy|pay|payment|purchase|buy|transfer|checkout|donate|subscribe|unsubscribe|post|publish|reply|send|authorize|grant)\b|credit.?card|card.?number|cc-number|cc-csc|place.?order|confirm.?order/i.test(
         context
@@ -965,6 +972,7 @@ export function actAIPage(
         (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden'),
       sensitiveAction,
       financialAction,
+      reviewTarget,
       submitControl: control.matches('button[type="submit"], button:not([type]), input[type="submit"], input[type="image"]'),
       implicitSubmit: node.matches('input:not([type="checkbox"]):not([type="radio"])'),
       invalidForm: form instanceof HTMLFormElement && !form.noValidate &&

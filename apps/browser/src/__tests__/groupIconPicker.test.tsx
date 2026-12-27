@@ -205,3 +205,23 @@ it('saves group and individual tab highlight colors independently and clears a t
   expect(AppManager.getAll()[0].focusColor).toBeUndefined();
   expect(AppManager.getAll()[0].sessionFocusColor).toBe('#df6363');
 });
+
+it('applies group and tab edits once and keeps editing until Save', async () => {
+  const close = jest.fn();
+  render(<Theme><GroupEditor item={AppManager.getAll()[0]} close={close} /></Theme>);
+  fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Studio' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Tabs 1 tab' }));
+  fireEvent.change(screen.getByLabelText('New tab address'), {
+    target: { value: 'https://example.org/' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await screen.findByText('Saved');
+  expect(AppManager.getAll()[0].sessionName).toBe('Studio');
+  expect(AppManager.getAll()).toHaveLength(2);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Design' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(AppManager.getAll()).toHaveLength(2);
+  expect(AppManager.getAll()[0].sessionName).toBe('Design');
+});

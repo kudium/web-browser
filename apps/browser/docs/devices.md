@@ -56,9 +56,10 @@ with the existing panel controls.
    virtual device. Each session keeps its own connection. Click a live thumbnail
    to return to that screen without reopening Settings. The unplug button ends
    the focused connection. Switching to Chat or another panel keeps your
-   connections, zoom and captured image. While Devices is hidden, previews
-   stop, pending AI requests are canceled and AI cannot control the devices.
-   Return to Devices to resume the preview. Choose **Disconnect all devices** in the menu or
+   connections, zoom and captured image. So does covering the window, using
+   another Space or app, and minimizing. The preview stops drawing until you
+   return. AI continues in the background only where you chose **Always allow**.
+   Other requests wait up to a minute for your review in Devices. Choose **Disconnect all devices** in the menu or
    close the panel to end all connections. Neither action shuts down devices.
 
    The first time you open a simulator or emulator, Kudium automatically
@@ -108,8 +109,15 @@ gesture sent before an error is never repeated. On manual iPhone connections,
 runner preparation overlaps video startup. When live video is unavailable,
 **Screenshots** uses a separate capture worker so gestures can continue.
 If CoreDevice reports a network connection, the picker shows **Wi-Fi** and
-the status shows **Wi-Fi · Stills**. A data cable restores USB video on the
-next connection check without ending the current control session. If the Mac
+the status shows **Wi-Fi**. The control app already running on the
+iPhone sends its screen as JPEG frames of up to 1280 pixels. They travel over
+Apple's paired, encrypted device tunnel, using the same private token as phone
+controls. Nothing is recorded and no other network port is opened. The phone
+waits for each picture to arrive before sending more than one ahead, so a slow
+network lowers the frame rate instead of adding delay. **Wi-Fi · Stills**
+appears until phone controls are ready or if Wi-Fi video is interrupted. A data
+cable switches to USB video on the next connection check without ending the
+current control session. If the Mac
 cannot identify the connection, the picker says **Connected**.
 USB discovery retries in the background with a delay of up to 15 seconds
 between attempts. Connect by USB and grant Camera access for live video.
@@ -120,6 +128,8 @@ performance**. The popover shows the actual source, frames displayed in the
 last second, and the latest timings. A static screen can show a low rate
 because duplicate frames are suppressed. Capture age uses the macOS sample
 timestamp when available. Transfer includes the native pipe and Electron IPC.
+Wi-Fi shows capture and encode times measured on the phone. It omits transfer
+because the two clocks can differ.
 The paint estimate measures time to the next animation callback. Input round
 trip ends at command acknowledgement and excludes the next screen update.
 Measurements stay in memory and are unavailable to assistants.
@@ -129,7 +139,9 @@ VideoToolbox encoder and WebCodecs decoder on supported Macs. Each frame
 decodes independently so a slow viewer can skip ahead. H.264 can reduce
 transfer size but may take longer to encode. Kudium returns to JPEG if either
 codec stage is unavailable. Changing this preference affects only the open
-panel. AI captures and screenshot reviews continue to use separate stills.
+panel. With USB JPEG or Wi-Fi video, AI captures use the newest live frame, reduced to 1080
+pixels. You still review that exact image unless access is **Always allow**.
+H.264 and stalled video use separate stills.
 
 Permission and screenshot reviews float over the device. The preview pauses
 and the controls stay in place while you review the request. Scroll within
@@ -140,13 +152,24 @@ Devices remembers the last device you chose to open locally using a hashed
 identifier. A unique match moves to the top of the list. You still choose when
 to open it. Remembering a device grants no assistant permissions.
 
-Use the cube and square at the top of the right-hand controls to switch
+Use the cube and plain screen icons at the top of the right-hand controls to switch
 between **3D view** and **Flat view**. Flat view removes the frame and fits
 the complete screen without cropping or stretching it. Kudium remembers the
 style across sessions. The controls scroll separately in short panels.
 
+**More controls** (•••) holds extra manual controls for debugging. It lists only
+what the connected device supports: relaunch the current app, rotate, switch
+light or dark, shake, volume, lock and unlock, and the Action button. A physical
+iPhone cannot be locked or shaken remotely. **Open link** opens a full web or
+app link, such as `https://…` or `myapp://…`. Relaunching closes the app first,
+so unsaved work in it is lost. AI cannot use this menu.
+
 With iPhone signing configured, Kudium stages a private copy of the pinned
 helper under `~/.kudium/tools/`. The first connection may rebuild the runner.
+Once the runner is ready, it brings running apps forward itself. Kudium uses the
+normal Apple launch for a closed app, or if the app does not come to the front.
+Back reads the screen once, asks the phone what would receive the press, then
+checks that the navigation bar changed. If unsure, it uses the slower lookup.
 When XCTest reports two screens on a portrait iPhone, gesture planning can use
 the phone's screen dimensions directly. If UIKit reports one captured
 screen, the runner checks the foreground app and orientation again and
@@ -190,7 +213,11 @@ use its on-screen keyboard. Enter passwords, payment details and verification co
 
 ## AI access
 
-Keep Devices visible while using chat or an authorized external MCP client.
+Keep Devices open while using chat or an authorized external MCP client. It does
+not have to be in front. While AI works, the same light that marks a web page
+surrounds the phone screen. The device also appears with working tabs in the
+Active AI list of every window. Select it to open Devices in the window that
+owns the connection, or stop it there to pause AI requests.
 Each assistant and action defaults to **Ask every time**. Choose **Always allow**
 for the assistant and each relevant action to skip prompts. **Deny** takes
 priority. Listing phones uses the assistant setting alone. Sharing screenshots
@@ -206,28 +233,45 @@ This cancels pending work and pauses new AI requests until **Resume**.
 An action already delivered to the device may finish.
 
 The assistant can open an installed app, inspect controls, tap, scroll,
-enter ordinary text, long press, swipe and drag. Back is available on Android.
+enter ordinary text, long press, swipe and drag, go back and go to the Home Screen.
+On iPhone, Back presses the visible Back button or swipes from the left edge.
 For example, ask it to open a test app, navigate its onboarding screens and
-report where it gets stuck. Stay in a supervised chat with Devices visible.
+report where it gets stuck.
 
 For AI clients, `list_devices` marks all open sessions with `connected`.
 Only the device marked `focused` accepts assistant actions. Ask the user to
 select another session before working with it.
+Use `device_run` for up to 12 predictable steps in one call: `tap`,
+`long_press`, `type`, `scroll`, `find`, `wait`, `open`, `back` and `home`.
+Controls are matched by visible label, with an optional role or index. A label
+that matches several controls is refused. Every step uses the same permissions,
+reviews and sensitive screen checks as a separate call. The run stops at the
+first problem and reports `completedSteps` with the current controls.
+Snapshots give each control's position as percent across and down (`at`) and
+mark `disabled` and `selected` controls. Disabled controls cannot be tapped.
 Use `device_snapshot` to get current references. `device_long_press` takes
 one reference. `device_swipe` and `device_drag` take `deviceRef` and
 `deviceEndRef` from the same screen. Both gestures move between the centers
 of visible controls. The destination must differ from the starting point.
 After each interaction, use the returned observation or request a new snapshot
-before continuing. Automatic observations require **Always allow** for the
+before continuing. With live USB JPEG or Wi-Fi video, Kudium waits up to one second for the
+screen to settle before reading it. After bringing a running app forward, it
+waits only for the main part of the iOS animation. It reuses the last verified screen for the
+next tap or screenshot only while live video shows no visible change. The
+phone still checks that the control is reachable before every tap. Automatic observations require **Always allow** for the
 assistant, Interaction and Screen inspection. Screenshots remain separate.
 If an action completed but its result could not be read, check with the user
 before continuing. Never repeat an action just because observation failed.
 
 Use your phone directly for authentication, payments and sensitive information.
-Automatic detection of sensitive screens is best effort. Shared content goes
+Kudium does not share a screen that asks for or shows a password, PIN or code,
+asks for card details, or confirms a payment. On other screens the assistant can
+read controls such as **Pay**, **Transfer**, **Release payment** and **Sign in**,
+including any balance shown, but they are marked `manual` and only you can press
+them. Automatic detection of these screens and controls is best effort. Shared content goes
 to the requesting assistant. Phone settings are separate from AI-editable
-browser configuration. Changing access, closing the panel or hiding the host
-ends the connection. Disconnection stops Kudium's helper. It does not revoke
+browser configuration. Changing access, closing the panel or closing its window
+ends the connection. A missed device scan is checked again before a session ends. Disconnection stops Kudium's helper. It does not revoke
 USB trust on the phone.
 
 ## Verification

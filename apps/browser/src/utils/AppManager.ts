@@ -209,7 +209,7 @@ export const AppManager = {
     app.sessionId = app.sessionId || crypto.randomUUID();
     app.spaceId =
       app.spaceId ||
-      localStorage.getItem('kudiumbrowser-active-space') ||
+      LocalStorage.get('kudiumbrowser-active-space') ||
       'default';
     app.pinned = app.pinned ?? true;
     app.sessionName = app.sessionName || app.name;

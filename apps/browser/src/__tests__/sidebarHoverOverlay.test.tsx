@@ -34,7 +34,7 @@ function Fixture({
         hidden={hidden && !hover.visible}
         onPointerEnter={hover.enter}
         onPointerLeave={hover.leave}
-        onBlur={hover.leave}
+        onBlur={hover.blur}
       >
         <input aria-label="Search space" defaultValue="Retained draft" />
         <button>Switch group</button>
@@ -199,4 +199,19 @@ it('handles native edge events and cancels a departed hover before readiness', (
   expect(screen.getByTestId('workspace')).toHaveAttribute('data-open', 'false');
   view.unmount();
   expect(stop).toHaveBeenCalled();
+});
+
+it('keeps the sidebar under the pointer while moving from search to a group', () => {
+  render(<Fixture />);
+  open();
+  const input = screen.getByLabelText('Search space');
+  const sidebar = input.closest('aside')!;
+  fireEvent.pointerEnter(sidebar);
+  act(() => input.focus());
+  act(() => screen.getByText('Switch group').focus());
+  tick(300);
+  expect(sidebar).toBeVisible();
+  fireEvent.pointerLeave(sidebar);
+  tick(200);
+  expect(sidebar).not.toBeVisible();
 });

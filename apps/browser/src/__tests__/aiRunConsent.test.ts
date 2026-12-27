@@ -174,3 +174,16 @@ it('isolates session approvals by website, class and current permission/private 
   session.remember('type','https://app.test','authority2:private1');
   expect(session.covers('type','https://app.test','authority2:private2')).toBe(false);
 });
+
+it('keeps explicit action decisions separate from broad access and clears them on revocation', () => {
+  const consent = new AIRunConsent('session', { classes: [], origins: [] }, 'standard');
+  consent.rememberReview('button', 'group');
+  expect(consent.coversReview('button', 'group')).toBe(true);
+  expect(consent.coversReview('other', 'group')).toBe(false);
+  expect(consent.covers('interact', 'https://app.test', 'group')).toBe(false);
+  expect(consent.coversReview('button', 'other group')).toBe(false);
+  expect(consent.coversReview('button', 'group')).toBe(false);
+  consent.rememberReview('button', 'group');
+  consent.clear();
+  expect(consent.coversReview('button', 'group')).toBe(false);
+});

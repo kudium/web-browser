@@ -5,6 +5,27 @@ import type { HookExample } from "./panel-examples";
 export const hookVisualExamples: HookExample[] = [
   spaceWidgetsExample,
   {
+    id: "ambient-mode",
+    name: "Ambient light and dark controls",
+    stage: "after",
+    source: `// Enable 3D ambient in this space. Adapt native page controls to the scene.
+// Separate thresholds prevent flicker when brightness hovers near the middle.
+const root = document.documentElement;
+const original = root.style.colorScheme;
+let mode = original;
+function adapt(sample) {
+  const next = !sample ? original : sample.brightness < 0.35 ? 'dark'
+    : sample.brightness > 0.65 ? 'light' : mode;
+  if (next !== mode) {
+    mode = next;
+    root.style.colorScheme = next;
+  }
+}
+adapt(context.ambient.current);
+context.ambient.onChange(adapt);
+context.onCleanup(() => { root.style.colorScheme = original; });`,
+  },
+  {
     id: "appearance-forest",
     name: "Appearance: forest frame and panels",
     stage: "after",

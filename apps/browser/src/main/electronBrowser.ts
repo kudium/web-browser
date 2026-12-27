@@ -1,3 +1,4 @@
+import { followAmbient } from './ambient';
 import { trackPageIdle } from './pageIdle';
 import { isQuickProfile, quickGroupId } from '../utils/quickTabs';
 import { handleExternalAppLink } from './externalAppLinks';
@@ -3258,6 +3259,15 @@ export function registerElectronBrowser(
     else applyLayout(layout);
     const panelHost = sidebarPanelHostFor(source);
     const focusedApp = configurations.get(layout.focusedId || '');
+    followAmbient(
+      source,
+      !privateMode && layout.ambient && !layout.suspended && focusedApp &&
+        layout.visible.some(slot => slot.id === focusedApp.id) &&
+        hostFor(focusedApp.id) === source && !isGroupLocked(focusedApp) &&
+        !removals.blocks(focusedApp)
+        ? views.get(focusedApp.id)?.webContents
+        : undefined
+    );
     panelHost?.followFocusedGroup(focusedApp && groupKey(focusedApp));
     const groupTargets = new Map<string, IApp>();
     for (const app of configurations.values()) if (!app.archived && !isGroupLocked(app) && !removals.blocks(app) && hostFor(app.id) === source) {

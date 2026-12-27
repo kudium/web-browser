@@ -888,14 +888,14 @@ return function registerScopedAI(
       settings.model,
       createHash('sha256').update(key).digest('hex'),
     ]);
-  const approve = async (
+  const reviewAction = async (
     name: AITool,
     options: MessageBoxOptions & { technicalDetail?: string; technicalDetailLabel?: string },
     safeInteraction = false,
     forceReview = false,
     forcePrivateReview = false,
     forceScopeReview = false,
-    context: { transaction?: boolean; hardFloor?: boolean; uploadPermission?: boolean; reviewOrigin?: string; iconURL?: string; click?: ClickReview } = {}
+    context: { requestArgs?: Record<string, unknown>; transaction?: boolean; reviewTarget?: string; hardFloor?: boolean; uploadPermission?: boolean; reviewOrigin?: string; iconURL?: string; click?: ClickReview } = {}
   ) => {
     options.signal?.throwIfAborted();
     const allowed = (how: AIActivityAllowance) => {
@@ -921,7 +921,7 @@ return function registerScopedAI(
       forcePrivateReview ||
       ((executionState().externalRun ? mcp.privateDataDisclosed() : executionState().disclosureTaskPrivate) &&
         requiresAIPrivateReview(name));
-    // A transaction always needs its own decision, including in a trusted group.
+    // Full access alone never authorizes a transaction. Only the user can remember a matching review.
     const hardFloor =
       context.transaction === true || ((context.hardFloor === true || aiHardFloor(name)) && !trustedGroup());
     const actionClass = aiActionClass(name);
@@ -950,7 +950,21 @@ return function registerScopedAI(
     const consentContext = JSON.stringify([executionState().authorityRevision,
       executionState().groupId, mode, executionState().externalClient?.ceiling,
       executionState().relayConnector?.ceiling, aiRecipient(), privateBrowserContext(), personalDataRevision()]);
-    actionConsent.covers(undefined, undefined, consentContext);
+    // Remember an explicit decision independently from broad Full access.
+    // Only hashes live in the connection/chat. Never persist raw review text.
+    const external = !!executionState().externalRun;
+    const session = executionState().externalSessionInfo;
+    const reviewKey = options.buttons?.length === 2 && (options.cancelId ?? 0) === 0 &&
+      (!external || session?.stateful)
+      ? createHash('sha256').update(JSON.stringify([
+          external ? session?.clientId : executionState().conversationId || currentConversation().id,
+          target && [target.spaceId || 'default', groupKey(target), loginProfileKey(target)],
+          origin, name === 'click_at' ? 'click' : name, hardFloor, privateReview, forceScopeReview, forcePrivateReview, context.transaction,
+          context.reviewTarget || [context.requestArgs, options.message, options.detail, options.technicalDetail],
+        ])).digest('hex')
+      : undefined;
+    if (actionConsent.coversReview(reviewKey, consentContext))
+      return { ...allowed('remembered'), rememberedReview: true };
     const reusableInteraction = mode === 'standard' &&
       (actionClass === 'interact' || actionClass === 'type') &&
       !hardFloor && !forcePrivateReview && !forceScopeReview && !forceReview && !aiSensitiveAction(name);
@@ -963,7 +977,6 @@ return function registerScopedAI(
     const privacyEpoch = privateReview ? personalDataRevision() : undefined;
     const controller = executionState().externalRun || executionState().run;
     // Offer Full access only where it would stop this kind of prompt and the AI's limits allow it.
-    const external = !!executionState().externalRun;
     const offerFull = (!external || executionState().externalSessionInfo?.stateful) && aiFullAccessReviewOffered({mode, buttons:options.buttons,
       clientCeiling:executionState().externalClient?.ceiling, relayCeiling:executionState().relayConnector?.ceiling,
       tool:name, safeInteraction, privateContext:privateReview, hardFloor, scopeReview:forceScopeReview, forceReview});
@@ -978,14 +991,23 @@ return function registerScopedAI(
             })
           : () => {};
         try {
+          const buttons = [...(options.buttons || [])];
+          if (reusableInteraction && buttons[1] === 'Allow action')
+            buttons[1] = actionClass === 'type' ? 'Allow typing on this site' : 'Allow interactions on this site';
           const approvalDetail = reusableInteraction
-            ? `${options.detail || ''}\n\nAllow ${actionClass === 'type' ? 'typing' : 'page interactions'} on ${origin || 'this website'} for this AI session. Permission, group or private-data changes require a new approval.`
+            ? `${options.detail || ''}\n\nSite access lasts for this AI session. Changes to permissions, group or private data reset it.`
             : options.detail || '';
-          const reviewDetail = offerFull ? `${approvalDetail}\n\n${external ? sessionAccessDetail : AI_FULL_ACCESS_REVIEW_DETAIL}` : approvalDetail;
+          const fullIndex = offerFull ? buttons.push(external ? 'Always allow for this connection (Full access)' : AI_FULL_ACCESS_REVIEW_CHOICE) - 1 : undefined;
+          const rememberIndex = reviewKey ? buttons.push('Always allow this action') - 1 : undefined;
+          const reviewDetail = [
+            approvalDetail,
+            reviewKey && `“Always allow this action” covers the same ${context.reviewTarget ? 'control on this site' : 'action'} in this group until ${external ? 'you disconnect this AI' : 'this chat ends'} or permissions change.`,
+            offerFull && (external ? sessionAccessDetail : AI_FULL_ACCESS_REVIEW_DETAIL),
+          ].filter(Boolean).join('\n\n');
           const prompt = {
             ...options,
             detail: reviewDetail,
-            ...(offerFull ? { buttons: [...options.buttons!, external ? 'Always allow for this connection (Full access)' : AI_FULL_ACCESS_REVIEW_CHOICE] } : {}),
+            ...(buttons.length ? { buttons } : {}),
             ...(privateReview
               ? {
                   title: 'Allow AI action',
@@ -1000,8 +1022,9 @@ return function registerScopedAI(
             ? await reviewBrowserDialog(host, { ...prompt, icon: undefined }, reviewTab)
             : await reviewAIAction(host, prompt, reviewTab, context.iconURL ?? context.reviewOrigin, context.click);
           check();
-          const choseFull = offerFull && review.response === 2;
-          const answer = choseFull ? { ...review, response: 1 } : review;
+          const choseFull = fullIndex !== undefined && review.response === fullIndex;
+          const remember = rememberIndex !== undefined && review.response === rememberIndex;
+          const answer = choseFull || remember ? { ...review, response: 1 } : review;
           if (
             privateReview &&
             (privateChanged ||
@@ -1011,7 +1034,7 @@ return function registerScopedAI(
             throw new Error(
               'Private-data access changed during action review.'
             );
-          recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: answer.response === 1 ? 'completed' : 'cancelled', summary: answer.response === 1 ? 'Action approved' : 'Action declined' });
+          recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: answer.response === 1 ? 'completed' : 'cancelled', summary: remember ? 'Always allow this action' : answer.response === 1 ? 'Action approved' : 'Action declined' });
           executionState().activeRun?.approvals.push({
             tool: name,
             answer: answer.response === 1 ? 'allowed' : 'declined',
@@ -1025,11 +1048,12 @@ return function registerScopedAI(
               ? 'review'
               : mode,
           });
-          if (answer.response === 1 && reusableInteraction)
+          if (remember && reviewKey) actionConsent.rememberReview(reviewKey, consentContext);
+          if (answer.response === 1 && reusableInteraction && !remember)
             actionConsent.remember(actionClass, origin, consentContext);
           // Other non-sensitive approvals may also be remembered within the run.
           if (
-            answer.response === 1 &&
+            answer.response === 1 && !remember &&
             executionState().activeRun &&
             actionClass !== 'interact' && actionClass !== 'type' &&
             !hardFloor &&
@@ -1086,7 +1110,7 @@ return function registerScopedAI(
     hostContents.on('destroyed', invalidate);
     hostContents.on('render-process-gone', invalidate);
     const review: AINavigationReview = async (request, signal) => {
-      const answer = await approve(
+      const answer = await reviewAction(
         'navigate',
         {
           type: 'question',
@@ -2049,7 +2073,7 @@ return function registerScopedAI(
     });
   const stopOwnedWork = async (includeBuiltIn = true) => {
     hookSessions.stop();
-    [primaryExecutionState, ...controllers.values()].forEach(state => { state.sessionFullAccess = false; state.groupContextPermission.reset(); state.externalScopePending = undefined; });
+    [primaryExecutionState, ...controllers.values()].forEach(state => { state.sessionFullAccess = false; state.actionConsent.clear(); state.groupContextPermission.reset(); state.externalScopePending = undefined; });
     controllers.stop();
     if (includeBuiltIn) for (const state of controllers.values()) { state.composerQueue?.pause(); state.run?.abort(); }
     releaseAIDownloads('builtin', true);
@@ -2330,6 +2354,8 @@ return function registerScopedAI(
   ): Promise<any> => {
     signal.throwIfAborted();
     privateBinding?.check();
+    const approve: typeof reviewAction = (tool, options, safe, force, privateData, scope, context) =>
+      reviewAction(tool, options, safe, force, privateData, scope, { ...context, requestArgs: args });
     if (name === 'evaluate') aiEvaluateRequest(args);
     // Claims are held until this controller's request/run ends. Discovery does
     // not reserve the focused page; nested run steps claim their actual targets.
@@ -4027,7 +4053,9 @@ return function registerScopedAI(
         buttons: ['Cancel', 'Allow response'],
         defaultId: 0,
         cancelId: 0,
-      }, false, true, false, false, { transaction, iconURL: pending.url });
+      }, false, true, false, false, { transaction, iconURL: pending.url,
+        reviewOrigin: aiOrigin(pending.url),
+        reviewTarget: JSON.stringify([pending.type, pending.message, pending.url, args.accept, promptText]) });
       signal.throwIfAborted();
       if (answer.response !== 1)
         throw new Error('User declined responding to this dialog.');
@@ -5970,6 +5998,7 @@ return function registerScopedAI(
     }
     let destination: number | undefined;
     let destinationLabel = '';
+    let destinationTarget: string | undefined;
     if (name === 'drag' || name === 'drag_at') {
       destination = name === 'drag_at' ? target : Number(args.toElementId);
       if (
@@ -5987,6 +6016,7 @@ return function registerScopedAI(
         )})`
       );
       destinationLabel = receipt.label;
+      destinationTarget = receipt.reviewTarget;
     }
     let actionDetail = '';
     if (name === 'drag') actionDetail = `\nDestination: ${destinationLabel}`;
@@ -6029,14 +6059,14 @@ return function registerScopedAI(
       : undefined;
     const website = new URL(frameURL || url);
     const action = click ? aiClickAction(click) : control;
-    const warning = click && transaction ? 'This action may be irreversible. Allow it once?' : '';
+    const warning = click && transaction ? 'This action may be irreversible.' : '';
     const outcome = await bindAction(tab, signal, async (check, retainUntil) => {
       const result = await approve(
         name,
         {
           type: 'question',
           signal,
-          message: transaction ? 'Allow this potentially irreversible action once?' : `Allow AI to ${name.replace(/_/g, ' ')} on ${
+          message: transaction ? 'Allow this potentially irreversible action?' : `Allow AI to ${name.replace(/_/g, ' ')} on ${
             new URL(fileDestination).hostname || 'this page'
           }?`,
           detail: [
@@ -6048,7 +6078,11 @@ return function registerScopedAI(
           defaultId: 0,
           cancelId: 0,
         },
-        safeInteraction, false, false, false, {transaction, click, reviewOrigin: aiOrigin(frameURL || url)}
+        safeInteraction, false, false, false, {transaction, click, reviewOrigin: aiOrigin(frameURL || url),
+          reviewTarget: JSON.stringify([
+            aiOrigin(url), observed.reviewTarget, control, click ? undefined : actionDetail,
+            destinationTarget, drawingPath, name === 'type' ? text : undefined,
+          ])}
       );
       check();
       signal.throwIfAborted();
@@ -6058,10 +6092,10 @@ return function registerScopedAI(
         );
       if (contents.getURL() !== url)
         throw new Error('Page changed during approval. Read it again.');
-      if (activating && allowances.get(executionState()) === 'approved') {
+      if (activating && (transaction || 'rememberedReview' in result || allowances.get(executionState()) === 'approved')) {
         const current = await pageProgram(inspectCode);
         check();
-        if (current.financialAction !== observed.financialAction || current.label !== observed.label)
+        if (current.financialAction !== observed.financialAction || current.reviewTarget !== observed.reviewTarget || current.label !== observed.label)
           throw new Error('The action changed during review. Read the page again.');
       }
       checkAISite(contents.session, url);
@@ -8533,6 +8567,7 @@ return function registerScopedAI(
       state.externalScopePending = undefined;
       const pages = [...state.workingTabIds];
       state.sessionFullAccess = false;
+      state.actionConsent.clear();
       controllers.stopSession(id, !state.conversationId);
       uploadData.release(id);
       releaseAIProjectCommands(id);
@@ -8694,6 +8729,7 @@ return function registerScopedAI(
         });
       // Only a live, server-issued session with the same credential and relay identity can retain trust.
       const clientId = context?.clientIdentity || identity;
+      if (state.externalSessionInfo?.clientId !== clientId) state.actionConsent.clear();
       if (!context?.sessionId || state.externalSessionInfo?.clientId !== clientId) state.sessionFullAccess = false;
       state.externalSessionInfo = { stateful: !!context?.sessionId, clientId, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };

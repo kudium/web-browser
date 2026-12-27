@@ -20,11 +20,15 @@ const button = (label: string, run: () => void) => {
   el.type = 'button'; el.textContent = label; el.addEventListener('click', run);
   return el;
 };
-const lifecycleMembers = ['signal', 'runId', 'url', 'document', 'content', 'page', 'activity', 'notes', 'onCleanup', 'listen', 'setTimeout', 'setInterval', 'log'];
+const lifecycleMembers = ['ambient', 'signal', 'runId', 'url', 'document', 'content', 'page', 'activity', 'notes', 'onCleanup', 'listen', 'setTimeout', 'setInterval', 'log'];
 const actionMembers = ['url', 'title', 'selection', 'pageText', 'link', 'field', 'fields'];
 const apiMembers = ['ai', 'notes', 'activity', 'passwords', 'input', 'showResult'];
 function completions(mode: string) {
   return (context: CompletionContext) => {
+    const ambient = mode !== 'action' && context.matchBefore(/\bcontext\.ambient\.\w*/);
+    if (ambient) return { from: ambient.from + 'context.ambient.'.length, options: [
+      { label: 'current', type: 'property' }, { label: 'onChange', type: 'function' }
+    ], validFor: /^\w*$/ };
     const nested = mode === 'action' ? context.matchBefore(/\bapi\.(ai|notes|activity|passwords|input)\.\w*/) : null;
     if (nested) {
       const namespace = nested.text.split('.')[1];

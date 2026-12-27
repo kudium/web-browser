@@ -602,6 +602,11 @@ const electronHandler = {
     },
   },
   appTheme: {
+    onAmbient(callback: (colors: Pick<import('../browser/ambient').AmbientSample, 'left' | 'center' | 'right'> | null) => void) {
+      const listener = (_event: IpcRendererEvent, colors: Parameters<typeof callback>[0]) => callback(colors);
+      ipcRenderer.on('ambient-palette', listener);
+      return () => { ipcRenderer.removeListener('ambient-palette', listener); };
+    },
     initialAppearance: undefined as import('../browser/workspaceAppearance').WorkspaceAppearance | undefined,
     compileHook(source: string): Promise<import('../browser/workspaceAppearance').WorkspaceVisuals> {
       return invokeWhenReady('workspace-appearance-compile', source);

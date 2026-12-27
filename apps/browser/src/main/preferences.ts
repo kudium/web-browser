@@ -17,6 +17,7 @@ import {
   shell,
   nativeTheme,
 } from 'electron';
+import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { validActivitySound } from '../browser/activitySound';
@@ -647,6 +648,19 @@ export function registerPreferences(
           };
         }
         if (action === 'set-default-browser') {
+          if (process.platform === 'darwin' && app.isPackaged) {
+            // Refresh only the running bundle after a move or update. This
+            // optional system tool may be absent, so always try Electron too.
+            await new Promise<void>((resolve) => {
+              execFile(
+                '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',
+                ['-f', path.resolve(process.execPath, '../../..')],
+                { timeout: 2000 },
+                () => resolve()
+              );
+            });
+            requestBinding.assert();
+          }
           const success = ['http', 'https']
             .map((protocol) => app.setAsDefaultProtocolClient(protocol))
             .every(Boolean);

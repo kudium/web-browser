@@ -3,8 +3,21 @@ import { DeviceList } from './DeviceList';
 import { PhonePreview } from './PhonePreview';
 import { PhoneSetup } from './PhoneSetup';
 import { useEffect, useState, useRef } from 'react';
-import { PanelPopoverContent } from './PanelDialog';
-import { Button, Switch, Select, Popover } from '@radix-ui/themes';
+import {
+  PanelDialogContent,
+  PanelDialogHeader,
+  PanelDropdownContent,
+  PanelPopoverContent,
+} from './PanelDialog';
+import {
+  Button,
+  Dialog,
+  DropdownMenu,
+  Switch,
+  Select,
+  Popover,
+  TextField,
+} from '@radix-ui/themes';
 import {
   Activity,
   ChevronDown,
@@ -13,19 +26,25 @@ import {
   RefreshCw,
   Settings,
   ArrowLeft,
-  Circle,
-  Copy,
+  House,
+  GalleryHorizontalEnd,
   Camera,
+  Ellipsis,
   Download,
   Radio,
   Unplug,
   Pause,
   Play,
   Hand,
-  ArrowDown,
-  ArrowUp,
+  ChevronsDown,
+  ChevronsUp,
 } from 'lucide-react';
 import { browser } from '../../browser/client';
+import {
+  controlsFor,
+  deviceControls,
+  openableLink,
+} from '../../browser/devices';
 import type {
   DevicePreferences,
   Phone,
@@ -92,11 +111,9 @@ function useDevices(panel: boolean, visible = true) {
     });
     const visibility = () => {
       if (!visible || document.hidden) setReady(false);
-      if (panel && document.hidden) {
-        revision++;
-        setState(undefined);
-        void browser.devices({ action: 'hide' }).catch(() => {});
-      } else if (!visible) {
+      // Another app or Space in front also reports a hidden document. Keep
+      // the connection and last screen for the user's return.
+      if (panel && (!visible || document.hidden)) {
         revision++;
         void browser.devices({ action: 'suspend' }).catch(() => {});
       } else void refresh(panel ? 'show' : 'state');
@@ -257,24 +274,36 @@ function PreviewDetails({
   }, [frames]);
   const ms = (value?: number) =>
     value === undefined ? '…' : Math.round(value) + ' ms';
+  const live = !!sample.mode && sample.mode !== 'Screenshots';
   return (
     <div className="phone-timings">
-      <strong>{sample.mode ?? 'Connecting…'}</strong>
+      <strong>
+        {live && wireless ? 'Wi-Fi video' : (sample.mode ?? 'Connecting…')}
+      </strong>
       <dl>
         <dt>Preview rate</dt>
         <dd>{sample.fps} fps</dd>
         <dt>
-          {sample.mode === 'Screenshots' ? 'Screenshot request' : 'Capture age'}
+          {!live ? 'Screenshot request' : wireless ? 'Capture' : 'Capture age'}
         </dt>
         <dd>{ms(sample.capture)}</dd>
         {sample.encode !== undefined && (
           <>
-            <dt>Encoder wait</dt>
-            <dd>{ms(sample.queue)}</dd>
+            {sample.queue !== undefined && (
+              <>
+                <dt>Encoder wait</dt>
+                <dd>{ms(sample.queue)}</dd>
+              </>
+            )}
             <dt>Encode</dt>
             <dd>{ms(sample.encode)}</dd>
-            <dt>Transfer</dt>
-            <dd>{ms(sample.transport)}</dd>
+            {/* The phone's clock can differ, so Wi-Fi travel time is unknown. */}
+            {!wireless && (
+              <>
+                <dt>Transfer</dt>
+                <dd>{ms(sample.transport)}</dd>
+              </>
+            )}
           </>
         )}
         <dt>Decode and draw</dt>
@@ -284,27 +313,27 @@ function PreviewDetails({
         <dt>Last input round trip</dt>
         <dd>{ms(sample.input)}</dd>
       </dl>
-      {sample.mode &&
-        sample.mode !== 'Screenshots' &&
-        frames.supportsHardware && (
-          <label>
-            Prefer H.264
-            <Switch
-              size="1"
-              checked={hardware}
-              onCheckedChange={(checked) => {
-                frames.preferHardware = checked;
-                setHardware(checked);
-              }}
-            />
-          </label>
-        )}
+      {live && !wireless && frames.supportsHardware && (
+        <label>
+          Prefer H.264
+          <Switch
+            size="1"
+            checked={hardware}
+            onCheckedChange={(checked) => {
+              frames.preferHardware = checked;
+              setHardware(checked);
+            }}
+          />
+        </label>
+      )}
       <p>
         {sample.mode === 'Screenshots'
           ? wireless
-            ? 'Wi-Fi uses individual screenshots. Connect a USB data cable for live video. Kudium switches automatically.'
+            ? 'Live video starts when phone controls are ready. Screenshots are used until then.'
             : 'Connect by USB and allow Camera access for live video.'
-          : 'Input timing ends when the phone command returns. It excludes screen refresh.'}
+          : wireless
+            ? 'A USB data cable gives smoother video. Kudium switches automatically.'
+            : 'Input timing ends when the phone command returns. It excludes screen refresh.'}
       </p>
     </div>
   );
@@ -371,6 +400,7 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
     ? state?.phones.filter((p) => p.choiceKey === remembered)
     : undefined;
   const phone = matches?.length === 1 ? matches[0] : undefined;
+  const [link, setLink] = useState<string>();
   const command = async (request: DeviceRequest): Promise<boolean> => {
     setError('');
     const control = [
@@ -572,6 +602,18 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
     };
   }, [active, connected?.id, pending?.id, capture]);
 
+  // One short status beside the name. Live video names its connection.
+  let status = 'Connected';
+  if (state?.paused) status = 'AI paused';
+  else if (working === 'switch') status = 'Opening device…';
+  else if (state?.controller) status = state.controller;
+  else if (connected && fallbackId === connected.id)
+    status = wireless ? 'Wi-Fi · Stills' : 'Screenshots';
+  else if (connected?.platform === 'ios' && connected.kind === 'device') {
+    if (videoId !== connected.id) status = 'Connecting…';
+    else status = wireless ? 'Wi-Fi' : 'USB';
+  }
+
   const selectDevice = (p: Phone) => {
     if (!connected) return;
     if (p.stopped) {
@@ -655,19 +697,10 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                   <button
                     className="phone-performance"
                     aria-label="Preview performance"
-                    title="Preview performance"
+                    title={status + '. Show preview performance'}
                   >
                     <span data-paused={state?.paused || undefined}>
-                      {state?.paused
-                        ? 'AI paused'
-                        : state?.controller ||
-                          (fallbackId === connected.id
-                            ? wireless
-                              ? 'Wi-Fi · Stills'
-                              : 'Screenshots'
-                            : videoId === connected.id
-                              ? 'USB preview'
-                              : 'Connecting…')}
+                      {status}
                     </span>
                     <Activity size={12} aria-hidden />
                   </button>
@@ -692,18 +725,11 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                         : 'Using screenshots. Connect by USB and allow Camera access for live video.'
                       : directId === connected.id
                         ? 'Direct touch via Expo Device Hub'
-                        : undefined
+                        : status
                   }
                   data-paused={state?.paused || undefined}
                 >
-                  {state?.paused
-                    ? 'AI paused'
-                    : working === 'switch'
-                      ? 'Opening device…'
-                      : state?.controller ||
-                        (fallbackId === connected.id
-                          ? 'Screenshot preview'
-                          : 'You have control')}
+                  {status}
                 </span>
               )
             )}
@@ -830,6 +856,7 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                   captured={!!capture}
                   stale={!active || !!frameError}
                   pending={!!pending}
+                  aiWorking={!!state.activity && !pending && !capture}
                   onTouch={
                     directId === connected.id && !state.controller && !working
                       ? (phase, x, y) => {
@@ -910,33 +937,32 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                     </>
                   ) : (
                     <>
-                      {connected.platform === 'android' && (
-                        <ChromeIconButton
-                          label="Back"
-                          icon={ArrowLeft}
-                          onClick={() => void command({ action: 'back' })}
-                        />
-                      )}
+                      <ChromeIconButton
+                        label="Back"
+                        icon={ArrowLeft}
+                        onClick={() => void command({ action: 'back' })}
+                      />
                       <ChromeIconButton
                         label="Home"
-                        icon={Circle}
+                        icon={House}
                         onClick={() => void command({ action: 'home' })}
                       />
                       <ChromeIconButton
                         label="App switcher"
-                        icon={Copy}
+                        icon={GalleryHorizontalEnd}
                         onClick={() => void command({ action: 'app-switcher' })}
                       />
                       <ChromeIconButton
                         label="Scroll up"
-                        icon={ArrowUp}
+                        icon={ChevronsUp}
+                        className="phone-action-group"
                         onClick={() =>
                           void command({ action: 'scroll', direction: 'up' })
                         }
                       />
                       <ChromeIconButton
                         label="Scroll down"
-                        icon={ArrowDown}
+                        icon={ChevronsDown}
                         onClick={() =>
                           void command({ action: 'scroll', direction: 'down' })
                         }
@@ -944,11 +970,87 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                       <ChromeIconButton
                         label="Capture screenshot"
                         icon={Camera}
+                        className="phone-action-group"
                         onClick={() => void command({ action: 'capture' })}
                       />
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                          <ChromeIconButton
+                            label="More controls"
+                            icon={Ellipsis}
+                          />
+                        </DropdownMenu.Trigger>
+                        <PanelDropdownContent
+                          size="1"
+                          side="left"
+                          align="end"
+                          collisionPadding={10}
+                        >
+                          <DropdownMenu.Item onSelect={() => setLink('')}>
+                            Open link…
+                          </DropdownMenu.Item>
+                          {controlsFor(connected).map((control) => (
+                            <DropdownMenu.Item
+                              key={control}
+                              onSelect={() =>
+                                void command({ action: 'control', control })
+                              }
+                            >
+                              {deviceControls[control]}
+                            </DropdownMenu.Item>
+                          ))}
+                        </PanelDropdownContent>
+                      </DropdownMenu.Root>
                     </>
                   )}
                 </PhonePreview>
+                <Dialog.Root
+                  open={link !== undefined}
+                  onOpenChange={(shown) => {
+                    if (!shown) setLink(undefined);
+                  }}
+                >
+                  <PanelDialogContent size="1" style={{ maxWidth: 360 }}>
+                    <PanelDialogHeader title="Open link" />
+                    <Dialog.Description size="1" mb="3">
+                      Opens a web or app link on {connected.name}.
+                    </Dialog.Description>
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const url = link?.trim();
+                        if (!openableLink(url)) return;
+                        setLink(undefined);
+                        void command({ action: 'open-link', url });
+                      }}
+                    >
+                      <TextField.Root
+                        autoFocus
+                        aria-label="Link"
+                        placeholder="https:// or myapp://"
+                        spellCheck={false}
+                        value={link ?? ''}
+                        onChange={(event) => setLink(event.target.value)}
+                      />
+                      <div className="developer-file-dialog-actions">
+                        <Button
+                          type="button"
+                          color="gray"
+                          variant="soft"
+                          onClick={() => setLink(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          disabled={!openableLink(link?.trim())}
+                        >
+                          Open
+                        </Button>
+                      </div>
+                    </form>
+                  </PanelDialogContent>
+                </Dialog.Root>
                 {active && !!state.background?.length && (
                   <div
                     className="device-live"

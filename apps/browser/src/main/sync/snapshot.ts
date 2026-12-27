@@ -1,3 +1,4 @@
+import { validAmbient } from '../../browser/ambient';
 import { preferenceControls, type BrowserPreferences } from '../../browser/preferences';
 import { validateSearchEngines } from '../../browser/searchEngines';
 import { validateShortcuts } from '../../browser/shortcuts';
@@ -73,6 +74,7 @@ export function buildSyncSnapshot(input: {
             id: id(space.id),
             name: portableLabel(space.name),
             color: space.color,
+            ambient: validAmbient(space.ambient) ? space.ambient : undefined,
             useWebsiteColors:
               space.useWebsiteColors === true ? true : undefined,
             icon: space.icon,
@@ -168,6 +170,7 @@ export interface IncomingSnapshot {
       id: string;
       name: string;
       color: Space['color'];
+      ambient?: Space['ambient'];
       useWebsiteColors?: boolean;
       icon?: Space['icon'];
       iconEmoji?: string;
@@ -254,6 +257,7 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         'icon',
         'iconEmoji',
         'customColor',
+        'ambient',
         'useWebsiteColors',
         'folders',
       ]);
@@ -262,6 +266,8 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         typeof space.useWebsiteColors !== 'boolean'
       )
         throw new Error('Invalid website colors option');
+      if (space.ambient !== undefined && !validAmbient(space.ambient))
+        throw new Error('Invalid ambient settings');
       id(space.id);
       label(space.name);
       if (

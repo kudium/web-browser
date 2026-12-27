@@ -19,7 +19,7 @@ module.exports = async ({main,evaluate,url,out}) => {
   const image='data:image/jpeg;base64,'+captured.resize({width:368,height:232}).toJPEG(75).toString('base64');
   main.webContents.send('browser-tab-thumbnails',{updates:tabs.map(tab=>({id:tab.id,identity:JSON.stringify([tab.sessionId,new URL(tab.url).origin]),image}))});
   for(const [index,tab] of tabs.entries()) main.webContents.send('ai-event', {type:'activity',text:'',agentId:`agent-${index}`,agentName:`Agent ${index+1}`,active:true,tabId:tab.id,workingTabIds:[tab.id]});
-  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('2 active AI tabs')`);
+  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('2 active AI')`);
   const hover = () => evaluate(main,`document.querySelector('.chat-toolbar-button').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));undefined`);
   await hover();
   await until(`document.querySelectorAll('.ai-working-tab-row').length===2`);
@@ -33,7 +33,7 @@ module.exports = async ({main,evaluate,url,out}) => {
   await evaluate(main,`document.querySelector('[aria-label="Open Atlas two"]').click();undefined`);
   await until(`!document.querySelector('.ai-working-tabs-popover') && document.querySelector('#page-tab-ai-two')?.getAttribute('aria-selected')==='true'`);
   main.webContents.send('ai-event',{type:'activity',text:'',agentId:'agent-0',active:false,workingTabIds:[]});
-  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('1 active AI tabs')`);
+  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('1 active AI')`);
   await hover(); await until(`document.querySelectorAll('.ai-working-tab-row').length===1`);
   assert(await evaluate(main,`document.querySelector('.ai-working-tab-row').textContent.includes('Agent 2')`));
   main.webContents.send('ai-event',{type:'activity',text:'',agentId:'agent-1',active:false,workingTabIds:[]});
@@ -44,7 +44,7 @@ module.exports = async ({main,evaluate,url,out}) => {
   await evaluate(main,`document.querySelector('.chat-toolbar-button').click();undefined`);
   await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-expanded')==='false'`);
   main.webContents.send('ai-event',{type:'activity',text:'',conversationId:conversation.selectedId,active:true,tabId:'ai-one',workingTabIds:['ai-one','ai-two']});
-  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('2 active AI tabs')`);
+  await until(`document.querySelector('.chat-toolbar-button').getAttribute('aria-label').includes('2 active AI')`);
   await hover(); await until(`document.querySelectorAll('.ai-working-tab-row').length===2`);
   await evaluate(main,`document.querySelectorAll('.ai-working-tab-row')[1].click();undefined`);
   await until(`!document.querySelector('.ai-working-tabs-popover') && document.querySelector('.chat-toolbar-button').getAttribute('aria-expanded')==='true'`);

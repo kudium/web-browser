@@ -10,7 +10,7 @@ test('keeps advanced controls collapsed and offers inherited, preset and reset c
   const change = jest.fn();
   render(<Theme><WorkspaceAppearanceEditor inherited onChange={change} /></Theme>);
   expect(screen.getByText('Customize').closest('details')).not.toHaveAttribute('open');
-  expect(screen.getByLabelText('Allow page styling')).not.toBeVisible();
+  expect(screen.getByLabelText('Allow page hooks to customize appearance')).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Aurora background' }));
   expect(change).toHaveBeenCalledWith(workspaceThemePreset('aurora'));
   fireEvent.click(screen.getByRole('button', { name: 'Use browser theme' }));
@@ -33,6 +33,34 @@ test('offers every gradient stop and does not save unchanged color controls on b
   fireEvent.click(screen.getByText('Customize'));
   expect(screen.getByLabelText('Gradient color 3')).toBeVisible();
   expect(screen.queryByLabelText('Theme preview')).not.toBeInTheDocument();
-  fireEvent.blur(screen.getByLabelText('Frame background color'));
+  expect(screen.queryByLabelText('Frame background color')).not.toBeInTheDocument();
+  fireEvent.blur(screen.getByLabelText('Gradient color 2'));
   expect(change).not.toHaveBeenCalled();
+});
+
+test('solid backgrounds replace gradients and keep independent panel choices', () => {
+  const value = workspaceThemePreset('forest');
+  const panels = { target: 'panels' as const, background: {color:'#314159'} };
+  value.appearances.push(panels);
+  const onChange = jest.fn();
+  render(<Theme><WorkspaceAppearanceEditor inherited value={value} onChange={onChange}/></Theme>);
+  fireEvent.click(screen.getByText('Solid color',{selector:'span:not([aria-hidden])'}));
+  fireEvent.click(screen.getByLabelText('Pine solid background'));
+  expect(onChange.mock.calls[0][0].appearances).toEqual([panels, {target:'frame',background:{color:'#284e42'}}]);
+  fireEvent.change(screen.getByLabelText('Custom solid color'),{target:{value:'#123456'}});
+  expect(onChange.mock.calls[1][0].appearances).toContainEqual({target:'frame',background:{color:'#123456'}});
+});
+
+test('explains page styling and distinguishes automatic matching from custom colors', () => {
+  const { rerender } = render(<Theme><WorkspaceAppearanceEditor value={workspaceThemePreset('forest')} onChange={jest.fn()} /></Theme>);
+  fireEvent.click(screen.getByText('Customize'));
+  expect(screen.getByRole('combobox', { name: 'Panel background' })).toHaveTextContent('Match background');
+  expect(screen.queryByLabelText('Panel background color')).toBeNull();
+  const value = workspaceThemePreset('forest');
+  value.appearances.push({ target: 'panels', background: { color: '#314159' } });
+  rerender(<Theme><WorkspaceAppearanceEditor value={value} onChange={jest.fn()} /></Theme>);
+  expect(screen.getByLabelText('Panel background color')).toHaveValue('#314159');
+  expect(screen.getByLabelText('Allow page hooks to customize appearance')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('About page styling'));
+  expect(screen.getByText(/Workspace hooks work with this off/)).toBeVisible();
 });

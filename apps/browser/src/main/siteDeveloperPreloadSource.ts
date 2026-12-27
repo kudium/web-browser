@@ -1,3 +1,4 @@
+import { installAmbient } from '../browser/ambient';
 /*
  * Source of the site page preload. Kept free of Electron imports so the build
  * can write it into the signed app bundle (see runtimePreloadSources.ts).
@@ -13,6 +14,7 @@ import { createPersonalDataMatching } from '../browser/personalDataMatching';
 export const developerPreloadSource = String.raw`
 const { ipcRenderer, webFrame } = require('electron');
 if (window === window.top) {
+  const ambientState = (${installAmbient.toString()})(ipcRenderer);
   (${installPageTranslation.toString()})(ipcRenderer);
   (${installPersonalDataAutofill.toString()})(ipcRenderer, (${createPersonalDataMatching.toString()})().score, (${createAutofillPopupPlacement.toString()})(), (${compareAutofillPriority.toString()}));
   let generation = 0;
@@ -222,6 +224,17 @@ if (window === window.top) {
       const decorations=Object.freeze({add:input=>{hasPanel=true;return output('decoration',input)},remove:id=>output('decoration-remove',id),reset:()=>output('decoration-reset')});
       const context = Object.freeze({url: location.href, document, notify, activity, notes, todos, suggestions, panel, toast, os, appearance, decorations,
         get theme() { return liveTheme; },
+        ambient: Object.freeze({
+          get current() { return ambientState.current; },
+          onChange(callback) {
+            if (typeof callback !== 'function') throw new TypeError('onChange expects a function');
+            const listener = value => guarded(callback, value);
+            const remove = () => { ambientState.listeners.delete(listener); };
+            ambientState.listeners.add(listener);
+            onCleanup(remove);
+            return remove;
+          }
+        }),
         runId: token + ':' + (hook.id || 'default') + ':' + phase,
         signal: controller.signal, onCleanup,
         setInterval: (callback, delay, ...args) => { const id = setInterval(() => { guarded(callback, ...args); }, delay); onCleanup(() => clearInterval(id)); return id; },

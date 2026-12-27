@@ -6,7 +6,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { Box, Maximize, Minus, Plus, Square } from 'lucide-react';
+import { Maximize, Minus, Plus, Box, RectangleVertical } from 'lucide-react';
+import { AIAurora } from './AIAurora';
 import { ChromeIconButton } from './ChromeIconButton';
 import { usePhoneKeyboard } from './PhoneKeyboard';
 import type { Phone, PhoneKey } from '../../browser/devices';
@@ -23,6 +24,7 @@ export function PhonePreview({
   captured,
   pending,
   stale,
+  aiWorking = false,
   onTap,
   onTouch,
   onScrollSegment,
@@ -37,6 +39,7 @@ export function PhonePreview({
   captured: boolean;
   pending: boolean;
   stale: boolean;
+  aiWorking?: boolean;
   onWheelScroll?: (direction: 'up' | 'down') => void;
   onScrollSegment?: (x: number, y: number, endY: number) => boolean;
   onTouch?: (phase: 'begin' | 'move' | 'end', x: number, y: number) => void;
@@ -400,6 +403,12 @@ export function PhonePreview({
               <span className="phone-contact-layer" aria-hidden>
                 <span className="phone-contact" ref={contact} />
               </span>
+              {aiWorking && (
+                <AIAurora
+                  radius="var(--corner)"
+                  edge="clamp(14px, calc(var(--short) * .1), 34px)"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -415,7 +424,7 @@ export function PhonePreview({
           />
           <ChromeIconButton
             label="Flat view"
-            icon={Square}
+            icon={RectangleVertical}
             aria-pressed={flat}
             onClick={() => chooseView(true)}
           />

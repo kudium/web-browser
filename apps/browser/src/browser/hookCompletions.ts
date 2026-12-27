@@ -13,7 +13,12 @@ const activity =
 const note =
   'create({\n  title: "${Page note}",\n  body: "${Markdown content}"\n})';
 const members: Record<string, Completion[]> = {
+  ambient: [
+    {label:'current',type:'property',info:'Current left, center, right hex colors, source and brightness (0 to 1), or null.'},
+    snippetCompletion('onChange(sample => {\n  ${}\n})', {label:'onChange', type:'function',info:'Subscribe to changes. Returns an unsubscribe function.'}),
+  ],
   context: [
+    {label:'ambient',type:'namespace',info:'Focused media colors when 3D ambient is enabled in this space.'},
     {label:'appearance',type:'namespace',info:'Validated browser backgrounds; no arbitrary app CSS.'},
     {label:'decorations',type:'namespace',info:'Mouse-transparent images and isolated canvas / Three.js scenes.'},
     {label:'theme',type:'namespace',info:'Read-only resolved browser colors: primary, frame and contrast.'},

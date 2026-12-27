@@ -508,7 +508,7 @@ Details uses a collapsed native disclosure for supporting prose. Choices fill th
 require the user to send. Old, busy and streaming choices are disabled. Use the
 existing `request_user_feedback` flow when the agent must wait for an answer.
 
-Active AI tabs uses a compact labeled pill centered across the composer's top
+Active AI uses a compact labeled pill centered across the composer's top
 edge, mostly in the conversation with its lower edge overlapping the input.
 Position it absolutely so
 it adds no row or composer height. Preserve its animated aurora border and

@@ -1,5 +1,7 @@
 import { iphoneRunner } from './iphoneRunner';
+import { manualControls, privateScreen } from './deviceSafety';
 import { readIphoneConnections } from './iphoneConnection';
+import { iphoneControl } from './iphoneScreen';
 import { ExpoInput } from './expoHub';
 import { AndroidInput } from './androidInput';
 import {
@@ -21,6 +23,7 @@ import os from 'os';
 import {
   canPower,
   virtualDevice,
+  type DeviceControl,
   type Phone,
   type PhoneKey,
 } from '../browser/devices';
@@ -30,6 +33,10 @@ export type Control = {
   role: string;
   label: string;
   rect?: unknown;
+  disabled?: boolean;
+  selected?: boolean;
+  /** Moves money or signs in. Only the user presses it. */
+  manual?: boolean;
 };
 export type DeviceBridge = {
   list(signal: AbortSignal): Promise<Phone[]>;
@@ -47,6 +54,12 @@ export type DeviceBridge = {
   prepareControls?(signal: AbortSignal): Promise<void>;
   frame(signal: AbortSignal): Promise<string>;
   previewFrame?(signal: AbortSignal): Promise<ArrayBuffer>;
+  /** Newest live USB JPEG. Undefined when there is no current video. */
+  still?(): Buffer | undefined;
+  /** Ignores video compression noise, not visible changes. */
+  sameStill?(a: Buffer, b: Buffer): boolean;
+  /** Waits briefly for live video to stop changing after an action. */
+  settle?(signal: AbortSignal, opening?: boolean): Promise<void>;
   tree(
     signal: AbortSignal,
   ): Promise<{ controls: Control[]; app: string; viewport?: Size }>;
@@ -150,43 +163,62 @@ export function mobileTargets(
   }
   return targets;
 }
-const sensitive =
-  /password|passcode|securetext|one.time|verification code|recovery phrase|secret phrase|private key|touch id|face id|sign in|log in|unlock|\b(pin|otp|pay|transfer|purchase|send money|authorize|authenticate|approve|confirm payment)\b/i;
+type Rect = { x: number; y: number; width: number; height: number };
+const pressable =
+  /button|link|field|edittext|textbox|switch|checkbox|radio|slider|tab$|tabitem|menuitem|key$/i;
+const box = (value: unknown) => {
+  const r = value as Rect | undefined;
+  return r &&
+    [r.x, r.y, r.width, r.height].every(Number.isFinite) &&
+    r.width > 0 &&
+    r.height > 0
+    ? r
+    : undefined;
+};
+const holds = (a?: Rect, b?: Rect) => {
+  if (!a || !b) return false;
+  const x = b.x + b.width / 2,
+    y = b.y + b.height / 2;
+  return x >= a.x && y >= a.y && x <= a.x + a.width && y <= a.y + a.height;
+};
+// One row often appears as a cell, a wrapper, a button and an icon. Keep the
+// control people press, and drop containers that only repeat their contents.
+function distinctControls(controls: Control[]) {
+  const rank = (c: Control) =>
+    pressable.test(c.role) ? 3 : /cell|text/i.test(c.role) ? 2 : 1;
+  return controls.filter((c, i) => {
+    const mine = rank(c);
+    if (mine === 3) return true;
+    if (!c.label || c.label.replace(/\s/g, '') === c.role) return false;
+    const rect = box(c.rect);
+    return !controls.some((other, j) => {
+      if (i === j) return false;
+      const theirs = rank(other);
+      const at = box(other.rect);
+      if (theirs === 3 && /image/i.test(c.role) && holds(at, rect)) return true;
+      return (
+        other.label === c.label &&
+        (theirs > mine || (theirs === mine && j < i)) &&
+        (holds(rect, at) || holds(at, rect))
+      );
+    });
+  });
+}
 export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
-  if (
-    !Array.isArray(nodes) ||
-    !nodes.length ||
-    nodes.some(
-      (n) =>
-        n.password ||
-        n.secure ||
-        n.isSecure ||
-        n.isPassword ||
-        n.secureTextEntry ||
-        sensitive.test(
-          [
-            n.role,
-            n.type,
-            n.label,
-            n.text,
-            n.identifier,
-            n.placeholder,
-            n.contentDescription,
-          ].join(' '),
-        ),
-    )
-  )
+  if (!Array.isArray(nodes) || !nodes.length || privateScreen(nodes))
     throw Error('Complete this step directly on your phone.');
-  return nodes
+  const manual = manualControls(nodes);
+  const controls = nodes
     .filter(
       (n) =>
         /^@?e\d+$/.test(String(n.ref)) &&
-        n.enabled !== false &&
         n.visibleToUser !== false &&
         !n.systemBar &&
-        !n.interactionBlocked,
+        !n.interactionBlocked &&
+        !/^(vertical|horizontal) scroll ?bar\b/i.test(
+          String(n.label || n.text || ''),
+        ),
     )
-    .slice(0, 80)
     .map((n) => {
       const role = safeName(n.role || n.type);
       return {
@@ -200,9 +232,16 @@ export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
             ? safeName(n.placeholder)
             : safeName(n.label || n.text),
         rect: n.rect,
+        // Shown so an assistant can tell the current item from a missing one.
+        ...(n.enabled === false && { disabled: true }),
+        ...(n.selected === true && { selected: true }),
+        ...(manual.has(n) && { manual: true }),
       };
     });
+  return distinctControls(controls).slice(0, 80);
 }
+/** The phone refused before any touch was sent. */
+export class CoveredControlError extends Error {}
 // Helper output can contain screen text, device identifiers and file paths.
 // Translate known diagnostics without forwarding raw child process output.
 export function deviceCommandError(error: unknown, ios: boolean): Error {
@@ -254,6 +293,26 @@ export function deviceCommandError(error: unknown, ios: boolean): Error {
   )
     return Error(
       'The swipe was outside the active window. Wait for the screen to settle, then swipe inside the visible app.',
+    );
+  if (/target_receiver_unconfirmed/i.test(text))
+    return Error(
+      'Nothing was tapped. The phone could not confirm which control is at that position. Request a fresh snapshot and retry once.',
+    );
+  if (/BACK_UNVERIFIED/.test(text))
+    return Error(
+      'Back was pressed, but the screen may not have changed. Check it before continuing.',
+    );
+  if (/BACK_NO_CHANGE/.test(text))
+    return Error(
+      'There is no previous screen to go back to here. Use a visible button or go Home.',
+    );
+  if (/covered_by_interactive_descendants/i.test(text))
+    return Error(
+      'Nothing was tapped. This control contains smaller buttons. Choose one of those, or ask the user to tap it.',
+    );
+  if (/target_covered|target_not_hittable/i.test(text))
+    return new CoveredControlError(
+      'Nothing was tapped. Something covers this control, such as a notification or an open sheet. Close it or scroll the control into view, then request a fresh snapshot.',
     );
   if (/APP_NOT_RUNNING/i.test(text))
     return Error(
@@ -344,10 +403,9 @@ export class PhoneGeometry {
     if (width !== this.pixels?.width || height !== this.pixels?.height) {
       this.pixels = { width, height };
       // The runner can finish warming before the first USB frame arrives.
-      this.points =
-        this.provisional && this.matches(this.provisional)
-          ? this.provisional
-          : undefined;
+      // Stills and video of one screen differ in size but not in shape.
+      const known = this.points ?? this.provisional;
+      this.points = known && this.matches(known) ? known : undefined;
       this.provisional = undefined;
     }
   }
@@ -399,6 +457,7 @@ export class LocalDeviceBridge implements DeviceBridge {
   }
   private videoStart?: AbortController;
   private usbRetries = 0;
+  private videoLink?: 'usb' | 'wifi';
   private retryAfter = 0;
   private geometry = new PhoneGeometry();
   private preview?: DevicePreview;
@@ -635,17 +694,36 @@ export class LocalDeviceBridge implements DeviceBridge {
       if (this.videoStart) this.stopVideo();
       this.usbVideo = usbVideo;
     }
-    // A wireless phone has no AVFoundation USB source. Leave a working
-    // stream alone if discovery briefly reports a different transport.
-    if (usb && !this.stream?.live) {
-      const link = this.targets.find(
-        (t) => t.id === this.active?.id,
-      )?.connection;
-      if (link === 'wifi') {
-        this.retryAfter = 0;
-        this.usbRetries = 0;
-        return;
-      }
+    // USB video is faster, so a cable replaces Wi-Fi video at once. Leave
+    // working USB video alone if discovery briefly reports Wi-Fi.
+    const link = usb
+      ? this.targets.find((t) => t.id === this.active?.id)?.connection
+      : undefined;
+    if (
+      link &&
+      this.videoLink &&
+      link !== this.videoLink &&
+      (link === 'usb' || !this.stream?.live)
+    ) {
+      this.stopVideo();
+      this.retryAfter = 0;
+    }
+    if (link === 'wifi' && (!this.videoStart || this.stream?.closed)) {
+      // The control runner sends Wi-Fi video. Show stills until it is ready.
+      if (Date.now() < this.retryAfter) return;
+      this.retryAfter = Date.now() + 1000;
+      this.videoLink = link;
+      this.videoStart?.abort();
+      this.stream = undefined;
+      const start = (this.videoStart = new AbortController());
+      void DeviceStream.phone(this.active.serial, this.root, start.signal)
+        .catch(() => undefined)
+        .then((stream) => {
+          if (start.signal.aborted) stream?.stop();
+          else if (stream) this.stream = stream;
+          else this.videoStart = undefined;
+        });
+      return;
     }
     if (usb && this.stream?.closed && Date.now() >= this.retryAfter) {
       this.videoStart?.abort();
@@ -654,6 +732,7 @@ export class LocalDeviceBridge implements DeviceBridge {
       this.usbRetries = Math.min(4, this.usbRetries + 1);
     }
     if (!this.videoStart) {
+      this.videoLink = link;
       if (usb) this.retryAfter = Date.now() + 3000 * (1 + this.usbRetries);
       const start = (this.videoStart = new AbortController());
       const opening = DeviceStream.open(
@@ -760,8 +839,51 @@ export class LocalDeviceBridge implements DeviceBridge {
         { system: action === 'app-switcher' ? 'appSwitcher' : action },
         signal,
       );
+    const iphone =
+      this.active?.platform === 'ios' && this.active.kind === 'device'
+        ? this.active
+        : undefined;
+    if (iphone && (action === 'open-link' || ref === 'appearance')) {
+      const done = await iphoneControl(
+        iphone.serial,
+        this.root,
+        signal,
+        action === 'open-link'
+          ? { command: 'kudiumOpen', url: ref }
+          : { command: 'kudiumAppearance' },
+      );
+      signal.throwIfAborted();
+      if (!done)
+        throw Error(
+          action === 'open-link'
+            ? 'Could not open this link. Check that an app on the phone supports it.'
+            : 'Could not switch the theme. Unlock the phone and try again.',
+        );
+      // Follow the link, so the next read or press uses the app it opened.
+      if (done.app) await this.input({ open: done.app }, signal);
+      return;
+    }
+    if (action === 'open-link') return this.input({ link: ref }, signal);
+    if (action === 'control')
+      return this.input({ control: ref as DeviceControl }, signal);
     if (action === 'press' || action === 'longpress')
       return this.input({ ref, long: action === 'longpress' }, signal);
+    // Use the open connection. Starting the CLI costs more than the gesture.
+    if (
+      action === 'scroll' &&
+      this.active?.platform === 'ios' &&
+      (ref === 'up' || ref === 'down')
+    )
+      return this.input({ direction: ref }, signal);
+    // The first open creates the session that this connection then uses.
+    if (action === 'open' && this.active?.platform === 'ios' && this.preview) {
+      const start = performance.now();
+      this.resumed = false;
+      await this.input({ open: ref }, signal);
+      // Launching a closed app takes over a second. It may show a splash.
+      this.resumed = performance.now() - start < 600;
+      return;
+    }
     await this.current(
       args[0] === 'open' ? [...args, '--no-snapshot'] : args,
       signal,
@@ -770,7 +892,83 @@ export class LocalDeviceBridge implements DeviceBridge {
   private client() {
     return (this.preview ??= new DevicePreview(this.root, this.session));
   }
+  still() {
+    return this.active?.platform === 'ios' && this.active.kind === 'device'
+      ? this.stream?.still()
+      : undefined;
+  }
+  private pixels = new WeakMap<Buffer, Buffer>();
+  private bitmap(still: Buffer) {
+    let pixels = this.pixels.get(still);
+    if (!pixels) {
+      pixels = nativeImage
+        .createFromBuffer(still)
+        .resize({ width: 320 })
+        .toBitmap();
+      this.pixels.set(still, pixels);
+    }
+    return pixels;
+  }
+  sameStill(a: Buffer, b: Buffer) {
+    if (a === b || a.equals(b)) return true;
+    const x = this.bitmap(a),
+      y = this.bitmap(b);
+    // Static USB video varies by up to 35 levels. Text and controls exceed 40.
+    return (
+      x.length > 0 &&
+      x.length === y.length &&
+      x.every((value, i) => Math.abs(value - y[i]) <= 40)
+    );
+  }
+  private resumed = false;
+  /** Most of the screen is still. Only the end of an animation remains. */
+  private nearlySame(a: Buffer, b: Buffer) {
+    const x = this.bitmap(a),
+      y = this.bitmap(b);
+    if (!x.length || x.length !== y.length) return false;
+    const limit = x.length / 20;
+    let moved = 0;
+    for (let i = 0; i < x.length; i++)
+      if (Math.abs(x[i] - y[i]) > 40 && ++moved > limit) return false;
+    return true;
+  }
+  async settle(signal: AbortSignal, opening = false) {
+    let last = this.still();
+    if (!last) return;
+    const start = performance.now();
+    let quiet = start;
+    // Wi-Fi pictures arrive later and less evenly than USB video.
+    // iOS zooms a running app for most of a second after its controls are
+    // ready. Wait for the zoom, not for its last few pixels.
+    const early = opening && this.resumed;
+    const still = this.stream?.wireless && !early ? 250 : 150;
+    // Repeating animations never settle. Return the current screen instead.
+    while (performance.now() - start < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      signal.throwIfAborted();
+      const next = this.still();
+      if (!next) return;
+      if (!(early ? this.nearlySame(last, next) : this.sameStill(last, next)))
+        quiet = performance.now();
+      last = next;
+      if (performance.now() - quiet >= still) return;
+    }
+  }
   async frame(signal: AbortSignal) {
+    signal.throwIfAborted();
+    // Live USB video already holds the current screen. Asking CoreDevice for
+    // a separate still takes over a second and transfers a full-size PNG.
+    const live = this.still();
+    if (live) {
+      const image = nativeImage.createFromBuffer(live);
+      if (!image.isEmpty()) {
+        const { width, height } = image.getSize();
+        return image
+          .resize(width > height ? { width: 1080 } : { height: 1080 })
+          .toJPEG(70)
+          .toString('base64');
+      }
+    }
     return (await this.captureFrame(signal, this.client())).toString('base64');
   }
   async previewFrame(signal: AbortSignal) {
@@ -959,6 +1157,18 @@ export class LocalDeviceBridge implements DeviceBridge {
       if ('text' in action || 'key' in action)
         throw Error(
           'Could not type on the phone. Click an editable field and check that its keyboard is open.',
+        );
+      if ('link' in action)
+        throw Error(
+          'Could not open this link. Check that an app on the device supports it.',
+        );
+      if ('control' in action && action.control === 'relaunch')
+        throw Error(
+          'Could not relaunch the app. Open an app on the phone, then try again.',
+        );
+      if ('control' in action)
+        throw Error(
+          'This device did not accept that control. Check its screen and try again.',
         );
       throw deviceCommandError(error, phone.platform === 'ios');
     }

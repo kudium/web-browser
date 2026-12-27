@@ -20,7 +20,7 @@ it.each([false, true])(
     );
     const { rerender } = render(badge([{ id: 'one', name: 'Atlas' }]));
     const trigger = screen.getByRole('button', {
-      name: 'View active AI tabs (1)',
+      name: 'View active AI (1)',
     });
     fireEvent.click(trigger);
     await waitFor(() =>
@@ -58,7 +58,7 @@ it.each([false, true])(
       </Theme>,
     );
     const trigger = screen.getByRole('button', {
-      name: withChatAnchor ? 'Chat' : 'View active AI tabs (1)',
+      name: withChatAnchor ? 'Chat' : 'View active AI (1)',
     });
     if (withChatAnchor) fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     else fireEvent.click(trigger);
@@ -135,7 +135,7 @@ it('opens Chat activity on hover and keeps it available while choosing a page', 
   expect(screen.getByText('Agent One')).toBeTruthy();
   expect(screen.getByText('Agent Two')).toBeTruthy();
   fireEvent.pointerLeave(trigger);
-  fireEvent.pointerEnter(screen.getByLabelText('Active AI tabs'));
+  fireEvent.pointerEnter(screen.getByLabelText('Active AI'));
   act(() => {
     jest.advanceTimersByTime(200);
   });
@@ -186,7 +186,7 @@ it('stops the displayed controller without opening its tab or closing the popove
     </Theme>,
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'View active AI tabs (1)' }),
+    screen.getByRole('button', { name: 'View active AI (1)' }),
   );
   const button = screen.getByRole('button', {
     name: 'Stop AI on Atlas',
@@ -199,4 +199,38 @@ it('stops the displayed controller without opening its tab or closing the popove
   expect(screen.getByRole('button', { name: 'Open Atlas' })).toBeTruthy();
   finish();
   await waitFor(() => expect(button.disabled).toBe(false));
+});
+
+it('lists a panel beside tabs, opens it and stops its AI', async () => {
+  const onSelect = jest.fn();
+  const onStop = jest.fn(async () => {});
+  const device = {
+    id: 'panel:devices',
+    panel: 'devices' as const,
+    name: 'Test phone',
+    agentName: 'External AI',
+    agentIds: ['panel:devices'],
+    active: true,
+  };
+  const { rerender } = render(
+    <Theme>
+      <AIWorkingTabsBadge tabs={[device]} onSelect={onSelect} onStop={onStop} />
+    </Theme>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'View active AI (1)' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Stop AI on Test phone' }),
+  );
+  await waitFor(() => expect(onStop).toHaveBeenCalledWith(device));
+  rerender(
+    <Theme>
+      <AIWorkingTabsBadge
+        tabs={[{ ...device, active: false, waitingForReply: true }]}
+        onSelect={onSelect}
+      />
+    </Theme>,
+  );
+  expect(screen.getByText('Waiting for your review')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Test phone' }));
+  expect(onSelect).toHaveBeenCalledWith('panel:devices');
 });

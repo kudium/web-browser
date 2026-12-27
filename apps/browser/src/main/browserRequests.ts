@@ -17,6 +17,7 @@ export function isBrowserLayout(value: unknown): value is BrowserLayout {
     !Array.isArray(value.visible) ||
     value.visible.length > 16 ||
     !optionalText(value.focusedId) ||
+    (value.ambient !== undefined && typeof value.ambient !== 'boolean') ||
     (value.geometryOnly !== undefined && typeof value.geometryOnly !== 'boolean') ||
     (value.suspended !== undefined && typeof value.suspended !== 'boolean') ||
     (value.sidebarSuspended !== undefined && typeof value.sidebarSuspended !== 'boolean') ||

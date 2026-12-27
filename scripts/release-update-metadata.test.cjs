@@ -74,3 +74,35 @@ test('signed directory builds include usable metadata for both architectures and
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('macOS packages register web links and an HTML viewer without replacing other handlers',
+  { skip: process.platform !== 'darwin' }, (t) => {
+    const { execFileSync } = require('node:child_process');
+    const { prepare } = require('../apps/browser/.erb/scripts/mac-browser-registration.cjs');
+    const config = require('../apps/browser/.erb/configs/electron-builder.web.cjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-associations-'));
+    t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+    const file = path.join(dir, 'Info.plist');
+    const fixture = {
+      CFBundleURLTypes: config.protocols.map(({ schemes, role }) => ({
+        CFBundleURLSchemes: schemes, CFBundleTypeRole: role || 'Editor',
+      })),
+      CFBundleDocumentTypes: config.fileAssociations.map(({ ext, role }) => ({
+        CFBundleTypeExtensions: [ext].flat(), CFBundleTypeRole: role,
+      })).reverse(),
+    };
+    const write = () => {
+      fs.writeFileSync(file, JSON.stringify(fixture));
+      execFileSync('/usr/bin/plutil', ['-convert', 'xml1', file]);
+    };
+    write();
+    prepare(file);
+    prepare(file);
+    const actual = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]));
+    const html = fixture.CFBundleDocumentTypes.find(doc => doc.CFBundleTypeExtensions.includes('html'));
+    html.LSItemContentTypes = ['public.html'];
+    assert.deepEqual(actual, fixture);
+    fixture.CFBundleURLTypes = fixture.CFBundleURLTypes.filter(type => !type.CFBundleURLSchemes.includes('https'));
+    write();
+    assert.throws(() => prepare(file), /URL schemes/);
+  });

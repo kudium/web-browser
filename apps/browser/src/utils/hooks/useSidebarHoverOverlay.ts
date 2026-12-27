@@ -117,6 +117,8 @@ export function useSidebarHoverOverlay(
     open: hidden && revealed,
     visible: hidden && revealed && (!onReady || readyToken === token.current),
     token: token.current,
+    // Moving focus from the filter to a row is not a pointer exit.
+    blur: () => { if (!inside.current) leave(); },
     enterEdge,
     reveal,
     enter,

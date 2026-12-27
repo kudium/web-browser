@@ -17,7 +17,7 @@
     "exportState": "visible",
     "visible": true,
     "disabled": false,
-    "error": false
+    "error": true
   },
   {
     "width": 620,
@@ -33,7 +33,7 @@
     "exportState": "loading",
     "visible": true,
     "disabled": true,
-    "error": false
+    "error": true
   },
   {
     "width": 620,
@@ -65,7 +65,7 @@
     "exportState": "visible",
     "visible": true,
     "disabled": false,
-    "error": false
+    "error": true
   },
   {
     "width": 620,
@@ -81,7 +81,7 @@
     "exportState": "loading",
     "visible": true,
     "disabled": true,
-    "error": false
+    "error": true
   },
   {
     "width": 620,
@@ -113,7 +113,7 @@
     "exportState": "visible",
     "visible": true,
     "disabled": false,
-    "error": false
+    "error": true
   },
   {
     "width": 360,
@@ -129,7 +129,7 @@
     "exportState": "loading",
     "visible": true,
     "disabled": true,
-    "error": false
+    "error": true
   },
   {
     "width": 360,
@@ -161,7 +161,7 @@
     "exportState": "visible",
     "visible": true,
     "disabled": false,
-    "error": false
+    "error": true
   },
   {
     "width": 360,
@@ -177,7 +177,7 @@
     "exportState": "loading",
     "visible": true,
     "disabled": true,
-    "error": false
+    "error": true
   },
   {
     "width": 360,

@@ -20,6 +20,17 @@ export interface GroupSettings {
   aiTrusted?: boolean;
   aiTier?: 'auto' | 'assist' | 'control' | 'cloud';
 }
+function groupAppearance(tab: IApp, settings: GroupSettings) {
+  return {
+    sessionName: settings.name,
+    groupDisplay: settings.groupDisplay || tab.groupDisplay,
+    sessionIconEmoji: settings.emoji || undefined,
+    sessionIconImage: settings.image || undefined,
+    sessionFocusColor: settings.focusColor === undefined
+      ? tab.sessionFocusColor
+      : normalizeFocusColor(settings.focusColor),
+  };
+}
 export function updateGroupSettings(
   tabs: IApp[],
   source: IApp,
@@ -36,7 +47,7 @@ export function updateGroupSettings(
     (tab.spaceId || 'default') === (source.spaceId || 'default')
       ? {
           ...tab,
-          groupDisplay: settings.groupDisplay || tab.groupDisplay,
+          ...groupAppearance(tab, settings),
           aiTrusted: settings.aiTrusted ?? tab.aiTrusted,
           aiTier: settings.aiTier ?? tab.aiTier,
           sessionMode:
@@ -48,16 +59,9 @@ export function updateGroupSettings(
             (settings.loginProfileId === undefined
               ? tab.sessionProfileId
               : settings.loginProfileId || undefined),
-          sessionName: settings.name,
           sessionSlug: settings.slug ?? tab.sessionSlug,
           sessionNameCustom: true,
           sessionNameGenerated: false,
-          sessionIconEmoji: settings.emoji || undefined,
-          sessionIconImage: settings.image || undefined,
-          sessionFocusColor:
-            settings.focusColor === undefined
-              ? tab.sessionFocusColor
-              : normalizeFocusColor(settings.focusColor),
           sessionHomeURL: settings.homeURL || undefined,
           spaceId: settings.spaceId,
           folderId:

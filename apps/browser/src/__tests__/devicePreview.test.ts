@@ -39,9 +39,10 @@ beforeAll(() => {
      record(name);
    };
    return {
+     apps:{open:async opts=>{if(opts.snapshot!==false || opts.app!=='org.example.app')throw Error();await interaction(opts.relaunch?'relaunch':'open')(opts)}},
      sessions:{list:async()=>{record('session');return [{address:'test-sim',device:{platform:'ios',kind:'simulator',ios:{udid:'test-device'}}},{address:'test-session',device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}}]}},
      capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();record('snapshot');return {viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
-     command:{appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
+     command:{hardwareButton:interaction('volume'),orientation:interaction('rotate'),appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
    };
  }`,
   );
@@ -117,6 +118,7 @@ it('uses the same verified worker for fresh screen reads, reference taps and sys
   ).toMatchObject({ app: 'org.example.app', nodes: [{ ref: '@e1' }] });
   await preview.dispatch({ target, ref: '@e1' }, signal);
   await preview.dispatch({ target, system: 'home' }, signal);
+  await preview.dispatch({ target, open: 'org.example.app' }, signal);
   expect(calls()).toEqual([
     'session',
     'snapshot',
@@ -124,5 +126,19 @@ it('uses the same verified worker for fresh screen reads, reference taps and sys
     'snapshot',
     'press',
     'home',
+    'open',
+  ]);
+});
+
+it('relaunches only the app in front and sends extra controls through the same worker', async () => {
+  await preview.dispatch({ target, control: 'relaunch' }, signal);
+  await preview.dispatch({ target, control: 'landscape' }, signal);
+  await preview.dispatch({ target, control: 'volume-up' }, signal);
+  expect(calls()).toEqual([
+    'session',
+    'appstate',
+    'relaunch',
+    'rotate',
+    'volume',
   ]);
 });

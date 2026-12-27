@@ -4,11 +4,38 @@ Status: released in stable 1.0.33.
 
 ## Controls
 
+New Spaces start with Website color, 3D ambient at 60% intensity, smooth
+transitions and Match background for panels. Page overrides start off.
+Enabled workspace hooks can style the browser without turning on page overrides.
+Existing Spaces keep their saved choices.
+
 Preferences → Appearance → Browser background sets the browser theme. Edit a
 space to choose its background; the first swatch restores browser inheritance.
 Compact circular presets and quiet image/reset actions replace the large preview.
-**Customize** contains aligned frame/panel colors, every gradient stop and page
-override control. Workspace hooks use the existing hook settings and editor;
+**Customize → Panels** offers Default, Match background and Custom color.
+A custom Space background matches automatically unless the Space has a saved
+panel choice. Matching uses the frame’s solid color, gradient or image. Built-in
+panels also share the existing 3D ambient tint when Frame is enabled. Default
+restores standard panel surfaces. Custom color keeps an independent solid color.
+
+On macOS, **Glassy sidebar and frame** tints native vibrancy with the chosen
+solid color or gradient. With **Glassy AI panel** also enabled, matching docked
+panels show the frame through a translucent surface. Custom panel colors tint
+the same material. Panel text follows light or dark mode. A neutral layer
+accounts for all gradient stops and the strongest ambient tint so labels
+stay legible across the panel. Reduce Transparency and Increase Contrast use opaque colors.
+
+With Website color enabled, Default color appears below Background when the
+Space has no solid or gradient selected. Choose a recommended color, a custom
+solid or a gradient preset. A default gradient paints the linked frame and
+matching panels until the first website color arrives. Its midpoint supplies
+controls that require a single color. An explicit Space background keeps its
+own solid color or gradient midpoint as the default instead. The last valid
+website color stays in use during navigation until the focused pane supplies
+a new color. Each window remembers colors separately for each Space in memory.
+Disabling Website color clears this choice for the active Space.
+
+Workspace hooks use the existing hook settings and editor;
 there is no second source editor in the appearance form.
 
 Images are embedded PNG, JPEG or WebP files up to 256 KiB. Remote image URLs,
@@ -30,7 +57,7 @@ reopening the browser do not remove it. Initial window display waits for the
 first resolved theme, with a bounded 500 ms fallback if the renderer is delayed.
 
 Page hooks retain their existing page lifecycle. A configured workspace theme
-blocks page appearance/decorations by default. **Allow page styling** permits
+blocks page appearance/decorations by default. **Allow page hooks to customize appearance** permits
 them to override the saved visuals while that page remains active. An unchanged
 browser without a saved theme retains existing page-hook behavior.
 

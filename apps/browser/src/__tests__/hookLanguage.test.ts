@@ -196,3 +196,8 @@ test('types idle checks and cancellable guarded reloads without executing source
   const invalid = await query('diagnostics','await context.page.getIdleState({tabId:"another-tab"});');
   expect(invalid.diagnostics?.some(item => /tabId/.test(item.message))).toBe(true);
 },15000);
+
+test('ambient samples are typed, nullable and read only', async () => {
+  expect((await query('diagnostics', 'const stop = context.ambient.onChange(sample => { if (sample) log(sample.brightness, sample.left); }); stop();')).diagnostics).toEqual([]);
+  expect((await query('diagnostics', 'if (context.ambient.current) context.ambient.current.right = "#ffffff";')).diagnostics?.some(item => item.message.includes('read-only'))).toBe(true);
+});

@@ -199,3 +199,15 @@ it('bounds exported labels without changing local titles or splitting surrogate 
   expect(snapshot.workspace?.apps[0].sessionName).toBe('x'.repeat(255));
   expect(snapshot.openTabs?.[0].title).toBe('x'.repeat(255));
 });
+
+it('syncs ambient settings and rejects extra data or out-of-range intensity', () => {
+  const ambient={intensity:65,sidebar:true,frame:true,toolbar:false,smooth:true};
+  const snapshot=buildSyncSnapshot({settings:defaultSyncSettings(),deviceId:'device',apps:[],
+    spaces:[{id:'work',name:'Work',folders:[],color:'iris',ambient}],preferences:defaultPreferences,now:1});
+  expect(validateIncomingSnapshot(snapshot).workspace?.spaces[0].ambient).toEqual(ambient);
+  for(const invalid of [{...ambient,intensity:110},{...ambient,frame:'on'},{...ambient,left:'#112233'}]){
+    const bad=JSON.parse(JSON.stringify(snapshot));
+    bad.workspace.spaces[0].ambient=invalid;
+    expect(()=>validateIncomingSnapshot(bad)).toThrow('Invalid ambient');
+  }
+});

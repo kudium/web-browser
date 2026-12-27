@@ -27,7 +27,7 @@ const tree = ts.createSourceFile(
 );
 const declarations: string[] = [];
 function visit(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && ['tabActivity', 'aiHoverLabel', 'renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
+  if (ts.isVariableDeclaration(node) && ['browseSection', 'tabActivity', 'aiHoverLabel', 'renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
     declarations.push(`const ${node.getText(tree)};`);
   ts.forEachChild(node, visit);
 }
@@ -108,6 +108,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     selected: item,
     selectedGroup: item,
     chooseSection: jest.fn(),
+    setRevealRequest: jest.fn(),
     focusedTab: item,
     groupExpansion: {
       isExpanded: (tab: any) => !tab.sessionChromeCollapsed,
@@ -195,6 +196,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   expect(view.container.querySelector('.compact-group-stack')).toBeNull();
   expect(view.container.querySelector('.sidebar-group-content')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Work' }));
+  expect(context.setRevealRequest).toHaveBeenCalledWith(undefined);
   expect(context.chooseSection).toHaveBeenCalledWith({ groupId: item.sessionId });
   expect(expand).not.toHaveBeenCalled();
   view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));

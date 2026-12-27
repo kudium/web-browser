@@ -86,6 +86,8 @@ const clients = [];
   view = new WebContentsView({
     webPreferences: { sandbox: true, contextIsolation: true },
   });
+  host.contentView.addChildView(view);
+  view.setBounds({ x: 0, y: 0, width: 780, height: 540 });
   await view.webContents.loadURL(url);
   const main = require(path.join(root, 'ai.cjs'));
   await main.initializeLocalStorage();
@@ -105,9 +107,12 @@ const clients = [];
   });
   const reviews = [];
   let trustConnection = false;
+  let rememberAction = false;
   let holdActionReview = false;
   dialog.showMessageBox = async (_host, options) => {
     reviews.push(options);
+    if (rememberAction && options.buttons?.includes('Always allow this action'))
+      return { response: options.buttons.indexOf('Always allow this action'), checkboxChecked: false };
     if (trustConnection && options.buttons?.[2] === 'Always allow for this connection (Full access)')
       return { response: 2, checkboxChecked: false };
     if (holdActionReview && options.message.startsWith('Allow Limited Muse to type')) {
@@ -347,7 +352,7 @@ const clients = [];
   assert.equal(reviews.length, 0, 'Repeating a post on the trusted connection does not ask again');
   await view.webContents.executeJavaScript("document.querySelector('h2').textContent='Confirm payment'");
   await click(first, 'Post your reply');
-  assert.deepEqual(reviews.at(-1).buttons, ['Cancel', 'Allow once'], 'A payment still requires review');
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel', 'Allow once', 'Always allow this action'], 'A payment still requires review');
   await view.webContents.executeJavaScript("document.querySelector('[role=dialog]').remove()");
   assert.equal((await call(first,'get_access')).effectiveMode, 'full');
   assert.equal((await call(second,'get_access')).effectiveMode, 'standard');
@@ -364,6 +369,76 @@ const clients = [];
   await changeTrust(true);
   assert.equal((await call(first,'get_access')).effectiveMode,'full');
   assert.equal((await call(second,'get_access')).effectiveMode,'standard');
+  // Use the local protocol fixture for Facebook, including Muse's offset click.
+  tab.url = 'https://www.facebook.com/';
+  await view.webContents.loadURL(tab.url);
+  const compose = (heading, extra = '') => view.webContents.executeJavaScript(`
+    document.body.innerHTML = '<div role="dialog"><h2>${heading}</h2><div contenteditable="true"><span>Buy tickets and pay here</span></div>${extra}<div role="button" tabindex="0" style="width:90px;height:40px">Next</div></div>';undefined`);
+  const next = async client => {
+    const page = await call(client, 'read_page', {tabId:'page'});
+    const target = page.elements.find(item=>item.label==='Next');
+    assert(target);
+    await call(client, 'click_at', {tabId:'page', snapshotId:page.snapshotId, elementId:target.id,
+      x:16.6875, y:10, intent:'Continue to Kudi page post settings'});
+  };
+  await compose('Create post');
+  reviews.length = 0;
+  await next(first);
+  assert.equal(reviews.length, 0, 'Full access ignores payment words in draft text on Next');
+  await compose('Create post', '<button type="button">Sell something</button>');
+  await next(first);
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel','Allow once','Always allow this action']);
+  rememberAction = true;
+  await next(first);
+  rememberAction = false;
+  assert.equal(reviews.length, 2, 'Allow once does not grant lasting approval');
+  await next(first);
+  await click(first, 'Next');
+  assert.equal(reviews.length, 2, 'The same connection can reuse scoped approval across click methods');
+  await next(second);
+  assert.equal(reviews.length, 3, 'A different connection needs its own approval');
+  await compose('Post settings', '<button type="button">Sell something</button><input autocomplete="cc-number">');
+  await next(first);
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel','Allow once','Always allow this action'], 'Card controls still require confirmation');
+  await compose('Checkout');
+  await next(first);
+  assert.equal(reviews.length, 5);
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel','Allow once','Always allow this action']);
+  await compose('Create post', '<button type="button">Sell something</button>');
+  await changeTrust(false);
+  await next(first);
+  assert.equal(reviews.length, 6, 'Revoking trust clears the exception');
+  // An unrelated label, domain and transaction also support an explicit grant.
+  const otherSite = async host => {
+    tab.url = 'https://' + host + '/cart';
+    await view.webContents.loadURL(tab.url);
+    await view.webContents.executeJavaScript(`document.body.innerHTML =
+      '<form><h2>Checkout</h2><button type="button">Weiter</button></form>';undefined`);
+  };
+  await otherSite('orders.fixture.test');
+  rememberAction = true;
+  await click(first, 'Weiter');
+  rememberAction = false;
+  assert.match(reviews.at(-1).detail, /Always allow this action/);
+  await click(first, 'Weiter');
+  assert.equal(reviews.length, 7, 'Unrecognized labels can be remembered in Standard');
+  await otherSite('other.fixture.test');
+  await click(first, 'Weiter');
+  assert.equal(reviews.length, 8, 'Matching controls on another site still ask');
+  await evaluate("test.permissions('ask')");
+  const ask = await connect(configuration.headers);
+  await view.webContents.executeJavaScript(`document.body.innerHTML =
+    '<button>Sort</button><button>Filter</button>';undefined`);
+  reviews.length = 0;
+  rememberAction = true;
+  await click(ask, 'Sort');
+  rememberAction = false;
+  await click(ask, 'Sort');
+  assert.equal(reviews.length, 1, 'Ask first remembers the chosen control');
+  assert.equal((await call(ask,'get_access')).effectiveMode, 'ask');
+  await click(ask, 'Filter');
+  assert.equal(reviews.length, 2, 'A scoped approval never grants Full access');
+  console.log('PASS offset clicks, arbitrary labels, transactions, site isolation, Ask first and revocation');
   console.log('PASS connection-only Full access, isolated same-name clients and settings revocation');
   console.log(
     'PASS shared permission policy: Full private-context clicks/navigation/uploads, no-op access requests, capped-client display and escalation denial, concrete-only Standard upload review, Standard repeated-action reuse and session/permission isolation, stale review cancellation, continuing Full-access nameserver typing without prompts, persisted mode.',

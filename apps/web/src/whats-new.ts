@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.72', date: '2026-12-26', title: 'Give each Space its own colors',
+    highlights: [
+      ['Choose a look', 'New Spaces start with a suggested gradient and matching panels. Pick a solid color, gradient or icon, then use Apply to save without closing the dialog. Existing Spaces keep their settings.'],
+      ['Follow the page', 'Website color and smooth 3D ambient lighting start on for new Spaces. The last website color stays in place while the next page loads. Adjust the effect in Customize.'],
+      ['Use ambient colors in hooks', 'Enabled page hooks can read colors and brightness from visible media in the focused page outside private windows. Workspace hooks work with page overrides off.'],
+      ['Test apps from your Mac', 'Preview a paired iPhone over Wi-Fi. Open More controls to launch a link, relaunch an app or switch between light and dark mode on supported devices.'],
+    ],
+  },
+  {
     version: '1.0.71', date: '2026-12-26', title: 'Close nested tabs and keep your place',
     highlights: [
       ['Close a child tab', 'Command+W closes a nested tab and moves its children up one level. On a main tab, the same shortcut unloads the page and keeps the tab saved.'],

@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { getHookTheme } from './hookTheme';
+import { matchedPanel } from '../browser/workspaceAppearance';
 import { getAppTheme } from './appTheme';
 import {
   appearanceBackground,
@@ -53,10 +54,12 @@ export function onHookVisualsChanged(
   };
 }
 export function hookPanelVisualStyle(owner: BrowserWindow, groupId: string) {
-  let style: Record<string, string | number> = {};
-  for (const value of getAppTheme(owner)?.appearance?.appearances || []) {
+  const appearance = getAppTheme(owner)?.appearance;
+  const frame = getHookTheme(owner).frame;
+  let style = appearanceBackground(matchedPanel(appearance, frame)?.background, frame);
+  for (const value of appearance?.appearances || []) {
     if (value.target === 'panels' || (typeof value.target === 'object' && value.target.panel === 'panels'))
-      style = { ...style, ...appearanceBackground(value.background, getHookTheme(owner).frame),
+      style = { ...style, ...appearanceBackground(value.background, frame),
         ...(value.borderColor ? { borderColor: value.borderColor } : {}),
         ...(value.borderRadius !== undefined ? { borderRadius: value.borderRadius + 'px' } : {}) };
   }

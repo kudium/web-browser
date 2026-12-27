@@ -27,11 +27,23 @@ export const hookAppearanceGuide: Tutorial = {
       title: "Browser and panel backgrounds",
       paragraphs: [
         "context.appearance.set accepts target: frame, panels, or {panel: assistant | notes | activity | tasks | developer | email | panels}. Chat uses the stable id assistant. Backgrounds accept hex color, a gradient with angle and two to four hex colors, or image:{asset,fit,opacity}. Border color and panel radius are optional.",
-        "set patches only supplied properties. reset removes only the calling hook’s overrides. Browser appearances provide a saved base; spaces can override it. The Workspace stage stores reviewed visual output and runs independently of page navigation. Page lifecycle effects remain owned by their originating tab, and can override the saved base only when Allow page styling is enabled. Removing an override reveals the saved appearance.",
+        "set patches only supplied properties. reset removes only the calling hook’s overrides. Browser appearances provide a saved base; spaces can override it. The Workspace stage stores reviewed visual output and runs independently of page navigation. Page lifecycle effects remain owned by their originating tab, and can override the saved base only when Allow page hooks to customize appearance is enabled. Removing an override reveals the saved appearance.",
         "Images are embedded PNG, JPEG, WebP data URIs up to 256 KiB and 2048 × 2048 pixels. GIF, APNG and animated WebP are rejected; use presets or scene scripts. SVG, remote URLs, filenames and arbitrary CSS selectors are rejected. The complete React panel surface is styled, including the header and content insets. Backgrounds draw once and follow right/bottom docking and floating windows. Native hook output shares the appearance; external webpages and native extension documents keep their own design.",
       ],
       examples: hookVisualExamples
         .filter((e) => e.id.startsWith("appearance-"))
+        .map((e) => ({ title: e.name, code: e.source })),
+    },
+    {
+      id: "ambient",
+      title: "React to ambient light",
+      paragraphs: [
+        "New Spaces enable 3D ambient by default. Change it under Customize in Space settings. An After load hook can read context.ambient.current and subscribe with context.ambient.onChange(callback). Each update contains left, center and right hex colors, brightness from 0 to 1, and a source of video, image or canvas.",
+        "The focused page supplies its own colors. A null value means the effect is inactive or no readable media is available. Protected media, some cross-origin sources, private windows and Reduce Motion can prevent sampling. Call the returned function to unsubscribe early. Kudium also unsubscribes when the hook stops.",
+        "The example changes native page controls and scrollbars when the scene gets bright or dark. It restores the original page setting when the signal stops. Music players can use readable album artwork as the color source. The API does not read audio.",
+      ],
+      examples: hookVisualExamples
+        .filter((e) => e.id === "ambient-mode")
         .map((e) => ({ title: e.name, code: e.source })),
     },
     {

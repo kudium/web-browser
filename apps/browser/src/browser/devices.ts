@@ -16,6 +16,45 @@ export function virtualDevice(phone: Phone) {
 export function canPower(phone: Phone, start: boolean) {
   return virtualDevice(phone) && !!phone.stopped === start;
 }
+/** Extra manual controls. Lists only what each kind of device can do. */
+export const deviceControls = {
+  relaunch: 'Relaunch app',
+  portrait: 'Rotate to portrait',
+  landscape: 'Rotate to landscape',
+  appearance: 'Switch light or dark',
+  shake: 'Shake',
+  'volume-up': 'Volume up',
+  'volume-down': 'Volume down',
+  lock: 'Lock screen',
+  unlock: 'Unlock screen',
+  'action-button': 'Press Action button',
+} as const;
+export type DeviceControl = keyof typeof deviceControls;
+export function controlsFor(phone: Phone): DeviceControl[] {
+  const android = phone.platform === 'android';
+  return [
+    'relaunch',
+    'portrait',
+    'landscape',
+    'appearance',
+    ...(virtualDevice(phone) ? (['shake'] as const) : []),
+    ...(phone.kind === 'simulator'
+      ? []
+      : (['volume-up', 'volume-down'] as const)),
+    ...(android || virtualDevice(phone) ? (['lock', 'unlock'] as const) : []),
+    ...(android ? [] : (['action-button'] as const)),
+  ];
+}
+/** A complete web or app link that is safe to hand to a device command. */
+export function openableLink(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= 2048 &&
+    /^[a-z][a-z0-9+.-]*:[^\s"'`\\<>^{}|\x00-\x1f\x7f]+$/i.test(value) &&
+    !/^(javascript|data|file|intent):/i.test(value) &&
+    URL.canParse(value)
+  );
+}
 export type DevicePermission = 'ask' | 'allow' | 'deny';
 export type DevicePreferences = {
   enabled: boolean;
@@ -41,6 +80,8 @@ export type DeviceState = {
   paused?: boolean;
   controller?: string;
   acting?: boolean;
+  /** AI work in progress, kept through short pauses between steps. */
+  activity?: { who: string; device?: string; waiting?: boolean };
   pending?: {
     id: string;
     who: string;
@@ -78,6 +119,8 @@ export type DeviceRequest = { focusedId?: string } & (
         | 'state'
         | 'scan'
         | 'suspend'
+        | 'reveal'
+        | 'stop-ai'
         | 'hide'
         | 'show'
         | 'disconnect'
@@ -89,6 +132,8 @@ export type DeviceRequest = { focusedId?: string } & (
         | 'back'
         | 'app-switcher';
     }
+  | { action: 'control'; control: DeviceControl }
+  | { action: 'open-link'; url: string }
   | { action: 'preferences'; prefs: DevicePreferences }
   | { action: 'review'; id: string; allow: boolean; remember?: boolean }
   | { action: 'frame'; usbVideo?: 'h264' | 'jpeg' }
@@ -136,7 +181,11 @@ export const deviceDescriptions = {
   device_scroll: 'Scroll the phone up or down after approval.',
   device_type:
     'Fill a fresh deviceRef with ordinary non-sensitive text only. Never enter passwords or codes.',
-  device_back: 'Go back on Android after approval.',
+  device_back:
+    'Go back one screen. On iPhone, presses the visible Back button or swipes from the left edge.',
+  device_home: 'Go to the Home Screen.',
+  device_run:
+    'Run up to 12 known steps in one call: tap, long_press, type, scroll, find, wait, open, back or home. Prefer this whenever the next steps are predictable. Controls are matched by visible label. Each step uses the same permissions and stops at the first problem, returning completedSteps and the current controls.',
   disconnect_device: 'End your phone session in Devices.',
 };
 export type DeviceTool = keyof typeof deviceDescriptions;

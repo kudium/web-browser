@@ -1,4 +1,5 @@
 import {deviceDescriptions} from '../browser/devices';
+import {deviceSteps} from '../browser/deviceSteps';
 import { AI_FOLLOW_UP_EXTERNAL_GUIDANCE } from '../browser/aiFollowUps';
 import { aiFormFields } from '../browser/aiForm';
 import { MCP_APPROVAL_LINK } from './mcpApproval';
@@ -494,6 +495,8 @@ export function mcpArguments(
         throw new Error('scale must be between 0.1 and 1.');
     } else if (field === 'budgetMs') {
       aiRunBudget(data);
+    } else if (field === 'deviceSteps') {
+      deviceSteps(data);
     } else if (field === 'steps') {
       // Every nested call is validated exactly as if it arrived on its own.
       aiActSteps(data).forEach((step, index) => {

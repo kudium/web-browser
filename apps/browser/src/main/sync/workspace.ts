@@ -155,7 +155,7 @@ export function validateWorkspaceDocument(value: unknown): WorkspaceDocument {
         seen.has(identity(entry))) throw new Error('Invalid workspace register');
     seen.add(identity(entry));
     if (entry.fields !== undefined) {
-      const allowed = entry.kind === 'space' ? ['id','name','color','useWebsiteColors','icon','iconEmoji','customColor','folders'] :
+      const allowed = entry.kind === 'space' ? ['id','name','color','ambient','useWebsiteColors','icon','iconEmoji','customColor','folders'] :
         entry.kind === 'folder' ? ['id','name'] : entry.kind === 'preference' ? ['id','setting'] :
         entry.kind === 'open' ? ['id','sessionId','spaceId','title','url'] :
         ['id','sessionId','spaceId','folderId','name','sessionName','sessionSlug','customName','tabPinned','parentTabId','tabLinksCollapsed','groupDisplay','sessionMode','tabDefaultURL','sessionHomeURL','homeUrl','favorite','tabFavorite','favoriteOrder','tabFavoriteOrder','pinned','archived'];

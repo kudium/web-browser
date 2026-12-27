@@ -106,6 +106,7 @@ export interface BrowserState {
 export interface NativeOverlayReady { surface: 'page' | 'panel'; token: number; }
 
 export interface BrowserLayout {
+  ambient?: boolean;
   /** Existing visible slots only; apps must be empty and focusedId omitted. */
   geometryOnly?: boolean;
   focusedId?: string;

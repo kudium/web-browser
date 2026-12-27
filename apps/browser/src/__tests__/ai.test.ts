@@ -507,12 +507,13 @@ it('permits routine login and form targets while flagging sensitive submissions'
     expect(
       readAIPage().elements.find((entry) => entry.type === 'password')
     ).not.toHaveProperty('value', 'fixture-secret');
-    for (const label of ['Post', 'Post your reply', 'Reply']) for (const heading of ['New post', 'Payment', 'Delete account']) {
+    for (const label of ['Post', 'Post your reply', 'Reply', 'Next', 'Weiter']) for (const heading of ['New post', 'Payment', 'Delete account']) {
       document.body.innerHTML = `<div role="dialog"><h2>${heading}</h2><div contenteditable="true"><span>Subscribe to read about payment options</span></div><button>${label}</button></div>`;
       page = readAIPage();
       const post = page.elements.find(item => item.label === label)!;
       expect(actAIPage('inspect', post.id, '', page.snapshotId)).toMatchObject({
-        sensitiveAction: true, financialAction: heading !== 'New post', safeInteraction: false,
+        financialAction: heading !== 'New post',
+        ...(['Next', 'Weiter'].includes(label) ? {} : { sensitiveAction: true, safeInteraction: false }),
       });
     }
     ['Payment details', 'Delete account permanently'].forEach((context) => {

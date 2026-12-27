@@ -1,5 +1,6 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { useAppTheme } from '../utils/spaceTheme';
+import { useState } from 'react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { useAppTheme, useSpaceWebsiteColor, SpaceThemeContext, type ActiveSpaceTheme } from '../utils/spaceTheme';
 import { resolveAppTheme, type AppTheme } from '../utils/appTheme';
 const space = {
   id: 'work',
@@ -47,4 +48,50 @@ it('publishes the resolved browser color and ignores a page color from an inacti
   expect(publish).toHaveBeenLastCalledWith(resolveAppTheme(space, '#4285f4'));
   rerender({ page: { spaceId: 'inactive', color: '#ff0000' } });
   expect(result.current.primary).toBe('#5aaca8');
+});
+
+it('publishes only the initial default and valid page colors across navigation', () => {
+  window.history.replaceState({}, '', '/?view=main');
+  const publish = jest.fn(async (_theme: AppTheme) => undefined);
+  (window as any).electron = { appTheme: { publish } };
+  function Workspace({ sample }: { sample?: string }) {
+    const color = useSpaceWebsiteColor(space, sample);
+    return <span>{color}</span>;
+  }
+  function WindowTheme({ sample }: { sample?: string }) {
+    const [page, setPage] = useState<ActiveSpaceTheme>();
+    const theme = useAppTheme(space, page);
+    return (
+      <SpaceThemeContext.Provider value={setPage}>
+        <output>{theme.primary}</output>
+        <Workspace sample={sample} />
+      </SpaceThemeContext.Provider>
+    );
+  }
+  const { container, rerender } = render(<WindowTheme />);
+  expect(container.querySelector('output')?.textContent).toBe('#5aaca8');
+  rerender(<WindowTheme sample="#aa4400" />);
+  rerender(<WindowTheme />);
+  rerender(<WindowTheme sample="invalid" />);
+  expect(container.querySelector('output')?.textContent).toBe('#aa4400');
+  rerender(<WindowTheme sample="#2266aa" />);
+  expect(publish.mock.calls.map(([theme]) => theme.primary)).toEqual([
+    '#5aaca8', '#aa4400', '#2266aa',
+  ]);
+});
+
+it('keeps website color local to each Space and clears it when disabled', () => {
+  type Props = { id: string; enabled: boolean; color?: string };
+  const { result, rerender } = renderHook<string | undefined, Props>(
+    ({ id, enabled, color }) =>
+      useSpaceWebsiteColor({ id, useWebsiteColors: enabled }, color),
+    { initialProps: { id: 'work', enabled: true, color: '#123456' } },
+  );
+  rerender({ id: 'home', enabled: true });
+  expect(result.current).toBeUndefined();
+  rerender({ id: 'work', enabled: true });
+  expect(result.current).toBe('#123456');
+  rerender({ id: 'work', enabled: false });
+  rerender({ id: 'work', enabled: true });
+  expect(result.current).toBeUndefined();
 });

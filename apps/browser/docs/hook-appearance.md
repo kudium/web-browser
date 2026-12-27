@@ -7,6 +7,44 @@ For browser-wide and per-space visuals that persist independently of page
 navigation, see [Persistent workspace appearance](specs/workspace-appearance.md).
 Its setup API reuses the visual declarations below.
 
+## Ambient colors
+
+Open Space settings → Customize → 3D ambient. New Spaces start with 3D ambient and smooth transitions enabled.
+Choose intensity, smoothing and the surfaces to tint. With all surfaces unchecked,
+hooks can still use the signal. Website color and the saved theme remain the fallback.
+
+Page lifecycle hooks can read `context.ambient.current` and subscribe to changes.
+A non-null sample is frozen and contains `left`, `center` and `right` hex colors,
+`brightness` from 0 to 1, and `source` of `video`, `image` or `canvas`.
+The editor example **Ambient light and dark controls** switches native controls
+using two brightness thresholds. For a music player, a hook could tint a custom
+player from readable album art. The API provides no audio samples or playback privileges.
+
+```js
+function update(sample) {
+  if (!sample) return document.body.style.removeProperty('--album-color');
+  document.body.style.setProperty('--album-color', sample.center);
+}
+update(context.ambient.current);
+const unsubscribe = context.ambient.onChange(update);
+context.onCleanup(() => update(null));
+```
+
+Use After load for this example. Call `unsubscribe()` to stop early. The hook
+runtime automatically releases listeners on cleanup. Workspace setup and worker
+actions have no page signal. Workspace hooks can style Kudium without enabling **Allow page hooks to customize appearance**. That setting lets active page hooks override a configured Space theme.
+
+Only the focused pane of the active window samples its own top-level media.
+The sampler checks a few points near the center of the viewport. Hidden or
+private windows, reduced motion, protected video, cross-origin restrictions and
+unavailable media can all produce `null`. Sampling uses an origin-clean 12 × 6
+canvas at most four times per second, backs off after costly reads and skips
+unchanged frames. Updates are best effort and unsuitable for audio timing.
+Only space settings sync. Neither pixels nor palettes are written to the theme.
+
+Run `node .erb/scripts/background-electron.cjs ambient-smoke.cjs` from
+`apps/browser` to check the controls, playback and page lifecycle in Electron.
+
 ## Appearance
 
 ```js

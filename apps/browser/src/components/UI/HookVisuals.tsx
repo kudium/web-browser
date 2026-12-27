@@ -23,9 +23,57 @@ import {
   installDecorationOverlay,
   type DecorationOverlayUpdate,
 } from '../../utils/decorationOverlay';
+import { maxPanelTint } from '../../browser/ambient';
+import { matchedPanel } from '../../browser/workspaceAppearance';
 import type { AppTheme } from '../../utils/appTheme';
 
-export function appearanceStyleRule(value: HookAppearance, theme: AppTheme) {
+const panelTint = 'linear-gradient(var(--panel-tint,transparent),var(--panel-tint,transparent))';
+
+// Bound every stop, including the 20% ambient highlight. A single midpoint
+// can select dark type over the dark end of a gradient. Keep the theme's ink
+// and use only as much neutral tint as the most demanding stop requires.
+function panelLayers(image: string | number | undefined, matching: boolean, paint?: HookAppearance['background']) {
+  const colors = paint?.gradient?.colors || (paint?.color ? [paint.color] : []);
+  const channels = !paint?.image && colors.length && colors.every(color => color.length === 7)
+    ? colors.flatMap(color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)))
+    : [0, 255]; // Images, translucent stops and glass can have any backdrop.
+  const ambient = matching ? maxPanelTint : 0;
+  const low = Math.min(...channels) * (1 - ambient);
+  const high = Math.max(...channels) * (1 - ambient) + 255 * ambient;
+  // Composite toward white or black to keep channels above 170 or below 84.
+  const light = low < 170 ? (170 - low) / (255 - low) : 0;
+  const dark = high > 84 ? (high - 84) / high : 0;
+  const shade = `light-dark(rgb(255 255 255 / ${light.toFixed(3)}),rgb(0 0 0 / ${dark.toFixed(3)}))`;
+  return [`linear-gradient(${shade},${shade})`, matching && panelTint, image !== 'none' && image].filter(Boolean).join(',');
+}
+
+const panelInk = 'color:var(--gray-12);--gray-11:color-mix(in srgb,var(--gray-12) 92%,transparent);--gray-10:var(--gray-11);';
+
+// Native vibrancy supplies the blur. Tint the backing layer only, so text,
+// controls and ambient updates stay sharp and require no second blur pass.
+function glassRule(value: HookAppearance, selector: string, matching: boolean) {
+  const paint = value.background;
+  if (!paint || paint.image || (!paint.color && !paint.gradient)) return '';
+  const frame = value.target === 'frame';
+  const scope = frame
+    ? ":where([data-platform='darwin']) .workspace:where([data-glass='true'])"
+    : `:where([data-platform='darwin'] .workspace[data-glass='true'][data-ai-glass='true']) ${selector}`;
+  const tint = (color: string) => frame
+    ? `color-mix(in srgb,${color} 42%,transparent)`
+    : `color-mix(in srgb,color-mix(in srgb,${color} 62%,var(--color-background)) 46%,transparent)`;
+  // Matched panels already sit over the painted frame. Show that same
+  // continuous gradient through the glass instead of painting it twice.
+  const fill = !matching && paint.color ? tint(paint.color) : 'transparent';
+  const gradient = paint.gradient;
+  const image = matching ? 'none' : gradient
+    ? `linear-gradient(${gradient.angle}deg,${gradient.colors.map(tint).join(',')})`
+    : 'none';
+  return `@media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) {
+    ${scope}{background-color:${fill} !important;background-image:${frame ? image : panelLayers(image, matching)} !important;}
+  }`;
+}
+
+export function appearanceStyleRule(value: HookAppearance, theme: AppTheme, matching = false) {
   const selector =
     value.target === 'frame'
       ? '.workspace'
@@ -33,6 +81,9 @@ export function appearanceStyleRule(value: HookAppearance, theme: AppTheme) {
         ? '[data-hook-panel-surface]'
         : `[data-hook-panel-surface="${value.target.panel}"]`;
   const background = appearanceBackground(value.background, theme.frame);
+  const saved = matching || theme.appearance?.appearances.includes(value);
+  const paintedPanel = saved && value.target !== 'frame' && !!background.backgroundImage;
+  if (paintedPanel) background.backgroundImage = panelLayers(background.backgroundImage, matching, value.background);
   const properties = {
     ...background,
     ...(value.borderColor ? { borderColor: value.borderColor } : {}),
@@ -46,12 +97,14 @@ export function appearanceStyleRule(value: HookAppearance, theme: AppTheme) {
     Object.keys(value.background).length
       ? `${selector} .assistant-panel-content{background:transparent !important;}`
       : '';
-  return `${selector}{${Object.entries(properties)
+  const contrast = paintedPanel ? panelInk : '';
+  const glass = saved ? glassRule(value, selector, matching) : '';
+  return `${selector}{${contrast}${Object.entries(properties)
     .map(
       ([key, v]) =>
         `${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}:${v} !important;`,
     )
-    .join('')}}${inner}`;
+    .join('')}}${inner}${glass}`;
 }
 function Decoration({
   value,
@@ -444,7 +497,9 @@ export function HookVisuals({
   const appearances = state.appearances.filter(
     (entry) => (entry.scope === 'workspace' || entry.groupId === groupId),
   );
-  const css = [...(theme.appearance?.appearances || []), ...appearances.map(entry => entry.value)]
+  const match = matchedPanel(theme.appearance, theme.frame);
+  const css = (match ? appearanceStyleRule(match, theme, true) : '') +
+    [...(theme.appearance?.appearances || []), ...appearances.map(entry => entry.value)]
     .map(value => appearanceStyleRule(value, theme))
     .join('\n');
   const frame = appearances.some((entry) => entry.value.target === 'frame') || theme.appearance?.appearances.some(value => value.target === 'frame');

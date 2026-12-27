@@ -1,5 +1,5 @@
 import type { Space } from './SpaceManager';
-import { resolveWorkspaceAppearance, safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
+import { gradientPreset, workspaceThemePreset, solidBackground, resolveWorkspaceAppearance, safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
 
 export const spaceColorValues = {
   iris: '#5aaca8',
@@ -18,9 +18,9 @@ export interface AppTheme {
 }
 type ThemeSpace = Pick<
   Space,
-  'color' | 'customColor' | 'frameColor' | 'useWebsiteColors' | 'appearance'
+  'color' | 'customColor' | 'defaultGradient' | 'frameColor' | 'useWebsiteColors' | 'appearance'
 > & { id?: string };
-const validColor = (value: unknown): value is string =>
+export const validColor = (value: unknown): value is string =>
   typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 export function primaryContrast(color: string) {
   const channels = [1, 3, 5].map((offset) => {
@@ -32,25 +32,54 @@ export function primaryContrast(color: string) {
     ? '#102b29'
     : '#ffffff';
 }
+// Controls and native chrome require one opaque color. Sample the center
+// of the gradient without changing the user's saved solid-color choices.
+export function spaceGradient(appearance?: WorkspaceAppearance) {
+  return appearance?.appearances.find(item => item.target === 'frame')?.background?.gradient;
+}
+function gradientMidpoint(colors?: string[]) {
+  if (!colors?.length) return undefined;
+  const middle = (colors.length - 1) / 2;
+  const a = colors[Math.floor(middle)].slice(0, 7);
+  const b = colors[Math.ceil(middle)].slice(0, 7);
+  if (!validColor(a) || !validColor(b)) return undefined;
+  if (a === b) return a;
+  return '#' + [1, 3, 5].map(i => {
+    const channel = (color: string) => parseInt(color.slice(i, i + 2), 16);
+    return Math.round((channel(a) + channel(b)) / 2).toString(16).padStart(2, '0');
+  }).join('');
+}
 /** One decision for the active space, website fallback, linked frame and readable controls. */
 export function resolveAppTheme(
   space: ThemeSpace,
   websiteColor?: string,
   browserAppearance?: WorkspaceAppearance
 ): AppTheme {
-  const fallback = validColor(space.customColor)
-    ? space.customColor
-    : spaceColorValues[space.color] || spaceColorValues.iris;
-  const primary =
-    space.useWebsiteColors && validColor(websiteColor)
-      ? websiteColor
-      : fallback;
+  const backgroundColor = solidBackground(space.appearance) || gradientMidpoint(spaceGradient(space.appearance)?.colors);
+  const website = space.useWebsiteColors && validColor(websiteColor) ? websiteColor : undefined;
+  const initial = space.useWebsiteColors && !website && !backgroundColor
+    ? gradientPreset(space.defaultGradient) : undefined;
+  const primary = website || backgroundColor || gradientMidpoint(initial?.colors) ||
+    (validColor(space.customColor) ? space.customColor : spaceColorValues[space.color] || spaceColorValues.iris);
+  // A default gradient is temporary. Never replace the saved background, an
+  // explicit image or an independently colored frame with the generated layer.
+  let appearance = resolveWorkspaceAppearance(browserAppearance, space.appearance);
+  if (initial && !validColor(space.frameColor) &&
+      !space.appearance?.appearances.some(item => item.target === 'frame' && item.background)) {
+    const preset = workspaceThemePreset(initial.id);
+    if (!appearance) appearance = preset;
+    else {
+      const frame = appearance.appearances.find(item => item.target === 'frame');
+      if (frame) frame.background = preset.appearances[0].background;
+      else appearance.appearances.push(preset.appearances[0]);
+    }
+  }
   return {
     spaceId: space.id || '',
     primary,
-    frame: validColor(space.frameColor) ? space.frameColor : primary,
+    frame: !backgroundColor && validColor(space.frameColor) ? space.frameColor : primary,
     contrast: primaryContrast(primary),
-    ...(space.appearance || browserAppearance ? { appearance: resolveWorkspaceAppearance(browserAppearance, space.appearance) } : {}),
+    ...(appearance ? { appearance } : {}),
   };
 }
 export function validAppTheme(value: unknown): value is AppTheme {

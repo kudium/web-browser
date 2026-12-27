@@ -53,7 +53,18 @@ interface KudiumPanelOutput {
   actions?: Array<{ id: string; label: string }>;
   reveal?: boolean;
 }
+type KudiumAmbientSample = Readonly<{
+  left: string; center: string; right: string;
+  /** Perceived brightness from 0 to 1. */
+  brightness: number;
+  source: 'video' | 'image' | 'canvas';
+}>;
 interface KudiumHookContext {
+  /** Focused page only, when the space enables 3D ambient. Automatically cleaned up. */
+  readonly ambient: Readonly<{
+    readonly current: KudiumAmbientSample | null;
+    onChange(callback: (sample: KudiumAmbientSample | null) => void): () => void;
+  }>;
   /** Cached macOS battery snapshot; unavailable devices return null fields. Preview uses fictional data. */
   readonly os: {
     readonly battery: {get():Promise<{available:boolean;percent:number|null;charging:boolean|null;onBattery:boolean|null;sampledAt:number|null;preview?:boolean}>};

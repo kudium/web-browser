@@ -202,6 +202,16 @@ export class AIRunConsent {
 
   private approvalContext = '';
 
+  coversReview(key: string | undefined, context: string) {
+    this.validateContext(context);
+    return !!key && this.remembered.has('review:' + key);
+  }
+
+  rememberReview(key: string, context: string) {
+    this.validateContext(context);
+    this.remembered.add('review:' + key);
+  }
+
   clear() {
     this.remembered.clear();
   }

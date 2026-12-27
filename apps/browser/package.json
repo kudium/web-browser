@@ -388,6 +388,7 @@
     "protocols": [
       {
         "name": "Web pages",
+        "role": "Viewer",
         "schemes": [
           "http",
           "https"

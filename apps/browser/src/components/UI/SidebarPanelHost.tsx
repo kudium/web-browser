@@ -11,6 +11,14 @@ import {
 import { installFocusModality } from '../../utils/focusModality';
 
 const windows = new Map<string, Window>();
+export function forEachPanelSurface(visit: (panel: HTMLElement) => void) {
+  const selector = '[data-hook-panel-surface]:not([hidden])';
+  document.querySelectorAll<HTMLElement>(selector).forEach(visit);
+  for (const child of windows.values()) {
+    if (!child.closed) child.document.querySelectorAll<HTMLElement>(selector).forEach(visit);
+  }
+}
+
 export function isSidebarPanelFloating(panel: string) {
   const floating = windows.get(panel);
   return !!floating && !floating.closed;

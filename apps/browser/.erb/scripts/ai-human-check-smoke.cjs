@@ -268,7 +268,7 @@ const pages = {
   assert.match(review.detail, /^Tab group: Shopping\nTab: Plain\n\nAction: Click “Confirm transfer”/);
   assert.match(review.detail, /may be irreversible/);
   assert(review.detail.includes('Website: ' + base));
-  assert.deepEqual(review.buttons, ['Cancel', 'Allow once']);
+  assert.deepEqual(review.buttons, ['Cancel', 'Allow once', 'Always allow this action']);
   assert.equal(review.defaultId, 0);
   assert.equal(review.cancelId, 0);
   declineTransaction = true;

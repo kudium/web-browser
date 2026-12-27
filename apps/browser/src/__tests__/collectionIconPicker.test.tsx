@@ -111,3 +111,34 @@ it('persists collection icons and preserves them when moving the collection to a
     name: 'Old collection',
   });
 });
+
+it('saves file and media symbols through the existing collection image format', () => {
+  const onChange = jest.fn();
+  render(
+    <Theme>
+      <CollectionIconPicker
+        value={{ emoji: '', image: '' }}
+        onChange={onChange}
+      />
+    </Theme>,
+  );
+  for (const [query, name] of [
+    ['mp4', 'video-file'],
+    ['headphones', 'headphones'],
+    ['private', 'locked-folder'],
+  ]) {
+    fireEvent.click(screen.getByLabelText('Choose collection icon'));
+    fireEvent.change(screen.getByLabelText('Search icons'), {
+      target: { value: query },
+    });
+    fireEvent.click(
+      screen.getByLabelText(
+        'Use ' + name.replace('-', ' ') + ' icon for Choose collection icon',
+      ),
+    );
+    expect(onChange).toHaveBeenLastCalledWith({
+      emoji: '',
+      image: 'kudium-symbol:' + name,
+    });
+  }
+});

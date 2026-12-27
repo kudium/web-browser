@@ -1,5 +1,5 @@
-import { createContext, useEffect, useState } from 'react';
-import { resolveAppTheme, type AppTheme } from './appTheme';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { resolveAppTheme, validColor, type AppTheme } from './appTheme';
 import type { Space } from './SpaceManager';
 import { safeWorkspaceAppearance, type WorkspaceAppearance } from '../browser/workspaceAppearance';
 
@@ -12,6 +12,27 @@ export interface ActiveSpaceTheme {
 export const SpaceThemeContext = createContext<
   (theme: ActiveSpaceTheme | undefined) => void
 >(() => {});
+
+// An absent sample means navigation is in progress or the page has no color.
+// Keep this separate from URL metadata and never persist it to the Space.
+export function useSpaceWebsiteColor(
+  space: Pick<Space, 'id' | 'useWebsiteColors'>,
+  sample?: string,
+) {
+  const last = useRef(new Map<string, string>());
+  const publish = useContext(SpaceThemeContext);
+  const { id, useWebsiteColors } = space;
+  const color = validColor(sample) ? sample : useWebsiteColors ? last.current.get(id) : undefined;
+  useLayoutEffect(() => {
+    if (!useWebsiteColors) last.current.delete(id);
+    else if (color) last.current.set(id, color);
+  }, [id, useWebsiteColors, color]);
+  useLayoutEffect(() => {
+    publish({ spaceId: id, color });
+  }, [publish, id, color]);
+  useLayoutEffect(() => () => publish(undefined), [publish]);
+  return color;
+}
 
 /** All app windows consume the browser owner's resolved theme through one bridge. */
 export function useAppTheme(space: Space, pageTheme?: ActiveSpaceTheme) {

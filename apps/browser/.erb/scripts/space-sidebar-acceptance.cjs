@@ -78,10 +78,28 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       ['mail','dev'].includes(tab.sessionId) ? {...tab,sessionProfileId:'fixture'} : tab)));
       window.electron.browser.preferences('update',{favoritesLayout:'groups'})`);
     for (const theme of ['light', 'dark']) {
+      // A restored window can still point at a space removed in another window.
+      if (theme === 'light') await run("sessionStorage.setItem('kudiumbrowser-active-space','removed-space')");
       await appearance(theme);
       await until("document.querySelectorAll('.group-view-tabs .sidebar-group-tab').length===3", 'active group');
       await checkGroupIcons(false);
       await shot('groups-' + theme);
+      // Switch straight out of an active filter, with and without matches.
+      const activePage = await run("sessionStorage.getItem('user_last_app_id') || localStorage.getItem('user_last_app_id')");
+      for (const query of ['mail=1', 'no such tab']) {
+        await click('.group-view-tabs .group-tab-filter input');
+        await main.webContents.insertText(query);
+        await until("document.querySelector('.group-view-tabs input').value===" + JSON.stringify(query), 'tab query');
+        assert.equal(await run("document.querySelectorAll('.group-tab-results .sidebar-group-tab').length"), query === 'mail=1' ? 1 : 0);
+        // A second window can change the shared startup preference mid-search.
+        await run("localStorage.setItem('kudiumbrowser-active-space', 'work')");
+        await click('.favorites-column .sidebar-app[aria-label="Dev"]');
+        await until("document.querySelector('.group-view-title')?.textContent==='Dev' && !document.querySelector('.group-view-tabs input').value", 'leave focused tab filter');
+        await click('.favorites-column .sidebar-app[aria-label="Mail"]');
+        await until("document.querySelectorAll('.group-view-tabs .sidebar-group-tab').length===3", 'return to unfiltered Mail');
+        assert.equal(await run("sessionStorage.getItem('user_last_app_id') || localStorage.getItem('user_last_app_id')"), activePage);
+        await run("localStorage.setItem('kudiumbrowser-active-space', 'default')");
+      }
       const jump = async (keyCode, title, shift = false) => {
         for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({
           type, keyCode, modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'alt', ...(shift ? ['shift'] : [])],

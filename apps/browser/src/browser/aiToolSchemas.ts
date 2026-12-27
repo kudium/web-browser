@@ -1,4 +1,5 @@
 import {deviceDescriptions} from './devices';
+import {deviceStepsSchema} from './deviceSteps';
 import { AI_TOOLS, AITool } from './ai';
 import { authoringHookSchema, siteHookSchema, hookActionSchema, hookSampleSchema } from './aiHookSchemas';
 
@@ -22,7 +23,7 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
   device_open_app: ['deviceId','deviceApp'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
-  device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], disconnect_device: [],
+  device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
   request_user_feedback: ['title', 'reason', 'suggestions', 'tabId'],
   request_personal_data: ['tabId', 'title', 'reason', 'fieldNames'],
@@ -204,7 +205,7 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
   device_open_app: ['deviceId','deviceApp'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
-  device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], disconnect_device: [],
+  device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
   request_user_feedback: ['title', 'reason'],
   request_personal_data: ['title', 'reason', 'fieldNames'],
@@ -276,6 +277,7 @@ const properties: Record<string, Record<string, unknown>> = {
   deviceRef: {type:'string',maxLength:64, description:'Reference from the most recent device_snapshot.'},
   deviceApp: {type:'string',maxLength:150},
   deviceDirection: {type:'string',enum:['up','down']},
+  deviceSteps: deviceStepsSchema,
   coordinateSpace: {type:'string',enum:['element','viewport'],description:'Default element uses offsets inside elementId. viewport uses page CSS coordinates with a recent snapshot; the actual hit is validated and reviewed.'},
   fields: {type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{selector:{type:'string',minLength:1,maxLength:1000},text:{type:'string',maxLength:10000},values:{type:'array',minItems:1,maxItems:200,items:{type:'string',maxLength:1000}},checked:{type:'boolean'}},required:['selector'],additionalProperties:false}},
   uploadAction: {type:'string',enum:['transfer','start','append','status','finish','discard']},

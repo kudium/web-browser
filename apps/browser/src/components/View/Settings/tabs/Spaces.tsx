@@ -10,11 +10,13 @@ import {
 } from '@radix-ui/themes';
 import { ArrowDown, ArrowUp, Plus, Trash2, Info } from 'lucide-react';
 import { useState } from 'react';
+import { randomSpaceBackground, type WorkspaceAppearance } from '../../../../browser/workspaceAppearance';
 import { BulkActions } from './BulkActions';
 import { SpaceColorPicker } from '../../../UI/SpaceColorPicker';
 import { SpaceIconPicker } from '../../../UI/SpaceIcon';
 import {
   SpaceManager,
+  newSpaceDefaults,
   useSpaces,
   SpaceColor,
   SpaceIconName,
@@ -25,6 +27,7 @@ export function Spaces() {
   const { spaces, activeId } = useSpaces();
   const { appList } = useAppList();
   const [selected, setSelected] = useState<string[]>([]);
+  const [appearance, setAppearance] = useState<WorkspaceAppearance | undefined>(() => newSpaceDefaults(randomSpaceBackground()).appearance);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<SpaceIconName>('layers');
   const [emoji, setEmoji] = useState('');
@@ -57,13 +60,14 @@ export function Spaces() {
         onSubmit={(event) => {
           event.preventDefault();
           if (name.trim()) {
-            const created = SpaceManager.add(name, color, icon);
-            SpaceManager.update(created.id, {
+            SpaceManager.add(name, color, icon, {
+              appearance,
               iconEmoji: emoji || undefined,
               iconImage: image || undefined,
               customColor: customColor || undefined,
             });
             setName('');
+            setAppearance(newSpaceDefaults(randomSpaceBackground(appearance)).appearance);
           }
         }}
       >
@@ -89,6 +93,7 @@ export function Spaces() {
           color={color}
           customColor={customColor}
           label="New space color"
+          background={{ value: appearance, onChange: setAppearance }}
           onChange={(patch) => {
             if (patch.color) setColor(patch.color);
             setCustomColor(patch.customColor || '');
@@ -141,8 +146,11 @@ export function Spaces() {
             />
             <SpaceColorPicker
               color={space.color}
+              allowGradients={space.useWebsiteColors}
+              defaultGradient={space.defaultGradient}
               customColor={space.customColor || ''}
               label={`Color for ${space.name}`}
+              background={{value: space.appearance, onChange: next => SpaceManager.update(space.id, { appearance: next })}}
               onChange={(patch) => SpaceManager.update(space.id, patch)}
             />
           </div>

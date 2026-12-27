@@ -1,4 +1,4 @@
-import { emptyWorkspaceAppearance, resolveWorkspaceAppearance, safeWorkspaceAppearance, validateWorkspaceAppearance, workspaceThemePreset } from '../browser/workspaceAppearance';
+import { matchedPanel, panelModeFor, withPanelMode, emptyWorkspaceAppearance, resolveWorkspaceAppearance, safeWorkspaceAppearance, validateWorkspaceAppearance, workspaceThemePreset } from '../browser/workspaceAppearance';
 import { resolveAppTheme } from '../utils/appTheme';
 
 test('saved space properties override browser properties while inheriting panels', () => {
@@ -38,4 +38,37 @@ test('space backgrounds retain browser hooks and disabled definitions retain the
   const merged = resolveWorkspaceAppearance(browser, workspaceThemePreset('sand'))!;
   expect(merged.hooks).toEqual(browser.hooks);
   expect(validateWorkspaceAppearance(JSON.parse(JSON.stringify(merged))).hooks[0].enabled).toBe(false);
+});
+
+test('panels follow the resolved frame without duplicating saved assets', () => {
+  const browser = workspaceThemePreset('forest');
+  const space = workspaceThemePreset('aurora');
+  expect(panelModeFor(emptyWorkspaceAppearance())).toBe('default');
+  expect(panelModeFor(space)).toBe('match');
+  expect(matchedPanel(resolveWorkspaceAppearance(browser, space), '#112233')?.background)
+    .toBe(space.appearances[0].background);
+  const match = withPanelMode(emptyWorkspaceAppearance(), 'match');
+  expect(matchedPanel(match, '#112233')?.background).toEqual({ color: '#112233' });
+  expect(matchedPanel(resolveWorkspaceAppearance(browser, match), '#112233')?.background)
+    .toEqual(browser.appearances[0].background);
+  expect(validateWorkspaceAppearance(JSON.parse(JSON.stringify(match)))).toEqual(match);
+  expect(match.appearances).toHaveLength(0);
+  expect(safeWorkspaceAppearance({ ...space, panelMode: 'unsupported' })).toBeUndefined();
+});
+
+test('explicit panel choices override inherited color, preserving borders and hooks', () => {
+  const browser = withPanelMode(workspaceThemePreset('forest'), 'custom', '#123456');
+  browser.appearances[1].borderRadius = 8;
+  expect(panelModeFor(resolveWorkspaceAppearance(browser, emptyWorkspaceAppearance()))).toBe('custom');
+  const space = withPanelMode(workspaceThemePreset('aurora'), 'default');
+  const result = resolveWorkspaceAppearance(browser, space)!;
+  expect(panelModeFor(result)).toBe('default');
+  expect(matchedPanel(result, '#111111')).toBeUndefined();
+  expect(result.appearances.find(item => item.target === 'panels')).toEqual({ target: 'panels', borderRadius: 8 });
+  const custom = withPanelMode(space, 'custom', '#314159');
+  const restored = validateWorkspaceAppearance(JSON.parse(JSON.stringify(custom)));
+  expect(panelModeFor(restored)).toBe('custom');
+  expect(restored.appearances[1].background).toEqual({ color: '#314159' });
+  expect(withPanelMode(restored, 'match').appearances).toEqual(space.appearances);
+  expect(browser.appearances[1].background).toEqual({ color: '#123456' });
 });

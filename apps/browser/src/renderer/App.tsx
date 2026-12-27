@@ -125,7 +125,10 @@ export default function App() {
     window.electron?.platform || 'unknown';
   return (
     <SpaceThemeContext.Provider value={setPageTheme}>
-      <style data-workspace-appearance>{theme.appearance?.appearances.map(value => appearanceStyleRule(value, theme)).join('\n')}</style>
+      {/* Main's HookVisuals already orders saved styles before hook overrides. */}
+      {new URL(window.location.href).searchParams.get('view') !== 'main' && (
+        <style data-workspace-appearance>{theme.appearance?.appearances.map(value => appearanceStyleRule(value, theme)).join('\n')}</style>
+      )}
       <Theme
         style={appThemeStyle(theme) as CSSProperties}
         appearance={appearance}

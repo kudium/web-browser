@@ -1,8 +1,27 @@
-import { Button, Dialog, TextField, Text } from '@radix-ui/themes';
-import { Check, CircleOff, ImagePlus, Pipette, Smile } from 'lucide-react';
+import {
+  Button,
+  Dialog,
+  TextField,
+  Text,
+  SegmentedControl,
+} from '@radix-ui/themes';
+import {
+  Check,
+  CircleOff,
+  ImagePlus,
+  Pipette,
+  Smile,
+  Search,
+  X,
+} from 'lucide-react';
 import { ReactNode, useRef, useState } from 'react';
 import { PanelDialogContent } from './PanelDialog';
-import { iconSymbols, imageSymbol, symbolImage } from './iconSymbols';
+import {
+  iconGroups,
+  iconSymbols,
+  imageSymbol,
+  symbolImage,
+} from './iconSymbols';
 import type { SpaceIconName } from '../../utils/SpaceManager';
 import { browser } from '../../browser/client';
 import { primaryContrast, spaceColorValues } from '../../utils/appTheme';
@@ -90,39 +109,22 @@ export function IconPicker({
           Choose a symbol, emoji, or your own image.
         </Dialog.Description>
         <div className="icon-picker-content">
-          <fieldset className="icon-picker-icons" disabled={busy}>
-            <legend>Icon</legend>
+          <fieldset
+            className="icon-picker-icons"
+            aria-label="Icon"
+            disabled={busy}
+          >
             {renderDefaultChoice && (
               <div className="icon-picker-default">
                 {renderDefaultChoice(() => setOpen(false))}
               </div>
             )}
-            <div
-              className="icon-picker-symbols"
-              role="group"
-              aria-label="Suggested icons"
-            >
-              {Object.entries(iconSymbols).map(([name, Symbol]) => (
-                <button
-                  type="button"
-                  key={name}
-                  aria-label={`Use ${name} icon for ${label}`}
-                  title={name[0].toUpperCase() + name.slice(1)}
-                  aria-pressed={
-                    !emoji && (symbol || imageSymbol(image)) === name
-                  }
-                  disabled={busy}
-                  onClick={() =>
-                    select({
-                      emoji: '',
-                      image: symbolImage(name as SpaceIconName),
-                    })
-                  }
-                >
-                  <Symbol size={20} strokeWidth={1.6} aria-hidden="true" />
-                </button>
-              ))}
-            </div>
+            <SymbolGrid
+              label={label}
+              selected={emoji ? undefined : symbol || imageSymbol(image)}
+              busy={busy}
+              choose={(name) => select({ emoji: '', image: symbolImage(name) })}
+            />
             <div className="icon-picker-emoji-entry">
               <TextField.Root
                 ref={input}
@@ -135,7 +137,7 @@ export function IconPicker({
                     new Intl.Segmenter(undefined, { granularity: 'grapheme' })
                       .segment(event.target.value.trim())
                       [Symbol.iterator]()
-                      .next().value?.segment || ''
+                      .next().value?.segment || '',
                   );
                 }}
               >
@@ -184,7 +186,7 @@ export function IconPicker({
                   if (result) select({ image: result, emoji: '' });
                 } catch (reason) {
                   setError(
-                    String(reason instanceof Error ? reason.message : reason)
+                    String(reason instanceof Error ? reason.message : reason),
                   );
                 } finally {
                   setBusy(false);
@@ -315,5 +317,175 @@ export function IconPicker({
         </div>
       </PanelDialogContent>
     </Dialog.Root>
+  );
+}
+
+// Keep search and category state local to the open dialog.
+const categories = Object.keys(iconGroups) as Array<keyof typeof iconGroups>;
+const aliases: Partial<Record<SpaceIconName, string>> = {
+  'text-file': 'document pdf word notes',
+  documents: 'files copy',
+  spreadsheet: 'excel csv table',
+  'zip-file': 'compressed archive',
+  'image-file': 'picture photo jpg png',
+  'music-file': 'mp3 song',
+  'video-file': 'movie mp4',
+  'audio-file': 'sound wav',
+  'code-file': 'programming script',
+  'shared-folder': 'team people',
+  'locked-folder': 'private',
+  'download-folder': 'downloads',
+  'project-folder': 'work kanban',
+  'folder-tree': 'directory hierarchy',
+  'archive-folder': 'zip compressed',
+  'open-folder': 'directory',
+  folder: 'directory',
+  'favorite-folder': 'heart',
+  music: 'audio song note',
+  camera: 'photography picture',
+  speaker: 'audio sound',
+  podcast: 'audio show',
+  volume: 'audio sound',
+  streaming: 'cast video',
+  cinema: 'movie video',
+  film: 'movies video',
+  play: 'video player youtube',
+  photo: 'picture image',
+  gallery: 'photos images pictures',
+  record: 'vinyl album music cd',
+  headphones: 'music audio sound',
+  waveform: 'audio sound',
+  playlist: 'music songs',
+  microphone: 'mic audio',
+  mixer: 'equalizer audio',
+  tv: 'television screen',
+  presentation: 'slides powerpoint',
+};
+const searchable = categories.flatMap((group) =>
+  (Object.keys(iconGroups[group]) as SpaceIconName[]).map((name) => ({
+    name,
+    text: [
+      name.replace(/-/g, ' '),
+      aliases[name],
+      group.toLowerCase(),
+      group === 'Media' ? 'multimedia' : '',
+    ].join(' '),
+  })),
+);
+function SymbolGrid({
+  label,
+  selected,
+  busy,
+  choose,
+}: {
+  label: string;
+  selected?: SpaceIconName;
+  busy: boolean;
+  choose: (name: SpaceIconName) => void;
+}) {
+  const [category, setCategory] = useState(
+    () =>
+      categories.find(
+        (key) => selected && Object.hasOwn(iconGroups[key], selected),
+      ) || 'Basics',
+  );
+  const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  const normalized = query.trim().toLowerCase().replace(/-/g, ' ');
+  const terms = normalized.split(/\s+/);
+  const matches = normalized
+    ? searchable
+        .filter(({ text }) => terms.every((term) => text.includes(term)))
+        .map(({ name }) => name)
+    : (Object.keys(iconGroups[category]) as SpaceIconName[]);
+  return (
+    <>
+      <TextField.Root
+        ref={search}
+        size="2"
+        aria-label="Search icons"
+        placeholder="Search icons"
+        value={query}
+        disabled={busy}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            if (normalized && matches.length) choose(matches[0]);
+          }
+        }}
+      >
+        <TextField.Slot>
+          <Search size={15} />
+        </TextField.Slot>
+        {query && (
+          <TextField.Slot side="right">
+            <button
+              type="button"
+              className="icon-picker-system-emoji"
+              aria-label="Clear icon search"
+              onClick={() => {
+                setQuery('');
+                search.current?.focus();
+              }}
+            >
+              <X size={14} />
+            </button>
+          </TextField.Slot>
+        )}
+      </TextField.Root>
+      {normalized ? (
+        <Text size="1" color="gray" role="status" className="icon-match-count">
+          {matches.length === 1 ? '1 icon' : matches.length + ' icons'} across
+          all categories
+        </Text>
+      ) : (
+        <SegmentedControl.Root
+          size="1"
+          className="icon-categories"
+          aria-label="Icon category"
+          value={category}
+          disabled={busy}
+          onValueChange={(value) =>
+            setCategory(value as keyof typeof iconGroups)
+          }
+        >
+          {categories.map((key) => (
+            <SegmentedControl.Item key={key} value={key}>
+              {key}
+            </SegmentedControl.Item>
+          ))}
+        </SegmentedControl.Root>
+      )}
+      <div
+        className="icon-picker-symbols"
+        key={normalized ? 'search:' + normalized : category}
+        role="group"
+        aria-label="Suggested icons"
+      >
+        {matches.map((name) => {
+          const Icon = iconSymbols[name];
+          const title = name.replace(/-/g, ' ');
+          return (
+            <button
+              type="button"
+              key={name}
+              aria-label={`Use ${title} icon for ${label}`}
+              title={title[0].toUpperCase() + title.slice(1)}
+              aria-pressed={selected === name}
+              disabled={busy}
+              onClick={() => choose(name)}
+            >
+              <Icon size={20} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          );
+        })}
+        {!matches.length && (
+          <Text size="2" color="gray">
+            Try another icon name.
+          </Text>
+        )}
+      </div>
+    </>
   );
 }

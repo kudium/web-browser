@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'crypto';
-import { canPower } from '../browser/devices';
+import { canPower, controlsFor, openableLink } from '../browser/devices';
 import type {
   Phone,
   DeviceState,
@@ -9,9 +9,11 @@ import type {
   DeviceTool,
   DevicePreferences,
 } from '../browser/devices';
-import type { DeviceBridge } from './deviceBridge';
+import { deviceSteps, matchControl } from '../browser/deviceSteps';
+import { CoveredControlError, type DeviceBridge } from './deviceBridge';
 
 type Screen = Awaited<ReturnType<DeviceBridge['tree']>>;
+type Snapshot = { tree: Screen; key: string; still?: Buffer };
 
 // Resolve coordinates locally from the same reviewed screen. The caller
 // cannot pass raw points, shell arguments, or a reference from another app.
@@ -33,6 +35,29 @@ function center(rect: unknown, viewport: Screen['viewport']) {
     throw Error('Choose a control inside the display.');
   return { x, y };
 }
+type Observed = {
+  deviceRef: string;
+  label: string;
+  role: string;
+  at?: [number, number];
+  disabled?: boolean;
+  selected?: boolean;
+  manual?: boolean;
+};
+const manualOnly =
+  'Nothing was pressed. This control can move money or sign in. Ask the user to press it directly on the phone.';
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
 type Actor = { id: string; name: string; external: boolean };
 const unavailable =
   'Open Devices in Panels and enable access in Preferences → Devices.';
@@ -110,24 +135,85 @@ export class DeviceManager {
   private busy = false;
   private preview?: AbortController;
   private queue: Promise<unknown> = Promise.resolve();
-  private snapshot?: {
-    tree: Awaited<ReturnType<DeviceBridge['tree']>>;
-    key: string;
-  };
+  private snapshot?: Snapshot;
+  private scanned = 0;
+  // Live video proves the phone is attached, so a full device scan can wait.
+  private get recentScan() {
+    return !!this.bridge.still?.() && performance.now() - this.scanned < 60000;
+  }
   private misses = 0;
   private monitor?: ReturnType<typeof setTimeout>;
+  // Consecutive scans that failed or did not list an open device.
+  private missing = 0;
+  private looking = false;
+  private actorDone?: ReturnType<typeof setTimeout>;
+  private videoRest?: ReturnType<typeof setTimeout>;
 
+  // One record of AI work drives the panel aurora and the active sessions
+  // list. It outlasts the short gaps while an assistant plans its next step.
+  private begin(who: string) {
+    clearTimeout(this.actorDone);
+    if (this.state.activity?.who === who) return;
+    this.state.activity = { who, device: this.state.connected?.name };
+    this.notify();
+  }
+  private finishSoon() {
+    clearTimeout(this.actorDone);
+    this.actorDone = setTimeout(() => {
+      this.state.activity = undefined;
+      this.restVideo();
+      this.notify();
+    }, 12000);
+    this.actorDone.unref();
+  }
+  // Brief trips to another app or panel keep the video warm.
+  private restVideo() {
+    clearTimeout(this.videoRest);
+    if (!this.presentation.signal.aborted) return;
+    this.videoRest = setTimeout(() => {
+      if (!this.presentation.signal.aborted || this.state.activity) return;
+      this.bridge.stopVideo?.();
+    }, 15000);
+    this.videoRest.unref();
+  }
+
+  // A locked phone or slow capture also fails previews. Only a device scan
+  // decides that the connection is gone.
+  private missedPreview() {
+    if (++this.misses % 5 === 2) this.monitorConnection(0);
+  }
   // Preview pauses for reviews and still captures. Keep checking the bound
   // phone independently so an unplug revokes even an outstanding approval.
-  private monitorConnection() {
+  private monitorConnection(delay = 10000) {
     const connected = this.state.connected;
     if (!connected) return;
     clearTimeout(this.monitor);
     this.monitor = setTimeout(async () => {
+      if (this.looking) return;
+      if (this.recentScan) {
+        this.missing = 0;
+        return this.monitorConnection();
+      }
       const signal = this.stop.signal;
+      let next = 10000;
+      this.looking = true;
       try {
         const phones = await this.bridge.list(signal);
-        if (!signal.aborted) {
+        this.scanned = performance.now();
+        const open = [connected, ...this.background.values()].map((s) =>
+          'phone' in s ? s.phone.id : s.id,
+        );
+        // Device tools can miss a phone for one scan. Look again before
+        // ending a session that is still attached.
+        if (
+          !signal.aborted &&
+          !this.missing &&
+          open.some((key) => !phones.some((p) => p.id === key && !p.stopped))
+        ) {
+          this.missing = 1;
+          next = 1500;
+        } else if (!signal.aborted) {
+          this.missing = 0;
           this.prune(phones);
           const changed = !isDeepStrictEqual(phones, this.state.phones);
           this.state.phones = phones;
@@ -142,10 +228,15 @@ export class DeviceManager {
           }
         }
       } catch {
-        if (!signal.aborted) this.disconnect();
+        if (!signal.aborted) {
+          next = 3000;
+          if (++this.missing >= 3) this.disconnect();
+        }
+      } finally {
+        this.looking = false;
       }
-      if (this.state.connected?.id === connected.id) this.monitorConnection();
-    }, 10000);
+      if (this.state.connected) this.monitorConnection(next);
+    }, delay);
     this.monitor.unref();
   }
 
@@ -182,6 +273,8 @@ export class DeviceManager {
     this.actor = undefined;
     this.state.controller = undefined;
     this.state.acting = false;
+    this.state.activity = undefined;
+    clearTimeout(this.actorDone);
     this.state.paused = paused;
     this.answer?.(false);
     this.state.pending = undefined;
@@ -198,12 +291,22 @@ export class DeviceManager {
     ];
     this.background.clear();
     this.bridge.forgetTargets?.();
-    this.misses = 0;
+    this.misses = this.missing = 0;
     const done = this.serialize(async () => {
       await Promise.all(bridges.map((b) => b.close()));
     });
     this.notify();
     return done;
+  }
+  /** Same as Take over: ends AI work and pauses new requests until Resume. */
+  stopAI() {
+    if (!this.state.activity) return;
+    this.cancel(true);
+    this.restVideo();
+    this.notify();
+  }
+  get window() {
+    return this.owner;
   }
   hide(id: number) {
     if (this.owner === id) {
@@ -216,20 +319,28 @@ export class DeviceManager {
     this.disconnect();
   }
   read(id: number): DeviceState {
+    // Every window lists the work, so any of them can open its panel.
+    const activity = this.state.activity && {
+      ...this.state.activity,
+      waiting: !!this.state.pending,
+    };
     if (this.owner !== id)
       return {
         prefs: this.state.prefs,
         phones: [],
+        activity,
         error: this.owner ? 'Devices is open in another window.' : undefined,
       };
     return {
       ...this.state,
+      activity,
       background: Array.from(this.background.values(), (s) => s.phone),
     };
   }
   private async scan(signal: AbortSignal) {
     const phones = await this.bridge.list(signal);
     signal.throwIfAborted();
+    this.scanned = performance.now();
     this.prune(phones);
     if (
       this.state.connected &&
@@ -278,15 +389,16 @@ export class DeviceManager {
       }
       if (this.owner === id && this.presentation.signal.aborted)
         this.presentation = new AbortController();
+      clearTimeout(this.videoRest);
     } else if (r.action === 'suspend') {
-      // A retained panel still owns its connections, but cannot supervise AI.
+      // Another app, Space or panel is in front. The panel stops drawing and
+      // accepts no input or approvals, but keeps its connections. AI continues
+      // only where the user chose Always allow. Other requests wait for review.
       if (this.owner === id && !this.presentation.signal.aborted) {
         this.presentation.abort();
         this.preview?.abort();
         this.endTouch();
-        if (this.busy || this.actor || this.state.pending)
-          this.cancel(!!this.state.paused);
-        this.bridge.stopVideo?.();
+        this.restVideo();
         for (const session of this.background.values())
           session.bridge.stopVideo?.();
         this.notify();
@@ -336,7 +448,10 @@ export class DeviceManager {
       if (r.action === 'session-frame') {
         const session = this.background.get(r.id);
         if (!session || this.state.pending) return this.read(id);
-        const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
+        const signal = AbortSignal.any([
+          this.stop.signal,
+          this.presentation.signal,
+        ]);
         const frame = await session.bridge.videoFrame?.(signal);
         this.check(id, signal);
         if (this.background.get(r.id) !== session || this.state.pending)
@@ -373,13 +488,16 @@ export class DeviceManager {
         // capture. Explicit screenshots and AI approval frames stay serialized.
         if (frame && (this.state.pending || this.preview)) return this.read(id);
         // Live video has its own transport. Keep it moving while XCTest
-        // dispatches a gesture, without ever serving it to an AI capture.
+        // dispatches a gesture. AI captures peek at it without consuming it.
         if (
           frame &&
           (this.state.connected?.platform === 'ios' ||
             this.state.connected?.kind === 'emulator')
         ) {
-          const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
+          const signal = AbortSignal.any([
+            this.stop.signal,
+            this.presentation.signal,
+          ]);
           const next = this.bridge.videoFrame?.(signal, r.usbVideo);
           if (next) {
             const image = await next.catch((error) => {
@@ -420,7 +538,7 @@ export class DeviceManager {
             return { ...this.read(id), frame: bytes };
           } catch (error) {
             if (signal.aborted || this.busy) return this.read(id);
-            if (++this.misses >= 2) void this.closeFocused();
+            this.missedPreview();
             throw error;
           } finally {
             if (this.preview === preview) this.preview = undefined;
@@ -566,8 +684,7 @@ export class DeviceManager {
               return data;
             } catch (error) {
               if (preview?.signal.aborted) return;
-              if (!signal.aborted && ++this.misses >= 2)
-                void this.closeFocused();
+              if (!signal.aborted) this.missedPreview();
               throw error;
             }
           }
@@ -639,6 +756,15 @@ export class DeviceManager {
               this.check(id, signal);
               await this.bridge.run(['open', 'com.apple.springboard'], signal);
             }
+          } else if (
+            r.action === 'control' &&
+            controlsFor(this.state.connected).includes(r.control)
+          )
+            await this.bridge.run(['control', r.control], signal);
+          else if (r.action === 'open-link') {
+            if (!openableLink(r.url))
+              throw Error('Enter a full link, such as https://… or myapp://…');
+            await this.bridge.run(['open-link', r.url], signal);
           } else throw Error('Unsupported phone control.');
         }).finally(() => {
           if (preview && this.preview === preview) this.preview = undefined;
@@ -681,8 +807,148 @@ export class DeviceManager {
     this.state.pending = undefined;
     this.notify();
     if (!allowed)
-      throw Error('Device request declined or expired. Wait for the user.');
+      throw Error(
+        'Device request declined or expired. Reviews appear in Devices (kudium://devices). Wait for the user.',
+      );
     return remember;
+  }
+  // Each step uses the ordinary tool path, with the same permission, review,
+  // sensitive screen and hit checks. Grouping only removes round trips.
+  private async sequence(
+    id: number,
+    actor: Actor,
+    args: Record<string, unknown>,
+    abort: AbortSignal,
+  ) {
+    const steps = deviceSteps(args.deviceSteps);
+    const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
+    const quiet = () => {
+      const { prefs } = this.state;
+      return (
+        (actor.external ? prefs.external : prefs.internal) === 'allow' &&
+        prefs.inspect === 'allow'
+      );
+    };
+    let controls: Observed[] | undefined;
+    const run = async (
+      name: DeviceTool,
+      extra: Record<string, unknown> = {},
+    ) => {
+      controls = undefined;
+      const result = (await this.tool(
+        id,
+        actor,
+        name,
+        { deviceId: args.deviceId, ...extra },
+        signal,
+      )) as { controls?: Observed[]; observation?: { controls: Observed[] } };
+      controls = result.observation?.controls ?? result.controls;
+    };
+    const locate = async (
+      target: { label: string; role?: string; index?: number },
+      wait: number,
+    ) => {
+      const end = performance.now() + wait;
+      for (;;) {
+        if (!controls) await run('device_snapshot');
+        const found = matchControl(controls ?? [], target);
+        // Repeated reads would each ask the user when review is on.
+        if (found || !quiet() || performance.now() >= end) return found;
+        await pause(250, signal);
+        controls = undefined;
+      }
+    };
+    let completed = 0;
+    try {
+      for (const step of steps) {
+        if (step.action === 'back')
+          for (let i = 0; ; i++)
+            try {
+              await run('device_back');
+              break;
+            } catch (error) {
+              // Refused before any touch, as for taps below.
+              if (i >= 4 || !quiet() || !(error instanceof CoveredControlError))
+                throw error;
+              await pause(1500, signal);
+            }
+        else if (step.action === 'home') await run('device_home');
+        else if (step.action === 'open')
+          await run('device_open_app', { deviceApp: step.app });
+        else if (step.action === 'scroll')
+          await run('device_scroll', { deviceDirection: step.direction });
+        else if ('label' in step) {
+          let found = await locate(
+            step,
+            step.action === 'wait' ? 10000 : step.action === 'find' ? 0 : 2500,
+          );
+          for (let i = 0; !found && step.action === 'find' && i < 10; i++) {
+            const before = controls?.map((c) => [c.label, c.at]);
+            await run('device_scroll', {
+              deviceDirection: step.direction ?? 'down',
+            });
+            found = await locate(step, 0);
+            if (
+              isDeepStrictEqual(
+                before,
+                controls?.map((c) => [c.label, c.at]),
+              )
+            )
+              break;
+          }
+          if (!found) throw Error(`“${step.label}” is not on this screen.`);
+          const name =
+            step.action === 'tap'
+              ? 'device_tap'
+              : step.action === 'long_press'
+                ? 'device_long_press'
+                : step.action === 'type'
+                  ? 'device_type'
+                  : undefined;
+          for (let i = 0; !!name; i++)
+            try {
+              await run(name, {
+                deviceRef: found.deviceRef,
+                ...(step.action === 'type' && { text: step.text }),
+              });
+              break;
+            } catch (error) {
+              // A banner often covers a bar for a few seconds. The phone
+              // refused before touching anything, so trying again is safe.
+              if (i >= 4 || !quiet() || !(error instanceof CoveredControlError))
+                throw error;
+              await pause(1500, signal);
+              const again = await locate(step, 0);
+              if (!again) throw error;
+              found = again;
+            }
+        }
+        completed++;
+      }
+      return {
+        completed: true,
+        completedSteps: completed,
+        ...(controls && { observation: { controls } }),
+      };
+    } catch (error) {
+      if (error instanceof DevicePausedError) throw error;
+      signal.throwIfAborted();
+      const reason = error instanceof Error ? error.message : 'Step failed.';
+      // Show where the run stopped, unless reading it needs another review.
+      if (!controls && quiet())
+        await run('device_snapshot').catch((next: unknown) => {
+          if (next instanceof DevicePausedError) throw next;
+        });
+      return {
+        completed: false,
+        completedSteps: completed,
+        failedStep: completed + 1,
+        error: reason,
+        guidance:
+          'Earlier steps are done. Do not repeat them. Check the screen before continuing.',
+        ...(controls && { observation: { controls } }),
+      };
+    }
   }
   async tool(
     id: number,
@@ -690,13 +956,13 @@ export class DeviceManager {
     name: DeviceTool,
     args: Record<string, unknown>,
     abort: AbortSignal,
-  ) {
+  ): Promise<Record<string, unknown>> {
+    if (name === 'device_run') return this.sequence(id, actor, args, abort);
     const signal = AbortSignal.any([
       abort,
       this.stop.signal,
       AbortSignal.timeout(150000),
     ]);
-    if (this.presentation.signal.aborted) throw Error(unavailable);
     this.check(id, signal);
     const { prefs, connected } = this.state;
     // Automatic access requires explicit consent for both the requester
@@ -730,6 +996,15 @@ export class DeviceManager {
       : 'Kudium AI';
     this.busy = true;
     this.preview?.abort();
+    this.begin(who);
+    // The hidden panel no longer asks for video, which keeps AI reads fast.
+    if (
+      this.presentation.signal.aborted &&
+      connected?.platform === 'ios' &&
+      connected.kind === 'device' &&
+      !this.bridge.still?.()
+    )
+      void this.bridge.videoFrame?.(signal)?.catch(() => {});
     try {
       return await this.serialize(async () => {
         const check = () => this.check(id, signal);
@@ -772,13 +1047,53 @@ export class DeviceManager {
           if (save && scope) this.appGrants.add(scope);
           return true;
         };
+        const same = (a: Buffer, b: Buffer) =>
+          this.bridge.sameStill?.(a, b) ?? a.equals(b);
+        // Pair a tree with a frame only if nothing moved while reading it.
+        let still: Buffer | undefined;
+        const readTree = async (scope: AbortSignal) => {
+          const before = this.bridge.still?.();
+          const result = await this.bridge.tree(scope);
+          const after = this.bridge.still?.();
+          still = before && after && same(before, after) ? after : undefined;
+          return result;
+        };
         const observe = async (observed: Screen, review: boolean) => {
           const key = randomUUID();
-          const controls = observed.controls.map(({ ref, label, role }) => ({
-            deviceRef: key + ref,
-            label,
-            role,
-          }));
+          const { viewport } = observed;
+          const controls = observed.controls.map(
+            ({
+              ref,
+              label,
+              role,
+              rect,
+              disabled,
+              selected,
+              manual,
+            }): Observed => {
+              const r = rect as Partial<
+                Record<'x' | 'y' | 'width' | 'height', number>
+              >;
+              // Percent of the screen, so equal labels can be told apart.
+              const at =
+                viewport &&
+                [
+                  ((r?.x ?? NaN) + (r?.width ?? NaN) / 2) / viewport.width,
+                  ((r?.y ?? NaN) + (r?.height ?? NaN) / 2) / viewport.height,
+                ].map((n) => Math.round(n * 100));
+              return {
+                deviceRef: key + ref,
+                label,
+                role,
+                ...(at?.every(Number.isFinite) && {
+                  at: at as [number, number],
+                }),
+                ...(disabled && { disabled }),
+                ...(selected && { selected }),
+                ...(manual && { manual }),
+              };
+            },
+          );
           if (review)
             await ask(
               'Share controls from ' +
@@ -791,14 +1106,17 @@ export class DeviceManager {
               observed.app,
             );
           check();
-          this.snapshot = { tree: observed, key };
+          this.snapshot = { tree: observed, key, still };
           this.actor = actor.id;
           this.state.controller = who;
           return { controls };
         };
         if (name === 'list_devices') {
           await ask('Share available device names, types and platforms?');
-          const phones = await this.scan(signal);
+          const phones =
+            connected && this.recentScan
+              ? this.state.phones
+              : await this.scan(signal);
           check();
           return {
             devices: phones
@@ -835,9 +1153,17 @@ export class DeviceManager {
             );
           const tree = async () => {
             check();
-            const result = await this.bridge.tree(signal);
+            const result = await readTree(signal);
             check();
             return result;
+          };
+          // Matching live pixels since the last read mean the same screen.
+          // Taps still pass the phone's own hit test.
+          const unchanged = (seen?: Snapshot) => {
+            const now = seen?.still && this.bridge.still?.();
+            return now && seen?.still && same(seen.still, now)
+              ? seen.tree
+              : undefined;
           };
           const verify = async (previous: Awaited<ReturnType<typeof tree>>) => {
             if (!isDeepStrictEqual(await tree(), previous))
@@ -849,7 +1175,7 @@ export class DeviceManager {
               : connected.name;
           if (name === 'device_snapshot') return observe(await tree(), true);
           if (name === 'device_screenshot') {
-            await tree();
+            if (!unchanged(this.snapshot)) await tree();
             const data = await this.bridge.frame(signal);
             await ask('Share this image of ' + device + '?', data);
             this.actor = actor.id;
@@ -870,9 +1196,15 @@ export class DeviceManager {
             command = ['open', app];
             detail = 'Open ' + app;
             await ask(detail + ' on ' + device + '?');
+          } else if (name === 'device_home') {
+            // Leaving needs no screen content, so it also works as the way
+            // out of a screen that must stay private.
+            command = ['home'];
+            detail = 'Go to the Home Screen';
+            await ask(detail + ' on ' + device + '?');
           } else {
-            const observed = await tree();
-            if (name === 'device_back' && connected.platform === 'android') {
+            const observed = unchanged(last) ?? (await tree());
+            if (name === 'device_back') {
               command = ['back'];
               detail = 'Go back';
             } else if (
@@ -887,6 +1219,9 @@ export class DeviceManager {
               );
               if (!target || !last || !isDeepStrictEqual(observed, last.tree))
                 throw Error('Request a fresh device_snapshot first.');
+              if (target.disabled)
+                throw Error('That control is disabled on the phone.');
+              if (target.manual) throw Error(manualOnly);
               const label = target.role + ' ' + target.label;
               if (name === 'device_tap') {
                 command = ['press', target.ref];
@@ -904,6 +1239,7 @@ export class DeviceManager {
                   );
                 const a = center(target.rect, observed.viewport),
                   b = center(end.rect, observed.viewport);
+                if (end.manual) throw Error(manualOnly);
                 if (a.x === b.x && a.y === b.y)
                   throw Error('Choose two different points.');
                 command =
@@ -963,6 +1299,11 @@ export class DeviceManager {
           this.notify();
           await this.bridge.run(command, signal);
           check();
+          // Home leaves the app as the automation target. Follow the screen.
+          if (name === 'device_home' && connected.platform === 'ios') {
+            await this.bridge.run(['open', 'com.apple.springboard'], signal);
+            check();
+          }
         }
         this.actor = actor.id;
         this.state.controller = who;
@@ -970,9 +1311,19 @@ export class DeviceManager {
         // A failed read cannot turn a completed mutation into a retry.
         if (automatic && prefs.inspect === 'allow') {
           try {
-            const result = await this.bridge.tree(
-              AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-            );
+            const scope = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+            const opening = name === 'device_open_app';
+            await this.bridge.settle?.(scope, opening);
+            let result = await readTree(scope);
+            // Too early: the app has not drawn its controls yet.
+            if (
+              opening &&
+              this.bridge.settle &&
+              (result.app !== args.deviceApp || !result.controls.length)
+            ) {
+              await this.bridge.settle(scope);
+              result = await readTree(scope);
+            }
             check();
             return {
               completed: true,
@@ -996,6 +1347,7 @@ export class DeviceManager {
     } finally {
       this.state.acting = false;
       this.busy = false;
+      if (this.state.activity) this.finishSoon();
       this.notify();
     }
   }

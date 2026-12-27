@@ -2,16 +2,23 @@ import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { deviceHelperVersion } from '../browser/devices';
+import {
+  screenCapture,
+  screenHeader,
+  screenRoute,
+  screenStream,
+} from './iphoneScreen';
 
 // USB mirroring can register a second XCUIScreen. On a portrait iPhone
 // the full-screen dimensions are available without enumerating AX windows.
-// Only defer the display choice for a captured, single UIKit screen.
+// Without a cable it is the only screen. Only defer the display choice when
+// UIKit has a single screen. Dispatch proves that screen again.
 const geometry = `
   @MainActor
   func kudiumPhoneContext(_ app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS) && !targetEnvironment(simulator)
     guard requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .phone,
-          XCUIScreen.screens.count == 2 else { return nil }
+          (1...2).contains(XCUIScreen.screens.count) else { return nil }
     let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
     guard orientation == RunnerInterfaceOrientation.portrait else { return nil }
     let size = UIScreen.main.bounds.size
@@ -21,7 +28,7 @@ const geometry = `
                                   panelNativeSize: size, orientation: orientation)
     return SynthesizedCoordinateContext(
       validating: surface,
-      windowSource: UIScreen.screens.count == 1 && UIScreen.main.isCaptured
+      windowSource: XCUIScreen.screens.count == 1 || (UIScreen.screens.count == 1 && UIScreen.main.isCaptured)
         ? .deferred : .resolved(app.windows.firstMatch, fillsSoleScreen: false),
       accessibilityHealth: mainOwned.accessibilityHealth
     )
@@ -31,12 +38,29 @@ const geometry = `
   }
 `;
 
+// Without a sole screen size every read and tap re-enumerates AX windows,
+// each a full hierarchy snapshot. UIKit still knows the one physical panel.
+const panelSize = `
+#if os(iOS) && !targetEnvironment(simulator)
+    if requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .phone,
+       XCUIScreen.screens.count == 2, UIScreen.screens.count == 1, UIScreen.main.isCaptured {
+      let panel = UIScreen.main.bounds.size
+      if panel.width > 0, panel.height > 0 {
+        let size = CGSize(width: min(panel.width, panel.height), height: max(panel.width, panel.height))
+        mainOwned.soleDisplayPortraitSize = size
+        return size
+      }
+    }
+#endif
+`;
+
 // A USB capture can appear as a second XCTest display while UIKit has
 // only one physical screen. Recheck both and the foreground app at send.
 const mainDisplay = `
 #if TARGET_OS_IOS && !TARGET_OS_SIMULATOR
   if (resolvedWindow == nil && interfaceOrientation == UIInterfaceOrientationPortrait &&
       ([recordName isEqualToString:@"agent-device-gesture-plan"] ||
+       [recordName isEqualToString:@"agent-device-tap"] ||
        [recordName isEqualToString:@"agent-device-controlled-scroll"] ||
        [recordName isEqualToString:@"agent-device-swipe"]) &&
       UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
@@ -67,7 +91,7 @@ function gestureSource(source: string) {
     resolve,
     mainDisplay + '  if (!displayID) {\n' + resolve,
   );
-  return substitute(result, end, end + '\n  }');
+  return substitute(result, end, end + '\n  }') + screenCapture;
 }
 
 // The daemon already owns a persistent runner connection. A timed pan or
@@ -138,8 +162,40 @@ const files = [
     'ccaa754f75ef0a16daae70653ae0649fa91e174f4a761f64fc852735faacbef8',
   ],
   [
+    dir + '/RunnerTests+Interaction.swift',
+    'aee96c02539bb3672245c3d0439bb6741daf50b72acbeaf89e60d089ff5a8c84',
+  ],
+  [
+    dir + '/RunnerTests+TextInputProbe.swift',
+    'a32877ba6a8780e168dd4e2c6189a1da5373562d0c2fbdfe1da1bce50b2b5192',
+  ],
+  [
     'dist/src/interactor.js',
     '89c0a4145b189b8a75c57d114eb25ffb89d6e1aa831e34472cad1c09a4a4ce0b',
+  ],
+  [
+    dir + '/RunnerTests+Navigation.swift',
+    '1e372a5efe2d3a940a859a211e3c2740e1530e9a3bf1f10c1b31369b8ff4e6cc',
+  ],
+  [
+    dir + '/RunnerTests+Transport.swift',
+    '8508ffa8ca55856b64b050ba28c91da42ec6083b178c47d554f08af8aa450168',
+  ],
+  [
+    dir + '/RunnerSynthesizedGesture.h',
+    'a4026cb1ada65a2fefbcd9932aa9ab711c5ba81e93676698800286761e51a69b',
+  ],
+  [
+    'dist/src/runner-startup-transport.js',
+    '5724a3caa3507435d5fe68bd528f3e4b02462930d08f0f821aa7cf15f78c82fc',
+  ],
+  [
+    dir + '/RunnerTests+CommandDispatch.swift',
+    '0db7a8203c8efac9ece1cb5e03abebdca4b5516a7f0b9f24a88bc0e94aaa780c',
+  ],
+  [
+    'dist/src/physical-device-control.js',
+    'c2569ad434490cf6b919a129609d8320164197a5076576e0bc9db83aab833afb',
   ],
 ];
 const hash = (data: string) => createHash('sha256').update(data).digest('hex');
@@ -162,6 +218,8 @@ export function phoneRunnerSources(
     'guard let context = try synthesizedCoordinateContext(app: app) else {\n      return .refused(.notDispatched(message: "';
   const scroll =
     'let scrollContext = try synthesizedCoordinateContext(app: activeApp)';
+  const longPress =
+    'let context = try synthesizedCoordinateContext(app: activeApp)\n      switch try performSynthesizedGesture({\n        try synthesizedLongPressAt(';
   let swift = substitute(interaction, viewport, geometry + viewport);
   swift = substitute(
     swift,
@@ -169,6 +227,8 @@ export function phoneRunnerSources(
     '    if includesKeyboard, let phone = kudiumPhoneContext(app) { return phone.geometry.windowOnScreen.rect }\n' +
       lookup,
   );
+  const measure = '    let screen = RunnerSoleScreenSize()';
+  swift = substitute(swift, measure, panelSize + measure);
   const samples =
     '    let pointerSamples: [[[String: NSNumber]]] = plan.pointers.map';
   swift = substitute(swift, samples, validateViewport + samples);
@@ -179,12 +239,267 @@ export function phoneRunnerSources(
       plan,
       plan.replace('try ', 'try kudiumPhoneContext(app) ?? '),
     ),
-    substitute(
+    [scroll, longPress].reduce(
+      (source, marker) =>
+        substitute(
+          source,
+          marker,
+          marker.replace('try ', 'try kudiumPhoneContext(activeApp) ?? '),
+        ),
       commands,
-      scroll,
-      scroll.replace('try ', 'try kudiumPhoneContext(activeApp) ?? '),
     ),
   ];
+}
+
+// The tap safety check gives up when it cannot name a sole screen, so USB
+// video blocked every referenced tap. A verified portrait iPhone is full
+// screen. Continue to the real hit test, which still refuses covered controls.
+export function tapCheckSource(source: string) {
+  const unmeasured = 'if let read = Self.unmeasuredTouchReceiverRead(';
+  return substitute(
+    source,
+    unmeasured,
+    unmeasured.replace('if ', 'if kudiumPhoneContext(app) == nil, '),
+  );
+}
+
+// Before each tap the runner measures the window and queries four field types,
+// each with its own hierarchy snapshot. One snapshot proves that no field is
+// near the point. A field, or any doubt, keeps the original careful lookup.
+export function textProbeSource(source: string) {
+  const probe =
+    '  func coordinateTapTextInputAt(app: XCUIApplication, x: Double, y: Double) throws -> XCUIElement? {\n';
+  return substitute(
+    source,
+    probe,
+    probe +
+      `#if os(iOS) && !targetEnvironment(simulator)
+    let noFields = try runOnMainActor({
+      guard self.kudiumPhoneContext(app) != nil, let root = try? app.snapshot(),
+            root.frame.origin == .zero, !root.children.isEmpty else { return false }
+      let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+      var rest: [XCUIElementSnapshot] = [root]
+      while let node = rest.popLast() {
+        if types.contains(node.elementType),
+           node.frame.insetBy(dx: -12, dy: -12).contains(CGPoint(x: x, y: y)) { return false }
+        rest.append(contentsOf: node.children)
+      }
+      return true
+    }).get()
+    if noFields { return nil }
+#endif
+`,
+  );
+}
+
+// Back presses at a point too. Use the same captured-phone geometry as taps,
+// or the press goes to the USB capture display and nothing happens.
+export function backSource(source: string) {
+  const measure = 'resolved = try synthesizedCoordinateContext(app: app)';
+  const press =
+    '    guard case .performed = try performSynthesizedTapGesture(app: app, x: frame.midX, y: frame.midY, context: context)';
+  const slow =
+    '    let started = currentUptimeMs()\n    let lookup = stillNavigationBarBackButton(';
+  const owner = '  @MainActor\n  private func pressNavigationBarBackButton(';
+  return [
+    [measure, measure.replace('try ', 'try kudiumPhoneContext(app) ?? ')],
+    [press, backCover + press],
+    [slow, quickBack + slow],
+    [owner, backRead + owner],
+  ].reduce(
+    (result, [marker, replacement]) => substitute(result, marker, replacement),
+    source,
+  );
+}
+
+// The helper finds the button, its bars and the result with a dozen queries,
+// each a full hierarchy snapshot. One snapshot holds all of them.
+const backRead = `
+  @MainActor
+  private func kudiumBackBar(
+    _ app: XCUIApplication, windowHeight: CGFloat
+  ) -> NavigationBarBackRead<(labels: [String], state: NavigationBarBackState)> {
+    heldNavigationBarRead(.lookup) {
+      guard let root = try? app.snapshot(), root.frame.origin == .zero, !root.children.isEmpty else { return nil }
+      var labels: [String] = []
+      var frames: [CGRect] = []
+      var bars: [NavigationBarSnapshot] = []
+      var rest: [XCUIElementSnapshot] = [root]
+      while let node = rest.popLast() {
+        if node.elementType == .button, node.identifier == Self.navigationBarBackButtonIdentifier {
+          labels.append(node.label)
+          frames.append(node.frame)
+        } else if node.elementType == .navigationBar {
+          bars.append(NavigationBarSnapshot(
+            frame: node.frame, title: node.identifier.isEmpty ? node.label : node.identifier))
+        }
+        rest.append(contentsOf: node.children.reversed())
+      }
+      let held = Self.backButtonCandidates(frames, barFrames: bars.map(\\.frame), windowHeight: windowHeight)
+      let state = NavigationBarBackState(
+        barCount: 0, backButtonLabels: held.map { labels[$0] }, backButtonFrames: held.map { frames[$0] })
+      return (labels, Self.addingBars(bars, to: state))
+    }
+  }
+
+`;
+
+// Press only a single button that the phone itself says would receive the
+// touch. Any doubt continues to the original lookup, which can also refuse.
+const quickBack = `
+    #if !targetEnvironment(simulator)
+    if kudiumPhoneContext(app) != nil {
+      let height = context.geometry.windowOnScreen.rect.height
+      let began = currentUptimeMs()
+      if case .read(let read) = kudiumBackBar(app, windowHeight: height),
+         read.state.canShowAPop, read.state.backButtonFrames.count == 1,
+         let button = read.state.backButtonFrames.first, button.width > 0, button.height > 0,
+         let chain = RunnerAXSnapshotBridge.touchReceiverChain(
+           at: CGPoint(x: button.midX, y: button.midY), targetFrame: button),
+         chain.compactMap(TouchReceiverElementPayload.init).contains(where: {
+           button.insetBy(dx: -8, dy: -8).contains(
+             CGPoint(x: $0.rect.x + $0.rect.width / 2, y: $0.rect.y + $0.rect.height / 2))
+         }) {
+        trace.found = "yes"
+        trace.lookupMs = currentUptimeMs() - began
+        guard case .performed = try performSynthesizedTapGesture(
+          app: app, x: button.midX, y: button.midY, context: context) else { return nil }
+        trace.pressed = true
+        let pressed = currentUptimeMs()
+        while true {
+          let last = currentUptimeMs() >= pressed + Self.navigationBarBackReadBudgetMs
+          switch kudiumBackBar(app, windowHeight: height) {
+          case .hung:
+            trace.confirmed = "hung"
+            return .unconfirmed(Self.navigationBarBackHungConfirmation)
+          case .read(let after)
+            where !Self.backButtonLabels(after.labels, canHold: read.state.backButtonLabels)
+              || Self.navigationBarBackPopped(from: read.state, to: after.state):
+            trace.confirmed = "yes"
+            trace.confirmMs = currentUptimeMs() - pressed
+            return .performed
+          case .read, .unreadable: break
+          }
+          if last {
+            trace.confirmed = "no"
+            return .unconfirmed(Self.navigationBarBackUnverified)
+          }
+          sleepFor(Self.navigationBarBackReadInterval)
+        }
+      }
+    }
+    #endif
+`;
+
+// Opening an app runs two devicectl commands, each most of a second. A
+// connected runner can bring the app forward itself, in one request.
+const launchPrelude = `
+async function kudiumLive(device) {
+  if (device.kind !== "device") return false;
+  const { a: session } = await import("./runner-lifecycle.js");
+  return session(device.id)?.liveness === "ready";
+}
+`;
+export function launchSource(source: string) {
+  const ready = 'async function ee(t,r){';
+  const launch = 'async function T(e,t,n={}){';
+  // Launch a closed app the usual way, which also keeps the original error for
+  // an app that is not installed. Check the phone first if it did not answer.
+  const quick =
+    'if(n.runRunnerCommand&&!n.payloadUrl&&!n.launchArgs?.length&&await kudiumLive(e)){' +
+    'try{await n.runRunnerCommand(e,{command:`activate`,appBundleId:t},n.runnerOptions??{});return}' +
+    'catch(r){if(n.runnerOptions?.signal?.aborted)throw r;' +
+    'if(!String(r?.message).includes(`kudium app closed`))await kudiumReady(e)}}';
+  return (
+    substitute(
+      substitute(
+        source,
+        ready,
+        'async function ee(t,r){if(await kudiumLive(t))return;return kudiumReady(t,r)}async function kudiumReady(t,r){',
+      ),
+      launch,
+      launch + quick,
+    ) + launchPrelude
+  );
+}
+
+// The runner skips an app that already claims to be in front, though the app
+// switcher or a system panel may cover it. An explicit open must show the app.
+export function activateSource(source: string) {
+  const end =
+    '        return Response(ok: false, error: ErrorPayload(message: "activate requires appBundleId"))\n      }\n';
+  const prepare =
+    '    if command.command == .snapshot, command.observeOnly == true {\n#if os(iOS)\n';
+  // XCTest blocks for half a minute on an app that is not installed, and it
+  // reports that app as not running. Never let it launch a closed app.
+  const closed = `#if os(iOS) && !targetEnvironment(simulator)
+    if command.command == .activate, let bundleId = command.appBundleId?.trimmedNonEmpty,
+       bundleId != Self.springboardBundleId {
+      let state = sessionApplication(bundleId: bundleId).state
+      if state == .notRunning || state == .unknown {
+        return .response(Response(ok: false, error: ErrorPayload(message: "kudium app closed")))
+      }
+    }
+#endif
+`;
+  return substitute(
+    substitute(source, prepare, closed + prepare),
+    end,
+    end +
+      `#if os(iOS) && !targetEnvironment(simulator)
+      if bundleId != Self.springboardBundleId {
+        if pendingTargetActivation == nil { sessionApplication(bundleId: bundleId).activate() }
+        guard sessionApplication(bundleId: bundleId).state == .runningForeground else {
+          return Response(ok: false, error: .targetAppUnavailable(bundleId: bundleId))
+        }
+      }
+#endif
+`,
+  );
+}
+
+// Taps on a control already ask the phone what would receive them. Without
+// the same question here, Back could open a notification that covers the bar.
+const backCover = `
+    #if !targetEnvironment(simulator)
+    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
+      at: CGPoint(x: frame.midX, y: frame.midY), targetFrame: frame
+    ) {
+      let receivers = chain.compactMap(TouchReceiverElementPayload.init)
+      if !receivers.isEmpty, !receivers.contains(where: {
+        let rect = CGRect(x: $0.rect.x, y: $0.rect.y, width: $0.rect.width, height: $0.rect.height)
+        return frame.insetBy(dx: -8, dy: -8).contains(CGPoint(x: rect.midX, y: rect.midY))
+      }) {
+        return .refused(ErrorPayload(
+          code: RunnerWireErrorCode.backSwipeNotDispatched,
+          message: "back target_covered: another element would receive this press.",
+          hint: nil
+        ))
+      }
+    }
+    #endif
+`;
+
+export function screenSource(source: string) {
+  const body = '    handleRequestBody(body) {';
+  return substitute(source, body, screenRoute + body) + screenStream;
+}
+export function screenHeaderSource(source: string) {
+  const end = 'NS_ASSUME_NONNULL_END';
+  return substitute(source, end, screenHeader + '\n' + end);
+}
+
+// On Wi-Fi the helper asks devicectl for the phone's address every 30 seconds,
+// adding most of a second to a tap. A reply proves the address still works, so
+// keep it while it answers and forget it after any failure.
+export function tunnelSource(source: string) {
+  const reply = 'headers:Ee(a),body:JSON.stringify(o)},s,c);';
+  return substitute(
+    source,
+    reply,
+    reply.slice(0, -1) +
+      '.catch(t=>{O.delete(e.id);throw t});{let t=O.get(e.id);t&&(t.expiresAt=Date.now()+6e5)}',
+  );
 }
 
 // Discovery starts the daemon. Stage its immutable, versioned source before
@@ -200,7 +515,17 @@ async function stage(entry: string) {
     }),
   );
   const sources = phoneRunnerSources(original[0], original[1], original[2]);
-  sources.push(iphoneTransportSource(original[3]));
+  sources.push(
+    tapCheckSource(original[3]),
+    textProbeSource(original[4]),
+    iphoneTransportSource(original[5]),
+    backSource(original[6]),
+    screenSource(original[7]),
+    screenHeaderSource(original[8]),
+    tunnelSource(original[9]),
+    activateSource(original[10]),
+    launchSource(original[11]),
+  );
   const dest = path.join(
     root,
     'iphone-runner-' +
