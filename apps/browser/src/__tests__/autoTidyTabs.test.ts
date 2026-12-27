@@ -25,7 +25,7 @@ const tab = (id: string, url = 'https://example.com'): IApp => ({
   spaceId: 'work',
   sessionId: 'a',
 });
-const base = [tab('one'), tab('two')];
+const base = [tab('one'), tab('two', 'https://elsewhere.test')];
 const added = [tab('new'), ...base];
 const report = jest.fn();
 const jobs = new Map<number, IdleRequestCallback>();
@@ -66,6 +66,10 @@ const mount = () =>
 
 it('stays idle for unchanged membership and only writes on leaving with a mergeable addition', () => {
   const { rerender } = mount();
+  rerender({ tabs: base, group: 'b' });
+  flush();
+  rerender({ tabs: base, group: 'a' });
+  jest.mocked(window.requestIdleCallback).mockClear();
   rerender({ tabs: base.map((t) => ({ ...t, name: 'changed' })), group: 'b' });
   expect(window.requestIdleCallback).not.toHaveBeenCalled();
   rerender({ tabs: base, group: 'a' });
@@ -114,4 +118,35 @@ it('respects space preference, nesting and a stale tab that was already removed'
   flush();
   expect(AppManager.getAll).toHaveBeenCalledTimes(1);
   expect(AppManager.set).not.toHaveBeenCalled();
+});
+
+it('checks existing loose tabs on first exit and respects manually separated tabs', () => {
+  const existing = [
+    ...base,
+    tab('loose'),
+    { ...tab('detached'), parentTabId: null },
+  ];
+  jest.mocked(AppManager.getAll).mockReturnValue(existing);
+  const { rerender } = mount();
+  rerender({ tabs: existing, group: 'a' });
+  rerender({ tabs: existing, group: 'b' });
+  flush();
+  expect(AppManager.set).toHaveBeenCalledWith([
+    ...base,
+    { ...tab('loose'), parentTabId: 'one' },
+    existing[3],
+  ]);
+});
+
+it('rechecks a blank tab when its destination arrives after leaving', () => {
+  const { rerender } = mount();
+  rerender({ tabs: [...base, tab('new', 'about:blank')], group: 'b' });
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  rerender({ tabs: added, group: 'b' });
+  flush();
+  expect(AppManager.set).toHaveBeenCalledWith([
+    { ...added[0], parentTabId: 'one' },
+    ...base,
+  ]);
 });

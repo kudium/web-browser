@@ -120,6 +120,8 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<str
   const sites = new Map<string, TabBranch[]>();
   for (const branch of roots) {
     const { tab } = branch;
+    // A manual move to the main list is an explicit opt-out from automatic nesting.
+    if (added && tab.parentTabId === null && !branch.children.length && !tab.tabPinned && !isGroupHomeTab(tab)) continue;
     // Leave malformed cycles alone.
     if (memberIds.has(tabParentId(tab) || '')) continue;
     let url: URL;

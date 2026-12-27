@@ -132,6 +132,26 @@ module.exports = async ({ main, evaluate, out, url }) => {
     await capture('nesting-disabled');
     report.push({ appearance, width, children: 19, rootTitleWidth: before.label.width });
   }
+  // Browsing another group keeps the selected page. Existing loose tabs must
+  // still get a first tidy pass, even when no tab opened during the visit.
+  const savedPages = [
+    {...tabs[0], folderId:undefined, parentTabId:undefined},
+    {...tabs[1], folderId:undefined, parentTabId:undefined},
+    {...tabs[0], folderId:undefined, id:'mail', sessionName:'Mail', sessionId:'mail', parentTabId:undefined},
+  ];
+  await evaluate(main, `window.electron.browser.preferences('update',{favoritesLayout:'groups',nestedLinkTabs:true})`);
+  await evaluate(main, `localStorage.setItem('user_apps',JSON.stringify(${JSON.stringify(savedPages)}));
+    localStorage.setItem('user_last_app_id','mail');
+    localStorage.setItem('kudiumbrowser-sidebar-width','420');
+    localStorage.setItem('kudiumbrowser-spaces', JSON.stringify([{id:'default',name:'Personal',color:'iris',folders:[],selectedAppId:'mail'}]));undefined`);
+  main.setSize(1100,720);
+  main.reload();
+  await until(`!!document.querySelector(${JSON.stringify(group)})`);
+  await evaluate(main, `document.querySelector(${JSON.stringify(group)}).click();undefined`);
+  await until(`document.querySelector('.group-view-title')?.textContent.includes('Studio references')`);
+  await evaluate(main, `document.querySelector('.sidebar-app[aria-label="Mail"]').click();undefined`);
+  await until(`JSON.parse(localStorage.getItem('user_apps')).find(t=>t.id==='nested-1')?.parentTabId==='nested-0'`);
+  console.log('PASS Auto tidy on Group View exit without selecting a different page');
   fs.writeFileSync(path.join(out, 'nested-layout.json'), JSON.stringify(report, null, 2));
   console.log('PASS nested collection/group/tab hierarchy at 300/240px in light/dark: stable hover/focus, sibling actions, child isolation, collapse, scroll edges and preserved parent metadata. Evidence: ' + out);
 };
