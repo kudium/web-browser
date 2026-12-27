@@ -138,9 +138,9 @@ it('checks existing loose tabs on first exit and respects manually separated tab
   ]);
 });
 
-it('rechecks a blank tab when its destination arrives after leaving', () => {
+it.each(['about:blank', 'https://redirect.example.net'])('rechecks %s when its destination arrives after leaving', (start) => {
   const { rerender } = mount();
-  rerender({ tabs: [...base, tab('new', 'about:blank')], group: 'b' });
+  rerender({ tabs: [...base, tab('new', start)], group: 'b' });
   flush();
   expect(AppManager.set).not.toHaveBeenCalled();
   rerender({ tabs: added, group: 'b' });
@@ -149,4 +149,20 @@ it('rechecks a blank tab when its destination arrives after leaving', () => {
     { ...added[0], parentTabId: 'one' },
     ...base,
   ]);
+});
+
+
+it('nests a newly added sibling subdomain on group exit without rewriting other tabs', () => {
+  const existing = [tab('docs', 'https://docs.example.co.uk'), tab('other', 'https://shop.other.co.uk')];
+  const pages = [...existing, tab('support', 'https://support.example.co.uk/tickets')];
+  const {rerender} = mount();
+  rerender({tabs:existing,group:'a'});
+  rerender({tabs:existing,group:'b'});
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  rerender({tabs:pages,group:'a'});
+  jest.mocked(AppManager.getAll).mockReturnValue(pages);
+  rerender({tabs:pages,group:'b'});
+  flush();
+  expect(AppManager.set).toHaveBeenCalledWith([...existing,{...pages[2],parentTabId:'docs'}]);
 });

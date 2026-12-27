@@ -1,5 +1,12 @@
 export const whatsNew = [
   {
+    version: '1.0.75', date: '2026-12-27', title: 'Tidy tabs across related subdomains',
+    highlights: [
+      ['Group related pages', 'Auto tidy and Tidy tabs now recognize sibling subdomains such as docs.example.com and support.example.com. Separate login profiles, ports and distinct sites on shared hosting stay apart.'],
+      ['Catch redirects', 'Auto tidy rechecks the group you just left when a page finishes navigating to a related address.'],
+    ],
+  },
+  {
     version: '1.0.74', date: '2026-12-27', title: 'Keep groups tidy and restore your windows',
     highlights: [
       ['Organize new tabs', 'When you leave a group, Auto tidy tabs nests new pages from the same site. Turn it off in Space settings to use Tidy tabs manually.'],

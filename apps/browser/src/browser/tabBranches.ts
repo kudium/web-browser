@@ -1,3 +1,4 @@
+import { getDomain } from 'tldts';
 import { groupTabs, isGroupHomeTab, loginProfileKey } from '../utils/groups';
 import type { IApp } from '../types';
 
@@ -118,6 +119,7 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<str
   const roots = tabBranches(members);
   const memberIds = new Set(members.map(tab => tab.id));
   const sites = new Map<string, TabBranch[]>();
+  const domains = new Map<string, string>();
   for (const branch of roots) {
     const { tab } = branch;
     // A manual move to the main list is an explicit opt-out from automatic nesting.
@@ -127,7 +129,15 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<str
     let url: URL;
     try { url = new URL(tab.url); } catch { continue; }
     if (!['https:', 'http:'].includes(url.protocol)) continue;
-    const key = JSON.stringify([loginProfileKey(tab), url.hostname.replace(/^www\./, ''), url.port]);
+    // Use the registrable domain, including private suffixes such as github.io.
+    // Cache only for this pass, so the renderer retains no browsing history here.
+    const host = url.hostname;
+    let domain = domains.get(host);
+    if (!domain) {
+      domain = getDomain(host, { allowPrivateDomains: true }) || host;
+      domains.set(host, domain);
+    }
+    const key = JSON.stringify([loginProfileKey(tab), domain, url.port]);
     const related = sites.get(key) || [];
     related.push(branch);
     sites.set(key, related);

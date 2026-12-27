@@ -104,11 +104,35 @@ it('prefers home and pinned tabs and ignores archived, unrelated and out-of-scop
     { ...tab('different'), spaceId: 'other' },
     { ...tab('profile'), sessionProfileId: 'other' },
     tab('other-group', undefined, 'another'),
-    ...['https://api.example.com', 'https://example.com:8080', 'about:blank', 'bad url', 'file:///test'].map(url => ({ ...tab(url), url })),
+    ...['https://api.other-example.com', 'https://example.com:8080', 'about:blank', 'bad url', 'file:///test'].map(url => ({ ...tab(url), url })),
   ];
   const tabs = [tab('page'), pin, home, ...excluded];
   const next = tidyGroupTabs(tabs, tabs[0]);
   expect(next[0].parentTabId).toBe('home');
   expect(next.slice(1)).toEqual(tabs.slice(1));
   expect(tidyGroupTabs([tabs[0],pin],pin)[0].parentTabId).toBe('pin');
+});
+
+
+it.each([
+  ['example.com', 'api.example.com'],
+  ['help.example.co.uk', 'accounts.eu.example.co.uk'],
+  ['docs.team.github.io', 'app.team.github.io'],
+])('nests related subdomains %s and %s', (first, second) => {
+  const root = { ...tab('root'), url: 'https://' + first };
+  const page = { ...tab('page'), url: 'https://' + second + '/detail' };
+  expect(tidyGroupTabs([root, page], root)[1].parentTabId).toBe(root.id);
+});
+
+it.each([
+  ['foo.co.uk', 'bar.co.uk'],
+  ['one.github.io', 'two.github.io'],
+  ['www.github.io', 'github.io'],
+  ['foo.example.com', 'example.com.other.com'],
+  ['127.0.0.1', '192.168.0.1'],
+  ['localhost:3000', 'localhost:4000'],
+  ['app.example.com:4000', 'api.example.com:3000'],
+])('keeps unrelated hosts or services %s and %s separate', (first, second) => {
+  const tabs = [first,second].map(host => ({ ...tab(host), url:'https://' + host }));
+  expect(tidyGroupTabs(tabs, tabs[0])).toBe(tabs);
 });

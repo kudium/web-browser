@@ -42,7 +42,8 @@ export function useAutoTidyTabs(
       current.current = key ? { key, space: active.id } : undefined;
       if (previous) lastLeft.current = previous;
     }
-    // A new page may finish navigating after the user has already switched.
+    // Keep just the last group eligible for late navigation. A redirect can
+    // replace a real URL as well as about:blank after the first idle pass.
     const visit = lastLeft.current;
     if (
       !visit ||
@@ -75,9 +76,6 @@ export function useAutoTidyTabs(
         const tabs = latest.current.get(visit.key);
         if (!tabs || tabs.length < 2 || tabs.some((tab) => lockedGroup(tab)))
           return;
-        if (lastLeft.current === visit && !tabs.some(tab => tab.url === 'about:blank' || !tab.url)) {
-          lastLeft.current = undefined;
-        }
         const candidates = new Set(
           tabs
             .filter(

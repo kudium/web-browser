@@ -134,9 +134,14 @@ module.exports = async ({ main, evaluate, out, url }) => {
   }
   // Browsing another group keeps the selected page. Existing loose tabs must
   // still get a first tidy pass, even when no tab opened during the visit.
+  const fixturePage = subdomain => {
+    const page = new URL('/home', url);
+    page.hostname = subdomain + '.example.localhost';
+    return page.href;
+  };
   const savedPages = [
-    {...tabs[0], folderId:undefined, parentTabId:undefined},
-    {...tabs[1], folderId:undefined, parentTabId:undefined},
+    {...tabs[0], url:fixturePage('docs'), folderId:undefined, parentTabId:undefined},
+    {...tabs[1], url:fixturePage('support'), folderId:undefined, parentTabId:undefined},
     {...tabs[0], folderId:undefined, id:'mail', sessionName:'Mail', sessionId:'mail', parentTabId:undefined},
   ];
   await evaluate(main, `window.electron.browser.preferences('update',{favoritesLayout:'groups',nestedLinkTabs:true})`);
@@ -151,7 +156,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
   await until(`document.querySelector('.group-view-title')?.textContent.includes('Studio references')`);
   await evaluate(main, `document.querySelector('.sidebar-app[aria-label="Mail"]').click();undefined`);
   await until(`JSON.parse(localStorage.getItem('user_apps')).find(t=>t.id==='nested-1')?.parentTabId==='nested-0'`);
-  console.log('PASS Auto tidy on Group View exit without selecting a different page');
+  console.log('PASS Auto tidy across sibling subdomains on Group View exit without selecting a different page');
   fs.writeFileSync(path.join(out, 'nested-layout.json'), JSON.stringify(report, null, 2));
   console.log('PASS nested collection/group/tab hierarchy at 300/240px in light/dark: stable hover/focus, sibling actions, child isolation, collapse, scroll edges and preserved parent metadata. Evidence: ' + out);
 };
