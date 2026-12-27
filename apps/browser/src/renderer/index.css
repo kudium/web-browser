@@ -8149,6 +8149,15 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
   .browser-shell[data-address-placement]:not([data-address-placement='header']) .browser-chrome:not([data-tab-previews]) > .browser-actions { grid-column:1 / -1; grid-row:2; justify-self:end; max-width:100%; min-width:0; box-sizing:border-box; overflow-x:auto; scrollbar-width:none; }
 }
 
+/* Center 28px tabs with 2px clearance in the single-row toolbar. */
+@media (min-width:641px) {
+  .browser-shell:not([data-address-placement='header']) > .browser-chrome:not([data-tab-previews]):has(> .pane-tab-strips) {
+    height:32px; flex-basis:32px;
+    & :is(.pane-tab-strips,.session-tab-strip,.browser-window-drag-handle) { height:32px; }
+    & .session-tab-strip { padding-block:2px; }
+  }
+}
+
 /* Space autocomplete shares the field edges and the workspace floating material. */
 .space-group-search > button:last-child { margin-left:auto; }
 .space-heading .space-group-search > button.space-search-group-scope { justify-content:flex-start; gap:3px; flex:0 1 auto; width:auto; min-width:0; max-width:40%; height:24px; padding:0 5px 0 2px; border-radius:4px; background:var(--gray-a3); color:var(--sidebar-ink); font:inherit; font-size:11px; opacity:1; pointer-events:auto; }
@@ -9177,6 +9186,20 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
   opacity:1; pointer-events:auto; color:var(--sidebar-muted);
 }
 
+
+/* The rounded column paints its own edge. Keep the rectangular host clear. */
+[data-platform='darwin'] .workspace[data-glass='true'][data-ai-glass='true'] .ai-sidebar.ai-sidebar-multi { box-shadow:none; }
+.sidebar-page-columns > .pinned-panel-tabs:has(.panel-tab-track) { width:calc(100% - 2 * var(--tab-inset)); overflow:hidden; }
+.panel-tab-track {
+  display:flex; align-items:center; gap:3px; flex:1; min-width:0;
+  overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain; scroll-padding-inline:16px;
+  mask-image:linear-gradient(to right, transparent, #000 var(--fade-start,0px), #000 calc(100% - var(--fade-end,0px)), transparent);
+}
+.panel-tab-track .pinned-panel-tab { flex:0 1 auto; min-width:84px; max-width:160px; }
+.panel-tab-track[data-before] { --fade-start:18px; }
+.panel-tab-track[data-after] { --fade-end:18px; }
+.pinned-panel-tabs .panel-tab-scroll.chrome-icon-button { flex:0 0 20px; width:20px; height:24px; padding:0; color:var(--gray-11); }
+.pinned-panel-tabs .panel-tab-scroll:disabled { opacity:.3; pointer-events:none; }
 
 /* Shared panel chrome keeps controls anchored while the active page changes. */
 .sidebar-page-column { --assistant-page-header-height:32px; }

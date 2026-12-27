@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useGroupAccess } from '../../utils/groupAccess';
 import { Main } from '../View/Main/Main';
 import { windowWorkspace } from '../../utils/windowWorkspace';
 import { AppManager } from '../../utils/AppManager';
@@ -7,6 +8,9 @@ import type { IApp } from '../../types';
 
 /** Load the main-owned window scope before any group or layout hooks run. */
 export function BrowserWorkspace() {
+  // Resolve access alongside window scope. A pending lock check would discard
+  // every restored pane as locked during the first layout.
+  const access = useGroupAccess();
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -52,7 +56,7 @@ export function BrowserWorkspace() {
       commit();
     };
   }, []);
-  if (!ready)
+  if (!ready || !access.ready)
     return (
       <div className="browser-window-loading">
         {error || 'Opening your workspace…'}

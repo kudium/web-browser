@@ -11,6 +11,7 @@ kudiumHookPanel.onUpdate(output=>{
   const badge=document.createElement('span');badge.className='kind-badge';badge.title=item.kind;badge.append(icon(item.kind));preview.append(badge);const label=document.createElement('strong');label.textContent=item.label;const domain=document.createElement('small');try{domain.textContent=new URL(item.url).hostname;}catch{domain.textContent=item.kind;}card.append(preview,label,domain);el('gallery').append(card);
  }
  if(!state.items.length){const empty=document.createElement('p');empty.className='empty';empty.textContent=state.kind==='all'?'No media found. Load more page content, then refresh.':'No '+state.kind+' media found on this page.';el('gallery').append(empty);}
+ el('page-count').parentElement.hidden=state.pages<=1;
  el('page-count').textContent=(state.page+1)+' / '+state.pages;el('previous').disabled=busy||state.page===0;el('next').disabled=busy||state.page+1>=state.pages;document.querySelectorAll('[data-kind]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.kind===(state.kind||'all'))));
 });
 for(const id of ['refresh','previous','next'])el(id).onclick=()=>invoke('media-'+id);

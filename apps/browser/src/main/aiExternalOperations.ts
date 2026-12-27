@@ -1,3 +1,4 @@
+import { isDeviceTool } from '../browser/devices';
 import { randomUUID } from 'crypto';
 
 interface Operation {
@@ -21,6 +22,9 @@ export class AIExternalOperations {
     signal: AbortSignal,
     work: (signal: AbortSignal) => Promise<T>,
   ): Promise<T | Record<string, unknown>> {
+    // Devices owns its own approval lifecycle. Its requests never produce
+    // browser consent receipts or replace one awaiting get_operation.
+    if (isDeviceTool(tool)) return work(signal);
     const previous = this.operations.get(owner);
     if (previous && ['running', 'consent_pending'].includes(previous.status))
       throw new Error(

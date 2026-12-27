@@ -34,6 +34,8 @@ const changes=new Set();
 let state={prefs:deviceDefaults,phones:[]};
 window.electron={platform:'darwin',browser:{tooltip:async()=>{},devices:async r=>{
 if(window.tracking)window.tracking.push(r.action);
+if(r.action==='clipboard-write'){window.copied=r.text;await new Promise(resolve=>window.finishCopy=resolve);if(window.failCopy)throw Error('Could not confirm the clipboard write. Check the device before trying again.');return {...state,transferMessage:'Copied to the device clipboard.'}}
+if(r.action==='send-file'){await new Promise(resolve=>window.finishTransfer=resolve);return {...state,transferMessage:'Summer photo-bd413af2.jpg sent to Downloads.'}}
 if(r.action==='preferences'){state={...state,prefs:r.prefs};changes.forEach(cb=>cb())}
 if(r.action==='check-setup')return {...state,setup:{node:true,npm:true,helper:!!window.ready,android:!!window.ready,xcode:true,developerTools:!!window.devReady}}
 if(r.action==='install-hub'){await new Promise(resolve=>window.finishHub=resolve);if(window.failHub)throw Error('Could not install Expo Device Hub. Check your connection and try again.');return {...state,setup:{node:true,npm:true,helper:true,android:true,xcode:true,developerTools:true,hub:true}}}
@@ -524,6 +526,44 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           "document.querySelector('.phone-screen img').getBoundingClientRect().height",
         );
       const framed = await displayHeight();
+      await run(`document.querySelector('[aria-label="More controls"]').focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+      await wait(200);
+      await run(`window.sendItem=[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent.includes('Send file'));sendItem.focus();sendItem.setAttribute('data-send','');true`);
+      await force('[data-send]', ['focus-visible']);
+      await shot('send-focus');
+      await force('[data-send]', ['hover']);
+      await shot('send-hover');
+      await run('sendItem.click()');
+      await shot('sending');
+      assert.equal(await run("document.querySelector('.phone-notice').textContent.trim()"),'Sending file…');
+      await run('finishTransfer()');
+      await shot('sent');
+      assert.equal(await displayHeight(), framed);
+      await control('Dismiss message');
+      for (const failure of [false,true]) {
+        await run(`window.failCopy=${failure};document.querySelector('[aria-label="More controls"]').focus()`);
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+        await wait(180);
+        await run(`[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent.includes('Copy text to device')).click()`);
+        await wait(220);
+        await force('[aria-label="Text to copy"]',['focus-visible']);
+        await shot('copy-empty');
+        assert(await run("document.querySelector('[role=dialog] button[type=submit]').disabled"));
+        await run(`(()=>{const t=document.querySelector('[aria-label="Text to copy"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Design review\\nFriday at noon');t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+        await force('[role=dialog] button[type=submit]',['hover']);
+        await shot('copy-hover');
+        await run("document.querySelector('[role=dialog] button[type=submit]').click()");
+        await wait(200);
+        assert.equal(await run('window.copied'),'Design review\nFriday at noon');
+        await shot('copy-working');
+        await run('finishCopy()');
+        await shot(failure?'copy-error':'copy-done');
+        assert.equal(await displayHeight(), framed);
+        await control('Dismiss message');
+      }
       await force('[aria-label="Flat view"]', ['hover']);
       await shot('style-hover');
       await force('[aria-label="Flat view"]', []);
@@ -734,6 +774,17 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       if (width === 360) win.setContentSize(720, 760);
       await run("stage('ready');render('" + theme + "',true)");
       await shot('settings');
+      await run(`document.querySelector('[aria-label="File transfers"]').scrollIntoView({block:'center'})`);
+      await shot('transfer-settings');
+      await run(`document.querySelector('[aria-label="File transfers"]').focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+      await wait(180);
+      await shot('transfer-choices');
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      await wait(180);
+      await run(`document.querySelector('[aria-label="Kudium AI"]').scrollIntoView({block:'center'})`);
       const selector = '[role=combobox][aria-label="Kudium AI"]';
       await run(
         'document.querySelector(' + JSON.stringify(selector) + ').focus()',
@@ -1071,6 +1122,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     action: 'preferences',
     prefs: legacy,
   });
+  assert.equal(migrated.prefs.clipboard, 'ask');
+  assert.equal(migrated.prefs.transfer, 'ask');
   assert.equal(migrated.prefs.external, 'deny');
   assert.equal(migrated.prefs.internal, 'ask');
   const stored = { ...initial.prefs, enabled: true, internal: 'allow' };

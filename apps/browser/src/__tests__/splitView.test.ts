@@ -5,6 +5,7 @@ import {
   focusedPageId,
   placeSplitTab,
   repairSplitView,
+  restoreSplit,
   resizeSplit,
   selectSplitTab,
   splitCapacity,
@@ -90,4 +91,17 @@ it('fits pages to the width, with two always possible', () => {
 
 it('moves one divider without disturbing the other pages', () => {
   expect(resizeSplit([1, 1, 2], 0, 0.75)).toEqual([1.5, 0.5, 2]);
+});
+
+it('restores window-local weights and focus only for valid available panes', () => {
+  const tabs = ['a', 'b'].map(id => ({ id } as IApp));
+  const pair = [{ id: 'a', weight: 0.7 }, { id: 'b', weight: 1.3 }];
+  const raw = JSON.stringify(pair);
+  const restored = restoreSplit(raw, tabs, 'b')!;
+  expect(focusedPageId(restored)).toBe('b');
+  expect(restored.panes.map(({ id, weight }) => ({ id, weight }))).toEqual(pair);
+  expect(restoreSplit(raw, tabs, 'c')).toBeNull();
+  expect(restoreSplit(raw, tabs.slice(1), 'b')).toBeNull();
+  expect(restoreSplit(JSON.stringify([pair[1], pair[1]]), tabs, 'b')).toBeNull();
+  expect(restoreSplit('invalid', tabs, 'b')).toBeNull();
 });

@@ -76,6 +76,8 @@ export type DevicePreferences = {
   external: DevicePermission;
   inspect: DevicePermission;
   interact: DevicePermission;
+  transfer: DevicePermission;
+  clipboard: DevicePermission;
   screenshots: DevicePermission;
 };
 export const deviceDefaults: DevicePreferences = {
@@ -84,6 +86,8 @@ export const deviceDefaults: DevicePreferences = {
   external: 'ask',
   inspect: 'ask',
   interact: 'ask',
+  transfer: 'ask',
+  clipboard: 'ask',
   screenshots: 'ask',
 };
 export type DeviceState = {
@@ -125,6 +129,8 @@ export type DeviceSetup = {
 };
 export type PhoneKey = { text: string } | { key: 'enter' };
 export type DeviceRequest = { focusedId?: string } & (
+  | { action: 'send-file' }
+  | { action: 'clipboard-write'; text: string }
   | { action: 'keyboard'; input: PhoneKey; phoneId: string }
   | { action: 'setup-terminal'; command: SetupCommand }
   | { action: 'check-setup' | 'install-hub' | 'install-helper' | 'open-xcode' }
@@ -168,6 +174,7 @@ export type DeviceRequest = { focusedId?: string } & (
   | { action: 'scroll'; direction: 'up' | 'down' }
 );
 export type DeviceReply = DeviceState & {
+  transferMessage?: string;
   image?: string;
   frame?: ArrayBuffer;
   streaming?: boolean;
@@ -200,8 +207,12 @@ export const deviceDescriptions = {
   device_drag:
     'Hold deviceRef and drag it to deviceEndRef from the same fresh screen.',
   device_scroll: 'Scroll the phone up or down after approval.',
+  device_write_clipboard:
+    'Replace the focused device clipboard with plain text, up to 10,000 characters. Only use when requested. No clipboard reading, pasting or submitting. Never copy secrets, passwords or verification codes. The clipboard may sync to other devices.',
+  device_send_file:
+    'Send one file to the focused device. Use a completed stage_upload uploadId, ordinary non-sensitive text to save a UTF-8 note, or omit both to let the user choose a Mac file. Never pass paths or secrets. Up to 64 MiB. Check the returned filename in Downloads, Photos or Files before choosing it in a website upload picker. awaiting_sync only confirms a Mac copy. Never retry a pending sync. Sending to the device does not authorize posting or uploading.',
   device_type:
-    'Fill a fresh deviceRef with ordinary non-sensitive text only. Never enter passwords or codes.',
+    'Fill an editable deviceRef from the latest observation, including Text editor controls. Replaces the field with up to 1024 characters of ordinary single-line text. Leave numbers, codes, passwords and payment details to the user.',
   device_back:
     'Go back one screen. On iPhone, presses the visible Back button or swipes from the left edge.',
   device_home: 'Go to the Home Screen.',

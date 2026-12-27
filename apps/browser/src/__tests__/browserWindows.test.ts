@@ -35,6 +35,7 @@ function host() {
     id: serial,
     webContents: Object.assign(new EventEmitter(), {
       mainFrame: {},
+      isCrashed: jest.fn(() => false),
       send: jest.fn(),
       executeJavaScript: jest.fn(async () => {}),
     }),
@@ -453,6 +454,9 @@ it('suppresses repeated tab state per renderer while retaining new windows and r
   expect(root.webContents.send).toHaveBeenCalledTimes(1);
   expect(second.webContents.send).toHaveBeenCalledWith('browser-state', state);
   (root.webContents as unknown as EventEmitter).emit('did-start-loading');
+  jest.mocked(root.webContents.isCrashed).mockReturnValueOnce(true);
+  windows.updateState({ ...state });
+  expect(root.webContents.send).toHaveBeenCalledTimes(1);
   windows.updateState({ ...state });
   expect(root.webContents.send).toHaveBeenCalledTimes(2);
   windows.updateState({ ...state, loading: true });

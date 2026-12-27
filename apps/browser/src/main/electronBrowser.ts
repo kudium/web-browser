@@ -547,14 +547,18 @@ export function registerElectronBrowser(
     const contents = event.sender;
     if (!thumbnailSubscribers.has(contents)) {
       const cleanup = () => {
-        thumbnailSubscribers.delete(contents); contents.removeListener('destroyed', cleanup);
+        thumbnailSubscribers.delete(contents);
+        contents.removeListener('destroyed', cleanup);
+        contents.removeListener('render-process-gone', cleanup);
         if (!thumbnailsEnabled()) {
           thumbnails.setEnabled(false);
           thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
         }
       };
       const first = !thumbnailsEnabled();
-      thumbnailSubscribers.set(contents, { owner, cleanup }); contents.once('destroyed', cleanup);
+      thumbnailSubscribers.set(contents, { owner, cleanup });
+      contents.once('destroyed', cleanup);
+      contents.once('render-process-gone', cleanup);
       if (first) { thumbnails.setEnabled(true); visible.forEach(scheduleThumbnail); }
     }
     contents.send('browser-tab-thumbnails', { reset: true, updates: thumbnails.snapshots().filter(frame => {
@@ -1663,6 +1667,12 @@ export function registerElectronBrowser(
           scheduleThumbnail(item.id);
         });
         contents.on('render-process-gone', (_, details) => {
+          if (details.reason !== 'clean-exit')
+            log.warn('Website process exited', {
+              contentsId: contents.id,
+              reason: details.reason,
+              exitCode: details.exitCode,
+            });
           failures.set(item.id, {
             message: 'The page stopped responding',
             code: -10000,

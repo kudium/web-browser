@@ -52,7 +52,11 @@ beforeAll(() => {
      capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();if(states[session] && !opts.observeOnly)throw Error('read can activate');
        record('snapshot');return {truncated:session==='truncated',appBundleId:session==='mismatch'?'app.other':'org.example.app',
        observation:{appState:'runningForeground',activationPerformed:false},viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
-     command:{hardwareButton:interaction('volume'),orientation:interaction('rotate'),appState:async()=>{record('appstate');return {platform:'ios',... (states[session]?.()??{state:'runningForeground'}),appBundleId:'org.example.app'}},home:interaction('home'),keyboard:opts=>interaction(opts.action==='dismiss'?'dismiss':'keyboard')(opts)},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
+     command:{clipboard:async opts=>{
+       if(opts.action!=='write'||opts.text!=='Hello\\nworld')throw Error('unexpected clipboard call');
+       await interaction('clipboard-write')(opts);
+       return {action:'write',textLength:11};
+     },hardwareButton:interaction('volume'),orientation:interaction('rotate'),appState:async()=>{record('appstate');return {platform:'ios',... (states[session]?.()??{state:'runningForeground'}),appBundleId:'org.example.app'}},home:interaction('home'),keyboard:opts=>interaction(opts.action==='dismiss'?'dismiss':'keyboard')(opts)},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
    };
  }`,
   );
@@ -197,3 +201,12 @@ it.each([
     expect(calls()).not.toContain('open');
   },
 );
+
+it.each([
+  ['test-session', target],
+  ['test-android', { platform: 'android' as const, serial: 'test-device' }],
+] as const)('writes text without reading or typing on %s', async (session, device) => {
+  preview = new DevicePreview(toolsPrefix, session);
+  await preview.dispatch({ target: device, clipboardText: 'Hello\nworld' }, signal);
+  expect(calls()).toEqual(['session', 'clipboard-write']);
+});

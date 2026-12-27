@@ -32,6 +32,7 @@ const fields: Record<DeviceStep['action'], [string[], string[]]> = {
   back: [[], []],
   home: [[], []],
 };
+export const deviceTextLimit = 1024;
 export const deviceStepLimit = 12;
 export const deviceStepsSchema = {
   type: 'array',
@@ -48,7 +49,7 @@ export const deviceStepsSchema = {
       label: { type: 'string', maxLength: 200 },
       role: { type: 'string', maxLength: 60 },
       index: { type: 'integer', minimum: 1, maximum: 80 },
-      text: { type: 'string', maxLength: 160 },
+      text: { type: 'string', maxLength: deviceTextLimit },
       direction: { type: 'string', enum: ['up', 'down'] },
       app: { type: 'string', maxLength: 150 },
     },
@@ -93,7 +94,7 @@ export function deviceSteps(value: unknown): DeviceStep[] {
   });
 }
 
-type Named = { label: string; role: string; disabled?: boolean };
+type Named = { label: string; role: string; disabled?: boolean; editable?: boolean };
 const interactive =
   /button|link|cell|field|switch|tab|check|radio|slider|menu|key|edittext|input/i;
 /** Prefer an exact label on something people can press. Never guess. */
@@ -112,7 +113,7 @@ export function matchControl<T extends Named>(
     found = pool.filter((c) => clean(c.label).includes(wanted));
   if (index !== undefined) return found[index - 1];
   if (found.length > 1) {
-    const usable = found.filter((c) => interactive.test(c.role));
+    const usable = found.filter((c) => c.editable || interactive.test(c.role));
     if (usable.length) found = usable;
   }
   if (found.length > 1)

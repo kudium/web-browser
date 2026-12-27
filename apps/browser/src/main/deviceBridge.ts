@@ -1,5 +1,6 @@
+import { deliverFile, type TransferFile, type TransferReceipt } from './deviceTransfer';
 import { iphoneRunner } from './iphoneRunner';
-import { manualControls, privateScreen } from './deviceSafety';
+import { editableControl, manualControls, privateScreen } from './deviceSafety';
 import { readIphoneConnections } from './iphoneConnection';
 import { iphoneControl } from './iphoneScreen';
 import { ExpoInput } from './expoHub';
@@ -33,12 +34,15 @@ export type Control = {
   role: string;
   label: string;
   rect?: unknown;
+  editable?: boolean;
   disabled?: boolean;
   selected?: boolean;
   /** Moves money or signs in. Only the user presses it. */
   manual?: boolean;
 };
 export type DeviceBridge = {
+  writeClipboard?(text: string, signal: AbortSignal): Promise<void>;
+  sendFile?(item: TransferFile, signal: AbortSignal): Promise<TransferReceipt>;
   list(signal: AbortSignal): Promise<Phone[]>;
   power?(id: string, start: boolean, signal: AbortSignal): Promise<void>;
   open(phone: Phone, signal: AbortSignal): Promise<void>;
@@ -185,7 +189,7 @@ const holds = (a?: Rect, b?: Rect) => {
 // control people press, and drop containers that only repeat their contents.
 function distinctControls(controls: Control[]) {
   const rank = (c: Control) =>
-    pressable.test(c.role) ? 3 : /cell|text/i.test(c.role) ? 2 : 1;
+    c.editable || pressable.test(c.role) ? 3 : /cell|text/i.test(c.role) ? 2 : 1;
   return controls.filter((c, i) => {
     const mine = rank(c);
     if (mine === 3) return true;
@@ -204,10 +208,10 @@ function distinctControls(controls: Control[]) {
     });
   });
 }
-export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
+export function phoneControls(nodes: Record<string, unknown>[], platform?: Phone['platform']): Control[] {
   if (!Array.isArray(nodes) || !nodes.length)
     throw Error('Accessibility unavailable. No screen controls were returned.');
-  if (privateScreen(nodes))
+  if (privateScreen(nodes, platform))
     throw Error(
       'Complete this step directly on your phone. This screen may contain secrets, authentication or payment confirmation.',
     );
@@ -225,11 +229,13 @@ export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
     )
     .map((n) => {
       const role = safeName(n.role || n.type);
+      const editable = editableControl(n, platform);
       return {
         ref: '@' + String(n.ref).replace(/^@/, ''),
         role,
+        ...((editable || n.editable === false) && { editable }),
         label:
-          n.editable ||
+          editable ||
           /edittext|textfield|textbox|input|searchfield|textview/i.test(
             role + ' ' + n.type,
           )
@@ -524,6 +530,10 @@ export class LocalDeviceBridge implements DeviceBridge {
       app.getPath('userData'),
       this.slot ? 'phone-bridge-' + this.slot : 'phone-bridge',
     );
+  }
+  async sendFile(item: TransferFile, signal: AbortSignal) {
+    if (!this.active) throw Error('Reconnect the device.');
+    return deliverFile(this.active, item, signal);
   }
   private async command(args: string[], signal: AbortSignal, phone?: Target) {
     const home = os.homedir();
@@ -1075,7 +1085,7 @@ export class LocalDeviceBridge implements DeviceBridge {
     return {
       app: result.app,
       viewport: result.viewport,
-      controls: phoneControls(result.nodes),
+      controls: phoneControls(result.nodes, this.active?.platform),
     };
   }
   private viewport(signal: AbortSignal) {
@@ -1124,6 +1134,9 @@ export class LocalDeviceBridge implements DeviceBridge {
   }
   swipe(x: number, y: number, endX: number, endY: number, signal: AbortSignal) {
     return this.pointer(x, y, signal, { x: endX, y: endY });
+  }
+  writeClipboard(clipboardText: string, signal: AbortSignal) {
+    return this.input({ clipboardText }, signal);
   }
   keyboard(input: PhoneKey, signal: AbortSignal) {
     return this.input(input, signal);
@@ -1198,6 +1211,8 @@ export class LocalDeviceBridge implements DeviceBridge {
         )
       )
         throw diagnostic;
+      if ('clipboardText' in action)
+        throw Error('Could not confirm the clipboard write. Check the device before trying again.');
       if ('text' in action || 'key' in action)
         throw Error(
           'Could not type on the phone. Click an editable field and check that its keyboard is open.',

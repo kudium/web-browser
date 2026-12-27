@@ -36,6 +36,7 @@ function preferences(input: unknown): DevicePreferences {
   const prefs = { ...deviceDefaults };
   for (const key of Object.keys(prefs) as (keyof DevicePreferences)[]) {
     const value: unknown = (input as DevicePreferences)?.[key];
+    if ((key === 'transfer' || key === 'clipboard') && value === undefined) continue;
     if (key === 'enabled' && typeof value === 'boolean') {
       prefs.enabled = value;
     } else if (key !== 'enabled' && typeof value === 'boolean') {
@@ -93,6 +94,21 @@ export function registerDeviceWindow(
       // macOS reports a covered window, or one on another Space, as hidden.
       // Only a closed window ends access. The panel suspends itself.
       (key) => trusted(key)?.view === 'main',
+      async (key, phone) => {
+        const entry = trusted(key);
+        if (!entry || entry.view !== 'main') throw Error('Open Devices first.');
+        const picked = await dialog.showOpenDialog(entry.host, {
+          title: 'Send a file to ' + phone.name,
+          message: phone.platform === 'android'
+            ? 'Copy to Downloads on ' + phone.name
+            : phone.kind === 'simulator'
+              ? 'Copy photos and videos to Simulator Photos. Other files sync through iCloud Drive → Kudium Transfers.'
+              : 'Copy to iCloud Drive → Kudium Transfers. This syncs to devices on your Apple Account.',
+          properties: ['openFile'],
+          buttonLabel: 'Send file',
+        });
+        return picked.canceled ? undefined : picked.filePaths[0];
+      },
     );
     app.once('before-quit', (event) => {
       if (

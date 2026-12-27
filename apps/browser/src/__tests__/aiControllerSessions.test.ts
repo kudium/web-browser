@@ -336,3 +336,42 @@ it('reports the actual lock owner without changing parallel-session isolation',(
   catch(error) {expect(error).toMatchObject({code:'tab_in_use',ownerId:'one',ownerName:'Muse',tabId:'page',retryable:true});}
   sessions.clear();
 });
+
+it('finishing device work leaves the same session’s tab claimed and its activity intact', async () => {
+  const idle = jest.fn();
+  const sessions = new AIControllerSessions(() => ({}), () => {}, 1, () => false, idle);
+  const gate = deferred();
+  const signal = new AbortController().signal;
+  const page = sessions.execute('shared', signal, async () => {
+    sessions.claim('page');
+    await gate.promise;
+  });
+  await sessions.execute('shared', signal, async () => {
+    expect(sessions.current()?.id).toBe('shared');
+    await expect(sessions.execute('shared', signal, async () => {}, 'device'))
+      .rejects.toThrow('device action');
+  }, 'device');
+  expect(sessions.owner('page')).toBe('shared');
+  expect(idle).not.toHaveBeenCalled();
+  gate.finish();
+  await page;
+  expect(sessions.owner('page')).toBeUndefined();
+  expect(idle).toHaveBeenCalledTimes(1);
+});
+
+it('cancels a device request independently and stops both on disconnect', async () => {
+  const sessions = new AIControllerSessions(() => ({}), () => {});
+  const wait = async (_: object, controller: AbortController) =>
+    new Promise<void>(resolve => controller.signal.addEventListener('abort', () => resolve()));
+  const pageSignal = new AbortController().signal;
+  const page = sessions.execute('shared', pageSignal, wait);
+  const cancel = new AbortController();
+  const device = sessions.execute('shared', cancel.signal, wait, 'device');
+  cancel.abort();
+  await device;
+  expect(sessions.busy()).toBe(true);
+  const next = sessions.execute('shared', pageSignal, wait, 'device');
+  sessions.remove('shared');
+  await Promise.all([page, next]);
+  expect(sessions.busy()).toBe(false);
+});

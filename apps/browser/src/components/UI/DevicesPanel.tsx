@@ -17,6 +17,7 @@ import {
   Select,
   Popover,
   TextField,
+  TextArea,
 } from '@radix-ui/themes';
 import {
   Activity,
@@ -73,6 +74,16 @@ const permissions: [keyof DevicePreferences, string, string][] = [
     'interact',
     'Interaction',
     'Connect, open apps, tap, swipe, drag, long press and enter text.',
+  ],
+  [
+    'clipboard',
+    'Clipboard writing',
+    'Let AI replace text on the device clipboard. Clipboard contents stay unread.',
+  ],
+  [
+    'transfer',
+    'File transfers',
+    'Send media, documents and text files to a device. Copies to iCloud Drive always ask first.',
   ],
 ];
 function message(error: unknown) {
@@ -352,6 +363,7 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
   const active = visible && ready;
   const [setupHelp, showSetup] = useState<boolean>();
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [transfer, setTransfer] = useState<{ id: string; message: string }>();
   const [target, setTarget] = useState<string>();
   const [remembered, remember] = useState(savedDevice);
   const restoreScan = useRef(false);
@@ -400,9 +412,13 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
     ? state?.phones.filter((p) => p.choiceKey === remembered)
     : undefined;
   const phone = matches?.length === 1 ? matches[0] : undefined;
-  const [link, setLink] = useState<string>();
+  const [entry, setEntry] = useState<{ deviceId: string; kind: 'clipboard' | 'link'; value: string }>();
+  const copying = entry?.kind === 'clipboard';
+  const validEntry = copying ? !!entry.value.trim() : openableLink(entry?.value.trim());
+  useEffect(() => { setEntry(undefined); }, [connected?.id, active]);
   const command = async (request: DeviceRequest): Promise<boolean> => {
     setError('');
+    setTransfer(undefined);
     const control = [
       'pause',
       'resume',
@@ -450,6 +466,8 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
         setScanned(true);
         if (reply.phones.length) showSetup(undefined);
       }
+      if ((request.action === 'send-file' || request.action === 'clipboard-write') && reply.transferMessage && connected)
+        setTransfer({ id: connected.id, message: reply.transferMessage });
       if (request.action === 'capture' && reply.image) setCapture(reply.image);
       return !!preview && preview === refresh.current;
     } catch (e) {
@@ -604,6 +622,8 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
 
   // One short status beside the name. Live video names its connection.
   let status = 'Connected';
+  const sent = connected && transfer?.id === connected.id ? transfer.message : undefined;
+  const sending = working === 'clipboard-write' ? 'Copying text…' : working === 'send-file' && 'Sending file…';
   if (state?.paused) status = 'AI paused';
   else if (working === 'switch') status = 'Opening device…';
   else if (state?.controller) status = state.controller;
@@ -986,9 +1006,22 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                           align="end"
                           collisionPadding={10}
                         >
-                          <DropdownMenu.Item onSelect={() => setLink('')}>
+                          <DropdownMenu.Item onSelect={() => setEntry({ kind: 'link', value: '', deviceId: connected.id })}>
                             Open link…
                           </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            disabled={!!working || !!state.acting}
+                            onSelect={() => void command({ action: 'send-file' })}
+                          >
+                            Send file…
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            disabled={!!working || !!state.acting}
+                            onSelect={() => setEntry({ kind: 'clipboard', value: '', deviceId: connected.id })}
+                          >
+                            Copy text to device…
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Separator />
                           {controlsFor(connected).map((control) => (
                             <DropdownMenu.Item
                               key={control}
@@ -1005,47 +1038,63 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
                   )}
                 </PhonePreview>
                 <Dialog.Root
-                  open={link !== undefined}
+                  open={entry?.deviceId === connected.id}
                   onOpenChange={(shown) => {
-                    if (!shown) setLink(undefined);
+                    if (!shown) setEntry(undefined);
                   }}
                 >
                   <PanelDialogContent size="1" style={{ maxWidth: 360 }}>
-                    <PanelDialogHeader title="Open link" />
+                    <PanelDialogHeader title={copying ? 'Copy text to device' : 'Open link'} />
                     <Dialog.Description size="1" mb="3">
-                      Opens a web or app link on {connected.name}.
+                      {copying
+                        ? `Replaces the clipboard on ${connected.name}. The text may sync to other devices.`
+                        : `Opens a web or app link on ${connected.name}.`}
                     </Dialog.Description>
                     <form
                       onSubmit={(event) => {
                         event.preventDefault();
-                        const url = link?.trim();
-                        if (!openableLink(url)) return;
-                        setLink(undefined);
-                        void command({ action: 'open-link', url });
+                        if (!entry || entry.deviceId !== connected.id || !validEntry) return;
+                        setEntry(undefined);
+                        void command(copying
+                          ? { action: 'clipboard-write', text: entry.value }
+                          : { action: 'open-link', url: entry.value.trim() });
                       }}
                     >
-                      <TextField.Root
-                        autoFocus
-                        aria-label="Link"
-                        placeholder="https:// or myapp://"
-                        spellCheck={false}
-                        value={link ?? ''}
-                        onChange={(event) => setLink(event.target.value)}
-                      />
+                      {copying ? (
+                        <TextArea
+                          autoFocus
+                          aria-label="Text to copy"
+                          placeholder="Type or paste text"
+                          rows={4}
+                          maxLength={10000}
+                          spellCheck={false}
+                          value={entry.value}
+                          onChange={event => setEntry({ ...entry, value: event.target.value })}
+                        />
+                      ) : (
+                        <TextField.Root
+                          autoFocus
+                          aria-label="Link"
+                          placeholder="https:// or myapp://"
+                          spellCheck={false}
+                          value={entry?.value ?? ''}
+                          onChange={event => entry && setEntry({ ...entry, value: event.target.value })}
+                        />
+                      )}
                       <div className="developer-file-dialog-actions">
                         <Button
                           type="button"
                           color="gray"
                           variant="soft"
-                          onClick={() => setLink(undefined)}
+                          onClick={() => setEntry(undefined)}
                         >
                           Cancel
                         </Button>
                         <Button
                           type="submit"
-                          disabled={!openableLink(link?.trim())}
+                          disabled={!validEntry || !!working}
                         >
-                          Open
+                          {copying ? 'Copy' : 'Open'}
                         </Button>
                       </div>
                     </form>
@@ -1072,14 +1121,14 @@ export function DevicesPanel({ active: visible = true }: { active?: boolean }) {
           </>
         )}
       </section>
-      {connected && !pending && (error || (frameError && !capture)) && (
+      {connected && !pending && (error || sending || sent || (frameError && !capture)) && (
         <div className="phone-notice" role={error ? 'alert' : 'status'}>
-          <span>{error || frameError}</span>
-          {error && (
+          <span>{error || sending || sent || frameError}</span>
+          {(error || sent) && (
             <ChromeIconButton
               label="Dismiss message"
               icon={X}
-              onClick={() => setError('')}
+              onClick={() => { setError(''); setTransfer(undefined); }}
             />
           )}
         </div>

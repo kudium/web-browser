@@ -39,3 +39,26 @@ it('keeps ordinary results and errors compatible',async()=> {
   await expect(operations.run('a','click',new AbortController().signal,async()=> {throw new Error('Target changed');})).rejects.toThrow('Target changed');
   operations.dispose();
 });
+
+it('keeps device results separate while a browser approval is outstanding', async () => {
+  const ops = new AIExternalOperations();
+  const signal = new AbortController().signal;
+  let finish!: () => void;
+  const phone = ops.run('same', 'device_run', signal, async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return 'phone';
+  });
+  await expect(ops.run('same', 'list_tabs', signal, async () => 'tabs')).resolves.toBe('tabs');
+  const receipt = await ops.run('same', 'click', signal, async () => {
+    ops.pending('same', 'Review');
+    await new Promise(resolve => setImmediate(resolve));
+    return 'page';
+  }) as { operationId: string };
+  finish();
+  await expect(phone).resolves.toBe('phone');
+  expect(ops.read('same', receipt.operationId).status).toBe('consent_pending');
+  await expect(ops.run('same', 'list_devices', signal, async () => [])).resolves.toEqual([]);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(ops.read('same', receipt.operationId)).toMatchObject({ status: 'completed', result: 'page' });
+  ops.dispose();
+});

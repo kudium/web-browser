@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.76', date: '2026-12-27', title: 'Recover your workspace and send files to devices',
+    highlights: [
+      ['Recover a window', 'If the interface crashes, Kudium reloads the controls, reconnects to surviving pages and restores the split layout and active panel.'],
+      ['Work across screens', 'Browser and device actions can run independently on the same AI connection. Device typing works in more text editors.'],
+      ['Send files and text', 'Send files to Android Downloads or to iPhone through iCloud Drive. Send photos and videos directly to iOS simulators. Copy text to supported device clipboards and manage AI permissions in Devices settings.'],
+      ['Navigate panels', 'Scroll arrows help you reach hidden panel tabs. Page media has a simpler gallery header.'],
+    ],
+  },
+  {
     version: '1.0.75', date: '2026-12-27', title: 'Tidy tabs across related subdomains',
     highlights: [
       ['Group related pages', 'Auto tidy and Tidy tabs now recognize sibling subdomains such as docs.example.com and support.example.com. Separate login profiles, ports and distinct sites on shared hosting stay apart.'],

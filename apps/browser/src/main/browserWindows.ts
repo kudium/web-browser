@@ -298,7 +298,7 @@ export class BrowserWindows {
       reservedIds: [...this.reserved.keys(), ...this.dismissed],
       pendingTabs: [...this.pending.values()],
       parentGroups: Object.fromEntries(this.parents),
-      selectedId: host.selectedId,
+      selectedId: host.layout.focusedId || host.selectedId,
     };
   }
 
@@ -514,7 +514,8 @@ export class BrowserWindows {
         });
       // Cache per renderer: a newly opened window must receive its first state,
       // even when an existing window already has the same live tab state.
-      if (!host.window.isDestroyed() && host.stateSignatures.get(state.id) !== signature) {
+      if (!host.window.isDestroyed() && host.stateSignatures.get(state.id) !== signature &&
+          !host.window.webContents.isCrashed()) {
         host.stateSignatures.set(state.id, signature);
         host.window.webContents.send('browser-state', state);
       }

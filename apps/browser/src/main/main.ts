@@ -33,6 +33,7 @@ import {
   screen,
 } from 'electron';
 import log from 'electron-log';
+import { installShellRecovery } from './shellRecovery';
 import fs from 'fs';
 import {
   registerHookMarketplace,
@@ -143,6 +144,13 @@ const saveSession = () => saveWindowSession(sessionFile(), browserWindows.sessio
 app.on('before-quit', () => {
   if (!quitting && activeWindows.main) saveSession();
   quitting = true;
+});
+// Local process diagnostics only. Never log page URLs, titles or call content.
+const reportProcessEvent = (event: string, fields: Record<string, string | number>) =>
+  log.warn(event, { version: app.getVersion(), ...fields });
+app.on('child-process-gone', (_, { type, reason, exitCode }) => {
+  if (!quitting && reason !== 'clean-exit')
+    reportProcessEvent('Browser child process exited', { type, reason, exitCode });
 });
 let createAdditionalWindow: () => Promise<BrowserWindow>;
 const browserWindows = registerBrowserWindows(() => createAdditionalWindow());
@@ -471,6 +479,8 @@ export const createNewWindow = async ({
     if (view === 'main' && !additional) startStorage(newWindow);
   });
 
+  if (view === 'main')
+    installShellRecovery(newWindow, documentURL, () => quitting, reportProcessEvent);
   void newWindow.loadURL(initialURL).catch(error => {
     if (!newWindow.isDestroyed()) log.error('Browser window failed to load', error);
   });

@@ -65,9 +65,8 @@ export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
   const current = useRef(pages);
   const [activePage, setActivePage] = useState<SidebarPage>(() => {
     try {
-      const saved = JSON.parse(
-        localStorage.getItem('kudium-sidebar-layout') || 'null',
-      )?.activePage;
+      const saved = sessionStorage.getItem('kudium-active-sidebar-page') ||
+        JSON.parse(localStorage.getItem('kudium-sidebar-layout') || 'null')?.activePage;
       if (isSidebarPage(saved) && pages.includes(saved)) return saved;
     } catch {
       /* Optional layout. */
@@ -83,6 +82,7 @@ export function useSidebarPages(legacyOpen: boolean, legacyPage: SidebarPage) {
   useEffect(() => {
     try {
       sessionStorage.setItem(key, JSON.stringify(pages));
+      sessionStorage.setItem('kudium-active-sidebar-page', activePage);
       localStorage.setItem(
         'kudium-sidebar-layout',
         JSON.stringify({ pages, activePage, layoutMode }),

@@ -233,6 +233,7 @@ import {
   paneAt,
   placeSplitTab,
   repairSplitView,
+  restoreSplit,
   resizeSplit,
   selectSplitTab,
   splitCapacity,
@@ -576,7 +577,19 @@ export function Main() {
   const [aiResizing, setAIResizing] = useState(false);
   const [bodyWidth, setBodyWidth] = useState(800);
   const body = useRef<HTMLDivElement>(null);
-  const [split, setSplit] = useState<SplitView | null>(null);
+  const { appList, lastIndex } = useAppList();
+  const [split, setSplit] = useState<SplitView | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('kudium-window-split');
+      return raw ? restoreSplit(raw, appList.filter(tab => !lockedGroup(tab)), appList[lastIndex]?.id) : null;
+    } catch { return null; }
+  });
+  useEffect(() => {
+    try {
+      if (split) sessionStorage.setItem('kudium-window-split', JSON.stringify(split.panes.map(({ id, weight }) => ({ id, weight }))));
+      else sessionStorage.removeItem('kudium-window-split');
+    } catch { /* Window storage is optional. */ }
+  }, [split]);
   // Side panels give way until every page and panel is at its minimum width.
   const pageCapacity = splitCapacity(bodyWidth - (leftDockPages.length + rightDockPages.length) * 248);
   const aiMaxWidth = panelDockMaxWidth(bodyWidth, Number(!!leftDockPages.length) + Number(!!rightDockPages.length), split?.panes.length);
@@ -614,7 +627,6 @@ export function Main() {
       if (frame) cancelAnimationFrame(frame);
     };
   }, []);
-  const { appList, lastIndex } = useAppList();
   const aiAttentionTab = aiAttention ? appList.find((tab) => tab.id === aiAttention && !tab.archived) : undefined;
   const aiAttentionGroup = aiAttentionTab ? groupKey(aiAttentionTab) : undefined;
   const aiWorkingTabs = appList.filter(

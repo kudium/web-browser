@@ -19,6 +19,7 @@ export type ManualInput =
   | { ref: string; long?: boolean }
   | { open: string }
   | { link: string }
+  | { clipboardText: string }
   | { control: DeviceControl }
   | { read: 'tree' | 'viewport' | 'verify' }
   | { key: 'dismiss' }
@@ -43,7 +44,7 @@ const worker = `
   );
   let current;
   process.on('disconnect', () => process.exit());
-  process.on('message', async ({id, path, cancel, from, to, target, direction, wheel, text, key, read, system, ref, long, open, link, control}) => {
+  process.on('message', async ({id, path, cancel, from, to, target, direction, wheel, text, key, read, system, ref, long, open, link, control, clipboardText}) => {
     if (cancel) {
       if (current?.id === cancel) current.controller.abort();
       return;
@@ -106,7 +107,11 @@ const worker = `
           process.send({id,ok:true,result});
           return;
         }
-        if(system)await client.command[system](options);
+        if(typeof clipboardText==='string'){
+          const receipt=await client.command.clipboard({...options,action:'write',text:clipboardText});
+          if(receipt?.action!=='write')throw Error('Clipboard write unconfirmed');
+        }
+        else if(system)await client.command[system](options);
         else if(control==='relaunch'){
           const state=await client.command.appState(options);
           const app=state.platform==='ios' ?

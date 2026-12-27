@@ -235,11 +235,58 @@ Use **Take over** or interact with the device preview to stop the assistant.
 This cancels pending work and pauses new AI requests until **Resume**.
 An action already delivered to the device may finish.
 
+An external MCP connection can run one phone request alongside one browser
+request. A pending browser review keeps its own operation ID. A device request
+cannot claim a tab or replace the browser result. Use separate MCP sessions for
+different assistants. The same phone still has one controller at a time.
+
 The assistant can open an installed app, inspect controls, tap, scroll,
 enter ordinary text, long press, swipe and drag, go back and go to the Home Screen.
 On iPhone, Back presses the visible Back button or swipes from the left edge.
 For example, ask it to open a test app, navigate its onboarding screens and
 report where it gets stuck.
+
+For typing, choose an editable control in a fresh observation. An unnamed
+field appears as **Text editor**. Use its position or index when several
+editors are visible. `device_type` replaces up to 1,024 characters of ordinary
+single-line text. Handle codes, numeric input and sensitive fields manually.
+
+### Copy text to a device
+
+Choose **More controls → Copy text to device…** and enter up to 10,000
+characters of plain text. Choose **Copy**, then paste in the destination app.
+Copying replaces the selected device’s clipboard. The operating system may
+sync that text to other devices. The device helper must support clipboard
+writing. Kudium does not read the old value or submit the text.
+
+**Preferences → Devices → Clipboard writing** controls AI requests separately.
+The `device_write_clipboard` tool takes the focused `deviceId` and `text`.
+It asks by default. Use it only for ordinary content the user wants copied.
+For photos, videos and documents use **Send file…**.
+
+### Send files from the Mac
+
+With a device connected, open **More controls → Send file…**. Choose one
+photo, video, audio file, document, text file or ZIP archive up to 64 MiB.
+Kudium adds a short random suffix to the filename to keep copies distinct.
+
+- Android phones and emulators receive the file in **Downloads**.
+- An iOS simulator receives supported photos and videos in **Photos**.
+- For iPhones and other simulator files, use **Files → Browse → iCloud Drive
+  → Kudium Transfers**. Enable iCloud Drive on the Mac and device with the same
+  Apple Account. All devices on that account can see the copy. An
+  `awaiting_sync` receipt confirms only that the Mac copy succeeded. Wait for
+  the file to appear in Files before choosing it on the phone.
+
+**Preferences → Devices → File transfers** controls AI transfers separately
+from screen interaction. AI copies to iCloud always require review.
+`device_send_file` accepts the focused `deviceId` with either a completed
+`stage_upload` ID from that session (`uploadId`) or plain `text` for a note.
+Omit both to have the user choose a file. The tool cannot browse the Mac or
+read phone storage. For an authorized web upload, open the file picker on
+the phone and match the returned name before selecting it. If it hasn't
+appeared yet, check again without sending another copy. Transferring a file
+does not grant permission to publish it.
 
 For AI clients, `list_devices` marks all open sessions with `connected`.
 Only the device marked `focused` accepts assistant actions. Ask the user to

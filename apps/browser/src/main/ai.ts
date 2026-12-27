@@ -1835,7 +1835,7 @@ return function registerScopedAI(
         ...(state.sessionFullAccess || (canTrust && mode !== 'full') ? {sessionFullAccess:state.sessionFullAccess} : {}),
         ...(mode !== requestedMode ? {accessLimit: clientCeiling ? 'Client permission ceiling' : 'Relay permission ceiling'} : {}),
         ...(state.externalSessionInfo ? { clientId: state.externalSessionInfo.clientId, startedAt: state.externalSessionInfo.startedAt, lastUsedAt: state.externalSessionInfo.lastUsedAt, lastTool: state.externalSessionInfo.tool, tabName: state.externalSessionInfo.tabName } : {}),
-        working: !!state.externalRun || state.dialogs.busy(), stopped: controllers.isStopped(state.agentId!),
+        working: !!state.externalRun || controllers.deviceActive(state.agentId!) || state.dialogs.busy(), stopped: controllers.isStopped(state.agentId!),
         ...(state.externalScopePending ? { pendingGroupId: state.externalScopePending.groupId } : {}),
         ...(state.externalScopeError ? { error: state.externalScopeError } : {}) }; }) };
   };
@@ -1919,6 +1919,7 @@ return function registerScopedAI(
         state.authorityRevision++;
         state.externalAccessReview.cancel();
         state.externalRun?.abort();
+        controllers.stopDevice(id);
         notifyExternalSessions();
         return externalSessionsSnapshot();
       }
@@ -2898,21 +2899,16 @@ return function registerScopedAI(
         next: 'List tabs and read the current page before continuing the task.',
       };
     }
-    if (
-      executionState().dialogs.busy() &&
-      !['handle_dialog', 'list_tabs', 'get_current_tab', 'screenshot', 'wait_event'].includes(name)
-    )
-      throw new Error(
-        'Respond to the website dialog or Stop before another action.'
-      );
     if (isDeviceTool(name)) {
       const state = executionState();
-      if (privateMode || humanControl || state.disclosureContext?.startsWith('task:') || state.activeRun)
+      const deviceRequest = controllers.current()?.device;
+      if (privateMode || humanControl || state.disclosureContext?.startsWith('task:') || (state.activeRun && !deviceRequest))
         throw new Error('Devices requires a supervised chat in a regular window.');
-      const external = !!state.externalRun;
+      const external = !!deviceRequest || !!state.externalRun;
       const id = controllers.current()?.id || currentConversation().id;
       const result = await devices().tool(host.webContents.id, {
         external, id: (external ? 'external:' : 'chat:') + id, name: state.agentName || 'External AI',
+        stagedFile: uploadId => uploadData.paths(controllers.current()?.id || 'builtin', [uploadId])[0],
       }, name, args, signal).catch((error) => {
         if (!(error instanceof DevicePausedError)) throw error;
         return error.result();
@@ -2921,6 +2917,13 @@ return function registerScopedAI(
       if (['device_snapshot','device_screenshot','list_devices'].includes(name) || (result && 'observation' in result)) state.taint.read('https://phone.invalid');
       return result;
     }
+    if (
+      executionState().dialogs.busy() &&
+      !['handle_dialog', 'list_tabs', 'get_current_tab', 'screenshot', 'wait_event'].includes(name)
+    )
+      throw new Error(
+        'Respond to the website dialog or Stop before another action.'
+      );
     if (name === 'request_user_feedback') {
       const title = String(args.title || '').trim();
       const reason = aiHandoffReason(args.reason);
@@ -6542,7 +6545,7 @@ return function registerScopedAI(
     const kind = name === 'set_scope' || name === 'switch_group' || (name === 'resolve_reference' && typeof args.reference === 'string' && args.reference.startsWith('kudium://')) ? 'scope' as const : 'tool' as const;
     // Readable context from cached state only: the control's visible label and the site.
     const state = executionState();
-    allowances.delete(state);
+    if (!isDeviceTool(name)) allowances.delete(state);
     const element = tabId && args.elementId !== undefined
       ? state.lastSnapshots.get(tabId)?.find((entry) => entry.id === args.elementId)
       : undefined;
@@ -6554,7 +6557,7 @@ return function registerScopedAI(
     } catch { site = undefined; }
     const readable = { summary: aiActivitySummary(name, args, target), ...(target ? { target } : {}), ...(site ? { site } : {}),
       ...(AI_SENSITIVE_ACTIVITY.has(name) ? { sensitive: true } : {}), accessMode: effectiveAccessMode() };
-    const allowance = () => { const how = allowances.get(state); return how ? { allowedBy: how } : {}; };
+    const allowance = () => { const how = !isDeviceTool(name) && allowances.get(state); return how ? { allowedBy: how } : {}; };
     const log = recordActivity({ ...identity, ...aiTransferLogMetadata(name, args), ...aiActivityToolMetadata(name, args), ...(activityLog.debugCapture && !isDeviceTool(name) ? {debug:aiActivityDebugCapture(name, args)} : {}), tabId, tool: name, kind, status: 'running', ...readable });
     try {
       let result = await reportHumanCheck(name, tabId, await executeTool(...parameters), signal);
@@ -7995,7 +7998,7 @@ return function registerScopedAI(
     }
     return {
       conversationId:executionState().conversationId,
-      externalBusy: controllers.values().some(state => !state.conversationId && (!!state.externalRun || state.dialogs.busy())),
+      externalBusy: controllers.values().some(state => !state.conversationId && (!!state.externalRun || controllers.deviceActive(state.agentId!) || state.dialogs.busy())),
       activities: controllers.values().filter(state => state.workingTabIds.size > 0 || state.pendingFeedback).map(state => ({
         agentId:state.agentId || 'builtin', agentName:state.agentName || 'Kudium AI', conversationId:state.conversationId, workingTabIds:[...state.workingTabIds],
         activeTabId:state.pendingFeedback ? undefined : state.workingTabId, feedbackId:state.pendingFeedback?.id,
@@ -8699,6 +8702,7 @@ return function registerScopedAI(
           state.actionConsent.clear();
           state.authorityRevision += 1;
           state.externalRun?.abort();
+          if (state.agentId) controllers.stopDevice(state.agentId);
           state.externalAccessReview.cancel();
         }
       }
@@ -8757,6 +8761,12 @@ return function registerScopedAI(
       if (!context?.sessionId || state.externalSessionInfo?.clientId !== clientId) state.sessionFullAccess = false;
       state.externalSessionInfo = { stateful: !!context?.sessionId, authenticated: !!context?.clientIdentity, clientId, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
+      if (isDeviceTool(name)) {
+        notifyExternalSessions();
+        const result = await tool(name, args, controller.signal);
+        controller.signal.throwIfAborted();
+        return result;
+      }
       const target = typeof args.tabId === 'string' ? args.tabId : undefined;
       const tab = target ? scopedAITabs(access.tabs(), state.groupId).find(item => item.id === target) : undefined;
       if (tab) state.externalSessionInfo.tabName = (tab.customName || tab.name).replace(/[\u0000-\u001f]/g, '').slice(0, 180);
@@ -8796,6 +8806,8 @@ return function registerScopedAI(
           });
         else emit({ type: 'done', source: 'external', text: '' });
       }
+      }, isDeviceTool(name) ? 'device' : 'controller').finally(() => {
+        if (isDeviceTool(name)) notifyExternalSessions();
       }));
     },
   });

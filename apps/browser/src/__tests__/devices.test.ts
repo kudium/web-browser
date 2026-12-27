@@ -63,6 +63,12 @@ async function fixture(
   platform: 'ios' | 'android' = 'android',
 ) {
   const bridge = {
+    writeClipboard: jest.fn(async () => {}),
+    sendFile: jest.fn(async (item: { name: string; file: string; size: number }) => ({
+      status: platform === 'ios' ? 'awaiting_sync' as const : 'sent' as const,
+      name: item.name,
+      destination: platform === 'ios' ? 'Files' : 'Downloads',
+    })),
     fork: jest.fn(),
     touch: jest.fn(),
     power: jest.fn(
@@ -2099,4 +2105,114 @@ describe('supervised links and keyboard actions', () => {
     expect(bridge.run).toHaveBeenCalledTimes(2);
     await manager.disconnect();
   });
+});
+
+it.each(['ios', 'android'] as const)('fills an unnamed %s editor without revealing its contents', async platform => {
+  const { manager, bridge, tool, connect } = await fixture(true, platform);
+  manager.configure({ ...prefs, external: 'allow', inspect: 'allow', interact: 'allow' });
+  await connect();
+  const role = platform === 'ios' ? 'XCUIElementTypeTextView' : 'android.view.View';
+  const controls = phoneControls([{
+    ref: 'e3', role, label: 'Private draft', text: 'Private draft',
+    ...(platform === 'android' && { editable: true }), rect: tree.controls[0].rect,
+  }], platform);
+  expect(controls).toEqual([expect.objectContaining({ editable: true, label: '' })]);
+  bridge.tree.mockResolvedValue({ ...tree, controls: controls as typeof tree.controls });
+  const snapshot = await tool('device_snapshot');
+  expect(snapshot.controls).toMatchObject([{ editable: true, label: 'Text editor' }]);
+  const text = 'It’s ready: café! 🌱 '.repeat(10);
+  const result = await tool('device_run', { deviceSteps: [{ action: 'type', label: 'Text editor', text }] });
+  expect(result).toMatchObject({ completed: true });
+  expect(bridge.run).toHaveBeenCalledWith(['fill', '@e3', text], expect.anything());
+});
+
+it('rejects secure iOS editors, static Android labels and explicitly read-only controls', async () => {
+  expect(() => phoneControls([{ref:'e3',role:'TextView',placeholder:'Password'}], 'ios')).toThrow();
+  expect(phoneControls([{ref:'e3',role:'android.widget.TextView'}], 'android')).toEqual([]);
+  const { bridge, tool, connect, snapshot } = await fixture(true, 'ios');
+  await connect();
+  bridge.tree.mockResolvedValue({ ...tree, controls: [{ ...tree.controls[1], ...{editable:false} }] });
+  const [field] = await snapshot();
+  await expect(tool('device_type', { ...field, text: 'hello' })).rejects.toThrow('editable');
+  expect(bridge.run).not.toHaveBeenCalled();
+});
+
+it('enforces transfer permission independently and rejects Mac paths from AI', async () => {
+  const { manager, bridge, tool, connect } = await fixture();
+  manager.configure({ ...prefs, transfer: 'deny', interact:'allow', external:'allow' });
+  await connect();
+  await expect(tool('device_send_file', { text: 'Note' })).rejects.toThrow('disabled');
+  expect(bridge.sendFile).not.toHaveBeenCalled();
+  expect(() => mcpArguments('device_send_file', { deviceId: 'one', path: '/tmp/test.pdf' })).toThrow();
+  expect(mcpArguments('device_send_file', { deviceId: 'one', uploadId: 'mine' }).args.uploadId).toBe('mine');
+});
+it('requires iCloud review and returns a sync receipt without a Mac path', async () => {
+  const { manager, bridge, tool, connect, review, pending } = await fixture(true,'ios');
+  manager.configure({ ...prefs, transfer: 'allow', external: 'allow', inspect: 'deny' });
+  await connect();
+  const task = tool('device_send_file', { text:'Hello' });
+  for (let attempt = 0; !manager.state.pending && attempt < 100; attempt++)
+    await new Promise(resolve => setTimeout(resolve, 5));
+  expect((await pending()).detail).toContain('iCloud Drive');
+  expect(bridge.sendFile).not.toHaveBeenCalled();
+  await review();
+  const result = await task;
+  expect(result).toEqual({ name: expect.stringMatching(/Note-.*\.txt/), destination:'Files', status:'awaiting_sync', completed:false });
+  expect(bridge.sendFile).toHaveBeenCalledTimes(1);
+  expect(bridge.tree).not.toHaveBeenCalled();
+});
+it('sends only an authorized staged upload and removes the private copy', async () => {
+  const { manager, bridge, tool, connect } = await fixture();
+  manager.configure({ ...prefs, transfer: 'allow', external: 'allow', interact:'deny' });
+  await connect();
+  const root = mkdtempSync(join(tmpdir(), 'kudium-device-test-'));
+  try {
+    const file = join(root, 'test.jpg');
+    writeFileSync(file, 'media');
+    const stagedFile = jest.fn((id: string) => {
+      if (id !== 'mine') throw Error('Unavailable');
+      return file;
+    });
+    const owner = { ...actor, stagedFile };
+    await expect(tool('device_send_file', { uploadId: 'other' }, owner)).rejects.toThrow('Unavailable');
+    expect(bridge.sendFile).not.toHaveBeenCalled();
+    await expect(tool('device_send_file', { uploadId: 'mine' }, owner)).resolves.toMatchObject({completed:true,destination:'Downloads'});
+    expect(bridge.sendFile).toHaveBeenCalledTimes(1);
+    expect(bridge.sendFile.mock.calls[0][0].file).not.toBe(file);
+    expect(bridge.run).not.toHaveBeenCalled();
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it('keeps device clipboard writes separate from screen control, typing and Mac clipboard access', async () => {
+  const { manager, bridge, connect, tool, review } = await fixture();
+  manager.configure({ ...prefs, external: 'allow', interact: 'deny', inspect: 'deny' });
+  await connect();
+  const text = 'A note\nwith two lines 🌱';
+  const name = 'device_write_clipboard';
+  expect(mcpArguments(name, { deviceId: phone.id, text }).args.text).toBe(text);
+  const denied = expect(tool(name, { text })).rejects.toThrow('declined');
+  await review(false);
+  await denied;
+  await expect(tool(name, { text: '123456' })).rejects.toThrow('manually');
+  await expect(tool(name, { text: ' ' })).rejects.toThrow('plain text');
+  expect(bridge.writeClipboard).not.toHaveBeenCalled();
+  const copy = tool(name, { text });
+  await review();
+  expect(await copy).toEqual({ completed: true, clipboard: 'written', pasted: false });
+  expect(bridge.writeClipboard).toHaveBeenCalledWith(text, expect.anything());
+  expect(bridge.keyboard).not.toHaveBeenCalled();
+  expect(bridge.tree).not.toHaveBeenCalled();
+});
+
+it('requires the focused device and supports manual writes when AI clipboard permission is denied', async () => {
+  const { manager, bridge, connect, tool } = await fixture();
+  manager.configure({ ...prefs, external: 'allow', interact: 'allow', clipboard: 'deny' });
+  await connect();
+  const text = 'User selected';
+  await expect(tool('device_write_clipboard', { text })).rejects.toThrow('disabled');
+  const request = { action: 'clipboard-write' as const, text };
+  await expect(manager.request(1, { ...request, focusedId: 'old' })).rejects.toThrow('changed');
+  await manager.request(1, { ...request, focusedId: phone.id });
+  expect(bridge.writeClipboard).toHaveBeenCalledTimes(1);
+  expect(bridge.writeClipboard).toHaveBeenCalledWith(text, expect.anything());
 });

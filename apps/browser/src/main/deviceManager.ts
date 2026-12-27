@@ -1,3 +1,4 @@
+import { prepareTransfer, transferDestination } from './deviceTransfer';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'crypto';
 import {
@@ -14,7 +15,8 @@ import type {
   DeviceTool,
   DevicePreferences,
 } from '../browser/devices';
-import { deviceSteps, matchControl } from '../browser/deviceSteps';
+import { editableControl, privateScreen } from './deviceSafety';
+import { deviceTextLimit, deviceSteps, matchControl } from '../browser/deviceSteps';
 import {
   CoveredControlError,
   DeviceFollowError,
@@ -74,6 +76,7 @@ type Observed = {
   label: string;
   role: string;
   at?: [number, number];
+  editable?: boolean;
   disabled?: boolean;
   selected?: boolean;
   manual?: boolean;
@@ -92,7 +95,13 @@ const pause = (ms: number, signal: AbortSignal) =>
       { once: true },
     );
   });
-type Actor = { id: string; name: string; external: boolean };
+function clipboardText(value: unknown) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 10000 ||
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value))
+    throw Error('Provide up to 10,000 characters of plain text.');
+  return value;
+}
+type Actor = { id: string; name: string; external: boolean; stagedFile?: (id: string) => string };
 const unavailable =
   'Open Devices in Panels and enable access in Preferences → Devices.';
 export class DevicePausedError extends Error {
@@ -281,6 +290,7 @@ export class DeviceManager {
     prefs: DevicePreferences,
     private notify: () => void,
     private visible: (id: number) => boolean,
+    private pickFile?: (id: number, phone: Phone) => Promise<string | undefined>,
   ) {
     this.state = { prefs, phones: [] };
   }
@@ -456,6 +466,37 @@ export class DeviceManager {
         ].includes(r.action)
       ) {
         throw Error('Wait for the device switch to finish.');
+      }
+      if (r.action === 'clipboard-write') {
+        const text = clipboardText(r.text);
+        if (!r.focusedId || this.busy || this.touch)
+          throw Error('Wait for a connected, idle device.');
+        const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
+        return this.serialize(async () => {
+          this.check(id, signal);
+          if (this.state.connected?.id !== r.focusedId || !this.bridge.writeClipboard)
+            throw Error('Clipboard writing is unavailable for this device.');
+          await this.bridge.writeClipboard(text, signal);
+          this.check(id, signal);
+          return { ...this.read(id), transferMessage: 'Copied to the device clipboard.' };
+        });
+      }
+      if (r.action === 'send-file') {
+        const phone = this.state.connected;
+        if (!phone || phone.id !== r.focusedId || !this.pickFile || this.busy || this.touch)
+          throw Error('Wait for a connected, idle device.');
+        const signal = AbortSignal.any([this.stop.signal, this.presentation.signal]);
+        const file = await this.pickFile(id, phone);
+        if (!file) return this.read(id);
+        return this.serialize(async () => {
+          this.check(id, signal);
+          if (this.state.connected?.id !== phone.id || !this.bridge.sendFile) throw Error('Device changed.');
+          const result = await prepareTransfer({ file }, signal, item => this.bridge.sendFile!(item, signal));
+          this.check(id, signal);
+          return { ...this.read(id), transferMessage: result.status === 'awaiting_sync'
+            ? result.name + ' copied to iCloud Drive → Kudium Transfers. Check Files after sync.'
+            : result.name + ' sent to ' + result.destination + '.' };
+        });
       }
       if (r.action === 'touch') {
         if (
@@ -1034,7 +1075,9 @@ export class DeviceManager {
     // Automatic access requires explicit consent for both the requester
     // and every capability used by this action.
     const permissions = [actor.external ? prefs.external : prefs.internal];
-    if (name === 'device_snapshot' || name === 'device_screenshot') {
+    if (name === 'device_write_clipboard') permissions.push(prefs.clipboard);
+    else if (name === 'device_send_file') permissions.push(prefs.transfer);
+    else if (name === 'device_snapshot' || name === 'device_screenshot') {
       permissions.push(prefs.inspect);
       if (name === 'device_screenshot') permissions.push(prefs.screenshots);
     } else if (name !== 'list_devices' && name !== 'disconnect_device') {
@@ -1151,6 +1194,7 @@ export class DeviceManager {
               label,
               role,
               rect,
+              editable,
               disabled,
               selected,
               manual,
@@ -1167,8 +1211,9 @@ export class DeviceManager {
                 ].map((n) => Math.round(n * 100));
               return {
                 deviceRef: key + ref,
-                label,
+                label: label || (editable ? 'Text editor' : ''),
                 role,
+                ...(editable && { editable }),
                 ...(at?.every(Number.isFinite) && {
                   at: at as [number, number],
                 }),
@@ -1268,6 +1313,53 @@ export class DeviceManager {
             throw Error(
               'Use the focused deviceId from list_devices. Ask the user to focus the requested device in Devices.',
             );
+          if (name === 'device_write_clipboard') {
+            const text = clipboardText(args.text);
+            if (!this.bridge.writeClipboard) throw Error('Clipboard writing is unavailable for this device.');
+            if (privateScreen([{ text }]) || /^\s*\d{4,8}\s*$/.test(text))
+              throw Error('Handle secrets and verification codes manually.');
+            await ask('Replace the clipboard on ' + connected.name + '? This text may sync to other devices.\n\n' + text);
+            check();
+            this.state.acting = true;
+            await this.bridge.writeClipboard(text, signal);
+            check();
+            return { completed: true, clipboard: 'written', pasted: false };
+          }
+          if (name === 'device_send_file') {
+            if (!this.bridge.sendFile) throw Error('File transfer is unavailable.');
+            const { uploadId, text } = args;
+            if (uploadId !== undefined && text !== undefined) throw Error('Choose one file or text.');
+            let source: { file: string } | { text: string };
+            if (uploadId !== undefined) {
+              if (typeof uploadId !== 'string' || !actor.stagedFile) throw Error('Choose a completed upload.');
+              source = { file: actor.stagedFile(uploadId) };
+            } else if (text !== undefined) {
+              if (typeof text !== 'string') throw Error('Provide ordinary text.');
+              source = { text };
+            } else {
+              await ask('Choose a file on this Mac to send to ' + connected.name + '?');
+              check();
+              if (this.presentation.signal.aborted || !this.pickFile) throw Error('Open Devices to choose a file.');
+              const file = await this.pickFile(id, connected);
+              if (!file) throw Error('The user cancelled file selection.');
+              source = { file };
+            }
+            check();
+            return await prepareTransfer(source, signal, async item => {
+              const destination = transferDestination(connected, item.name);
+              const detail = 'Copy ' + item.name + ' (' + item.size.toLocaleString() + ' bytes) to ' + destination + ' for ' + connected.name + '?';
+              const preview = 'text' in source ? '\n\n' + source.text : '';
+              if (destination.includes('iCloud'))
+                await this.review(who, detail + ' This syncs to other devices on your Apple Account.' + preview, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
+              else if (uploadId !== undefined || text !== undefined) await ask(detail + preview);
+              check();
+              if (this.state.connected?.id !== connected.id) throw Error('Device changed.');
+              this.state.acting = true;
+              const receipt = await this.bridge.sendFile!(item, signal);
+              check();
+              return { ...receipt, completed: receipt.status === 'sent' };
+            });
+          }
           const tree = async () => {
             check();
             const result = await readTree(signal).catch((error: unknown) => {
@@ -1453,11 +1545,13 @@ export class DeviceManager {
                   end.label;
               } else if (
                 name === 'device_type' &&
-                /textfield|textbox|edittext|input|searchfield/i.test(
-                  target.role,
-                ) &&
+                editableControl(target, connected.platform) &&
                 typeof args.text === 'string' &&
-                /^[\p{L}][\p{L} .,!?'-]{0,159}$/u.test(args.text)
+                args.text.length <= deviceTextLimit &&
+                /\p{L}/u.test(args.text) &&
+                /^[\p{L}\p{M}\p{P}\p{So} \u200d]+$/u.test(args.text) &&
+                !openableLink(args.text) &&
+                !/\w+:\/\//i.test(args.text)
               ) {
                 command = ['fill', target.ref, args.text];
                 detail = 'Type “' + args.text + '” into ' + label;
@@ -1467,7 +1561,9 @@ export class DeviceManager {
                 );
               } else
                 throw Error(
-                  'Use an editable field and ordinary text starting with a letter, up to 160 characters. Numbers, codes, authentication and payment input require manual entry.',
+                  editableControl(target, connected.platform)
+                    ? `Use ordinary single-line text up to ${deviceTextLimit} characters. Numbers, codes, authentication and payment input require manual entry.`
+                    : 'Choose an editable control from device_snapshot. This control is not a text editor.',
                 );
             }
             // The observation above is fresh and has already been compared to

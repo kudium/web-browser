@@ -102,10 +102,47 @@ module.exports = async ({ main, evaluate, out, runtimeDir, nativeMenu, insecure 
 
   main.setSize(1280, 800);
   await evaluate(main, `localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','panel-0');localStorage.setItem('kudiumbrowser-onboarding-complete','true');undefined`);
+  const recovery = process.argv.includes('--shell-recovery');
+  if (recovery) {
+    main.setSize(1520, 850);
+    await evaluate(main, `sessionStorage.setItem('kudium-active-sidebar-page','notes');sessionStorage.setItem('kudium-open-sidebar-pages','["notes","activity"]');localStorage.setItem('kudium-sidebar-layout',JSON.stringify({pages:['notes','activity'],activePage:'notes',layoutMode:'single'}));undefined`);
+  }
   main.reload();
   await wait(1200);
   await evaluate(main, `[...document.querySelectorAll('button')].find(button=>/^Skip/.test(button.textContent.trim()))?.click();undefined`);
   await until(`document.querySelector('.address-bar[data-placement=page] .address-page-title')?.textContent.includes('Spring')`, 'page header title');
+  if (recovery) {
+    const modulePath = path.join(runtimeDir, 'shellRecovery.js');
+    require('esbuild').buildSync({ entryPoints: ['src/main/shellRecovery.ts'], bundle: true, platform: 'node', outfile: modulePath });
+    const events = [];
+    require(modulePath).installShellRecovery(main, main.webContents.getURL(), () => false,
+      (event, fields) => { events.push(event); console.log(event, fields); });
+    await choose(`document.querySelector('#page-tab-panel-1').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:500,clientY:20}))`, 'Open on Right');
+    await until(`document.querySelectorAll('.page-panel').length===2 && !!document.querySelector('[data-sidebar-page="notes"]')`, 'initial split and Notes');
+    await wait(600);
+    const pagesBefore = live();
+    assert.equal(pagesBefore.length, 2);
+    const before = await frames();
+    assert.equal(await evaluate(main, `sessionStorage.getItem('kudium-active-sidebar-page')`), 'notes');
+    for (const view of pagesBefore) await view.webContents.executeJavaScript('window.fixtureDraft = "unsaved"');
+    // Simulate another window changing the shared default while this one stays on Notes.
+    await evaluate(main, `localStorage.setItem('kudium-sidebar-layout',JSON.stringify({pages:['activity'],activePage:'activity',layoutMode:'single'}));undefined`);
+    const loaded = require('events').once(main.webContents, 'did-finish-load', { signal: AbortSignal.timeout(12000) });
+    main.webContents.forcefullyCrashRenderer();
+    await loaded;
+    await until(`document.querySelectorAll('.page-panel').length===2 && !!document.querySelector('[data-sidebar-page="notes"]')`, 'recovered split and Notes');
+    await wait(500);
+    assert.deepEqual(await evaluate(main, `JSON.parse(sessionStorage.getItem('kudium-open-sidebar-pages'))`), ['notes', 'activity']);
+    assert.equal(await evaluate(main, `sessionStorage.getItem('kudium-active-sidebar-page')`), 'notes');
+    assert.deepEqual((await frames()).map(f => [f.host, f.focused]), before.map(f => [f.host, f.focused]));
+    for (const view of pagesBefore) {
+      assert(live().includes(view));
+      assert.equal(await view.webContents.executeJavaScript('window.fixtureDraft'), 'unsaved');
+    }
+    assert.deepEqual(events, ['Browser interface process exited', 'Browser interface reloaded']);
+    console.log('Recovered split, focused page, Notes and both live page documents.');
+    return;
+  }
   await until(`!!document.querySelector('.address-bar[data-placement=page][data-website-color]')`, 'website color');
   assert(!(await evaluate(main, `!!document.querySelector('.workspace-sidebar .address-bar, .browser-address-header')`)), 'Only one address bar');
 
@@ -277,7 +314,10 @@ module.exports = async ({ main, evaluate, out, runtimeDir, nativeMenu, insecure 
   await verify(1, 'with panel');
   const panel = await evaluate(main, `(()=>{const c=document.querySelector('.sidebar-page-column'),h=c.querySelector('.assistant-page-header'),p=document.querySelector('.page-panel');const r=c.getBoundingClientRect(),q=p.getBoundingClientRect();return {radius:getComputedStyle(c).borderRadius,pageRadius:getComputedStyle(p).borderRadius,header:h.getBoundingClientRect().height,gap:r.left-q.right,top:r.top-q.top,bottom:r.bottom-q.bottom}})()`);
   assert.equal(panel.radius, panel.pageRadius);
-  assert.equal(panel.header, 36);
+  assert.equal(panel.header, 32); // Compact assistant header, page headers remain 36px.
+  const tabGap = await evaluate(main, `document.querySelector('.page-panel').getBoundingClientRect().top - document.querySelector('.horizontal-tab').getBoundingClientRect().bottom`);
+  console.log('Tab to page gap', tabGap);
+  assert.equal(tabGap, 2, 'Keep 2px below the horizontal tabs');
   assert(Math.abs(panel.gap - 8) < 0.6 && Math.abs(panel.top) < 1 && Math.abs(panel.bottom) < 1, JSON.stringify(panel));
   for (const theme of ['light', 'dark']) { await appearance(theme); await shot(`with-notes-${theme}`); }
   await evaluate(main, `document.querySelector('[aria-label="Toggle notes"],[aria-label*="otes"].ai-toolbar-toggle')?.click();undefined`);

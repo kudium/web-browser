@@ -107,6 +107,12 @@ if (process.argv.includes('--sync-suggestion-only')) {
   ipcMain.handle('account-sync', () => ({phase:'off',connected:false,message:'Sync is off',remote:[]}));
 }
 if (process.argv.includes('--ai-background-only') || process.argv.includes('--recent-panel-native-only') || process.argv.includes('--tab-references-only') || process.argv.includes('--project-git-only') || process.argv.includes('--ai-activity-only') || process.argv.includes('--private-only') || process.argv.includes('--file-chooser-only') || process.argv.includes('--ai-composer-layout-only') || process.argv.includes('--notes-editor-only') || process.argv.includes('--production-assets-only') || process.argv.includes('--ai-chat-scroll-only') || process.argv.includes('--tab-switcher-only')) ipcMain.handle('browser-storage-ready', () => ({available:false,needsRecovery:false}));
+// Local empty notes for the panel geometry fixture. Never load the user's vault.
+if (process.argv.includes('--page-panels-only')) {
+  ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
+  ipcMain.handle('password-manager', (_event, request) =>
+    ['notes','todos','hookSuggestions'].includes(request.action) ? [] : {});
+}
 let notesFixture, notesSaves = [];
 if (process.argv.includes('--notes-editor-only')) {
   notesFixture = {id:'production-note',kind:'note',title:'Production editor fixture: Property Detail — 12 Units of Uncompleted Two Bedroom Apartments with Parking and Amenities',notes:'# Fixture heading\n\nOriginal **bold** text.\n\n```js\nconst fixture = true;\n```',fields:[],origin:'',username:'',password:'',allowAI:false};

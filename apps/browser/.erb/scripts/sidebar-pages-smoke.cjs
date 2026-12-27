@@ -286,6 +286,16 @@ app
           'Compact tabs keep their label clear of the fixed close control: '+JSON.stringify([box,label,close]));
       }
       await tabShot('light-narrow-rest');
+      const scrollTabs = async direction => {
+        await js(`document.querySelector('[aria-label="Scroll panel tabs ${direction}"]').click()`);
+        await wait(100);
+      };
+      await scrollTabs('right');
+      assert(await js("document.querySelector('.panel-tab-track').scrollLeft > 0"), 'Reveal the last panel without selecting it');
+      assert.equal(await js("document.querySelector('.pinned-panel-tabs [aria-current=page]').dataset.panelId"),'page:developer');
+      await tabShot('light-narrow-end');
+      await scrollTabs('left');
+      assert.deepStrictEqual(await tabBounds(),restingTabs,'Returning to the start restores the same tab positions');
       const tabPoint=await js(`(()=>{const r=document.querySelector('${tab('email')}').getBoundingClientRect();return {x:Math.round(r.x+6),y:Math.round(r.y+10)}})()`);
       win.webContents.sendInputEvent({type:'mouseMove',...tabPoint});
       await wait(180);

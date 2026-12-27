@@ -53,7 +53,13 @@ const actionId =
   /\b(?:pay|buy|purchase|transfer|withdraw|checkout|release|refund|authori[sz]e|approve|sign ?in|log ?in|unlock)\b/i;
 
 const press = /button|link|cell|switch|menuitem|tabitem|touchable|pressable/i;
-const field = /edittext|textfield|textbox|input|searchfield|textview/i;
+// UIKit exposes multiline editors as TextView. Android uses TextView
+// for ordinary labels, so require explicit editability there.
+export function editableControl(n: Node, platform?: string) {
+  if (typeof n.editable === 'boolean') return n.editable;
+  return /edittext|textfield|textbox|input|searchfield|textarea/i.test(kind(n)) ||
+    (platform === 'ios' && /textview/i.test(kind(n)));
+}
 const kind = (n: Node) => [n.role, n.type].filter(Boolean).join(' ');
 const spoken = (n: Node) =>
   [n.label, n.text, n.contentDescription, n.placeholder]
@@ -64,7 +70,7 @@ const words = (value: unknown) =>
     .replace(/([a-z\d])([A-Z])/g, '$1 $2')
     .replace(/[-_./:]+/g, ' ');
 
-export function privateScreen(nodes: Node[]) {
+export function privateScreen(nodes: Node[], platform?: string) {
   let digits = 0;
   let secretNamed = false;
   for (const n of nodes) {
@@ -80,10 +86,7 @@ export function privateScreen(nodes: Node[]) {
     const texts = spoken(n);
     const own = [...texts, words(n.identifier)].join(' ');
     // Android's non-editable TextView is ordinary text.
-    if (
-      n.editable === true ||
-      (n.editable !== false && field.test(kind(n).replace(/textview/i, '')))
-    ) {
+    if (editableControl(n, platform)) {
       if (credentialField.test(own) && !harmlessCode.test(own)) return true;
     }
     for (const text of texts) {

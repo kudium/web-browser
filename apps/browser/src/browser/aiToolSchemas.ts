@@ -23,6 +23,8 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
   device_open_app: ['deviceId','deviceApp'], device_open_url: ['deviceId','deviceUrl'], device_press_key: ['deviceId','deviceKey'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
+  device_write_clipboard: ['deviceId','text'],
+  device_send_file: ['deviceId','uploadId','text'],
   device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
   request_user_feedback: ['title', 'reason', 'suggestions', 'tabId'],
@@ -205,6 +207,8 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
   device_open_app: ['deviceId','deviceApp'], device_open_url: ['deviceId','deviceUrl'], device_press_key: ['deviceId','deviceKey'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
+  device_write_clipboard: ['deviceId','text'],
+  device_send_file: ['deviceId'],
   device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
   request_user_feedback: ['title', 'reason'],
@@ -908,6 +912,8 @@ export function aiToolParameters(name: AITool) {
           ? {type:'integer',minimum:100,maximum:3600000,default:600000,description:'Process lifetime deadline, including development servers. Stop explicitly when finished.'}
           : name === 'read_activity_log' && field === 'limit'
           ? {type:'integer',minimum:1,maximum:100}
+          : name === 'device_send_file' && field === 'text'
+          ? {type:'string',minLength:1,maxLength:16000,description:'Ordinary UTF-8 text to save as a .txt file. Omit when using uploadId or choosing a Mac file.'}
           : name === 'stage_upload' && field === 'offset'
           ? {type:'integer', minimum:0, maximum:67108864}
           : (name === 'click' || name === 'click_at') && field === 'intent'

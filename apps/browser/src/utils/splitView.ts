@@ -34,6 +34,27 @@ export const paneAt = (split: SplitView | null, key?: PaneKey) =>
 export const focusedPageId = (split: SplitView) =>
   paneAt(split, split.focused)?.id;
 
+/** Window-local layout only. Regenerate keys so newly opened panes stay unique. */
+export function restoreSplit(raw: string | null, apps: IApp[], selected?: string): SplitView | null {
+  if (!raw || !selected) return null;
+  try {
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved) || saved.length < 2 || saved.length > MAX_SPLIT_PAGES) return null;
+    const ids = new Set<string>();
+    for (const pane of saved) {
+      if (!pane || typeof pane.id !== 'string' || ids.has(pane.id) ||
+          !Number.isFinite(pane.weight) || pane.weight <= 0 ||
+          !apps.some(app => app.id === pane.id && !app.archived)) return null;
+      ids.add(pane.id);
+    }
+    const panes: SplitPane[] = saved.map(({ id, weight }: SplitPane) => newPane(id, weight));
+    const focus = panes.find(pane => pane.id === selected);
+    return focus ? { panes, focused: focus.key } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** How many pages stay usable at this width; two are always possible. */
 export const splitCapacity = (width: number) =>
   Math.max(

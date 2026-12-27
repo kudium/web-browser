@@ -34,7 +34,7 @@ it('expires idle connections once, preserves active requests, and groups only th
     sessionClosed: closed,
     execute: async (_name, _args, _signal, context) => {
       contexts.push(context!);
-      if (hold) {
+      if (hold && _name === 'list_devices') {
         entered();
         await new Promise<void>((resolve) => {
           release = resolve;
@@ -80,8 +80,12 @@ it('expires idle connections once, preserves active requests, and groups only th
     const started = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    const request = one.callTool({ name: 'list_tabs', arguments: {} });
+    const request = one.callTool({ name: 'list_devices', arguments: {} });
     await started;
+    // The same HTTP session must route a second request before the first settles.
+    const tabs = await one.callTool({ name: 'list_tabs', arguments: {} });
+    expect(tabs.isError).not.toBe(true);
+    expect(contexts[4].sessionId).toBe(contexts[3].sessionId);
     expire();
     expect(closed).not.toHaveBeenCalled();
     release();

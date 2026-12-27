@@ -1,5 +1,15 @@
 /** Shared native hook presentation; custom forms opt in using these classes. */
 export const hookPanelControlStyles = `
+/* Earlier Page media installations embed the gallery markup in the hook.
+   Keep those documents compact without rewriting the user's saved source. */
+body:has(> main.panel-navigator.media-gallery > header .eyebrow + h1#title){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,Canvas 88%,transparent)}
+main.panel-navigator.media-gallery:has(header .eyebrow + h1#title){padding:8px 12px 14px}
+main.panel-navigator.media-gallery header:has(.eyebrow + h1#title){margin-bottom:6px}
+main.panel-navigator.media-gallery header:has(.eyebrow + h1#title) :is(.eyebrow,h1){display:none}
+main.panel-navigator.media-gallery header:has(.eyebrow + h1#title) #summary{margin:0;font-size:12px;opacity:.78}
+main.panel-navigator.media-gallery:has(header .eyebrow + h1#title) .segments button{padding-inline:2px}
+main.panel-navigator.media-gallery:has(header .eyebrow + h1#title) #refresh{border:0;border-radius:6px}
+main.panel-navigator.media-gallery:has(header .eyebrow + h1#title) .pagination:has(#previous:disabled):has(#next:disabled){display:none}
 .panel-text{white-space:pre-wrap;line-height:1.55}
 pre{margin:0;white-space:pre-wrap;font:12px/1.55 ui-monospace,monospace}
 #panel-actions button,.kudium-button{font:inherit;font-weight:500;min-height:32px;max-width:100%;padding:6px 10px;border:0;border-radius:7px;background:color-mix(in srgb,CanvasText 8%,Canvas);color:CanvasText;cursor:pointer;overflow-wrap:anywhere}

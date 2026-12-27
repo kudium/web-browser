@@ -3,10 +3,10 @@ import { markAIPageClaim } from './aiPageClaims';
 
 /** Execution state belongs to an authenticated controller, never a focused tab. */
 export class AIControllerSessions<T> {
-  private context = new AsyncLocalStorage<{ id: string; state: T }>();
+  private context = new AsyncLocalStorage<{ id: string; state: T; device?: boolean }>();
   private sessions = new Map<
     string,
-    { state: T; controller?: AbortController; used: number; pending: number }
+    { state: T; controller?: AbortController; device?: AbortController; used: number; pending: number }
   >();
   private claims = new Map<string, string>();
   private stopped = new Set<string>();
@@ -48,7 +48,7 @@ export class AIControllerSessions<T> {
           .filter(
             ([id, item]) =>
               !this.stopped.has(id) &&
-              !item.controller &&
+              !item.controller && !item.device &&
               !item.pending &&
               !this.retainClaims(item.state),
           )
@@ -83,62 +83,53 @@ export class AIControllerSessions<T> {
   }
   busy() {
     return [...this.sessions.values()].some(
-      (entry) => entry.controller || this.retainClaims(entry.state),
+      (entry) => entry.controller || entry.device || this.retainClaims(entry.state),
     );
+  }
+
+  deviceActive(id: string) {
+    return !!this.sessions.get(id)?.device;
+  }
+  stopDevice(id: string) {
+    this.sessions.get(id)?.device?.abort();
   }
 
   async execute<R>(
     id: string,
     signal: AbortSignal,
     action: (state: T, controller: AbortController) => Promise<R>,
+    slot: 'controller' | 'device' = 'controller',
   ): Promise<R> {
-    let entry = this.sessions.get(id);
-    if (!entry) {
-      if (this.sessions.size >= this.limit) {
-        const idle = [...this.sessions]
-          .filter(
-            ([id, item]) =>
-              !this.stopped.has(id) &&
-              !item.controller &&
-              !item.pending &&
-              !this.retainClaims(item.state),
-          )
-          .sort((a, b) => a[1].used - b[1].used)[0];
-        if (!idle)
-          throw new Error(
-            'Too many active AI sessions. Finish one before starting another.',
-          );
-        this.remove(idle[0]);
-      }
-      entry = { state: this.create(id), used: Date.now(), pending: 0 };
-      this.sessions.set(id, entry);
-    }
-    if (entry.controller)
-      throw new Error(
-        'This AI session already has an active request. Use a separate MCP session for parallel work.',
-      );
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) cancel();
-    entry.controller = controller;
-    try {
-      controller.signal.throwIfAborted();
-      return await this.context.run({ id, state: entry.state }, () =>
-        action(entry!.state, controller),
-      );
-    } finally {
-      signal.removeEventListener('abort', cancel);
-      // A disconnected controller may have been replaced while its work settled.
-      if (this.sessions.get(id) === entry) {
-        entry.controller = undefined;
-        entry.used = Date.now();
-        if (!this.retainClaims(entry.state)) {
-          this.release(id);
-          this.idle(entry.state, id);
+    // One identity and lifecycle, independent leases. Device completion must
+    // never release a page claim or clear browser activity.
+    return this.withContext(id, async state => {
+      const entry = this.sessions.get(id)!;
+      if (entry[slot])
+        throw new Error(slot === 'device'
+          ? 'This session already has a device action in progress. Browser tools are available independently.'
+          : 'This AI session already has an active request. Use a separate MCP session for parallel work.');
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
+      entry[slot] = controller;
+      try {
+        controller.signal.throwIfAborted();
+        return await (slot === 'device'
+          ? this.context.run({ id, state, device: true }, () => action(state, controller))
+          : action(state, controller));
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        if (this.sessions.get(id) === entry) {
+          entry[slot] = undefined;
+          entry.used = Date.now();
+          if (slot === 'controller' && !this.retainClaims(state)) {
+            this.release(id);
+            this.idle(state, id);
+          }
         }
       }
-    }
+    });
   }
 
   claim(tabId: string, owner = this.current()?.id || 'builtin') {
@@ -186,6 +177,7 @@ export class AIControllerSessions<T> {
     if (!entry) return false;
     if (pause) this.stopped.add(id);
     entry.controller?.abort();
+    entry.device?.abort();
     return true;
   }
   isStopped(id: string) {
@@ -201,13 +193,17 @@ export class AIControllerSessions<T> {
     this.stopped.clear();
   }
   stop(except?: string) {
-    for (const [id, entry] of this.sessions)
+    for (const [id, entry] of this.sessions) {
+      // Only the browser request delivering a human handoff may finish.
       if (id !== except) entry.controller?.abort();
+      entry.device?.abort();
+    }
   }
   remove(id: string) {
     const entry = this.sessions.get(id);
     if (!entry) return;
     entry.controller?.abort();
+    entry.device?.abort();
     this.sessions.delete(id);
     this.stopped.delete(id);
     this.release(id);
