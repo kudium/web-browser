@@ -27,7 +27,7 @@ const tree = ts.createSourceFile(
 );
 const declarations: string[] = [];
 function visit(node: ts.Node) {
-  if (ts.isVariableDeclaration(node) && ['browseSection', 'tabActivity', 'aiHoverLabel', 'renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
+  if (ts.isVariableDeclaration(node) && ['tabColor', 'browseSection', 'tabActivity', 'aiHoverLabel', 'renderTerminalButton', 'renderGroup', 'renderApp'].includes(node.name.getText(tree)))
     declarations.push(`const ${node.getText(tree)};`);
   ts.forEachChild(node, visit);
 }
@@ -79,6 +79,8 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     FolderTabBranch,
     folderTabBranches,
     nestedLinkTabs: true,
+    focusedTab: item,
+    spaceThemeColor: undefined,
     states: { one: { loading: true } },
     useCallback: (callback: unknown) => callback,
     activeAI: new Map([['one','AI working: Atlas']]),
