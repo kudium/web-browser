@@ -121,7 +121,9 @@ app.whenReady().then(async () => {
             hit:document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===element,
             controls:getComputedStyle(document.querySelector('.browser-actions')).getPropertyValue('-webkit-app-region') };
         })()`);
-        assert.deepStrictEqual(result, { width:layout === 'address' ? 6 : 16, height:36, inside:true, region:'drag', hit:true, controls:'no-drag' }, `${width}px ${layout}`);
+        // The single-row tab strip has a 28px tab and 2px clearance on both sides.
+        const height = width >= 641 && layout === 'tabs' ? 32 : 36;
+        assert.deepStrictEqual(result, { width:layout === 'address' ? 6 : 16, height, inside:true, region:'drag', hit:true, controls:'no-drag' }, `${width}px ${layout}`);
       }
     }
     console.log('PASS six Chromium layouts: visible reserved drag area, no overlapping element, controls remain no-drag.');
