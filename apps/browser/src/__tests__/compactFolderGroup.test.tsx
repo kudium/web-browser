@@ -79,7 +79,6 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     FolderTabBranch,
     folderTabBranches,
     nestedLinkTabs: true,
-    focusedTab: item,
     spaceThemeColor: undefined,
     states: { one: { loading: true } },
     useCallback: (callback: unknown) => callback,
