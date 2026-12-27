@@ -63,13 +63,14 @@ function glassRule(value: HookAppearance, selector: string, matching: boolean) {
     : `color-mix(in srgb,color-mix(in srgb,${color} 62%,var(--color-background)) 46%,transparent)`;
   // Matched panels already sit over the painted frame. Show that same
   // continuous gradient through the glass instead of painting it twice.
-  const fill = !matching && paint.color ? tint(paint.color) : 'transparent';
+  const fill = matching ? 'color-mix(in srgb,var(--color-background) 10%,transparent)'
+    : paint.color ? tint(paint.color) : 'transparent';
   const gradient = paint.gradient;
   const image = matching ? 'none' : gradient
     ? `linear-gradient(${gradient.angle}deg,${gradient.colors.map(tint).join(',')})`
     : 'none';
   return `@media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) {
-    ${scope}{background-color:${fill} !important;background-image:${frame ? image : panelLayers(image, matching)} !important;}
+    ${scope}{background-color:${fill} !important;background-image:${frame ? image : matching ? panelTint : panelLayers(image, false)} !important;}
   }`;
 }
 

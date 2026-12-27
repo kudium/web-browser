@@ -6831,7 +6831,7 @@ html[data-input-modality='pointer'] .radix-themes .notes-page .notes-history-row
 @media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) {
   [data-platform='darwin'] .workspace[data-glass='true'][data-ai-glass='true'] .sidebar-page-column {
     --gray-11:color-mix(in srgb,var(--gray-12) 86%,transparent);
-    background:color-mix(in srgb,var(--color-background) 20%,transparent);
+    background:color-mix(in srgb,var(--color-background) 10%,transparent);
     box-shadow:inset 0 1px 0 var(--white-a3);
   }
 }
@@ -8092,9 +8092,9 @@ select:not([multiple]):is(:not([size]), [size='1']):dir(rtl) { background-positi
 /* Pinned panel navigation stays one calm, scrollable row. */
 .pinned-panel-tabs { display:flex; flex:none; align-self:flex-start; align-items:center; gap:2px; width:max-content; max-width:calc(100% - 20px); box-sizing:border-box; margin:0 10px 6px; padding:3px; border:1px solid var(--gray-a3); border-radius:8px; background:var(--gray-a2); overflow-x:auto; scrollbar-width:thin; min-width:0; }
 /* Keep the action slot in the same place even while the icon is hidden. */
-.sidebar-page-columns:has(> .pinned-panel-tabs) { position:relative; --tab-inset:calc(var(--ai-content-inset, 18px) + 1px); }
-.sidebar-page-columns:has(> .pinned-panel-tabs) .sidebar-page-column { padding-top:36px; }
-.sidebar-page-columns > .pinned-panel-tabs { position:absolute; top:7px; left:var(--tab-inset); z-index:1; margin:0; max-width:calc(100% - 2 * var(--tab-inset)); padding:2px; gap:1px; border-radius:7px; scrollbar-width:none; }
+.sidebar-page-columns:has(> .pinned-panel-tabs) { position:relative; --tab-inset:8px; }
+.sidebar-page-columns:has(> .pinned-panel-tabs) .sidebar-page-column { padding-top:31px; }
+.sidebar-page-columns > .pinned-panel-tabs { position:absolute; top:6px; border:0; background:transparent; left:var(--tab-inset); z-index:1; margin:0; max-width:calc(100% - 2 * var(--tab-inset)); padding:0; gap:3px; border-radius:7px; scrollbar-width:none; }
 .sidebar-page-columns > .pinned-panel-tabs .pinned-panel-tab-select { height:24px; padding-block:4px; }
 .sidebar-page-columns > .pinned-panel-tabs .pinned-panel-tab-select svg { display:inline-block; margin-right:5px; vertical-align:-1px; color:var(--gray-11); }
 .pinned-panel-tab { --sidebar-action-size:20px; position:relative; flex:none; max-width:220px; border-radius:5px; color:var(--gray-11); }
@@ -9175,4 +9175,29 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
 
 .group-view-title:has(+ .group-tab-results .unread-section) .group-view-actions {
   opacity:1; pointer-events:auto; color:var(--sidebar-muted);
+}
+
+
+/* Shared panel chrome keeps controls anchored while the active page changes. */
+.sidebar-page-column { --assistant-page-header-height:32px; }
+.sidebar-page-columns > .pinned-panel-tabs .pinned-panel-tab { border-radius:6px; }
+.sidebar-page-columns > .pinned-panel-tabs .pinned-panel-tab[data-selected=true] {
+  background:var(--gray-a4); color:var(--gray-12); box-shadow:inset 0 0 0 1px var(--gray-a2);
+}
+.sidebar-page-columns > .pinned-panel-tabs .pinned-panel-tab-select { font-size:12px; padding-inline-start:8px; }
+.sidebar-page-column .assistant-page-header-controls { gap:1px; }
+.sidebar-page-column .assistant-page-header-actions { gap:3px; }
+.sidebar-page-column .assistant-page-title { font-size:13px; }
+.sidebar-page-column[data-sidebar-page="panels"] .assistant-page-title { display:none; }
+.sidebar-page-column .assistant-page-header .group-picker-trigger { font-size:12px; gap:4px; }
+.preferences-shell .workspace-groups .app-row { position:relative; gap:12px; padding-block:11px; }
+.workspace-groups .app-row-copy { gap:2px; }
+.workspace-groups .app-row-copy strong { display:block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.workspace-group-actions { display:flex; position:absolute; right:16px; top:50%; transform:translateY(-50%); gap:2px; opacity:0; pointer-events:none; }
+.workspace-groups .app-row:is(:hover,:focus-within) { background:var(--gray-a2); }
+.workspace-groups .app-row:is(:hover,:focus-within) .workspace-group-actions { opacity:1; pointer-events:auto; }
+.workspace-groups .app-row:has(.workspace-group-actions):is(:hover,:focus-within) .app-row-copy { mask-image:linear-gradient(to right,black calc(100% - 110px),transparent calc(100% - 86px)); }
+@media (hover:none) {
+  .workspace-group-actions { opacity:1; pointer-events:auto; }
+  .workspace-groups .app-row:has(.workspace-group-actions) .app-row-copy { mask-image:linear-gradient(to right,black calc(100% - 110px),transparent calc(100% - 86px)); }
 }

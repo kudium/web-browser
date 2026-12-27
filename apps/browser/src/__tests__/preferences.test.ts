@@ -620,8 +620,8 @@ it('defaults updates to automatic and persists explicit opt-outs', () => {
   });
 });
 
-it('keeps AI glass opt-in and persists it independently of sidebar glass', () => {
-  expect(defaultPreferences.translucentAI).toBe(false);
+it('enables panel glass by default and persists it independently of sidebar glass', () => {
+  expect(defaultPreferences.translucentAI).toBe(true);
   expect(() => validatePreferences({ translucentAI: 'yes' } as any)).toThrow(
     'Invalid preference'
   );
@@ -805,4 +805,15 @@ it('defaults auto-collapse to one hour and validates independent mode and minute
   expect(validatePreferences({ autoCollapseGroups: 'end-of-day', autoCollapseGroupsAfterMinutes: 7 })).toEqual({ autoCollapseGroups: 'end-of-day', autoCollapseGroupsAfterMinutes: 7 });
   expect(validatePreferences({ autoCollapseGroups: 'never' })).toEqual({ autoCollapseGroups: 'never' });
   for (const minutes of [0, -1, 10081, 1.5, NaN]) expect(() => validatePreferences({ autoCollapseGroupsAfterMinutes: minutes })).toThrow();
+});
+
+it.each([
+  [{translucentAI:false}, true],
+  [{translucentAI:false,translucentChrome:false}, false],
+  [{translucentAI:false,panelMaterialVersion:1}, false],
+])('migrates old panel material once for %j', (saved, expected) => {
+  const location = jest.spyOn(app, 'getPath').mockReturnValue('/panel-material-' + JSON.stringify(saved));
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValue(JSON.stringify(saved));
+  try { expect(getBrowserPreferences().translucentAI).toBe(expected); }
+  finally { location.mockRestore(); read.mockRestore(); }
 });

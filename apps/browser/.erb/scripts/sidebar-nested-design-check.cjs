@@ -15,16 +15,19 @@ module.exports = async ({ main, evaluate, out, url }) => {
     customName: index ? `Reference ${index} with a deliberately long page title` : 'API reference with a deliberately long parent title',
     url: `${url}/home?nested=${index}`, icon: '', spaceId: 'default', folderId: 'reference-collection',
     sessionMode: 'separate', groupDisplay: 'folder', pinned: true,
-    parentTabId: index === 0 ? null : index === 2 ? 'nested-1' : 'nested-0',
+    parentTabId: index === 0 || index === 19 ? null : index === 2 ? 'nested-1' : 'nested-0',
     tabLinksCollapsed: false,
   }));
-  const spaces = [{ id: 'default', name: 'Personal', color: 'iris', selectedAppId: 'nested-1',
+  const spaces = [{ id: 'default', autoTidyTabs: false, name: 'Personal', color: 'iris', selectedAppId: 'nested-1',
     folders: [{ id: 'reference-collection', name: 'Reference collection', icon: 'folder' }] }];
   const group = '.sidebar-app[aria-label="Studio references"]';
   const collection = '.folder-heading[aria-label="Reference collection"]';
   const root = '[data-sidebar-tab-id="nested-0"]';
   const report = [];
   for (const appearance of ['light', 'dark']) for (const width of [300, 240]) {
+    const automatic = width === 240;
+    spaces[0].autoTidyTabs = automatic ? undefined : false;
+    tabs[19].parentTabId = automatic ? 'nested-0' : null;
     await evaluate(main, `window.electron.browser.preferences('update',{nestedLinkTabs:true,hoverTabPreviews:false})`);
     await evaluate(main, `localStorage.setItem('kudiumbrowser-sidebar-visible-mode','expanded');localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','nested-1');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-appearance',${JSON.stringify(appearance)});undefined`);
     main.reload();
@@ -40,6 +43,27 @@ module.exports = async ({ main, evaluate, out, url }) => {
     const capture = async state => fs.writeFileSync(path.join(out, `${width}-${appearance}-${state}.png`), (await main.capturePage()).toPNG());
     await evaluate(main, `for(const query of ${JSON.stringify([collection, group])}){const b=document.querySelector(query);if(b.getAttribute('aria-expanded')!=='true')b.click()}document.activeElement.blur();undefined`);
     await until(`!!document.querySelector(${JSON.stringify(root)})?.closest('.folder-tab-branch')`);
+    // Exercise the real group menu without displaying a native popup.
+    const { Menu } = require('electron');
+    const popup = Menu.prototype.popup;
+    let menu;
+    Menu.prototype.popup = function(options) {
+      menu = this;
+      this.closePopup = () => { this.emit('menu-will-close'); options.callback?.(); };
+    };
+    try {
+      await evaluate(main, `document.querySelector(${JSON.stringify(group)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
+      for (let attempt=0; attempt<60 && !menu; attempt++) await wait(25);
+      const tidy = menu?.items.find(item => item.label === 'Tidy tabs');
+      if (automatic) assert(!tidy, 'Auto tidy hides the manual action');
+      else assert(tidy?.enabled, 'Manual tidying is available when auto tidy is off');
+      assert.equal(menu.items.at(-1).label, 'Group shortcut');
+      if (!automatic) tidy.click();
+      menu.closePopup();
+      await until(`JSON.parse(localStorage.getItem('user_apps')).find(t=>t.id==='nested-19').parentTabId==='nested-0'`);
+    } finally {
+      Menu.prototype.popup = popup;
+    }
     await wait(250);
     await evaluate(main, `document.querySelector('.sidebar-apps').scrollTop=0;undefined`);
     await move(500, 650);

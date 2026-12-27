@@ -25,6 +25,10 @@ it('offers an optional website colors setting', () => {
       />
     </Theme>,
   );
+  const tidy = screen.getByRole('switch', {name: 'Auto tidy tabs'});
+  expect(tidy).toBeChecked();
+  fireEvent.click(tidy);
+  expect(onChange).toHaveBeenCalledWith({autoTidyTabs:false});
   fireEvent.click(screen.getByText('Customize'));
   const toggle = screen.getByRole('switch', { name: 'Match website color' });
   expect(toggle).not.toBeChecked();

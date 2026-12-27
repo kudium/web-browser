@@ -1,4 +1,4 @@
-import { closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
+import { tidyGroupTabs, closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
 import type { IApp } from '../types';
 const tab = (id: string, openerTabId?: string, sessionId = 'group'): IApp => ({ id, openerTabId, sessionId, name:id, url:'https://example.com', icon:'' });
 it('nests source links in opening order and includes deeper children for dismissal', () => {
@@ -85,4 +85,30 @@ it('never treats an orphan, cycle, manually detached tab or foreign group as a n
     { ...tab('detached','root'), parentTabId:null }, tab('foreign','root','elsewhere'),
     { ...tab('gone'), archived:true }];
   for (const item of tabs) expect(nestedTabParent(tabs,item)).toBeUndefined();
+});
+
+it('tidies a single site once, keeping existing branches, openers and tab order', () => {
+  const loose = { ...tab('loose', 'old'), url: 'https://www.example.com/about' };
+  const tabs = [loose, tab('root'), tab('child','root'), tab('deep','child'), tab('other-root'), tab('other-child','other-root')];
+  const next = tidyGroupTabs(tabs, loose);
+  expect(next[0]).toEqual({ ...loose, parentTabId: 'root' });
+  expect(next.slice(1)).toEqual(tabs.slice(1));
+  expect(tidyGroupTabs(next, next[0])).toBe(next);
+});
+
+it('prefers home and pinned tabs and ignores archived, unrelated and out-of-scope tabs', () => {
+  const home = { ...tab('home'), sessionHomeURL: 'https://example.com' };
+  const pin = { ...tab('pin'), tabPinned: true };
+  const excluded = [
+    { ...tab('archived'), archived: true },
+    { ...tab('different'), spaceId: 'other' },
+    { ...tab('profile'), sessionProfileId: 'other' },
+    tab('other-group', undefined, 'another'),
+    ...['https://api.example.com', 'https://example.com:8080', 'about:blank', 'bad url', 'file:///test'].map(url => ({ ...tab(url), url })),
+  ];
+  const tabs = [tab('page'), pin, home, ...excluded];
+  const next = tidyGroupTabs(tabs, tabs[0]);
+  expect(next[0].parentTabId).toBe('home');
+  expect(next.slice(1)).toEqual(tabs.slice(1));
+  expect(tidyGroupTabs([tabs[0],pin],pin)[0].parentTabId).toBe('pin');
 });

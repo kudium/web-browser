@@ -50,6 +50,7 @@ export interface Space {
   frameColor?: string;
   ambient?: AmbientSettings;
   useWebsiteColors?: boolean;
+  autoTidyTabs?: boolean;
   id: string;
   name: string;
   color: SpaceColor;
@@ -82,6 +83,7 @@ const notifySelection = (change: SelectionChange) =>
 // Seed new Spaces only. Missing ambient settings on a saved Space mean off.
 export function newSpaceDefaults(appearance = emptyWorkspaceAppearance()) {
   return {
+    autoTidyTabs: true,
     useWebsiteColors: true,
     ambient: { ...ambientDefaults },
     appearance: { ...appearance, panelMode: 'match' as const },
@@ -144,6 +146,7 @@ export const SpaceManager = {
         });
         if (!gradientPreset(next.defaultGradient)) delete next.defaultGradient;
         if (!validAmbient(next.ambient)) delete next.ambient;
+        if (typeof next.autoTidyTabs !== 'boolean') delete next.autoTidyTabs;
         if (typeof next.useWebsiteColors !== 'boolean')
           delete next.useWebsiteColors;
         return next;
@@ -246,6 +249,7 @@ export const SpaceManager = {
       ambient: draft.ambient,
       appearance: draft.appearance,
       useWebsiteColors: draft.useWebsiteColors,
+      autoTidyTabs: draft.autoTidyTabs,
     };
     if (!id) return SpaceManager.add(draft.name, draft.color, draft.icon, style).id;
     SpaceManager.update(id, {

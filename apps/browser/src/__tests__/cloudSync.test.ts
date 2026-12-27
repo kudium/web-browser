@@ -211,3 +211,12 @@ it('syncs ambient settings and rejects extra data or out-of-range intensity', ()
     expect(()=>validateIncomingSnapshot(bad)).toThrow('Invalid ambient');
   }
 });
+
+it('syncs auto tidy only as a boolean space preference', () => {
+  const snapshot=buildSyncSnapshot({settings:defaultSyncSettings(),deviceId:'device',apps:[],
+    spaces:[{id:'work',name:'Work',folders:[],color:'iris',autoTidyTabs:true}],preferences:defaultPreferences,now:1});
+  expect(validateIncomingSnapshot(snapshot).workspace?.spaces[0].autoTidyTabs).toBe(true);
+  const bad=JSON.parse(JSON.stringify(snapshot));
+  bad.workspace.spaces[0].autoTidyTabs='yes';
+  expect(()=>validateIncomingSnapshot(bad)).toThrow('Invalid auto tidy');
+});

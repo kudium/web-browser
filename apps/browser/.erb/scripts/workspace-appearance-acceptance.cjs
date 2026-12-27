@@ -39,6 +39,18 @@ app.whenReady().then(async()=>{
   const click=label=>js(`document.querySelector('[aria-label=${JSON.stringify(label)}]').click();undefined`);
   await open();
   for(const width of[420,320]){owner.setContentSize(width,600);await pause(120);const layout=await js(`(()=>{const form=document.querySelector('form'),r=form.getBoundingClientRect(),summary=document.querySelector('.workspace-theme-customize');return {width:innerWidth,overflow:document.body.scrollWidth>innerWidth||form.scrollWidth>r.width+1,expanded:summary.open,buttons:[...document.querySelectorAll('.workspace-theme-swatches button')].every(b=>b.getBoundingClientRect().right<=innerWidth)}})()`);assert(!layout.overflow&&!layout.expanded&&layout.buttons,JSON.stringify(layout));fs.writeFileSync(path.join(out,'space-'+width+'.png'),(await owner.webContents.capturePage()).toPNG());
+    const tidy = 'document.querySelector(".space-settings-body > .space-settings-toggle-row [role=switch]")';
+    const bounds = await js(`${tidy}.getBoundingClientRect().toJSON()`);
+    owner.webContents.sendInputEvent({type:'mouseMove', x:Math.round(bounds.x+10), y:Math.round(bounds.y+6)});
+    await pause(80);
+    assert.deepEqual(await js(`${tidy}.getBoundingClientRect().toJSON()`), bounds);
+    await js(`${tidy}.focus(); undefined`);
+    assert(await js(`document.activeElement === ${tidy}`));
+    await js(`${tidy}.click();undefined`);
+    await pause(170);
+    assert(await js(`${tidy}.getAttribute('aria-checked') === 'false'`));
+    fs.writeFileSync(path.join(out,'tidy-'+width+'.png'),(await owner.webContents.capturePage()).toPNG());
+    await js(`${tidy}.click();undefined`);
     await click('Aurora background');await js("document.querySelector('summary').click();undefined");await pause(80);
     const expanded=await js("(()=>{const f=document.querySelector('form');return {overflow:f.scrollWidth>f.getBoundingClientRect().width+1,preview:!!document.querySelector('.workspace-theme-preview'),gradientStops:document.querySelectorAll('.workspace-gradient-colors input').length}})()");assert(!expanded.overflow&&!expanded.preview&&expanded.gradientStops===3,JSON.stringify(expanded));
     fs.writeFileSync(path.join(out,'customize-'+width+'.png'),(await owner.webContents.capturePage()).toPNG());

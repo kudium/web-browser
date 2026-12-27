@@ -1,3 +1,4 @@
+import { AutoTidyTabsSetting } from './AutoTidyTabsSetting';
 import { AmbientControls } from './AmbientLight';
 import { FormTextField } from './FormTextField';
 import { useId } from 'react';
@@ -185,6 +186,10 @@ export function SpaceSettingsForm({
               )}
           </WorkspaceAppearanceEditor>
         </div>
+        <AutoTidyTabsSetting
+          checked={value.autoTidyTabs !== false}
+          onChange={(autoTidyTabs) => onChange({ autoTidyTabs })}
+        />
         {onPreferences && (
           <Button
             type="button"

@@ -188,6 +188,7 @@ it('shares gradient choices in the default picker and returns to a solid in one 
 
 it('seeds the first Space and new drafts without changing existing Spaces or explicit opt-outs', () => {
   const defaults = {
+    autoTidyTabs: true,
     useWebsiteColors: true,
     ambient: { intensity: 60, smooth: true, sidebar: true, toolbar: true, frame: true },
     appearance: { panelMode: 'match', allowPageOverrides: false },
@@ -195,8 +196,9 @@ it('seeds the first Space and new drafts without changing existing Spaces or exp
   expect(SpaceManager.getAll()[0]).toMatchObject(defaults);
   const draft = { name: 'Studio', color: 'iris' as const, ...newSpaceDefaults(workspaceThemePreset('forest')) };
   expect(draft).toMatchObject(defaults);
-  const id = SpaceManager.saveDraft(undefined, { ...draft, ambient: undefined, useWebsiteColors: false });
+  const id = SpaceManager.saveDraft(undefined, { ...draft, autoTidyTabs:false, ambient: undefined, useWebsiteColors: false });
   const saved = SpaceManager.getAll().find(item => item.id === id)!;
+  expect(saved.autoTidyTabs).toBe(false);
   expect(saved.ambient).toBeUndefined();
   expect(saved.useWebsiteColors).toBe(false);
   SpaceManager.set([{ id: 'old', name: 'Legacy', color: 'iris', folders: [] }]);

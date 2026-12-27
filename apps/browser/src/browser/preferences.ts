@@ -56,6 +56,7 @@ export interface BrowserPreferences {
   showExtensionIcons: boolean;
   extensionToolbarOrder: string[] | null;
   translucentChrome: boolean;
+  panelMaterialVersion: number;
   translucentAI: boolean;
   smartTabLabels: boolean;
   cloudSync: SyncSettings;
@@ -128,7 +129,8 @@ export const defaultPreferences: BrowserPreferences = {
   showExtensionIcons: true,
   extensionToolbarOrder: null,
   translucentChrome: true,
-  translucentAI: false,
+  panelMaterialVersion: 1,
+  translucentAI: true,
   smartTabLabels: true,
   cloudSync: defaultSyncSettings(),
   shortcuts: defaultShortcuts,
@@ -367,9 +369,9 @@ export const preferenceControls: PreferenceControl[] = [
   {
     key: 'translucentAI',
     section: 'appearance',
-    title: 'Glassy AI panel',
+    title: 'Glassy panels',
     description:
-      'Give the AI panel softer, translucent surfaces. Desktop blending on macOS requires Glassy sidebar and frame. Accessibility settings use solid backgrounds.',
+      'Let the space background show through panels. Desktop blending on macOS requires Glassy sidebar and frame. Accessibility settings use solid backgrounds.',
     kind: 'toggle',
   },
   {

@@ -50,6 +50,7 @@ import {
 import { STORAGE_OS_IDENTITY } from './storageIdentity';
 import { registerAccountSync } from './sync/register';
 import { explainSecureStorage } from './storageWelcome';
+import { saveWindowSession, restoreWindowSession, type WindowSessionEntry } from './windowSession';
 import { rememberWindowSize, restoreWindowSize } from './windowSize';
 import { version as projectVersion } from '../../package.json';
 import { restrictPackagedDebugging } from './runtimeSecurity';
@@ -137,7 +138,10 @@ const externalLinks: { url: string; activeGroup: boolean }[] = [];
 const referenceLinks: string[] = [];
 let tabRequestsReady = false;
 let quitting = false;
+const sessionFile = () => path.join(app.getPath('userData'), 'browser-windows.json');
+const saveSession = () => saveWindowSession(sessionFile(), browserWindows.sessionHosts());
 app.on('before-quit', () => {
+  if (!quitting && activeWindows.main) saveSession();
   quitting = true;
 });
 let createAdditionalWindow: () => Promise<BrowserWindow>;
@@ -221,7 +225,7 @@ export const createNewWindow = async ({
   preferencesSection,
   additional = false,
   privateSession,
-}: NewWindowParams) => {
+}: NewWindowParams, restored?: WindowSessionEntry) => {
   await app.whenReady();
   if (view === 'add-app' && intent !== 'edit') {
     if (!activeWindows.main) await createNewWindow({ view: 'main' });
@@ -306,7 +310,7 @@ export const createNewWindow = async ({
     title: privateSession ? 'Private — Kudium Browser' : 'Kudium Browser',
     width: savedSize?.width ?? 1160,
     height: savedSize?.height ?? 950,
-    center: true,
+    ...(restored ? { ...restored.bounds, center: false } : { center: true }),
     backgroundColor: '#00000000',
     ...(process.platform === 'darwin' && {
       titleBarStyle: 'hiddenInset' as const,
@@ -402,12 +406,16 @@ export const createNewWindow = async ({
     }
   }
   if (view === 'main' && !additional) {
-    browserWindows.register(newWindow);
+    browserWindows.register(newWindow, 'workspace', [], [], restored?.selectedId);
     tabRequestsReady = false;
     newWindow.webContents.on('did-start-loading', () => {
       tabRequestsReady = false;
     });
     registerBrowser(newWindow, storageReady);
+  }
+  if (additional && restored && !privateSession && view === 'main') {
+    browserWindows.register(newWindow, restored.groups.length ? 'groups' : 'workspace',
+      restored.groups, [], restored.selectedId);
   }
   if (process.platform === 'darwin') {
     const updateMaterial = () => {
@@ -451,11 +459,13 @@ export const createNewWindow = async ({
       if (timer) clearTimeout(timer);
     }
     if (newWindow.isDestroyed() || activeWindows[windowKey] !== newWindow) return;
-    if (savedSize?.maximized) newWindow.maximize();
-    if (process.env.START_MINIMIZED) {
+    if (restored?.maximized ?? savedSize?.maximized) newWindow.maximize();
+    if (process.env.START_MINIMIZED || restored?.minimized) {
       activeWindows[windowKey]!.minimize();
     } else {
-      activeWindows[windowKey]!.show();
+      if (restored && !restored.focused) newWindow.showInactive();
+      else newWindow.show();
+      if (restored?.fullscreen) newWindow.setFullScreen(true);
     }
     // Let the real browser paint before prompting for or accessing Keychain.
     if (view === 'main' && !additional) startStorage(newWindow);
@@ -471,6 +481,7 @@ export const createNewWindow = async ({
 
   if (view === 'main' && !additional) {
     newWindow.on('close', (event) => {
+      if (!quitting && !browserWindows.hasOtherWindows(newWindow)) saveSession();
       if (!quitting && browserWindows.hasOtherWindows(newWindow)) {
         event.preventDefault();
         newWindow.hide();
@@ -710,7 +721,18 @@ app
         ...advanced.startupPages.map((url) => ({ url, activeGroup: false }))
       );
     const mainWindowConfig = MAIN_WINDOW;
-    await createNewWindow(mainWindowConfig);
+    const [primary, ...others] = advanced.startupMode === 'restore'
+      ? restoreWindowSession(sessionFile(), screen.getAllDisplays().map(display => display.workArea))
+      : [];
+    await createNewWindow(mainWindowConfig, primary);
+    for (const entry of others) {
+      if (quitting || !activeWindows.main) break;
+      try {
+        await createNewWindow({view: 'main', additional: true}, entry);
+      } catch (error) {
+        log.warn('Could not restore a browser window', error);
+      }
+    }
     if (!app.isPackaged && process.env.KUDIUM_DEMO_TOAST === '1') {
       setTimeout(() => {
         const owner = activeWindows.main;

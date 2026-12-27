@@ -964,12 +964,15 @@ return function registerScopedAI(
     const external = !!executionState().externalRun;
     const session = executionState().externalSessionInfo;
     const reviewKey = options.buttons?.length === 2 && (options.cancelId ?? 0) === 0 &&
-      (!external || session?.stateful)
+      (!external || session?.stateful || session?.authenticated)
       ? createHash('sha256').update(JSON.stringify([
           external ? session?.clientId : executionState().conversationId || currentConversation().id,
           target && [target.spaceId || 'default', groupKey(target), loginProfileKey(target)],
           origin, name === 'click_at' ? 'click' : name, hardFloor, privateReview, forceScopeReview, forcePrivateReview, context.transaction,
-          context.reviewTarget || [context.requestArgs, options.message, options.detail, options.technicalDetail],
+          // Bind script grants to executable inputs, not a paraphrased intent.
+          name === 'evaluate' && !context.transaction && context.requestArgs
+            ? [context.requestArgs.source, context.requestArgs.args, context.requestArgs.tabId, context.requestArgs.frameId, options.detail]
+            : context.reviewTarget || [context.requestArgs, options.message, options.detail, options.technicalDetail],
         ])).digest('hex')
       : undefined;
     if (actionConsent.coversReview(reviewKey, consentContext))
@@ -1008,9 +1011,15 @@ return function registerScopedAI(
             : options.detail || '';
           const fullIndex = offerFull ? buttons.push(external ? 'Always allow for this connection (Full access)' : AI_FULL_ACCESS_REVIEW_CHOICE) - 1 : undefined;
           const rememberIndex = reviewKey ? buttons.push('Always allow this action') - 1 : undefined;
+          const reviewScope = name === 'evaluate' ? 'script and inputs on this page'
+            : context.reviewTarget ? 'control on this site' : 'action';
+          const reviewLifetime = !external ? 'this chat ends'
+            : session?.stateful ? 'you disconnect this AI' : 'you stop this AI or quit Kudium';
           const reviewDetail = [
             approvalDetail,
-            reviewKey && `“Always allow this action” covers the same ${context.reviewTarget ? 'control on this site' : 'action'} in this group until ${external ? 'you disconnect this AI' : 'this chat ends'} or permissions change.`,
+            reviewKey && `“Always allow this action” covers the same ${reviewScope} in this group until ${reviewLifetime} or permissions change.`,
+            reviewKey && external && !session?.stateful &&
+              'Applies to all requests using this credential and connector.',
             offerFull && (external ? sessionAccessDetail : AI_FULL_ACCESS_REVIEW_DETAIL),
           ].filter(Boolean).join('\n\n');
           const prompt = {
@@ -1700,7 +1709,7 @@ return function registerScopedAI(
     externalScopePending: undefined as { groupId: string | null } | undefined,
     externalScopeError: undefined as string | undefined,
     sessionFullAccess: false,
-    externalSessionInfo: undefined as { stateful: boolean; clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
+    externalSessionInfo: undefined as { stateful: boolean; authenticated: boolean; clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
     agentId: undefined as string | undefined,
     agentName: undefined as string | undefined,
   };
@@ -8746,7 +8755,7 @@ return function registerScopedAI(
       const clientId = context?.clientIdentity || identity;
       if (state.externalSessionInfo?.clientId !== clientId) state.actionConsent.clear();
       if (!context?.sessionId || state.externalSessionInfo?.clientId !== clientId) state.sessionFullAccess = false;
-      state.externalSessionInfo = { stateful: !!context?.sessionId, clientId, app,
+      state.externalSessionInfo = { stateful: !!context?.sessionId, authenticated: !!context?.clientIdentity, clientId, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
       const target = typeof args.tabId === 'string' ? args.tabId : undefined;
       const tab = target ? scopedAITabs(access.tabs(), state.groupId).find(item => item.id === target) : undefined;

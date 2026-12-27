@@ -335,6 +335,39 @@ const clients = [];
   assert.equal(reviews.length,0,'Full access on a continuing connection adds no typing, click or run prompts');
   assert.equal(await view.webContents.executeJavaScript('document.querySelector(\'input[type="text"]\').value'),'viddy.ns.cloudflare.com');
   await evaluate("test.permissions('standard')");
+  // A relay can send independent tools/call requests without initializing MCP.
+  const scriptReview = async (id, source = 'return 42;', intent = 'Read fixture') => {
+    const client = {
+      callTool: async params => {
+        const response = await fetch(configuration.url, {
+          method: 'POST',
+          headers: {
+            ...configuration.headers,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'x-kudium-relay-connector': JSON.stringify({ id, name: 'Connector', ceiling: 'standard' }),
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }),
+        });
+        const result = await response.json();
+        assert(result.result && !result.result.isError, JSON.stringify(result));
+        return result.result;
+      },
+    };
+    const result = await call(client,'evaluate',{tabId:'page',source,intent});
+    assert.equal(result.ok,true,JSON.stringify(result));
+  };
+  rememberAction = true;
+  await scriptReview('alpha');
+  rememberAction = false;
+  assert.deepEqual(reviews.at(-1).buttons, ['Cancel','Run script','Always allow this action']);
+  const count = reviews.length;
+  await scriptReview('alpha','return 42;', 'Check fixture again');
+  assert.equal(reviews.length,count);
+  await scriptReview('alpha','return 43;');
+  await scriptReview('beta');
+  assert.equal(reviews.length,count+2);
+  reviews.length = 0;
   // HTTPS is served entirely by this fixture's protocol handler.
   tab.url = 'https://x.com/compose/post';
   await view.webContents.loadURL(tab.url);

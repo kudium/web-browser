@@ -1,3 +1,4 @@
+import { groupTabs, isGroupHomeTab, loginProfileKey } from '../utils/groups';
 import type { IApp } from '../types';
 
 export interface TabBranch { tab: IApp; children: TabBranch[] }
@@ -108,4 +109,40 @@ export function closeTabInTree(tabs: IApp[], tab: IApp, parent: IApp | undefined
       return { ...item, parentTabId: parent.id };
     return item;
   });
+}
+
+
+/** Nest related roots in a single workspace edit. Never rewrite a live opener. */
+export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<string>): IApp[] {
+  const members = groupTabs(tabs, group);
+  const roots = tabBranches(members);
+  const memberIds = new Set(members.map(tab => tab.id));
+  const sites = new Map<string, TabBranch[]>();
+  for (const branch of roots) {
+    const { tab } = branch;
+    // Leave malformed cycles alone.
+    if (memberIds.has(tabParentId(tab) || '')) continue;
+    let url: URL;
+    try { url = new URL(tab.url); } catch { continue; }
+    if (!['https:', 'http:'].includes(url.protocol)) continue;
+    const key = JSON.stringify([loginProfileKey(tab), url.hostname.replace(/^www\./, ''), url.port]);
+    const related = sites.get(key) || [];
+    related.push(branch);
+    sites.set(key, related);
+  }
+  const parents = new Map<string, string>();
+  const protectedRoot = (tab: IApp) => tab.tabPinned || isGroupHomeTab(tab);
+  for (const related of sites.values()) {
+    if (related.length < 2) continue;
+    const parent = related.find(branch => protectedRoot(branch.tab)) ||
+      related.find(branch => branch.children.length) ||
+      related.find(branch => !added?.has(branch.tab.id)) || related[0];
+    for (const branch of related) {
+      if (added && !added.has(branch.tab.id)) continue;
+      if (branch !== parent && !protectedRoot(branch.tab) && !branch.children.length)
+        parents.set(branch.tab.id, parent.tab.id);
+    }
+  }
+  if (!parents.size) return tabs;
+  return tabs.map(tab => parents.has(tab.id) ? { ...tab, parentTabId: parents.get(tab.id)! } : tab);
 }

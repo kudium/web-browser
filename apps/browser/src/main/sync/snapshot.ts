@@ -75,6 +75,7 @@ export function buildSyncSnapshot(input: {
             name: portableLabel(space.name),
             color: space.color,
             ambient: validAmbient(space.ambient) ? space.ambient : undefined,
+            autoTidyTabs: space.autoTidyTabs,
             useWebsiteColors:
               space.useWebsiteColors === true ? true : undefined,
             icon: space.icon,
@@ -171,6 +172,7 @@ export interface IncomingSnapshot {
       name: string;
       color: Space['color'];
       ambient?: Space['ambient'];
+      autoTidyTabs?: boolean;
       useWebsiteColors?: boolean;
       icon?: Space['icon'];
       iconEmoji?: string;
@@ -258,6 +260,7 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         'iconEmoji',
         'customColor',
         'ambient',
+        'autoTidyTabs',
         'useWebsiteColors',
         'folders',
       ]);
@@ -266,6 +269,8 @@ export function validateIncomingSnapshot(value: unknown): IncomingSnapshot {
         typeof space.useWebsiteColors !== 'boolean'
       )
         throw new Error('Invalid website colors option');
+      if (space.autoTidyTabs !== undefined && typeof space.autoTidyTabs !== 'boolean')
+        throw new Error('Invalid auto tidy option');
       if (space.ambient !== undefined && !validAmbient(space.ambient))
         throw new Error('Invalid ambient settings');
       id(space.id);

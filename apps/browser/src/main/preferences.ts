@@ -130,6 +130,10 @@ export function validatePreferences(
       validated.usageDiagnosticsConsentVersion=value;
       return;
     }
+    if (key === 'panelMaterialVersion' && value === 1) {
+      validated.panelMaterialVersion = value;
+      return;
+    }
     if (key === 'favoritesLayoutVersion' && value === 1) {
       validated.favoritesLayoutVersion = value;
       return;
@@ -277,6 +281,10 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     favoritesLayoutConfigured = ['auto', 'icons', 'list', 'groups'].includes(saved.favoritesLayout);
+    // Legacy saves always included the opaque panel default. Follow the frame
+    // once, then keep the independent panel preference on subsequent saves.
+    if (saved.panelMaterialVersion !== 1 && saved.translucentChrome !== false)
+      saved.translucentAI = true;
     // Every save used to store the Icons default. Automatic looks the same in a
     // narrow sidebar; choosing Icons from now on is kept.
     if (saved.favoritesLayout === 'icons' && saved.favoritesLayoutVersion !== 1)

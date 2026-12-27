@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { randomSpaceBackground, type WorkspaceAppearance } from '../../../../browser/workspaceAppearance';
 import { BulkActions } from './BulkActions';
 import { SpaceColorPicker } from '../../../UI/SpaceColorPicker';
+import { AutoTidyTabsSetting } from '../../../UI/AutoTidyTabsSetting';
 import { SpaceIconPicker } from '../../../UI/SpaceIcon';
 import {
   SpaceManager,
@@ -154,6 +155,10 @@ export function Spaces() {
               onChange={(patch) => SpaceManager.update(space.id, patch)}
             />
           </div>
+          <AutoTidyTabsSetting
+            checked={space.autoTidyTabs !== false}
+            onChange={(autoTidyTabs) => SpaceManager.update(space.id, { autoTidyTabs })}
+          />
           <div className="space-setting-footer">
             <Text size="2" color="gray">
               {

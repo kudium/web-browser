@@ -163,6 +163,17 @@ export class BrowserWindows {
     this.changed();
   }
 
+  sessionHosts() {
+    return [...this.hosts.values()]
+      .filter(host => host.kind !== 'temporary' && !host.window.isDestroyed() &&
+        !isPrivateSession(host.window.webContents.session))
+      .map(host => ({
+        window: host.window,
+        groups: host.kind === 'groups' ? host.groups : [],
+        selectedId: host.layout.focusedId || host.selectedId,
+      }));
+  }
+
   hasOtherWindows(window: BrowserWindow) {
     return [...this.hosts.values()].some(
       (host) => host.window !== window && !host.window.isDestroyed()

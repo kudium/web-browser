@@ -234,6 +234,17 @@ const layout = (apps, selectedId) => ({
   );
   const another = await windows.open(root, 'workspace');
   assert.equal(windows.snapshot(another).kind, 'workspace');
+  await require('esbuild').build({
+    entryPoints: ['src/main/windowSession.ts'], bundle: true, platform: 'node',
+    outfile: path.join(directory, 'session.cjs'),
+  });
+  const { saveWindowSession, restoreWindowSession } = require(path.join(directory, 'session.cjs'));
+  const file = path.join(directory, 'browser-windows.json');
+  saveWindowSession(file, windows.sessionHosts());
+  const saved = restoreWindowSession(file, require('electron').screen.getAllDisplays().map(d => d.workArea));
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[1].groups, windows.snapshot(grouped).groupIds);
+  assert.equal(saved[2].focused, true);
   grouped.close();
   another.close();
   assert(

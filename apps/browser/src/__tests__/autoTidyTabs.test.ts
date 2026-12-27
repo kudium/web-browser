@@ -1,0 +1,117 @@
+import { renderHook, act } from '@testing-library/react';
+import { useAutoTidyTabs } from '../utils/hooks/useAutoTidyTabs';
+import { AppManager } from '../utils/AppManager';
+import { SpaceManager, type Space } from '../utils/SpaceManager';
+import type { IApp } from '../types';
+
+jest.mock('../utils/AppManager', () => ({
+  AppManager: { getAll: jest.fn(), set: jest.fn() },
+}));
+jest.mock('../utils/SpaceManager', () => ({
+  SpaceManager: { getAll: jest.fn() },
+}));
+jest.mock('../utils/groupAccess', () => ({ lockedGroup: () => false }));
+const space: Space = {
+  id: 'work',
+  name: 'Work',
+  folders: [],
+  color: 'iris',
+};
+const tab = (id: string, url = 'https://example.com'): IApp => ({
+  id,
+  name: id,
+  url,
+  icon: '',
+  spaceId: 'work',
+  sessionId: 'a',
+});
+const base = [tab('one'), tab('two')];
+const added = [tab('new'), ...base];
+const report = jest.fn();
+const jobs = new Map<number, IdleRequestCallback>();
+let serial = 0;
+beforeEach(() => {
+  jest.clearAllMocks();
+  jobs.clear();
+  window.requestIdleCallback = jest.fn((fn) => {
+    jobs.set(++serial, fn);
+    return serial;
+  });
+  window.cancelIdleCallback = jest.fn((id) => {
+    jobs.delete(id);
+  });
+  jest.mocked(SpaceManager.getAll).mockReturnValue([space]);
+  jest.mocked(AppManager.getAll).mockReturnValue(added);
+});
+const flush = () =>
+  act(() => {
+    jobs.forEach((fn) => fn({} as IdleDeadline));
+    jobs.clear();
+  });
+const mount = () =>
+  renderHook<
+    void,
+    { tabs: IApp[]; group: string; active?: Space; nesting?: boolean }
+  >(
+    ({ tabs, group, active = space, nesting = true }) =>
+      useAutoTidyTabs(
+        active,
+        group,
+        new Map([['work:a', tabs]]),
+        nesting,
+        report,
+      ),
+    { initialProps: { tabs: base, group: 'a', active: space, nesting: true } },
+  );
+
+it('stays idle for unchanged membership and only writes on leaving with a mergeable addition', () => {
+  const { rerender } = mount();
+  rerender({ tabs: base.map((t) => ({ ...t, name: 'changed' })), group: 'b' });
+  expect(window.requestIdleCallback).not.toHaveBeenCalled();
+  rerender({ tabs: base, group: 'a' });
+  rerender({ tabs: added, group: 'a' });
+  expect(window.requestIdleCallback).not.toHaveBeenCalled();
+  rerender({ tabs: added, group: 'b' });
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+  expect(AppManager.set).toHaveBeenCalledWith([
+    { ...added[0], parentTabId: 'one' },
+    ...base,
+  ]);
+});
+it('ignores unrelated additions without reading or saving the workspace', () => {
+  const { rerender } = mount();
+  rerender({ tabs: [...base, tab('new', 'https://another.test')], group: 'b' });
+  flush();
+  expect(AppManager.getAll).not.toHaveBeenCalled();
+  expect(AppManager.set).not.toHaveBeenCalled();
+});
+it('cancels on reentry, retries on exit and cancels on unmount', () => {
+  const { rerender, unmount } = mount();
+  rerender({ tabs: added, group: 'b' });
+  rerender({ tabs: added, group: 'a' });
+  expect(jobs.size).toBe(0);
+  rerender({ tabs: added, group: 'b' });
+  expect(jobs.size).toBe(1);
+  unmount();
+  expect(jobs.size).toBe(0);
+});
+it('respects space preference, nesting and a stale tab that was already removed', () => {
+  const { rerender } = mount();
+  rerender({
+    tabs: added,
+    group: 'b',
+    active: { ...space, autoTidyTabs: false },
+  });
+  expect(jobs.size).toBe(0);
+  rerender({ tabs: base, group: 'a' });
+  rerender({ tabs: added, group: 'b', nesting: false });
+  expect(jobs.size).toBe(0);
+  rerender({ tabs: base, group: 'a' });
+  rerender({ tabs: added, group: 'b' });
+  jest.mocked(AppManager.getAll).mockReturnValue(base);
+  flush();
+  expect(AppManager.getAll).toHaveBeenCalledTimes(1);
+  expect(AppManager.set).not.toHaveBeenCalled();
+});

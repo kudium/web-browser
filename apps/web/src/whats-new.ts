@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.74', date: '2026-12-27', title: 'Keep groups tidy and restore your windows',
+    highlights: [
+      ['Organize new tabs', 'When you leave a group, Auto tidy tabs nests new pages from the same site. Turn it off in Space settings to use Tidy tabs manually.'],
+      ['Manage whole groups', 'Workspace preferences show each group once with its space and tab count. Reorder groups or move them to Archive.'],
+      ['Restore your windows', 'Restore saved workspace reopens regular windows with their previous sizes, positions and selected tabs. Private and temporary windows stay out of the saved session.'],
+      ['Lighter panels', 'Glassy panels follow the space background with compact headers and stable tab controls. Customize the effect in Appearance.'],
+      ['Remember AI approvals', 'Authenticated connectors can remember matching actions during a session, including a repeated script with the same inputs on the same page.'],
+    ],
+  },
+  {
     version: '1.0.73', date: '2026-12-26', title: 'Review unread tabs after AI work',
     highlights: [
       ['Find unread tabs', 'Press Option+U to see background tabs an assistant worked on. Search across groups or expand a section to review its tabs.'],

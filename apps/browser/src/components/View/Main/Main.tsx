@@ -4,7 +4,7 @@ import {isDeviceLink} from '../../../browser/devices';
 import { useReorderPresentation } from '../../../utils/hooks/useReorderPresentation';
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
-import { closeTabInTree, nestedTabParent, folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
+import { tidyGroupTabs, closeTabInTree, nestedTabParent, folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
 import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink, tabLinkMarkdown } from '../../../browser/tabReferences';
 import { parseAIFollowUp, aiFollowUpLink } from '../../../browser/aiFollowUps';
 import { localDay } from '../../../browser/todos';
@@ -300,6 +300,7 @@ import {
   useSpaces,
   SpaceColor,
 } from '../../../utils/SpaceManager';
+import { useAutoTidyTabs } from '../../../utils/hooks/useAutoTidyTabs';
 import { useAppList } from '../../../utils/hooks/useAppList';
 import { AppManager, ScreenManager } from '../../../utils/AppManager';
 import { WINDOW_DRAG_MIME } from '../../../browser/windows';
@@ -655,7 +656,7 @@ export function Main() {
   const [favoritesLayout, setFavoritesLayout] = useState(defaultPreferences.favoritesLayout);
   const spaceDrag = useRef<string | undefined>(undefined);
   const [translucentChrome, setTranslucentChrome] = useState(true);
-  const [translucentAI, setTranslucentAI] = useState(false);
+  const [translucentAI, setTranslucentAI] = useState(defaultPreferences.translucentAI);
   const [showExtensionIcons, setShowExtensionIcons] = useState(true);
   const [tabOverflowMode, setTabOverflowMode] = useState<'dropdown' | 'scroll'>(
     'scroll'
@@ -725,6 +726,7 @@ export function Main() {
   const [spaceAppearance, setSpaceAppearance] = useState<WorkspaceAppearance>();
   const [browserAppearance, setBrowserAppearance] = useState<WorkspaceAppearance | undefined>(() => window.electron?.appTheme?.initialAppearance);
   const [spaceAmbient, setSpaceAmbient] = useState<AmbientSettings>();
+  const [spaceAutoTidyTabs, setSpaceAutoTidyTabs] = useState(true);
   const [spaceUseWebsiteColors, setSpaceUseWebsiteColors] = useState(false);
   const [spaceColor, setSpaceColor] = useState<SpaceColor>('iris');
   const lastSpaceSuggestion = useRef<WorkspaceAppearance | undefined>(undefined);
@@ -742,6 +744,7 @@ export function Main() {
     const defaults = newSpaceDefaults(lastSpaceSuggestion.current);
     setSpaceAppearance(defaults.appearance);
     setSpaceAmbient(defaults.ambient);
+    setSpaceAutoTidyTabs(defaults.autoTidyTabs);
     setSpaceUseWebsiteColors(defaults.useWebsiteColors);
     setSpaceDialog(true);
   };
@@ -1835,6 +1838,7 @@ export function Main() {
       setSpaceIconImage(target.iconImage || '');
       setSpaceEmoji(target.iconEmoji || '');
       setSpaceAmbient(target.ambient);
+      setSpaceAutoTidyTabs(target.autoTidyTabs !== false);
       setSpaceUseWebsiteColors(target.useWebsiteColors === true);
       setSpaceColor(target.color);
       setSpaceCustomColor(target.customColor || '');
@@ -2258,6 +2262,10 @@ export function Main() {
   const focusedTab = split
     ? appList.find((tab) => tab.id === focusedPageId(split))
     : selected;
+  const tidyGroupId = groupLayout && browsing
+    ? typeof browsing === 'object' ? browsing.groupId : undefined
+    : focusedTab && !isQuickTab(focusedTab) ? groupKey(focusedTab) : undefined;
+  useAutoTidyTabs(active, tidyGroupId, previewIndex.tabs, nestedLinkTabs, setMoveMessage);
   const focusedCollectionId = activeCollectionId(tabGroups, focusedTab);
   const spaceThemeColor = useSpaceWebsiteColor(
     active,
@@ -3795,7 +3803,6 @@ export function Main() {
     return (
       <ContextMenu.Content>
         <ContextMenu.Label>{item.sessionName || item.name}</ContextMenu.Label>
-        {!locked && !item.favorite && (item.spaceId || 'default') === active.id && groupSlotMenu(item)}
         {!item.favorite && (item.spaceId || 'default') === active.id && <ContextMenu.Item onSelect={() => focusGroup(item)}>Focus group</ContextMenu.Item>}
         {!locked && (
           <ContextMenu.Item
@@ -3829,6 +3836,26 @@ export function Main() {
             >
               New Tab…
             </ContextMenu.Item>
+            {spaces.find(space => space.id === (item.spaceId || 'default'))?.autoTidyTabs === false && (
+              <ContextMenu.Item
+                disabled={!nestedLinkTabs}
+                sublabel={nestedLinkTabs ? undefined : 'Enable Nest opened links in Appearance'}
+                onSelect={() => {
+                  const tabs = AppManager.getAll();
+                  const group = tabs.find(tab => tab.id === item.id && !tab.archived);
+                  if (!group || lockedGroup(group) || groupKey(group) !== groupKey(item) ||
+                      (group.spaceId || 'default') !== (item.spaceId || 'default')) return;
+                  const next = tidyGroupTabs(tabs, group);
+                  if (next === tabs) {
+                    setMoveMessage('No more tabs from the same site to nest.');
+                    return;
+                  }
+                  AppManager.set(next);
+                }}
+              >
+                Tidy tabs
+              </ContextMenu.Item>
+            )}
             <ContextMenu.Item
               onSelect={() => {
                 const apps = AppManager.getAll();
@@ -4011,6 +4038,7 @@ export function Main() {
                 Remove group lock
               </ContextMenu.Item>
             )}
+            {!item.favorite && (item.spaceId || 'default') === active.id && groupSlotMenu(item)}
           </>
         )}
       </ContextMenu.Content>
@@ -7678,11 +7706,13 @@ export function Main() {
               frameColor: spaceFrameTint,
               ambient: spaceAmbient,
               appearance: spaceAppearance,
+              autoTidyTabs: spaceAutoTidyTabs,
               useWebsiteColors: spaceUseWebsiteColors,
             }}
             onChange={(patch) => {
               if ('ambient' in patch) setSpaceAmbient(patch.ambient);
               if ('appearance' in patch) setSpaceAppearance(patch.appearance);
+              if (patch.autoTidyTabs !== undefined) setSpaceAutoTidyTabs(patch.autoTidyTabs);
               if (patch.useWebsiteColors !== undefined)
                 setSpaceUseWebsiteColors(patch.useWebsiteColors);
               if (patch.name !== undefined) setSpaceName(patch.name);

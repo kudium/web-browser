@@ -535,3 +535,16 @@ it('keeps a detached page address during stale saves but applies explicit edits'
   await windows.request(detached, { action: 'temporary-tabs', tabs: [saved], editedURLTabIds: ['one'] });
   expect(windows.snapshot(detached).tabs[0].url).toBe(saved.url);
 });
+
+it('keeps live selections and group scope, excluding temporary tab windows', () => {
+  const {windows, root} = fixture();
+  const second = host();
+  windows.register(second, 'groups', ['work'], [], 'two');
+  windows.register(host(), 'temporary', ['ephemeral']);
+  expect(windows.sessionHosts()).toEqual([
+    {window:root, groups:[], selectedId:'one'},
+    {window:second, groups:['work'], selectedId:'two'},
+  ]);
+  second.close();
+  expect(windows.sessionHosts()).toHaveLength(1);
+});
