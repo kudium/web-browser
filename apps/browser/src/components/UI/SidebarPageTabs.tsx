@@ -17,6 +17,7 @@ export function useSidebarPageTabs({
   active,
   state,
   devices,
+  onOpenDevices,
   recent,
   open,
   close,
@@ -26,6 +27,7 @@ export function useSidebarPageTabs({
   active?: SidebarPage;
   state: SidebarPanelState;
   devices: boolean;
+  onOpenDevices?: () => void;
   recent: boolean;
   open: (page: SidebarPage) => void;
   close?: (page: SidebarPage) => void;
@@ -77,6 +79,7 @@ export function useSidebarPageTabs({
     page === 'panels' && shared.length ? shared : [tabFor(page)],
   );
   const select = (id: string) => {
+    if (id === 'devices' && onOpenDevices) return onOpenDevices();
     const builtin = builtins.find((item) => item.id === id);
     if (builtin) return open(builtin.page);
     const entry = native.find((item) => item.info.id === id);

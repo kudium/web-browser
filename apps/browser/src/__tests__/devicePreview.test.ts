@@ -34,15 +34,25 @@ beforeAll(() => {
  import {appendFileSync} from 'node:fs';
  const record=value=>appendFileSync('calls',value+'\\n');
  export function createAgentDeviceClient({session}){
+   let reads=0;
+   const states = {
+     transition:()=>({state:++reads===1?'runningBackground':'runningForeground'}),
+     ambiguous:()=>({state:'runningBackground'}),
+     cold:()=>({source:'session'}),
+     truncated:()=>({state:'runningForeground'}),
+     mismatch:()=>({state:'runningForeground'}),
+   };
    const interaction=name=>async opts=>{
      if (!opts.noRecord || opts.udid || opts.serial || !opts.signal)throw Error('unexpected dispatch');
      record(name);
    };
    return {
-     apps:{open:async opts=>{if(opts.snapshot!==false || opts.app!=='org.example.app')throw Error();await interaction(opts.relaunch?'relaunch':'open')(opts)}},
-     sessions:{list:async()=>{record('session');return [{address:'test-sim',device:{platform:'ios',kind:'simulator',ios:{udid:'test-device'}}},{address:'test-session',device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}}]}},
-     capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();record('snapshot');return {viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
-     command:{hardwareButton:interaction('volume'),orientation:interaction('rotate'),appState:async()=>{record('appstate');return {platform:'ios',state:'runningForeground',appBundleId:'org.example.app'}},home:interaction('home'),keyboard:interaction('keyboard')},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
+     apps:{open:async opts=>{if(opts.snapshot!==false || !['org.example.app','kuditrust://referral/test'].includes(opts.app))throw Error();await interaction(opts.relaunch?'relaunch':'open')(opts)}},
+     sessions:{list:async()=>{record('session');return [...Object.keys(states).map(address=>({address,device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}})),{address:'test-android',device:{platform:'android',kind:'device',android:{serial:'test-device'}}},{address:'test-sim',device:{platform:'ios',kind:'simulator',ios:{udid:'test-device'}}},{address:'test-session',device:{platform:'ios',kind:'device',ios:{udid:'test-device'}}}]}},
+     capture:{snapshot:async opts=>{if(!opts.forceFull || !opts.noRecord)throw Error();if(states[session] && !opts.observeOnly)throw Error('read can activate');
+       record('snapshot');return {truncated:session==='truncated',appBundleId:session==='mismatch'?'app.other':'org.example.app',
+       observation:{appState:'runningForeground',activationPerformed:false},viewport:{width:390,height:844},nodes:[{ref:'@e1'}]}}},
+     command:{hardwareButton:interaction('volume'),orientation:interaction('rotate'),appState:async()=>{record('appstate');return {platform:'ios',... (states[session]?.()??{state:'runningForeground'}),appBundleId:'org.example.app'}},home:interaction('home'),keyboard:opts=>interaction(opts.action==='dismiss'?'dismiss':'keyboard')(opts)},interactions:{gesture:interaction('gesture'),type:interaction('type'),pan:interaction('pan'),swipe:interaction('swipe'),press:interaction('press'),scroll:interaction('scroll')}
    };
  }`,
   );
@@ -142,3 +152,48 @@ it('relaunches only the app in front and sends extra controls through the same w
     'volume',
   ]);
 });
+
+it('sends a link and keyboard dismissal through the verified Android session', async () => {
+  preview = new DevicePreview(toolsPrefix, 'test-android');
+  const android = { platform: 'android' as const, serial: 'test-device' };
+  await preview.dispatch(
+    { target: android, link: 'kuditrust://referral/test' },
+    signal,
+  );
+  await preview.dispatch({ target: android, key: 'dismiss' }, signal);
+  expect(calls()).toEqual(['session', 'open', 'dismiss']);
+});
+
+it.each(['transition', 'cold'])(
+  'recovers a %s iPhone reader without opening an app',
+  async (session) => {
+    preview = new DevicePreview(toolsPrefix, session);
+    expect(
+      await preview.dispatch({ target, read: 'tree' }, signal),
+    ).toMatchObject({ app: 'org.example.app' });
+    expect(calls()).toEqual([
+      'session',
+      'appstate',
+      ...(session === 'transition' ? ['appstate'] : []),
+      'snapshot',
+    ]);
+  },
+);
+it.each([
+  ['ambiguous', 'FOREGROUND_UNCONFIRMED', 0],
+  ['mismatch', 'FOREGROUND_UNCONFIRMED', 2],
+  ['truncated', 'SCREEN_INCOMPLETE', 1],
+] as const)(
+  'withholds an %s iPhone read and bounds retries',
+  async (session, reason, count) => {
+    preview = new DevicePreview(toolsPrefix, session);
+    await expect(
+      preview.dispatch({ target, read: 'tree' }, signal),
+    ).rejects.toMatchObject({ stderr: expect.stringContaining(reason) });
+    expect(calls().filter((c) => c === 'snapshot')).toHaveLength(count);
+    expect(calls().filter((c) => c === 'appstate')).toHaveLength(
+      session === 'truncated' ? 1 : 2,
+    );
+    expect(calls()).not.toContain('open');
+  },
+);

@@ -1,4 +1,4 @@
-import { registerDeviceWindow } from './devices';
+import { registerDeviceWindow, revealDevices } from './devices';
 import { isDeviceLink } from '../browser/devices';
 import { localDocumentURL } from './localDocuments';
 import { isLocalFileURL, browserDocumentPath, localPathURL } from '../utils/localFileURL';
@@ -512,6 +512,7 @@ const openExternalLink = (value: string) => {
       if (host && !host.isDestroyed()) focusMCPApproval(host);
       return;
     }
+    if (isDeviceLink(value) && revealDevices()) return;
     if (isDeviceLink(value) || parseTabReference(value)) {
       if (referenceLinks.length < 100) referenceLinks.push(value);
     } else if (url.protocol === 'kudium:' && url.hostname === 'install-hook')
@@ -559,10 +560,13 @@ const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
-    argv
+    const links = argv
       .map(value => localPathURL(value) && browserDocumentPath(value) ? localPathURL(value)! : value)
-      .filter((value) => isDeviceLink(value) || /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value))
-      .forEach(openExternalLink);
+      .filter((value) => isDeviceLink(value) || /^(file:\/\/\/|https?:\/\/|kudium:\/\/(?:install-hook|mcp-approval|tab\/|group\/))/i.test(value));
+    if (links.length) {
+      links.forEach(openExternalLink);
+      return;
+    }
     const host = activeWindows.main;
     if (host?.isMinimized()) host.restore();
     host?.show();

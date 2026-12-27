@@ -140,9 +140,9 @@ test('a Recent tabs reveal replaces Autofill in the retained shared host', () =>
   expect(localStorage.getItem('kudium-sidebar-panel-selection')).toBe('builtin:recent-tabs');
 });
 
-test('a native column reveals Devices in the shared host without activating a native panel', () => {
+test.each([undefined, 0])('routes Devices to its owning window from either picker (request %s)', (deviceRequest) => {
   const reveal = jest.fn();
-  render(<SidebarPanels active state={{ panels: [], openRequest: 0 }} onClose={() => {}} onOpenDevices={reveal}/>);
+  render(<SidebarPanels active state={{ panels: [], openRequest: 0 }} onClose={() => {}} deviceRequest={deviceRequest} onOpenDevices={reveal}/>);
   fireEvent.click(screen.getByRole('button', {name:'Devices'}));
   expect(reveal).toHaveBeenCalledTimes(1);
   expect(browser.sidebarPanels).not.toHaveBeenCalled();
@@ -217,13 +217,14 @@ test('single-panel tabs retain built-ins, distinguish closing from unpinning and
   localStorage.setItem('kudium-sidebar-layout', JSON.stringify({
     pages: ['developer', native, 'panels'], activePage:'panels', layoutMode:'single',
   }));
-  localStorage.setItem('kudium-sidebar-panel-pins', '["page:developer","autofill"]');
+  localStorage.setItem('kudium-sidebar-panel-pins', '["page:developer","autofill","devices"]');
   const state = { panels:[extension], openedPanels:[{id:extension.id}], openRequest:0 };
+  const reveal = jest.fn();
   function Fixture() {
     const sidebar = useSidebarPages(false, 'assistant');
     const active = sidebar.visiblePages[0];
     const tabs = useSidebarPageTabs({
-      enabled:true, pages:sidebar.pages, active, state, devices:true, recent:true,
+      enabled:true, pages:sidebar.pages, active, state, devices:true, recent:true, onOpenDevices:reveal,
       open:sidebar.openPage, close:sidebar.closePage,
     });
     return <>
@@ -237,6 +238,8 @@ test('single-panel tabs retain built-ins, distinguish closing from unpinning and
   render(<Fixture />);
   const strip = within(screen.getByRole('navigation',{name:'Panel tabs'}));
   const tab = (name:string) => strip.getByRole('button',{name});
+  fireEvent.click(tab('Devices'));
+  expect(reveal).toHaveBeenCalledTimes(1);
   expect(tab('Recent tabs')).toHaveAttribute('aria-current','page');
   fireEvent.click(tab('Autofill'));
   const search = screen.getByLabelText('Retained search');

@@ -197,6 +197,10 @@ const files = [
     'dist/src/physical-device-control.js',
     'c2569ad434490cf6b919a129609d8320164197a5076576e0bc9db83aab833afb',
   ],
+  [
+    'dist/src/session2.js',
+    'e004886881ed5d71e2c784dc5df57edfac5a8643f41a7708c87020f4a3bbe923',
+  ],
 ];
 const hash = (data: string) => createHash('sha256').update(data).digest('hex');
 
@@ -423,6 +427,65 @@ export function launchSource(source: string) {
   );
 }
 
+// appState normally describes only the last app opened through the helper.
+// A manual switch must never cause a read to activate that previous app.
+export function foregroundSource(source: string) {
+  const reply =
+    '    return Response(ok: true, data: DataPayload(applicationState: Self.applicationStateName(state)))';
+  return substitute(
+    source,
+    reply,
+    `#if os(iOS) && !targetEnvironment(simulator)
+    if state != .runningForeground,
+       let pid = soleOtherActiveApplicationPid(excluding: nil),
+       let owner = KudiumScreen.foregroundBundle(Int32(pid)), owner != bundleId,
+       owner != Self.springboardBundleId {
+      let candidate = sessionApplication(bundleId: owner)
+      if candidate.state == .runningForeground, Self.processIdentifier(of: candidate) == pid,
+         soleOtherActiveApplicationPid(excluding: nil) == pid {
+        return Response(ok: true, data: DataPayload(message: "kudium-owner:" + owner,
+          applicationState: Self.applicationStateName(state)))
+      }
+    }
+#endif
+` + reply,
+  );
+}
+
+export function foregroundTransportSource(source: string) {
+  const state = 'return n(t)?{applicationState:t}:{}';
+  return substitute(
+    source,
+    state,
+    'return n(t)?{applicationState:t,...(e.message?.startsWith("kudium-owner:")&&{kudiumOwner:e.message.slice(13)})}:{}',
+  );
+}
+
+// Change the in-memory binding only for this same live session. The next
+// forceFull observe-only capture still has to prove the app stayed in front.
+export function foregroundSessionSource(source: string) {
+  const read = 'let n=await Ns(e,t);if(`refusal`in n)return n.refusal;';
+  return substitute(
+    substitute(
+      source,
+      '{state:(await n.runtime.operations.appState({appBundleId:t.appBundleId})).applicationState}',
+      'await n.runtime.operations.appState({appBundleId:t.appBundleId}).then(value=>({state:value.applicationState,owner:value.kudiumOwner}))',
+    ),
+    read,
+    `
+    const ref = e.sessionStore.lookup(e.sessionName);
+    ${read}
+    if (ref?.session === t && t.device.platform === 'ios' && t.device.kind === 'device' &&
+        n.state !== 'runningForeground' && typeof n.owner === 'string' &&
+        /^[a-zA-Z][a-zA-Z0-9_-]*(?:[.][a-zA-Z0-9_-]+)+$/.test(n.owner) &&
+        n.owner !== 'com.apple.springboard' && e.sessionStore.requireCurrent(ref) === t) {
+      t = e.sessionStore.update(ref,{appBundleId:n.owner,appName:n.owner});
+      n.state = 'runningForeground';
+    }
+    `,
+  );
+}
+
 // The runner skips an app that already claims to be in front, though the app
 // switcher or a system panel may cover it. An explicit open must show the app.
 export function activateSource(source: string) {
@@ -518,13 +581,14 @@ async function stage(entry: string) {
   sources.push(
     tapCheckSource(original[3]),
     textProbeSource(original[4]),
-    iphoneTransportSource(original[5]),
+    foregroundTransportSource(iphoneTransportSource(original[5])),
     backSource(original[6]),
     screenSource(original[7]),
     screenHeaderSource(original[8]),
     tunnelSource(original[9]),
-    activateSource(original[10]),
+    foregroundSource(activateSource(original[10])),
     launchSource(original[11]),
+    foregroundSessionSource(original[12]),
   );
   const dest = path.join(
     root,

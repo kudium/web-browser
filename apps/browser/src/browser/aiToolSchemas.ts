@@ -21,7 +21,7 @@ export const AI_TOOL_FIELDS: Record<AITool, string[]> = {
   get_config_history: ['category', 'keys', 'limit', 'entryId'],
   get_preferences: [],
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
-  device_open_app: ['deviceId','deviceApp'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
+  device_open_app: ['deviceId','deviceApp'], device_open_url: ['deviceId','deviceUrl'], device_press_key: ['deviceId','deviceKey'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
   device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
@@ -203,7 +203,7 @@ export const AI_TOOL_REQUIRED: Partial<Record<AITool, string[]>> = {
   apply_workspace_config: ['manifest'],
   setup_project: ['folder'],
   list_devices: [], connect_device: ['deviceId'], device_snapshot: ['deviceId'], device_screenshot: ['deviceId'],
-  device_open_app: ['deviceId','deviceApp'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
+  device_open_app: ['deviceId','deviceApp'], device_open_url: ['deviceId','deviceUrl'], device_press_key: ['deviceId','deviceKey'], device_tap: ['deviceId','deviceRef'], device_scroll: ['deviceId','deviceDirection'],
   device_swipe: ['deviceId','deviceRef','deviceEndRef'], device_drag: ['deviceId','deviceRef','deviceEndRef'], device_long_press: ['deviceId','deviceRef'],
   device_type: ['deviceId','deviceRef','text'], device_back: ['deviceId'], device_home: ['deviceId'], device_run: ['deviceId','deviceSteps'], disconnect_device: [],
   set_preferences: ['preferences', 'reason'],
@@ -275,6 +275,8 @@ const properties: Record<string, Record<string, unknown>> = {
   deviceId: {type:'string',maxLength:64, description:'Opaque ID returned by list_devices.'},
   deviceEndRef: {type:'string',maxLength:64,description:'Destination control from the same fresh device snapshot.'},
   deviceRef: {type:'string',maxLength:64, description:'Reference from the most recent device_snapshot.'},
+  deviceUrl: {type:'string',maxLength:2048,description:'Complete HTTPS or custom app link, without credentials or secrets.'},
+  deviceKey: {type:'string',enum:['return','go','search','dismiss']},
   deviceApp: {type:'string',maxLength:150},
   deviceDirection: {type:'string',enum:['up','down']},
   deviceSteps: deviceStepsSchema,
@@ -1020,7 +1022,7 @@ const toolDescriptions: Partial<Record<AITool, string>> = {
   create_task:
     'Save a browser task only when the user asks to create/schedule one. Pass script (a run_script source) for a deterministic scheduled flow with no model; instructions then describe the fallback. Generate a short name and actionable instructions. Use current local time to resolve relative dates. Never execute the scheduled browser task now. Requires local confirmation; returns saved task ID and nextRunAt. Ask if the time/request is ambiguous or unsupported.',
   select_tab:
-    'Load a sleeping tab so it can be used, without moving the user. Pass show:true to switch the user to it, only when they ask to see it.',
+    'Load a sleeping tab so it can be used, without moving the user. Pass show:true to switch the user to it, only when they ask to see it. Selection does not guarantee document focus. To copy known public link text from a background tab, use write_clipboard under current permissions.',
   set_page_appearance:
     'Set the current document background and optional text color using six-digit hex colors. Transient until navigation/reload. Verify with read_page and screenshot; does not change the website source.',
   extract_rows:

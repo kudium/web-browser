@@ -404,7 +404,7 @@ export function SidebarPanels({
   }, [state.panels]);
   const selectPanel = (id: string) => {
     if (id === 'devices' && hasDevices) {
-      if (deviceRequest === undefined) onOpenDevices?.();
+      if (onOpenDevices) onOpenDevices();
       else {
         setRecentSelected(false);
         setAutofillSelected(false);

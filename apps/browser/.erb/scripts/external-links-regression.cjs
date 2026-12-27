@@ -47,6 +47,7 @@ const host = {
 const context = vm.createContext({
   ...localFiles.exports,
   isDeviceLink: devices.exports.isDeviceLink,
+  revealDevices: () => false, // No open Devices owner in the cold-link fixture.
   openTabReference: value => references.push(value),
   app,
   ipcMain,

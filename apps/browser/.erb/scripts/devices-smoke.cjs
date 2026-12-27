@@ -197,10 +197,9 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       await run(
         'window.failTerminal=false;document.querySelector(".phone-command button").click()',
       );
-      await wait(270);
-      assert.ok(
-        await run('!!document.querySelector(".phone-command [role=status]")'),
-      );
+      const opened = '!!document.querySelector(".phone-command [role=status]")';
+      for (let i = 0; i < 40 && !(await run(opened)); i++) await wait(50);
+      assert.ok(await run(opened));
       await run(
         'window.devReady=true;[...document.querySelectorAll(".phone-setup button")].find(el=>el.textContent.includes("Check again")).click()',
       );
@@ -1034,12 +1033,17 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     show: true,
     webPreferences: { nodeIntegration: true, contextIsolation: false },
   });
+  const client = new BrowserWindow({
+    show: false,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
+  });
   const settings = new BrowserWindow({
     show: true,
     webPreferences: { nodeIntegration: true, contextIsolation: false },
   });
   for (const [host, view] of [
     [shell, 'main'],
+    [client, 'main'],
     [settings, 'settings'],
   ]) {
     const url = 'file://' + page + '?view=' + view;
@@ -1094,11 +1098,33 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const checked = await invoke(shell, { action: 'check-setup' });
   assert.equal(typeof checked.setup?.helper, 'boolean');
   console.log('Installed tools', checked.setup);
+  await client.webContents.executeJavaScript(
+    'require("electron").ipcRenderer.on("device-reveal", () => window.revealed = true);true',
+  );
+  await shell.webContents.executeJavaScript(
+    'require("electron").ipcRenderer.on("device-reveal", () => window.revealed = true);true',
+  );
+  await invoke(client, { action: 'reveal' });
+  assert.equal(await shell.webContents.executeJavaScript('window.revealed'), true);
+  assert.equal(await client.webContents.executeJavaScript('window.revealed'), undefined);
+  assert.equal(service.revealDevices(), true);
   const controller = new AbortController();
+  await assert.rejects(
+    service
+      .devices()
+      .tool(
+        settings.webContents.id,
+        { external: true, name: 'Fixture', id: 'fixture' },
+        'list_devices',
+        {},
+        controller.signal,
+      ),
+    /requesting browser window/,
+  );
   const request = service
     .devices()
     .tool(
-      shell.webContents.id,
+      client.webContents.id,
       { external: true, name: 'Fixture', id: 'fixture' },
       'list_devices',
       {},
@@ -1117,6 +1143,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     (await invoke(settings, { action: 'state' })).pending,
     undefined,
   );
+  assert.equal((await invoke(client, { action: 'state' })).pending, undefined);
   await invoke(shell, { action: 'hide' });
   assert.equal(await request, true);
   assert.equal((await invoke(shell, { action: 'state' })).pending, undefined);

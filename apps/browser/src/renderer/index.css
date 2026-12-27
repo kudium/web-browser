@@ -9148,3 +9148,31 @@ html[data-shortcut-hints=true] .chrome-icon-button:not(.workspace-row-action)[da
 .ambient-edge { right:0; top:var(--ambient-top); bottom:8px; width:8px; background:var(--ambient-right); }
 .ambient-base { bottom:0; height:8px; }
 @media (prefers-reduced-motion:reduce) { .ambient-light { display:none; } }
+
+/* Unread shares the regular tab icon and row action slot. */
+.app-icon > .tab-activity-ring[data-activity=unread] {
+  inset: -2px -2px auto auto; translate:none; width:7px; height:7px;
+  background:light-dark(#1672df,#66b0ff); box-shadow:0 0 0 1.5px var(--color-panel-solid);
+}
+.tab-activity-ring[data-activity=unread]::before { display:none; }
+.group-view-system .unread-count {
+  margin-inline-start:auto; padding-inline:5px; min-width:18px; border-radius:10px;
+  color:var(--sidebar-ink); background:var(--gray-a4); font-size:11px;
+  line-height:18px; font-weight:550; text-align:center; font-variant-numeric:tabular-nums;
+}
+.unread-section + .unread-section { margin-top:6px; }
+.unread-heading {
+  display:flex; align-items:center; gap:5px; width:100%; height:28px;
+  padding:0 7px 0 3px; border:0; border-radius:6px; background:transparent;
+  font:inherit; font-size:12px; font-weight:550; color:var(--sidebar-muted);
+}
+.unread-heading > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.unread-heading > svg { flex:none; }
+.unread-heading[aria-expanded=true] > svg { transform:rotate(90deg); }
+.unread-heading > small { margin-left:auto; font-size:11px; font-variant-numeric:tabular-nums; }
+.unread-heading:enabled:hover { background:var(--gray-a3); }
+.unread-heading:focus-visible { outline:2px solid var(--accent-8); outline-offset:-2px; }
+
+.group-view-title:has(+ .group-tab-results .unread-section) .group-view-actions {
+  opacity:1; pointer-events:auto; color:var(--sidebar-muted);
+}

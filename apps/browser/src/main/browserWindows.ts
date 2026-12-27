@@ -120,6 +120,8 @@ export class BrowserWindows {
     window.on('focus', () => {
       host.stamp = this.tick();
       this.changed();
+      const seen = host.layout.visible.filter(slot => this.eligible(host, slot.id)).map(slot => slot.id);
+      if (seen.length) window.webContents.send('browser-tab-request', { action: 'tabs-seen', ids: seen });
     });
     window.on('hide', () => this.changed());
     window.on('show', () => this.changed());
@@ -697,6 +699,24 @@ export class BrowserWindows {
       return state;
     }
     if (request.action === 'status') return this.snapshot(window);
+    if (request.action === 'reveal-tab') {
+      // Detaching a tab gives it a temporary group. Route by stable ID and
+      // validate against the live owner, never a stale saved group link.
+      const id = request.id;
+      const tab = this.allTabs().find(item => item.id === id && !item.archived);
+      const owner = this.owners.has(id) || this.reserved.has(id) ? this.host(id) : window;
+      if (!tab || owner.isDestroyed() ||
+          (!this.allowsTab(host, tab) && !(host.kind === 'workspace' && this.reserved.has(id))) ||
+          !this.allowsTab(this.hosts.get(owner.id), tab))
+        throw new Error('The tab is no longer available in this window.');
+      if (owner.isMinimized()) owner.restore();
+      if (!owner.isFocused()) {
+        owner.show();
+        owner.focus();
+      }
+      owner.webContents.send('browser-tab-request', { action: 'reveal-tab', id });
+      return this.snapshot(window);
+    }
     if (request.action === 'new-window')
       return this.snapshot(await this.open(window, 'workspace'));
     if (request.action === 'open-tab' || request.action === 'open-group')

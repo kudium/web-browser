@@ -2,6 +2,9 @@
 import { runInNewContext } from 'node:vm';
 import {
   activateSource,
+  foregroundSource,
+  foregroundSessionSource,
+  foregroundTransportSource,
   backSource,
   iphoneTransportSource,
   launchSource,
@@ -245,4 +248,61 @@ it('opens an app through the connected runner and falls back to the usual launch
   expect(m).toHaveBeenCalledTimes(4);
   expect(() => launchSource('')).toThrow();
   expect(() => activateSource('')).toThrow();
+});
+
+it('follows a verified foreground owner only in the original physical phone session', async () => {
+  const swift = foregroundSource(
+    '    return Response(ok: true, data: DataPayload(applicationState: Self.applicationStateName(state)))',
+  );
+  expect(swift).toContain('Self.processIdentifier(of: candidate) == pid');
+  expect(swift).toContain(
+    'soleOtherActiveApplicationPid(excluding: nil) == pid',
+  );
+  expect(swift).not.toMatch(/\.activate\(|\.launch\(/);
+  const transport = foregroundTransportSource(
+    'function ar(e){let t=e.applicationState;return n(t)?{applicationState:t}:{}}',
+  );
+  const source = foregroundSessionSource(
+    'async function Ns(e,t){let n=e;return {state:(await n.runtime.operations.appState({appBundleId:t.appBundleId})).applicationState}}async function Fs(e,t){let n=await Ns(e,t);if(`refusal`in n)return n.refusal;return {state:n.state, app:t.appBundleId}}',
+  );
+  const read = runInNewContext(transport + source + ';Fs', { n: () => true });
+  const session = {
+    device: { platform: 'ios', kind: 'device' },
+    appBundleId: 'com.apple.Preferences',
+  };
+  const update = jest.fn((ref, change) => ({ ...ref.session, ...change }));
+  const store = {
+    update,
+    lookup: () => ({ session }),
+    requireCurrent: jest.fn(() => session),
+  };
+  const appState = jest.fn();
+  const inspect = (message: string) =>
+    read(
+      {
+        sessionStore: store,
+        runtime: { operations: { appState: async () => appState(message) } },
+      },
+      session,
+    );
+  const parse = runInNewContext(transport + ';ar', { n: () => true });
+  appState.mockImplementation((message) =>
+    parse({ applicationState: 'runningBackground', message }),
+  );
+  expect(await inspect('kudium-owner:com.apple.mobilesafari')).toEqual({
+    app: 'com.apple.mobilesafari',
+    state: 'runningForeground',
+  });
+  for (const name of [
+    '',
+    'wrong:org.example',
+    'kudium-owner:com.apple.springboard',
+    'kudium-owner:bad id',
+  ])
+    expect((await inspect(name)).state).toBe('runningBackground');
+  store.requireCurrent.mockReturnValueOnce({ ...session });
+  expect((await inspect('kudium-owner:org.new')).state).toBe(
+    'runningBackground',
+  );
+  expect(update).toHaveBeenCalledTimes(1);
 });

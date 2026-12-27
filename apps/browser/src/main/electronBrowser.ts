@@ -855,6 +855,10 @@ export function registerElectronBrowser(
     sidebarHidden = Boolean(layout.sidebarHidden);
     visible = new Set(layout.visible.map((item) => item.id));
     newlyVisible.forEach(scheduleThumbnail);
+    if (!suspended && newlyVisible.length) {
+      const seen = newlyVisible.filter(id => hostFor(id).isFocused());
+      if (seen.length) hostFor(seen[0]).webContents.send('browser-tab-request', { action: 'tabs-seen', ids: seen });
+    }
     linkPreviews.forEach(entry => { if (entry.tabId && !visible.has(entry.tabId)) hideLinkPreview(entry.tabId); });
     if (!suspended) pictureInPicture.forEach((controller, id) => {
       if (wasVisible.has(id) !== visible.has(id))
@@ -3008,6 +3012,13 @@ export function registerElectronBrowser(
       loadFailure: (id) => {
         const failure = failures.get(id);
         return failure ? { code: failure.code, message: failure.message, url: failure.url } : undefined;
+      },
+      onPageActivity: (id) => {
+        const item = configurations.get(id);
+        if (!item || item.archived || isGroupLocked(item) || removals.blocks(item) || window.isDestroyed()) return;
+        const owner = hostFor(id);
+        if (owner.isDestroyed() || (!suspended && visible.has(id) && owner.isFocused())) return;
+        owner.webContents.send('browser-tab-request', { action: 'ai-tab-updated', id });
       },
       wakeTab: (id) => {
         const item = configurations.get(id);

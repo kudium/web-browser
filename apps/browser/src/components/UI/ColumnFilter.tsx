@@ -2,7 +2,7 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { Search, X } from 'lucide-react';
 
 export function ColumnFilter({ kind, title, query, update, inputRef, onKeyDown }: {
-  kind: 'tabs' | 'groups' | 'favorites' | 'quick tabs';
+  kind: 'tabs' | 'groups' | 'favorites' | 'quick tabs' | 'unread tabs';
   title: string;
   query: string;
   update: (value: string) => void;

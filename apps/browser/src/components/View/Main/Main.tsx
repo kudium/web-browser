@@ -119,7 +119,9 @@ import { rememberedBuiltinPanel, SIDEBAR_PANEL_SELECTION_KEY } from '../../../br
 import { useSidebarPanels } from '../../../utils/useSidebarPanels';
 import { useArchiveRetention } from '../../../utils/hooks/useArchiveRetention';
 import { Archive } from '../Settings/tabs/Archive';
-import { Star, Zap } from 'lucide-react';
+import { useUnreadTabs } from '../../../utils/hooks/useUnreadTabs';
+import { UnreadTabs } from '../../UI/UnreadTabs';
+import { Inbox, Star, Zap } from 'lucide-react';
 import { useSpaceLayout } from '../../../utils/hooks/useSpaceLayout';
 import { spaceFooterMenu } from '../../../browser/spaceFooterMenu';
 import { SpaceQuickAccess } from '../../UI/SpaceQuickAccess';
@@ -386,6 +388,10 @@ export function Main() {
     setSavedAIOpen(true);
   }, [rightPages.openPage, setSavedAIPane, setSavedAIOpen]);
   const [deviceRequest, setDeviceRequest] = useState(0);
+  const revealDevices = useCallback(() => {
+    if (windowWorkspace.state()?.private) return;
+    browser.devices({ action: 'reveal' }).catch(error => setMoveMessage(String(error)));
+  }, []);
   const openDevices = useCallback(() => {
     if (windowWorkspace.state()?.private) return;
     // The shared host may mount after this request.
@@ -395,12 +401,12 @@ export function Main() {
   }, [setAIPane]);
   useEffect(() => {
     const unsubscribe = browser.onDeviceReveal(openDevices);
-    window.addEventListener('kudium-open-devices', openDevices);
+    window.addEventListener('kudium-open-devices', revealDevices);
     return () => {
       unsubscribe();
-      window.removeEventListener('kudium-open-devices', openDevices);
+      window.removeEventListener('kudium-open-devices', revealDevices);
     };
-  }, [openDevices]);
+  }, [openDevices, revealDevices]);
   const setAIOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
     rightPages.setOpen(next);
   }, [rightPages.setOpen]);
@@ -820,12 +826,39 @@ export function Main() {
     | undefined
   >(undefined);
   const [states, setStates] = useState<Record<string, BrowserState>>({});
+  const { marks: unreadMarks, update: markTabs } = useUnreadTabs();
+  useEffect(() => {
+    if (!unreadMarks.size) return;
+    const archived = appList.filter(tab => tab.archived && unreadMarks.has(tab.id));
+    if (archived.length) markTabs(archived.map(tab => tab.id));
+  }, [appList, unreadMarks, markTabs]);
+  const unreadTabs = useMemo(() => {
+    if (!unreadMarks.size) return [];
+    const candidates = new Map(appList.map(tab => [tab.id, tab]));
+    const workspace = windowWorkspace.state();
+    if (workspace?.kind === 'workspace' && !workspace.private && workspace.reservedIds.length) {
+      const reserved = new Set(workspace.reservedIds);
+      for (const tab of AppManager.getStored()) {
+        if (reserved.has(tab.id) && unreadMarks.has(tab.id) && !candidates.has(tab.id))
+          candidates.set(tab.id, tab);
+      }
+    }
+    return Array.from(unreadMarks)
+      .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+      .flatMap(([id, timestamp]) => {
+        const tab = candidates.get(id);
+        if (!tab || tab.archived || lockedGroup(tab, groupAccess) ||
+            (!tab.favorite && (tab.spaceId || 'default') !== active.id) ||
+            (timestamp > 0 && activeAI.has(id))) return [];
+        return [tab];
+      });
+  }, [unreadMarks, appList, groupAccess, active.id, activeAI]);
   const tabActivity = useCallback((tab: IApp): TabActivity | undefined => {
     const activity = aiAttention === tab.id ? 'attention'
       : activeAI.has(tab.id) ? 'ai'
-      : states[tab.id]?.loading ? 'loading' : undefined;
+      : states[tab.id]?.loading ? 'loading' : unreadMarks.has(tab.id) ? 'unread' : undefined;
     return activity && !lockedGroup(tab, groupAccess) ? activity : undefined;
-  }, [aiAttention, activeAI, states, groupAccess]);
+  }, [aiAttention, activeAI, states, groupAccess, unreadMarks]);
   const aiHoverLabel = (tab: IApp) =>
     activeAI.has(tab.id) && tabActivity(tab) === 'ai' ? activeAI.get(tab.id) : undefined;
   const aiWorkingTabDetails: AIWorkingTab[] = aiWorkingTabs.map(tab => {
@@ -856,7 +889,7 @@ export function Main() {
   const focusAIWorkingTab = (id: string) => {
     if (aiWorkingTabDetails.some(item => item.id === id && item.panel)) {
       setDownloadsOpen(false);
-      browser.devices({ action:'reveal' }).catch(error => setMoveMessage(String(error)));
+      revealDevices();
       return;
     }
     const tab = AppManager.getAll().find(item => item.id === id);
@@ -1282,11 +1315,16 @@ export function Main() {
   const { resolved: resolvedScope, setScope } = useSpaceScope(active.id, tabGroups, active.folders);
   const scopeActive = resolvedScope.active;
   const spaceLayout = useSpaceLayout(active.id, favoritesLayout);
-  const groupLayout = spaceLayout.layout === 'groups' && !scopeActive && !compact;
-  const groupView = groupLayout && !searchingGroups && !filteringGroups;
-  type SidebarGroup = 'favorites' | 'quick' | { groupId: string };
+  type SidebarGroup = 'favorites' | 'quick' | 'unread' | { groupId: string };
   const [sidebarSection, setSidebarSection] = useState<Record<string, SidebarGroup | undefined>>({});
   const browsing = sidebarSection[active.id];
+  const displayedLayout = browsing === 'unread' ? 'groups' : spaceLayout.layout;
+  const groupLayout = displayedLayout === 'groups' && !scopeActive && !compact;
+  const groupView = groupLayout && !searchingGroups && !filteringGroups;
+  useLayoutEffect(() => {
+    if (browsing === 'unread' && !unreadTabs.length)
+      setSidebarSection(previous => ({ ...previous, [active.id]: undefined }));
+  }, [active.id, browsing, unreadTabs.length]);
   // In Group View the chosen folder controls the tab list, not the native page.
   const sidebarTab = useMemo(() => {
     if (!groupView || browsing) return undefined;
@@ -1623,6 +1661,7 @@ export function Main() {
           .catch((error) => setMoveMessage(String(error)));
         return;
       }
+      markTabs([item.id]);
       const destination = item.favorite ? active.id : item.spaceId || 'default';
       if (fromFavorites) {
         setSidebarSection(previous => previous[destination] === 'favorites' ? previous
@@ -2354,11 +2393,16 @@ export function Main() {
 
   useEffect(() => { resetShortcutHints(document); }, [active.id, selected?.id]);
   const navigateGroup = (action: GroupShortcut) => {
+    const unread = action === 'show-unread';
+    if (unread && !unreadTabs.length) {
+      setMoveMessage('No unread tabs in this space.');
+      return;
+    }
     const quick = action === 'show-quick-tabs';
     const favoritesList = action === 'show-favorites';
-    const browse = spaceLayout.layout === 'groups';
+    const browse = unread || spaceLayout.layout === 'groups';
     let target: IApp | undefined;
-    if (!quick && !favoritesList) {
+    if (!unread && !quick && !favoritesList) {
       if (action === 'next-group' || action === 'previous-group') {
         const current = browse && sidebarGroupId ? sidebarGroupId : selected && groupKey(selected);
         const available = groupKeys.ordered.filter(item =>
@@ -2391,12 +2435,12 @@ export function Main() {
     setCompact(false);
     setDownloadsOpen(false);
     if (browse) {
-      chooseSection(target ? { groupId: groupKey(target) } : quick ? 'quick' : 'favorites');
+      chooseSection(target ? { groupId: groupKey(target) } : unread ? 'unread' : quick ? 'quick' : 'favorites');
     }
     browser.command({ id: '', action: 'focus-chrome' });
     const selector = target
       ? `.favorites-column [data-sidebar-group-id="${CSS.escape(groupKey(target))}"]`
-      : browse ? `.group-view-system [title="${quick ? 'Quick Tabs' : 'Favorites'}"]`
+      : browse ? `.group-view-system [title="${unread ? 'Unread' : quick ? 'Quick Tabs' : 'Favorites'}"]`
       : quick ? '.quick-tabs-heading' : '.favorites-grid [data-favorite-key]';
     requestAnimationFrame(() => {
       if (SpaceManager.activeId() !== active.id) return;
@@ -2508,7 +2552,7 @@ export function Main() {
           activateSidebarPage(
             sidebarPage === HISTORY_PAGE ? active.id : HISTORY_PAGE
           );
-        if (action === 'devices-panel') openDevices();
+        if (action === 'devices-panel') revealDevices();
         if (action === 'downloads')
           activateSidebarPage(
             sidebarPage === DOWNLOADS_PAGE ? active.id : DOWNLOADS_PAGE
@@ -2821,6 +2865,14 @@ export function Main() {
   useEffect(
     () =>
       browser.onTabRequest(async (request) => {
+        if (request.action === 'ai-tab-updated' && request.id) {
+          markTabs([request.id], Date.now());
+          return;
+        }
+        if (request.action === 'tabs-seen' && request.ids) {
+          markTabs(request.ids);
+          return;
+        }
         if (request.action === 'open-reference' && request.url) {
           const all = AppManager.getAll();
           const item = resolveTabReference(request.url, all);
@@ -2934,7 +2986,12 @@ export function Main() {
           if (!request.background) select(request.app);
         }
         const item = request.id && AppManager.getBy('id', request.id);
+        if (request.action === 'reveal-tab') {
+          if (item && !item.archived && !lockedGroup(item)) tabResultActions.current.reveal(item, true);
+          return;
+        }
         if (request.action === 'remove' && request.ids) {
+          markTabs(request.ids);
           try {
             AppManager.removeDeleted(request.ids);
           } catch (error) {
@@ -3970,6 +4027,11 @@ export function Main() {
     const current = AppManager.getAll();
     const tab = current.find(item => item.id === result.id);
     if (!tab || tab.archived || lockedGroup(tab)) return;
+    if (isQuickTab(tab) && inGroup) {
+      browseSection('quick');
+      select(tab);
+      return;
+    }
     const members = groupTabs(current, tab);
     const group = members[0];
     const favorite = members.some(item => item.favorite) || (!inGroup && !!tab.tabFavorite);
@@ -4052,6 +4114,19 @@ export function Main() {
       })),
       smartLabelsEnabled
     );
+  const unreadLabels = new Map<string, string>();
+  if (groupView && section === 'unread') {
+    const groups = new Map<string, IApp[]>();
+    for (const tab of unreadTabs) groups.set(groupKey(tab), []);
+    for (const tab of appList) {
+      if (!tab.archived && !lockedGroup(tab, groupAccess))
+        groups.get(groupKey(tab))?.push(tab);
+    }
+    for (const members of groups.values()) {
+      if (!members.length) continue;
+      labelsFor(members[0], members).forEach((title, id) => unreadLabels.set(id, title));
+    }
+  }
   const favoriteMarks = favoriteMarkers(
     favoriteItems.map(({ tab, kind }) => {
       const locked = lockedGroup(tab);
@@ -5269,6 +5344,9 @@ export function Main() {
         </>
       )}
       <ContextMenu.Item onSelect={() => addToAI({ kind: 'tab', id: item.id })}>Add to chat</ContextMenu.Item>
+      <ContextMenu.Item onSelect={() => markTabs([item.id], unreadMarks.has(item.id) ? 0 : -Date.now())}>
+        {unreadMarks.has(item.id) ? 'Mark as read' : 'Mark as unread'}
+      </ContextMenu.Item>
       <ContextMenu.Item onSelect={() => {
         const current = AppManager.getAll();
         const tab = current.find(entry => entry.id === item.id && !entry.archived);
@@ -6192,7 +6270,7 @@ export function Main() {
               {titleLine && spaceSearchModes}
               {groupLayout && !titleLine && <>{spaceHeading}{spaceSearchModes}</>}
               <FavoritesLayout onWidgetColumns={setWidgetColumns} enabled={!scopeActive && !compact}
-                layout={spaceLayout.layout} spaceId={active.id}
+                layout={displayedLayout} spaceId={active.id}
                 layoutMenu={() => spaceLayout.menu(active.id)}
                 onReset={() => spaceLayout.change(active.id, 'default')}
                 onChange={async layout => spaceLayout.change(active.id, layout)}
@@ -6202,7 +6280,16 @@ export function Main() {
                 }}
                 groupPanel={groupView && (
                   <div ref={groupPane} className={section === 'favorites' ? 'group-view-tabs' : 'group-view-tabs sidebar-apps'} key={`${active.id}:${section}:${section === 'group' && selectedGroup ? groupKey(selectedGroup) : ''}`}>
-                    {section === 'quick' ? renderQuickTabs() : section === 'favorites' ? (
+                    {section === 'unread' ? (
+                      <UnreadTabs tabs={unreadTabs} activity={tabActivity}
+                        title={tab => tab.customName || sidebarLabel(unreadLabels.get(tab.id) || states[tab.id]?.title || tab.name)}
+                        search={tab => searchableTabText(tab) + ' ' + (unreadLabels.get(tab.id) || '')} clear={markTabs}
+                        menu={tab => showTabContextMenu(tab.id, false, 'folder')}
+                        open={tab => {
+                          window.electron.browser.windowRequest({ action: 'reveal-tab', id: tab.id })
+                            .catch(error => setMoveMessage(String(error)));
+                        }} />
+                    ) : section === 'quick' ? renderQuickTabs() : section === 'favorites' ? (
                       <GroupTabFilter kind="favorites" title="Favorites" items={favoriteItems}
                         reveal={!!revealRequest}
                         searchableText={({ tab, kind }) => {
@@ -6270,6 +6357,15 @@ export function Main() {
                           onClick={() => browseSection('quick')}>
                           <Zap size={17}/><span>Quick Tabs</span><ShortcutHint action="show-quick-tabs" />
                         </button>
+                        {unreadTabs.length > 0 && (
+                          <button type="button" className="sidebar-app" title="Unread"
+                            aria-label={'Unread, ' + unreadTabs.length} aria-pressed={section === 'unread'}
+                            onClick={() => browseSection('unread')}>
+                            <Inbox size={17}/><span>Unread</span>
+                            <span className="unread-count">{unreadTabs.length}</span>
+                            <ShortcutHint action="show-unread" />
+                          </button>
+                        )}
                       </div>
                     ) : !filteringGroups && !scopeActive && !compact && renderQuickTabs()}
                     {filteringColumn && !filteredGroups.length && (

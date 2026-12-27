@@ -1,6 +1,7 @@
-export type TabActivity = 'loading' | 'ai' | 'attention';
+export type TabActivity = 'loading' | 'ai' | 'attention' | 'unread';
 
 const tabActivityLabel = {
+  unread: 'Unread',
   loading: 'Loading page',
   ai: 'AI active on this tab',
   attention: 'AI needs you on this tab',
@@ -109,7 +110,7 @@ export function TabActivityRing({
 }) {
   return (
     <span
-      ref={activity === 'attention' ? undefined : observeRing}
+      ref={activity === 'attention' || activity === 'unread' ? undefined : observeRing}
       className="tab-activity-ring"
       data-activity={activity}
       data-ending={onExit ? '' : undefined}

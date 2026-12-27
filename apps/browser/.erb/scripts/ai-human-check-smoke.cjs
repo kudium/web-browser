@@ -20,7 +20,10 @@ app.setPath('userData', root);
 fs.mkdirSync(path.join(root, 'assets'));
 fs.copyFileSync('assets/app-icon.png', path.join(root, 'assets/app-icon.png'));
 require('esbuild').buildSync({
-  entryPoints: ['src/main/ai.ts'],
+  stdin: {
+    contents: "export * from './src/main/ai'; export { registerBrowserWindows } from './src/main/browserWindows';",
+    resolveDir: process.cwd(),
+  },
   bundle: true,
   minify: true,
   platform: 'node',
@@ -85,23 +88,31 @@ const pages = {
 
   const host = new BrowserWindow({ show: true, webPreferences: { preload: path.join(root, 'preload.cjs') } });
   const view = new WebContentsView();
-  host.contentView.addChildView(view);
+  const detached = new BrowserWindow({ show: true });
+  await detached.loadURL('data:text/html,Detached');
+  detached.contentView.addChildView(view);
   view.setBounds({ x: 0, y: 0, width: 800, height: 500 });
   await view.webContents.loadURL(`${base}/plain`);
   const tabs = [{ id: 'manual', name: 'Manual', url: base, sessionId: 'shop', sessionName: 'Shopping' }, { id: 'first', name: 'Shop', url: `${base}/plain`, sessionId: 'shop', sessionName: 'Shopping' }];
   const ai = require(path.join(root, 'src/main/ai.cjs'));
   await ai.initializeLocalStorage();
+  const windows = ai.registerBrowserWindows(async () => detached);
+  windows.register(host);
+  windows.register(detached, 'temporary', ['shop'], [tabs[1]], 'first');
+  assert.equal(windows.host('first'), detached);
   const logo = electron.nativeImage.createFromPath(path.resolve('assets/app-icon.png'));
   const favicon = logo.resize({width: 32}).toDataURL();
   let cachedIcon = '';
+  const touched = [];
   ai.registerAI(host, {
+    onPageActivity: id => touched.push(id),
     cachedFavicon: (contents, origin) => {
       assert.equal(contents, view.webContents);
       assert.equal(origin, base);
       return cachedIcon;
     },
     tabs: () => tabs,
-    focused: () => 'manual',
+    focused: () => detached.isFocused() ? 'first' : 'manual',
     contents: (id) => (id === 'first' ? view.webContents : undefined),
   });
   await host.loadURL('data:text/html,Human check test');
@@ -112,17 +123,29 @@ const pages = {
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.url), { requestInit: { headers: connection.headers } }));
   const approvals = [];
   const transactions = [];
+  const reviewWindows = new Map();
   let declineTransaction = false;
   dialog.showMessageBox = async (_host, options) => {
     approvals.push(options.message);
     if (options.buttons?.includes('Allow once')) {
       transactions.push(options);
+      reviewWindows.set(options, _host);
       if (declineTransaction) return { response: 0 };
     }
     return { response: 1 };
   };
   const call = require('./ai-smoke-call.cjs')(client, 'first');
   const results = {};
+  host.focus();
+  await client.callTool({ name: 'list_tabs', arguments: {} });
+  assert.deepEqual(touched, [], 'inventory leaves tabs alone');
+  assert.equal(decode(await call('select_tab')).focused, false);
+  assert.deepEqual(touched, ['first'], 'a background page tool reports the original tab');
+  assert(host.isFocused(), 'background selection must preserve focus');
+  assert(decode(await call('select_tab', { show: true })).focused);
+  assert(detached.isFocused(), 'select_tab must activate the detached window');
+  host.focus();
+  results.detached = 'selected the tab in its owning window';
 
   // A plain page reports no check; a click that changes nothing says so.
   let page = decode(await call('read_page', { maxText: 0 }));
@@ -162,6 +185,7 @@ const pages = {
   // 1. A check made only of page markup is focused but never ends the hand-off by itself.
   let handed = decode(await call('hand_off', { reason: 'Please confirm you are human on the checkout page.' }));
   assert.equal(handed.paused, true);
+  assert(detached.isFocused(), 'hand-off must activate the detached window');
   assert(handed.reason.includes(handed.tabLink.markdown));
   assert((await evaluate('test.events()')).some(e => e.type === 'handoff' && e.text === handed.reason));
   assert.equal(handed.resumesAutomatically, false);
@@ -257,6 +281,7 @@ const pages = {
   const before = transactions.length;
   decode(await call('click', {selector:'text=Confirm transfer'}));
   const standalone = transactions.at(-1);
+  assert.equal(reviewWindows.get(standalone), detached, 'tab review follows the detached page');
   assert.equal(standalone.message, 'human-check-smoke wants to click “Confirm transfer”');
   assert(standalone.icon.toPNG().equals(logo.toPNG()));
   cachedIcon = favicon;

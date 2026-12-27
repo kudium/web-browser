@@ -895,6 +895,16 @@ app
       assert(detached.contentView.children.includes(live), 'Original native view moved to detached window');
       assert.equal(await live.webContents.executeJavaScript('window.retainedMarker'),42);
       assert.equal(await evaluate(main, `!!document.getElementById('page-tab-window-one')`),false,'Detached tab left its original strip');
+      main.focus();
+      main.webContents.send('browser-tab-request', {action:'ai-tab-updated',id:'window-one'});
+      await untilUI(detached, "!!localStorage.getItem('kudium-unread-tab:window-one')");
+      main.webContents.send('browser-shortcut','show-unread');
+      await untilUI(main, "!!document.querySelector('.unread-section [data-sidebar-tab-id=window-one]')");
+      await evaluate(main, "document.querySelector('.unread-section [data-sidebar-tab-id=window-one]').click();undefined");
+      await untilUI(main, "!localStorage.getItem('kudium-unread-tab:window-one')");
+      assert(detached.isFocused(), 'Unread reveals the live detached window');
+      assert.equal(live.webContents.id, originalId);
+      assert.equal(await live.webContents.executeJavaScript('window.retainedMarker'),42);
       const currentHook = (win, allGroups) => evaluate(win, `window.electron.hookMarketplace.request({action:'state',id:'@current-page',allGroups:${allGroups}}).then(state=>state.destination)`);
       assert.equal((await currentHook(detached, true)).id, 'window-one');
       const detachedPage = await currentHook(detached, false);

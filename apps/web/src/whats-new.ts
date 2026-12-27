@@ -1,5 +1,14 @@
 export const whatsNew = [
   {
+    version: '1.0.73', date: '2026-12-26', title: 'Review unread tabs after AI work',
+    highlights: [
+      ['Find unread tabs', 'Press Option+U to see background tabs an assistant worked on. Search across groups or expand a section to review its tabs.'],
+      ['Leave a reminder', 'Right-click a tab and choose Mark as unread. A blue dot stays on the tab until you revisit it or mark it as read. Regular windows share these reminders across restarts.'],
+      ['Return to the right window', 'Opening an unread tab returns you to its original window. AI handoffs and tab-specific approvals follow the page, even when it is detached.'],
+      ['Share Devices across windows', 'Paired assistants can find the open Devices panel without switching groups. On iPhone, Kudium checks which app is in front after a manual switch.'],
+    ],
+  },
+  {
     version: '1.0.72', date: '2026-12-26', title: 'Give each Space its own colors',
     highlights: [
       ['Choose a look', 'New Spaces start with a suggested gradient and matching panels. Pick a solid color, gradient or icon, then use Apply to save without closing the dialog. Existing Spaces keep their settings.'],

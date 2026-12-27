@@ -252,7 +252,9 @@ export function AISidebar({
   const [autofillRequest, setAutofillRequest] = useState(0);
   const [recentTabsRequest, setRecentTabsRequest] = useState(0);
   const sharedTabs = layoutMode === 'single' && !!openedPages;
+  const revealDevices = deviceRequest === undefined ? undefined : () => window.dispatchEvent(new Event("kudium-open-devices"));
   const pageTabs = useSidebarPageTabs({
+    onOpenDevices: revealDevices,
     enabled: sharedTabs, pages: retainedPages || [], active: openedPages?.[0],
     state: sidebarPanels, devices: deviceRequest !== undefined, recent: !!recentTabsSource,
     open: onSidebarPaneChange || ((page) => {
@@ -1791,7 +1793,7 @@ export function AISidebar({
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={closeSharedPanel}>
-      <SidebarPanels sharedTabs={sharedTabs} deviceTabOpen={pageTabs.deviceTabOpen} requestedPanel={pageTabs.requestedPanel} onPanelSelection={pageTabs.onPanelSelection} retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPanels onOpenDevices={revealDevices} sharedTabs={sharedTabs} deviceTabOpen={pageTabs.deviceTabOpen} requestedPanel={pageTabs.requestedPanel} onPanelSelection={pageTabs.onPanelSelection} retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, openRequest: opened?.id === sidebarPanels.activeId ? sidebarPanels.openRequest : 0, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={closeSharedPanel} />
@@ -1806,7 +1808,7 @@ export function AISidebar({
               sharedTabs={sharedTabs}
               key={page}
               onOpenAutofill={() => { setAutofillRequest(request => request + 1); setPane('panels'); }}
-              onOpenDevices={deviceRequest === undefined ? undefined : () => window.dispatchEvent(new Event("kudium-open-devices"))}
+              onOpenDevices={revealDevices}
               onOpenRecentTabs={recentTabsSource ? () => { setRecentTabsRequest(request => request + 1); setPane('panels'); } : undefined}
               panel={page}
               layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])}

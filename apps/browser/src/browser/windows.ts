@@ -15,7 +15,7 @@ export interface BrowserWindowState {
 }
 export type BrowserWindowRequest =
   | { action: 'status' | 'new-window' }
-  | { action: 'open-tab' | 'open-group'; id: string }
+  | { action: 'open-tab' | 'open-group' | 'reveal-tab'; id: string }
   | { action: 'begin-drag'; token: string; id: string; kind: 'tab' | 'group' }
   | { action: 'finish-drag'; token: string; cancelled?: boolean }
   | { action: 'cancel-drag'; token: string }
@@ -38,6 +38,7 @@ export function isBrowserWindowRequest(
     case 'status':
     case 'new-window':
       return true;
+    case 'reveal-tab':
     case 'open-tab':
     case 'open-group':
       return text('id');

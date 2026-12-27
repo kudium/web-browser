@@ -20,6 +20,7 @@ import {
   phonePoint,
   phoneControls,
   CoveredControlError,
+  DeviceFollowError,
 } from '../main/deviceBridge';
 import {
   controlsFor,
@@ -135,6 +136,65 @@ it('denies access by default and separates internal, external and media permissi
   await expect(tool('device_scroll')).rejects.toThrow('disabled');
   expect(bridge.list).not.toHaveBeenCalled();
 });
+it('routes paired AI through the open iPhone panel across regular windows', async () => {
+  const { manager, connect, pending, review, bridge } = await fixture(
+    true,
+    'ios',
+  );
+  await connect();
+  const remote = (name: DeviceTool, who = actor) =>
+    manager.tool(
+      2,
+      who,
+      name,
+      { deviceId: phone.id },
+      new AbortController().signal,
+    );
+  const internal = remote('list_devices', { ...actor, external: false });
+  await review();
+  await expect(internal).resolves.toHaveProperty('devices');
+  const listing = remote('list_devices');
+  const { id } = await pending();
+  expect(manager.read(2).pending).toBeUndefined();
+  await expect(
+    manager.request(2, { action: 'review', id, allow: true }),
+  ).rejects.toThrow();
+  await review();
+  await expect(listing).resolves.toMatchObject({
+    devices: [
+      { deviceId: phone.id, platform: 'ios', connected: true, focused: true },
+    ],
+  });
+  const read = remote('device_snapshot');
+  await review();
+  await expect(read).resolves.toHaveProperty('controls');
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  await manager.request(1, { action: 'pause' });
+  await expect(remote('list_devices')).rejects.toThrow('paused');
+  await manager.disconnect();
+});
+
+it('does not transfer an external review to a replacement Devices window', async () => {
+  const { manager, pending, bridge } = await fixture();
+  const listing = manager.tool(
+    2,
+    actor,
+    'list_devices',
+    {},
+    new AbortController().signal,
+  );
+  const cancelled = expect(listing).rejects.toThrow();
+  await pending();
+  manager.hide(1);
+  await cancelled;
+  await expect(
+    manager.tool(2, actor, 'list_devices', {}, new AbortController().signal),
+  ).rejects.toThrow('Open Devices');
+  await manager.request(2, { action: 'show' });
+  expect(manager.state.pending).toBeUndefined();
+  expect(bridge.list).not.toHaveBeenCalled();
+});
+
 it('requires approval, rechecks the target and consumes each reference', async () => {
   const { bridge, tool, review, connect, snapshot } = await fixture();
   await connect();
@@ -1768,6 +1828,53 @@ it('keeps an iPhone connected while discovery reports a change of transport', as
   }
 });
 
+it('drops cached iPhone controls after a failed read and recovers without reconnecting or replaying', async () => {
+  const { tool, manager, bridge, connect } = await fixture(true, 'ios');
+  manager.configure({
+    ...prefs,
+    external: 'allow',
+    inspect: 'allow',
+    screenshots: 'allow',
+    interact: 'allow',
+  });
+  await connect();
+  const frame = Buffer.from('unchanged');
+  Object.assign(bridge, { still: () => frame });
+  const old = (await tool('device_snapshot')) as {
+    controls: { deviceRef: string }[];
+  };
+  const ambiguous = deviceCommandError(
+    { stderr: 'FOREGROUND_UNCONFIRMED' },
+    true,
+  );
+  bridge.tree.mockRejectedValueOnce(ambiguous).mockRejectedValueOnce(ambiguous);
+  await expect(tool('device_snapshot')).rejects.toThrow(
+    'foreground_unconfirmed',
+  );
+  await expect(tool('device_screenshot')).rejects.toThrow(
+    'foreground_unconfirmed',
+  );
+  expect(bridge.frame).not.toHaveBeenCalled();
+  expect(await tool('list_devices')).toMatchObject({
+    devices: [
+      {
+        focused: true,
+        connected: true,
+        health: { accessibility: 'foreground_unconfirmed' },
+      },
+    ],
+  });
+  bridge.tree.mockResolvedValue({ ...tree, app: 'com.apple.mobilesafari' });
+  expect(await tool('device_screenshot')).toMatchObject({ data: 'jpeg' });
+  await expect(tool('device_tap', old.controls[0])).rejects.toThrow('fresh');
+  expect(await tool('device_snapshot')).toMatchObject({
+    app: 'com.apple.mobilesafari',
+  });
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  expect(bridge.run).not.toHaveBeenCalled();
+  await manager.disconnect();
+});
+
 it('reuses a verified screen only while live video is unchanged', async () => {
   const { tool, manager, bridge } = await fixture();
   let still: Buffer | undefined = Buffer.from('a');
@@ -1830,4 +1937,166 @@ it('reuses a verified screen only while live video is unchanged', async () => {
   still = undefined;
   await tool('list_devices');
   expect(bridge.list).toHaveBeenCalled();
+});
+
+describe('supervised links and keyboard actions', () => {
+  const automatic = {
+    ...prefs,
+    external: 'allow',
+    interact: 'allow',
+    inspect: 'allow',
+    screenshots: 'allow',
+  } as const;
+  it.each([
+    'https://example.org/ref?id=1&via=test',
+    'kuditrust://referral/test',
+  ])(
+    'dispatches %s once and identifies the observed app',
+    async (deviceUrl) => {
+      const { manager, tool, bridge, connect } = await fixture();
+      manager.configure(automatic);
+      await connect();
+      const args = { deviceId: phone.id, deviceUrl };
+      expect(mcpArguments('device_open_url', args)).toMatchObject({ args });
+      const result = await tool('device_open_url', args);
+      expect(bridge.run).toHaveBeenCalledWith(
+        ['open-link', deviceUrl],
+        expect.anything(),
+      );
+      expect(bridge.run).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({
+        action: { status: 'completed' },
+        observationStatus: 'available',
+        observation: {
+          app: tree.app,
+          appChoicePrompt: 'unknown',
+          snapshotId: expect.any(String),
+          expiresOn: expect.any(String),
+        },
+      });
+      await manager.disconnect();
+    },
+  );
+  it('keeps a successful iPhone URL dispatch when following the app times out', async () => {
+    const { manager, tool, bridge, connect } = await fixture(true, 'ios');
+    manager.configure(automatic);
+    await connect();
+    bridge.run.mockRejectedValueOnce(
+      new DeviceFollowError(Error('Device helper timed out.')),
+    );
+    expect(
+      await tool('device_open_url', { deviceUrl: 'kuditrust://referral/test' }),
+    ).toMatchObject({
+      completed: true,
+      observationError: { stage: 'follow_app', cause: 'timeout' },
+    });
+    expect(bridge.tree).not.toHaveBeenCalled();
+    await tool('device_snapshot');
+    expect(bridge.run).toHaveBeenCalledTimes(1);
+    await manager.disconnect();
+  });
+  it('rejects unsafe links and respects review and inspection consent', async () => {
+    const { manager, tool, bridge, connect, review } = await fixture();
+    await connect();
+    for (const deviceUrl of [
+      'http://example.org',
+      'https://user:password@example.org',
+      'javascript://x',
+      'file:///etc',
+      'intent://x',
+      'shortcuts://run-shortcut',
+      '--help',
+      'https://x/\n',
+      'app://x/%0a',
+      'https://x/' + 'a'.repeat(2048),
+    ])
+      await expect(tool('device_open_url', { deviceUrl })).rejects.toThrow(
+        'HTTPS',
+      );
+    const open = () =>
+      tool('device_open_url', { deviceUrl: 'kuditrust://referral/1' });
+    const denied = expect(open()).rejects.toThrow('declined');
+    await review(false);
+    await denied;
+    expect(bridge.run).not.toHaveBeenCalled();
+    const allowed = open();
+    await review();
+    expect(await allowed).toMatchObject({
+      completed: true,
+      observationStatus: 'not_requested',
+    });
+    expect(bridge.tree).not.toHaveBeenCalled();
+    await manager.disconnect();
+  });
+  it('reports a failed observation, retries only the read and detects a chooser', async () => {
+    const { manager, tool, bridge, connect } = await fixture();
+    manager.configure(automatic);
+    await connect();
+    bridge.tree.mockRejectedValueOnce(
+      deviceCommandError({ stderr: 'DEVICE_LOCKED' }, true),
+    );
+    expect(
+      await tool('device_open_url', { deviceUrl: 'https://example.org' }),
+    ).toMatchObject({
+      completed: true,
+      observationError: { stage: 'observation', cause: 'device_locked' },
+    });
+    expect(await tool('list_devices')).toMatchObject({
+      devices: [
+        {
+          health: {
+            screen: 'locked',
+            accessibility: 'device_locked',
+            lastSuccessfulInteraction: expect.any(String),
+          },
+        },
+      ],
+    });
+    bridge.tree.mockResolvedValueOnce({
+      ...tree,
+      app: 'com.android.intentresolver',
+    });
+    expect(await tool('device_snapshot')).toMatchObject({
+      appChoicePrompt: 'detected',
+    });
+    expect(bridge.run).toHaveBeenCalledTimes(1);
+    bridge.frame.mockRejectedValueOnce(Error('Screenshot timed out'));
+    await expect(tool('device_screenshot')).rejects.toThrow(
+      'Screenshot (timeout)',
+    );
+    expect(await tool('list_devices')).toMatchObject({
+      devices: [
+        { health: { accessibility: 'available', screenshots: 'timeout' } },
+      ],
+    });
+    await manager.disconnect();
+  });
+  it('uses only a unique visible submit key and leaves private screens alone', async () => {
+    const { manager, tool, bridge, connect } = await fixture();
+    manager.configure(automatic);
+    await connect();
+    const key = { ...tree.controls[0], label: 'Go', role: 'Key' };
+    bridge.tree.mockResolvedValueOnce({ ...tree, controls: [key] });
+    await tool('device_press_key', { deviceKey: 'go' });
+    expect(bridge.run).toHaveBeenCalledWith(
+      ['press', key.ref],
+      expect.anything(),
+    );
+    await tool('device_press_key', { deviceKey: 'dismiss' });
+    expect(bridge.run).toHaveBeenCalledWith(
+      ['dismiss-keyboard'],
+      expect.anything(),
+    );
+    await expect(
+      tool('device_press_key', { deviceKey: 'search' }),
+    ).rejects.toThrow('visible keyboard');
+    bridge.tree.mockRejectedValueOnce(
+      Error('Complete this step directly on your phone.'),
+    );
+    await expect(
+      tool('device_press_key', { deviceKey: 'return' }),
+    ).rejects.toThrow('private_screen');
+    expect(bridge.run).toHaveBeenCalledTimes(2);
+    await manager.disconnect();
+  });
 });

@@ -84,6 +84,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     useCallback: (callback: unknown) => callback,
     activeAI: new Map([['one','AI working: Atlas']]),
     aiAttention: undefined,
+    unreadMarks: new Map(),
     ContextMenu: { Root: passthrough, Trigger: passthrough },
     ChevronDown: icon,
     Terminal: icon,

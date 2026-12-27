@@ -21,6 +21,7 @@ export type ManualInput =
   | { link: string }
   | { control: DeviceControl }
   | { read: 'tree' | 'viewport' | 'verify' }
+  | { key: 'dismiss' }
   | PhoneKey
   | { from: Point; to?: Point }
   | { wheel: { point: Point; offsetMs: number }[] }
@@ -30,6 +31,7 @@ type Dispatch = { path: string } | (ManualInput & { target: Target });
 // Keep the npm helper outside Electron. Only the main process supplies
 // the private state directory, session and per-frame output path.
 const worker = `
+  const { setTimeout: delay } = await import('node:timers/promises');
   const { createAgentDeviceClient } = await import('agent-device');
   const [stateDir,session] = process.argv.slice(1);
   const client = createAgentDeviceClient({stateDir,session,cwd:stateDir});
@@ -71,13 +73,34 @@ const worker = `
           return;
         }
         if(read){
-          const state=read==='tree'?await client.command.appState(options):undefined;
-          const app=state?.platform==='ios' ?
-            (state.state==='runningForeground' && state.appBundleId) : state?.package;
-          if(read==='tree' && !app)throw Error('No foreground app');
-          const snapshot=await client.capture.snapshot({...options,forceFull:true,...(read==='viewport'?{depth:1}:{})});
-          if(read==='tree' && (snapshot.truncated || (snapshot.appBundleId && snapshot.appBundleId!==app)))
-            throw Error('Unconfirmed screen');
+          const iosTree=read==='tree' && target.platform==='ios';
+          const capture=()=>client.capture.snapshot({...options,forceFull:true,
+            ...(iosTree?{observeOnly:true}:{}),...(read==='viewport'?{depth:1}:{})});
+          let app, snapshot;
+          for(let attempt=0; ; attempt++){
+            signal.throwIfAborted();
+            const state=read==='tree'?await client.command.appState(options):undefined;
+            app=iosTree ? (state?.state==='runningForeground' && state.appBundleId) : state?.package;
+            // A cold runner can only return the saved session. An observe-only
+            // capture starts the reader without opening the remembered app.
+            const cold=iosTree && state?.source==='session' && state.appBundleId;
+            if(read==='viewport'||app||cold){
+              try {
+                snapshot=await capture();
+                if(cold && snapshot.observation?.appState==='runningForeground' &&
+                   snapshot.observation.activationPerformed===false)app=state.appBundleId;
+                if(read==='viewport'||(app && (!snapshot.appBundleId||snapshot.appBundleId===app)))break;
+              } catch(error){
+                signal.throwIfAborted();
+                if(!iosTree || attempt || !/observation.unavailable|app.not.running|foreground/i.test(
+                    [error.code,error.details?.reason,error.message].join(' ')))throw error;
+              }
+            }
+            // Two apps can be active during a transition. Retry only the read.
+            if(!iosTree || attempt)throw Error('No foreground app');
+            await delay(180,undefined,{signal});
+          }
+          if(read==='tree' && snapshot.truncated)throw Error('Truncated screen');
           const result={app,viewport:snapshot.viewport,nodes:read==='tree'?snapshot.nodes:[]};
           if(Buffer.byteLength(JSON.stringify(result))>4*1024*1024)throw Error('Large snapshot');
           process.send({id,ok:true,result});
@@ -104,7 +127,7 @@ const worker = `
           if(long)await client.interactions.longPress({...options,ref,durationMs:800});
           else await client.interactions.press({...options,ref});
         }
-        else if(key==='enter') await client.command.keyboard({...options,action:'enter'});
+        else if(key==='enter'||key==='dismiss') await client.command.keyboard({...options,action:key});
         else if(typeof text==='string')
           await client.interactions.type({...options,text});
         else if(wheel) await client.interactions.gesture({...options,kind:'path',durationMs:wheel.at(-1).offsetMs,samples:wheel});
@@ -119,7 +142,11 @@ const worker = `
       // Some daemon versions omit details on an INVALID_ARGS response.
       // Classify locally so no raw screen content crosses the worker boundary.
       const bounds=error.code==='INVALID_ARGS' && /outside the usable area|trajectory does not fit/i.test(error.message);
-      process.send({id,ok:false,code:error.code,reason:bounds?'GESTURE_TRAJECTORY_OUT_OF_BOUNDS':/back target_covered/.test(error.message)?'target_covered':/back swipe changed nothing/i.test(error.message)?'BACK_NO_CHANGE':/^back pressed the navigation bar/.test(error.message)?'BACK_UNVERIFIED':error.details?.reason});
+      process.send({id,ok:false,code:error.code,reason:/device (?:is )?locked|screen locked/i.test(error.message)?'DEVICE_LOCKED':
+        /Truncated screen|Large snapshot/.test(error.message)?'SCREEN_INCOMPLETE':
+        /No foreground app|observation.unavailable|foreground/i.test([error.code,error.message].join(' '))?'FOREGROUND_UNCONFIRMED':
+        /accessibility unavailable/i.test(error.message)?'SCREEN_UNAVAILABLE':
+        bounds?'GESTURE_TRAJECTORY_OUT_OF_BOUNDS':/back target_covered/.test(error.message)?'target_covered':/back swipe changed nothing/i.test(error.message)?'BACK_NO_CHANGE':/^back pressed the navigation bar/.test(error.message)?'BACK_UNVERIFIED':error.details?.reason});
     } finally {
       if (current?.id === id) current = undefined;
     }

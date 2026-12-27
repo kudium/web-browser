@@ -1,3 +1,4 @@
+import { revealDevices } from './devices';
 import { isDeviceLink } from '../browser/devices';
 import type { BrowserWindow } from 'electron';
 import type { IApp } from '../types';
@@ -16,10 +17,7 @@ export function registerTabReferences(host: BrowserWindow, tabs: () => IApp[], o
 }
 /** Navigation only; the trusted renderer retains its normal group-unlock flow. */
 export function openTabReference(value: string, fallback?: BrowserWindow): boolean {
-  if (isDeviceLink(value) && fallback && !fallback.isDestroyed()) {
-    fallback.webContents.send('device-reveal');
-    return true;
-  }
+  if (isDeviceLink(value)) return revealDevices(fallback);
   if (!parseTabReference(value)) return false;
   for (const [host, access] of hosts) {
     if (host.isDestroyed()) continue;

@@ -15,6 +15,7 @@ export const screenHeader = `
 @interface KudiumScreen : NSObject
 // Replies with a JPEG on an arbitrary queue, or nil if none could be taken.
 + (void)capture:(void (^_Nonnull)(NSData *_Nullable jpeg))reply;
++ (NSString *_Nullable)foregroundBundle:(int)pid NS_SWIFT_NAME(foregroundBundle(_:));
 + (void)bundleForProcess:(int)pid reply:(void (^_Nonnull)(NSString *_Nullable bundle))reply;
 // Replies on an arbitrary queue whether an app on the phone took the link.
 + (void)open:(NSURL *_Nonnull)url reply:(void (^_Nonnull)(BOOL opened))reply;
@@ -74,6 +75,18 @@ export const screenCapture = `
   }
 #endif
   reply(nil);
+}
+// appState is synchronous. Only a background target needs this lookup.
+// Never wait indefinitely for an XCTest reply during a transition.
++ (NSString *)foregroundBundle:(int)pid {
+  dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+  __block NSString *found = nil;
+  [self bundleForProcess:pid reply:^(NSString *bundle) {
+    found = [bundle copy];
+    dispatch_semaphore_signal(ready);
+  }];
+  if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC))) return nil;
+  return found;
 }
 + (void)capture:(void (^)(NSData *))reply {
 #if TARGET_OS_IOS && !TARGET_OS_SIMULATOR

@@ -55,6 +55,19 @@ export function devices() {
   if (!service) throw Error('Open a regular browser window.');
   return service;
 }
+/** Navigation only. A reveal never moves a connection or approves a request. */
+export function revealDevices(fallback?: BrowserWindow) {
+  const id = service?.window;
+  const owner = id === undefined ? undefined : trusted(id);
+  const target = owner?.view === 'main' ? owner.host : fallback;
+  if (!target || target.isDestroyed() || target.webContents.isDestroyed())
+    return false;
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.focus();
+  target.webContents.send('device-reveal');
+  return true;
+}
 export function registerDeviceWindow(
   host: BrowserWindow,
   view: 'main' | 'settings',
@@ -79,7 +92,7 @@ export function registerDeviceWindow(
       },
       // macOS reports a covered window, or one on another Space, as hidden.
       // Only a closed window ends access. The panel suspends itself.
-      (key) => !!trusted(key),
+      (key) => trusted(key)?.view === 'main',
     );
     app.once('before-quit', (event) => {
       if (
@@ -122,10 +135,7 @@ export function registerDeviceWindow(
         return service.read(key);
       }
       if (r.action === 'reveal') {
-        const target = trusted(service.window ?? key)?.host ?? entry.host;
-        if (target.isMinimized()) target.restore();
-        target.show();
-        target.webContents.send('device-reveal');
+        revealDevices(entry.host);
         return service.read(key);
       }
       if (r.action === 'shutdown') {

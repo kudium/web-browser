@@ -247,6 +247,7 @@ export default class MenuBuilder {
         this.action('Previous Group', 'previous-group'),
         this.action('Show Favorites', 'show-favorites'),
         this.action('Show Quick Tabs', 'show-quick-tabs'),
+        this.action('Show Unread', 'show-unread'),
         separator,
         this.action('Next Space', 'next-space'),
         this.action('Previous Space', 'previous-space'),

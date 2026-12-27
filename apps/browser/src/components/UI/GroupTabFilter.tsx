@@ -4,7 +4,7 @@ import { createSearchMatcher } from '../../utils/spaceGroupSearch';
 import { ColumnFilter } from './ColumnFilter';
 
 export function GroupTabFilter<T>({ title, kind = 'tabs', actions, items, searchableText, reveal, onAdd, children }: {
-  kind?: 'tabs' | 'favorites' | 'quick tabs';
+  kind?: 'tabs' | 'favorites' | 'quick tabs' | 'unread tabs';
   title: string;
   actions?: ReactNode;
   items: T[];

@@ -11,6 +11,7 @@ const groupShortcuts = [
   { id: 'previous-group', title: 'Previous group', keys: ['Mod+Alt+ArrowUp'] },
   { id: 'next-group', title: 'Next group', keys: ['Mod+Alt+ArrowDown'] },
   { id: 'show-favorites', title: 'Show Favorites', keys: ['Mod+Alt+Digit0'] },
+  { id: 'show-unread', title: 'Show Unread', keys: ['Alt+KeyU'] },
   { id: 'show-quick-tabs', title: 'Show Quick Tabs', keys: ['Mod+Alt+Digit1'] },
   ...groupSlots.map(slot => ({
     id: groupSlotAction(slot), title: `Go to group ${slot}`,

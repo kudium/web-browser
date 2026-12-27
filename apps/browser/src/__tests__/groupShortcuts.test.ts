@@ -11,6 +11,8 @@ it('reserves 0 and 1, uses physical number keys and leaves plain typing and zoom
   for (const mac of [true, false]) {
     const mod = mac ? { meta: true } : { control: true };
     const match = (code: string) => matchShortcut({ code, key: 'ø', alt: true, ...mod }, defaultShortcuts, mac);
+    expect(matchShortcut({ key: 'Dead', code: 'KeyU', alt: true }, defaultShortcuts, mac)).toBe('show-unread');
+    expect(match('KeyU')).toBe('translation-options');
     expect(match('Digit0')).toBe('show-favorites');
     expect(match('Digit1')).toBe('show-quick-tabs');
     for (const slot of groupSlots) {

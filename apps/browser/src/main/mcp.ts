@@ -198,7 +198,7 @@ const descriptions: Record<MCPTool, string> = {
     'Read visible page text and interactive element IDs. Compact includes textbox values. Detailed (default) adds geometry and state flags. If the 250-control limit omits a field, use find_element with its exact label or a unique selector. Click an opensEditor prompt first, then read again for the mounted textbox. Read again after each action.',
   new_tab:
     'Open a URL in a new background tab sharing the source tab session, or current session when tabId is omitted. Pass show:true only when the user asked to open or see it. Kudium Browser confirms the final loaded URL/title and supports Stop during creation/navigation; failed tabs remain discoverable.',
-  select_tab: 'Wake an existing tab without moving the user. Pass show:true to switch them to it, only when they ask to see it. Resolve a kudium://tab deep link with resolve_reference first; scope and locks still apply.',
+  select_tab: 'Wake an existing tab without moving the user. Pass show:true to switch them to it, only when they ask to see it. Selection does not guarantee document focus. To copy known public link text from a background tab, use write_clipboard under current permissions. Resolve a kudium://tab deep link with resolve_reference first; scope and locks still apply.',
   navigate:
     'Navigate an existing tab to an HTTP or HTTPS URL with a 30-second deadline. waitUntil chooses commit, domcontentloaded, load (default) or networkidle. Returns final URL/title; Stop cancels a pending load. Read again after cancellation, timeout or human takeover.',
   drag_at:

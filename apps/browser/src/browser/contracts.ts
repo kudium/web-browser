@@ -35,6 +35,9 @@ export interface BrowserTabRequest {
   action:
     | 'create'
     | 'select'
+    | 'ai-tab-updated'
+    | 'tabs-seen'
+    | 'reveal-tab'
     /** Load a sleeping tab without showing it. */
     | 'wake'
     | 'select-group'

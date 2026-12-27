@@ -45,6 +45,7 @@ function host() {
     },
     isDestroyed: () => destroyed,
     isVisible: () => visible,
+    isMinimized: () => false,
     isFocused: () => visible,
     getBounds: () => ({ x: 0, y: 0, width: 500, height: 400 }),
     show: () => {
@@ -129,6 +130,19 @@ it('detaches a single tab into a temporary unpinned group with its original prof
   expect(windows.allows(root, 'one')).toBe(false);
   expect(windows.allows(created[0], 'one')).toBe(true);
 });
+it('reveals an unread tab in its detached owner and respects the parent lock', async () => {
+  const { root, windows, created } = fixture();
+  await windows.request(root, { action: 'open-tab', id: 'one' });
+  const owner = created[0];
+  const reveal = { action: 'reveal-tab' as const, id: 'one' };
+  await windows.request(root, reveal);
+  expect(owner.webContents.send).toHaveBeenCalledWith('browser-tab-request', reveal);
+  expect(root.webContents.send).not.toHaveBeenCalledWith('browser-tab-request', reveal);
+  locked.add('parent');
+  await expect(windows.request(root, reveal)).rejects.toThrow('no longer available');
+  await expect(windows.request(root, { ...reveal, id: 'missing' })).rejects.toThrow();
+});
+
 it('keeps background tab references in their detached window', async () => {
   const { root, windows, created } = fixture();
   await windows.request(root, { action: 'open-tab', id: 'one' });

@@ -433,6 +433,7 @@ return function registerScopedAI(
     /** Opens behind the user's current tab unless show is true. */
     createTab?: (item: IApp, signal: AbortSignal, show?: boolean) => Promise<WebContents>;
     wakeTab?: (id: string) => void;
+    onPageActivity?: (id: string) => void;
     /** The tab's last main-frame load failure, shown to the person as an error page. */
     loadFailure?: (id: string) => { code: number; message: string; url: string } | undefined;
     /** Point out a ready tab with a toast instead of switching to it. */
@@ -464,6 +465,14 @@ return function registerScopedAI(
     ? fs.mkdtempSync(path.join(app.getPath('temp'), 'kudium-private-ai-'))
     : app.getPath('userData');
   const hostContents = host.webContents;
+  const tabWindow = (id?: string) => (id && getBrowserWindows(host)?.host(id)) || host;
+  const focusTabWindow = (id?: string) => {
+    const owner = tabWindow(id);
+    if (owner.isDestroyed()) return;
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  };
   const sendUI = (channel: string, ...args: unknown[]) => {
     const windows = getBrowserWindows(host);
     if (windows && channel === 'browser-tab-request') {
@@ -1404,7 +1413,7 @@ return function registerScopedAI(
     requester = reviewRequester()
   ) => {
     const location = reviewLocation(tab);
-    return reviewWith(showBrowserDialog, owner, {
+    return reviewWith(showBrowserDialog, tab ? tabWindow(tab.id) : owner, {
       ...options,
       eyebrow: requester.external && requester.name ? `External AI · ${requesterName(requester)}` : requesterName(requester),
       headerImage: headerImage(location ? tab : undefined),
@@ -1428,7 +1437,7 @@ return function registerScopedAI(
       icon: reviewIcon(location ? tab : undefined, origin),
       message: click ? aiClickHeading(requester, click) : aiActionHeading(requester, prompt.message),
       detail: aiReviewDetail(requester, prompt.detail, location, click ? undefined : executionState().activeRun?.intent),
-    }), owner, options);
+    }), tab ? tabWindow(tab.id) : owner, options);
   };
 
   const uploadData = new AIUploadData();
@@ -3015,8 +3024,7 @@ return function registerScopedAI(
           action: 'select',
           id: focused,
         });
-      host.show();
-      host.focus();
+      focusTabWindow(focused);
       if (page) {
         page.focus();
         if (challenge) executeAIPageProtocol(page, `(${focusAIChallenge.toString()})()`, new AbortController().signal).catch(() => undefined);
@@ -3025,14 +3033,14 @@ return function registerScopedAI(
       // macOS keeps another app in front; a notification (read by VoiceOver) says where to go.
       if (challenge && focused && !privateMode && getBrowserPreferences().activityNotifications && Notification.isSupported())
         setTimeout(() => {
-          if (host.isFocused() || !humanControl || controlRevision !== revision) return;
+          if (host.isDestroyed() || tabWindow(focused).isFocused() || !humanControl || controlRevision !== revision) return;
           const notification = new Notification({
             title: 'Human check needed',
             body: resumesAutomatically ? 'Kudium is waiting for you to confirm you are human. The AI continues once it clears.' : 'Complete the human check, then choose Resume.',
           });
           notification.on('click', () => {
-            host.show();
-            host.focus();
+            if (host.isDestroyed() || !humanControl || controlRevision !== revision) return;
+            focusTabWindow(focused);
             sendUI('browser-tab-request', { action: 'select', id: focused });
             const target = access.contents(focused);
             if (target && !target.isDestroyed()) {
@@ -4136,6 +4144,9 @@ return function registerScopedAI(
       return { tabId: id, awake: true, focused: access.focused() === id };
     }
     if (name === 'select_tab') {
+      // The merged layout reports the selected tab of the focused window.
+      // Activate its owner before waiting for renderer confirmation.
+      focusTabWindow(id);
       sendUI('browser-tab-request', { action: 'select', id });
       for (let count = 0; count < 40; count += 1) {
         signal.throwIfAborted();
@@ -4147,8 +4158,6 @@ return function registerScopedAI(
         throw new Error(
           'Tab focus was not confirmed. List tabs before retrying.'
         );
-      host.show();
-      host.focus();
       access.contents(id)?.focus();
       return { tabId: id, focused: true };
     }
@@ -6541,7 +6550,8 @@ return function registerScopedAI(
     try {
       let result = await reportHumanCheck(name, tabId, await executeTool(...parameters), signal);
       const observedTab = name === 'new_tab' ? result?.tabId : tabId;
-      if (observedTab && (siteActions.has(name) || ['read_page', 'wait_until', 'find_element', 'select_tab', 'screenshot'].includes(name))) {
+      const pageTool = siteActions.has(name) || ['read_page', 'wait_until', 'find_element', 'select_tab', 'screenshot'].includes(name);
+      if (observedTab && pageTool) {
         const observedPage = access.contents(observedTab);
         if (observedPage && !observedPage.isDestroyed()) {
           const currentTab = access.tabs().find(item => item.id === observedTab && !item.archived);
@@ -6557,6 +6567,11 @@ return function registerScopedAI(
       }
       if (name === 'evaluate') recordEvaluation(result);
       const failed = result && typeof result === 'object' && (result.ok === false || result.isError === true || typeof result.error === 'string');
+      // Both paired clients and built-in agents finish page tools here.
+      // Inventory, planning, cancelled and failed calls do not touch a page.
+      if (!failed && typeof observedTab === 'string' &&
+          (pageTool || name === 'extract_rows'))
+        access.onPageActivity?.(observedTab);
       finishActivity(log?.id, { ...identity, ...aiTransferLogMetadata(name, args, result), tabId, tool: name, kind, status: failed ? 'failed' : 'completed', durationMs: Date.now() - started, ...readable, ...allowance() });
       return result;
     } catch (error) {
@@ -8812,17 +8827,18 @@ return function registerScopedAI(
     const id = access.focused();
     const contents = id && access.contents(id);
     if (contents && !contents.isDestroyed()) {
-      if (!host.isFocused()) {
+      const owner = tabWindow(id);
+      if (!owner.isFocused()) {
         await new Promise<void>((resolve) => {
           let timer: ReturnType<typeof setTimeout>;
           const focused = () => {
             clearTimeout(timer);
-            host.removeListener('focus', focused);
+            owner.removeListener('focus', focused);
             resolve();
           };
           timer = setTimeout(focused, 250);
-          host.once('focus', focused);
-          host.focus();
+          owner.once('focus', focused);
+          focusTabWindow(id);
         });
       }
       if (!contents.isDestroyed()) contents.focus();

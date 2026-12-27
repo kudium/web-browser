@@ -213,8 +213,11 @@ use its on-screen keyboard. Enter passwords, payment details and verification co
 
 ## AI access
 
-Keep Devices open while using chat or an authorized external MCP client. It does
-not have to be in front. While AI works, the same light that marks a web page
+Keep Devices open while using chat or an authorized external MCP client.
+All regular windows in the same browser instance share Devices. You can keep
+your current tab group and leave the device window in the background. Review
+requests in the window that owns the connection. Separate app instances,
+including development builds, have separate device sessions. While AI works, the same light that marks a web page
 surrounds the phone screen. The device also appears with working tabs in the
 Active AI list of every window. Select it to open Devices in the window that
 owns the connection, or stop it there to pause AI requests.
@@ -240,7 +243,41 @@ report where it gets stuck.
 
 For AI clients, `list_devices` marks all open sessions with `connected`.
 Only the device marked `focused` accepts assistant actions. Ask the user to
-select another session before working with it.
+select another session before working with it. The focused device's `health`
+summarizes the last AI checks for screen state, accessibility, screenshots and
+successful interaction since focus changed. Unknown means unchecked or withheld.
+Listing devices does not capture the screen.
+
+On a physical iPhone, switching apps by hand can leave the previous app in
+the automation session. The signed Kudium runner follows a new app only when
+it can verify a single active process and matching foreground app. A screen
+read never needs to open that app. During a transition Kudium retries the
+read once after 180 ms. If both snapshot and screenshot fail with
+`foreground_unconfirmed`, keep the intended app visible and resolve any system
+prompt before requesting another snapshot. An `incomplete_screen` means the
+accessibility tree was too large to check safely. Neither error alone means
+the phone disconnected. Screenshots still require a verified, non-private screen.
+
+Use `device_open_url` with `deviceId` and `deviceUrl` for a non-sensitive
+HTTPS or custom app link such as `kuditrust://referral/example`. The phone
+chooses the destination. Never include credentials, sign-in links or payment
+instructions. `action.status` describes dispatch. Check `observationStatus`
+separately. A fresh observation includes the foreground `app`, `snapshotId`,
+`expiresOn` and `appChoicePrompt` (detected or unknown). A chooser can be
+transient. Verify the destination screen before assuming the app handled the link.
+If following the app or reading the screen fails, use `observationError.stage`
+and `cause` to diagnose it. Retry only `device_snapshot`.
+
+Use `device_press_key` with `deviceKey` set to `return`, `go` or `search` for
+one visible keyboard key. Use `dismiss` for Android keyboard dismissal or a
+visible iOS Hide Keyboard key. Missing or ambiguous keys need manual input.
+For a single fresh lookup, use `device_run` with one step, for example
+`deviceSteps: [{"action":"tap","label":"More"}]`.
+
+When copying a known public web link from a background browser tab, use
+`write_clipboard` with the user's permission. Selecting a tab does not guarantee
+document focus for the website's clipboard API.
+
 Use `device_run` for up to 12 predictable steps in one call: `tap`,
 `long_press`, `type`, `scroll`, `find`, `wait`, `open`, `back` and `home`.
 Controls are matched by visible label, with an optional role or index. A label

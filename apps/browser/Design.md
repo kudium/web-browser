@@ -123,6 +123,15 @@ assignments. Skip P, Q and T for existing commands. Center each hint on its
 row, aligned to the trailing edge or centered in the icon rail. Filtering and
 collapsing collections must keep these assignments stable.
 
+Unread appears below Quick Tabs in Group View only while there are unread
+tabs in the space. Option+U (Alt+U) opens it without changing the saved layout
+or group slots. The count tracks individual tabs. Group them under collapsible
+headings in order of latest activity and search across collapsed sections.
+A blue dot uses the tab icon's activity slot after AI finishes. Explicit
+Mark as unread and Mark as read belong on tab menus only. The row checkmark
+clears a reminder without opening or closing its tab. Mark all as read clears
+the whole collection for this space, even during search.
+
 The browser-preferences.json file and the reviewed
 AI get_preferences/set_preferences tools use that same field. Import the legacy
 renderer layout only when no file preference exists; retain search and tab identity.

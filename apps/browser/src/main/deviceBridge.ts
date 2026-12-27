@@ -205,8 +205,12 @@ function distinctControls(controls: Control[]) {
   });
 }
 export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
-  if (!Array.isArray(nodes) || !nodes.length || privateScreen(nodes))
-    throw Error('Complete this step directly on your phone.');
+  if (!Array.isArray(nodes) || !nodes.length)
+    throw Error('Accessibility unavailable. No screen controls were returned.');
+  if (privateScreen(nodes))
+    throw Error(
+      'Complete this step directly on your phone. This screen may contain secrets, authentication or payment confirmation.',
+    );
   const manual = manualControls(nodes);
   const controls = nodes
     .filter(
@@ -242,6 +246,14 @@ export function phoneControls(nodes: Record<string, unknown>[]): Control[] {
 }
 /** The phone refused before any touch was sent. */
 export class CoveredControlError extends Error {}
+/** The OS accepted navigation, but the automation target could not follow. */
+export class DeviceFollowError extends Error {
+  constructor(readonly failure: unknown) {
+    super(
+      'Navigation completed. Could not follow the new app. Check the phone before continuing.',
+    );
+  }
+}
 // Helper output can contain screen text, device identifiers and file paths.
 // Translate known diagnostics without forwarding raw child process output.
 export function deviceCommandError(error: unknown, ios: boolean): Error {
@@ -326,7 +338,26 @@ export function deviceCommandError(error: unknown, ios: boolean): Error {
     return Error(
       'Another session is controlling this phone. End that session before reconnecting.',
     );
-  if (/DEVICE_NOT_FOUND|usbmux_device_unattached/i.test(text))
+  if (/DEVICE_LOCKED|device is locked|screen locked/i.test(text))
+    return Error('Device locked. Unlock the phone before continuing.');
+  if (/FOREGROUND_UNCONFIRMED/i.test(text))
+    return Error(
+      'Foreground app unconfirmed. Keep one app visible, close any system prompt and request device_snapshot again.',
+    );
+  if (/SCREEN_INCOMPLETE/i.test(text))
+    return Error(
+      'Incomplete accessibility tree. The page is too large to check safely. Open a simpler view before retrying.',
+    );
+  if (/SCREEN_UNAVAILABLE|ACCESSIBILITY_UNAVAILABLE/i.test(text))
+    return Error(
+      'Accessibility unavailable. Could not verify the foreground screen.',
+    );
+  if (
+    /DEVICE_NOT_FOUND|DEVICE_DISCONNECTED|usbmux_device_unattached/i.test(
+      text,
+    ) ||
+    (error instanceof Error && error.message === 'Device helper disconnected.')
+  )
     return Error(
       'Phone unavailable. Unlock it, check the USB connection and reconnect.',
     );
@@ -860,9 +891,15 @@ export class LocalDeviceBridge implements DeviceBridge {
             : 'Could not switch the theme. Unlock the phone and try again.',
         );
       // Follow the link, so the next read or press uses the app it opened.
-      if (done.app) await this.input({ open: done.app }, signal);
+      if (done.app)
+        await this.input({ open: done.app }, signal).catch((error: unknown) => {
+          signal.throwIfAborted();
+          throw new DeviceFollowError(error);
+        });
       return;
     }
+    if (action === 'dismiss-keyboard')
+      return this.input({ key: 'dismiss' }, signal);
     if (action === 'open-link') return this.input({ link: ref }, signal);
     if (action === 'control')
       return this.input({ control: ref as DeviceControl }, signal);
@@ -1154,6 +1191,13 @@ export class LocalDeviceBridge implements DeviceBridge {
       );
     } catch (error) {
       signal.throwIfAborted();
+      const diagnostic = deviceCommandError(error, phone.platform === 'ios');
+      if (
+        /^Device locked|^Phone unavailable|^Accessibility unavailable|timed out/.test(
+          diagnostic.message,
+        )
+      )
+        throw diagnostic;
       if ('text' in action || 'key' in action)
         throw Error(
           'Could not type on the phone. Click an editable field and check that its keyboard is open.',
@@ -1170,7 +1214,7 @@ export class LocalDeviceBridge implements DeviceBridge {
         throw Error(
           'This device did not accept that control. Check its screen and try again.',
         );
-      throw deviceCommandError(error, phone.platform === 'ios');
+      throw diagnostic;
     }
   }
 }

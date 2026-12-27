@@ -1,9 +1,9 @@
-Customize your Spaces with colors that follow the page, and test apps from the Devices panel.
+Review tabs after AI work and return to the right window.
 
-- New Spaces start with a suggested gradient, matching panels, website colors and smooth 3D ambient lighting. Existing Spaces keep their settings. Adjust these options under Customize.
-- Choose from more icons, solid colors and gradients. Apply saves changes without closing the dialog. Website colors stay in place while the next page loads.
-- Ambient lighting uses colors from visible videos, images and canvases in the focused page. Enabled page hooks can read the palette and brightness. Private windows are excluded.
-- Workspace hooks can style the browser independently of the page hook override switch.
-- Preview a paired iPhone over Wi-Fi. In More controls, open a web or app link, relaunch an app or switch between light and dark mode on supported devices.
+- Press Option+U to see Unread in Group View. Search by tab or group, expand a section, or mark everything as read. Opening a tab takes you back to its original window.
+- Right-click an individual tab to mark it as unread or read. Regular windows share unread markers and remember them across restarts.
+- AI tab selection, handoffs and tab-specific approvals follow the window that owns the page. Devices shortcuts and links return to the open Devices panel.
+- Paired assistants can find an open device across regular windows without changing project groups. Device permissions and pause controls still apply.
+- Assistants can check device readiness, open supported app links and use supported keyboard actions. On a physical iPhone, Kudium checks which app is in front after you switch apps manually.
 
 Versions 1.0.18 and 1.0.19 require one manual installation of 1.0.20 or later to restore update checks.
