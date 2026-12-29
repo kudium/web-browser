@@ -83,7 +83,12 @@ app.whenReady().then(async () => {
       await capture('default');
       const point = await evaluate(`(() => {const r=document.querySelector('.ai-working-tab-row').getBoundingClientRect();return{x:Math.round(r.x+10),y:Math.round(r.y+10)}})()`);
       await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-      await wait(140);
+      // Chromium may begin the production opacity transition on a later frame.
+      // Wait for its final state with a deadline rather than sampling mid-transition.
+      const hoverDeadline = Date.now() + 2000;
+      while ((await metrics()).stopOpacity !== '1' && Date.now() < hoverDeadline) {
+        await wait(20);
+      }
       const hover = await metrics();
       assert.equal(hover.stopOpacity, '1');
       assert.equal(hover.detailsWidth, before.detailsWidth, 'Hover never shortens or reflows the label');
