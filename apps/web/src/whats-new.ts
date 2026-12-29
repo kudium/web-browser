@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.77', date: '2026-12-28', title: 'Switch panels faster and clear old data automatically',
+    highlights: [
+      ['Faster panels', 'Notes, Activity, Chat and Panels open sooner when you have many tabs. Activity shows the latest 100 updates with Show more for the rest.'],
+      ['Clear old data', 'Choose how long to keep history, activity, AI logs and notes in Privacy & security, or pick Never. Activity now clears after 30 days by default. Notes are kept unless you choose a period, and notes with to-dos are always kept.'],
+      ['Choose a session when moving tabs', 'If the destination group already has a session for the site, use it or replace it with the one from your tab. New groups start untrusted.'],
+      ['Tidier groups', 'Auto tidy keeps pages from the same site together unless you move a tab to the main list yourself.'],
+      ['Remember AI approvals', 'Always allow this action now lasts across restarts for matching website actions. Review or revoke saved actions in AI Assistant settings.'],
+      ['Unread in every layout', 'Unread tabs appear below Quick Tabs in all four Space layouts.'],
+    ],
+  },
+  {
     version: '1.0.76', date: '2026-12-27', title: 'Recover your workspace and send files to devices',
     highlights: [
       ['Recover a window', 'If the interface crashes, Kudium reloads the controls, reconnects to surviving pages and restores the split layout and active panel.'],

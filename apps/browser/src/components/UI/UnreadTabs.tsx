@@ -8,6 +8,7 @@ import { TabIcon } from './TabIcon';
 import type { TabActivity } from './TabActivityRing';
 
 export function UnreadTabs({
+  inline = false,
   tabs,
   title,
   search,
@@ -16,6 +17,7 @@ export function UnreadTabs({
   clear,
   menu,
 }: {
+  inline?: boolean;
   tabs: IApp[];
   title: (tab: IApp) => string;
   search: (tab: IApp) => string;
@@ -30,7 +32,7 @@ export function UnreadTabs({
   return (
     <GroupTabFilter
       kind="unread tabs"
-      title="Unread"
+      title={inline ? 'Filter unread tabs' : 'Unread'}
       items={tabs}
       reveal={false}
       searchableText={(tab) => label(tab) + ' ' + search(tab)}
@@ -89,7 +91,8 @@ export function UnreadTabs({
                       <button
                         type="button"
                         className="sidebar-group-tab-select"
-                        data-sidebar-tab-id={tab.id}
+                        data-sidebar-tab-id={inline ? undefined : tab.id}
+                        data-unread-tab-id={tab.id}
                         title={title(tab)}
                         onClick={() => open(tab)}
                       >

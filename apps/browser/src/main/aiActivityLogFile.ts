@@ -1,5 +1,6 @@
 import fs from 'fs';
 import type { SynchronousSecureStorage } from './secureStorage';
+import { retentionCutoff } from '../browser/systemSpaceRetention';
 import { AI_ACTIVITY_LOG_LIMIT, type AIActivityLogEntry } from '../browser/aiActivityLog';
 
 const STATUSES = new Set(['running', 'completed', 'failed', 'cancelled']);
@@ -30,8 +31,7 @@ export class AIActivityLogFile {
   }
 
   private cutoff() {
-    const days = Math.max(1, Math.min(365, Math.floor(this.retentionDays() || 30)));
-    return Date.now() - days * 24 * 60 * 60 * 1000;
+    return retentionCutoff(this.retentionDays()) ?? 0;
   }
 
   load(): AIActivityLogEntry[] {

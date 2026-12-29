@@ -43,6 +43,7 @@ it('prunes entries older than the retention window and skips damaged lines', () 
   log.append(entry('2026-11-25T00:00:00.000Z'));
   fs.appendFileSync(log.path, '{ not json\n');
   expect(log.read()).toHaveLength(2);
+  expect(log.prune(0, Date.parse('2026-11-26T00:00:00Z'))).toBe(0);
   expect(log.prune(90, Date.parse('2026-11-26T00:00:00Z'))).toBe(2);
   expect(log.read().map((item) => item.time)).toEqual(['2026-11-25T00:00:00.000Z']);
   expect(log.prune(90, Date.parse('2026-11-26T00:00:00Z'))).toBe(0);

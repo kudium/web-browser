@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { tidyGroupTabs } from '../../browser/tabBranches';
+import { tabParentId, tidyGroupTabs } from '../../browser/tabBranches';
 import type { IApp } from '../../types';
 import { AppManager } from '../AppManager';
 import { SpaceManager, type Space } from '../SpaceManager';
@@ -7,6 +7,8 @@ import { lockedGroup } from '../groupAccess';
 
 type Visit = { key: string; space: string };
 type Checked = Map<string, string>;
+/** A closed parent leaves its nested tabs loose without changing their URLs. */
+const fingerprint = (tab: IApp) => `${tabParentId(tab) || ''} ${tab.url}`;
 
 /** Compare against the last completed pass, not membership at focus time.
  * A group can gain pages before its first visit or while another group is open. */
@@ -66,7 +68,7 @@ export function useAutoTidyTabs(
     if (
       before &&
       before.size === members.length &&
-      members.every((t) => before.get(t.id) === t.url)
+      members.every((t) => before.get(t.id) === fingerprint(t))
     )
       return;
 
@@ -76,19 +78,18 @@ export function useAutoTidyTabs(
         const tabs = latest.current.get(visit.key);
         if (!tabs || tabs.length < 2 || tabs.some((tab) => lockedGroup(tab)))
           return;
+        // Only an explicit move to the main list keeps a tab out.
         const candidates = new Set(
+          tabs.filter((tab) => tab.parentTabId !== null).map((tab) => tab.id),
+        );
+        const fresh = new Set(
           tabs
-            .filter(
-              (tab) =>
-                before?.get(tab.id) !== tab.url && tab.parentTabId !== null,
-            )
+            .filter((tab) => before?.get(tab.id) !== fingerprint(tab))
             .map((tab) => tab.id),
         );
         try {
-          if (
-            candidates.size &&
-            tidyGroupTabs(tabs, tabs[0], candidates) !== tabs
-          ) {
+          const tidied = tidyGroupTabs(tabs, tabs[0], candidates, fresh);
+          if (tidied !== tabs) {
             if (
               !SpaceManager.getAll().some(
                 (s) => s.id === visit.space && s.autoTidyTabs !== false,
@@ -96,13 +97,13 @@ export function useAutoTidyTabs(
             )
               return;
             const all = AppManager.getAll();
-            const next = tidyGroupTabs(all, tabs[0], candidates);
+            const next = tidyGroupTabs(all, tabs[0], candidates, fresh);
             if (next !== all) AppManager.set(next);
           }
           const cache = checked.current;
           cache.delete(visit.key);
           if (cache.size >= 64) cache.delete(cache.keys().next().value!);
-          cache.set(visit.key, new Map(tabs.map((t) => [t.id, t.url])));
+          cache.set(visit.key, new Map(tidied.map((t) => [t.id, fingerprint(t)])));
         } catch (error) {
           report(String(error));
         }

@@ -17,7 +17,7 @@ export function useChatAutoScroll(
     let node: HTMLDivElement | null = null;
     const scroll = () => {
       if (follow.current && node?.clientHeight)
-        node.scrollTo({ top: node.scrollHeight, behavior: 'instant' });
+        node.scrollTo({ top: node.dataset.emptyChat ? 0 : node.scrollHeight, behavior: 'instant' });
     };
     const schedule = () => {
       cancelAnimationFrame(frame);

@@ -817,3 +817,12 @@ it.each([
   try { expect(getBrowserPreferences().translucentAI).toBe(expected); }
   finally { location.mockRestore(); read.mockRestore(); }
 });
+
+it('keeps custom AI log periods from before the list existed and accepts Never', () => {
+  for (const days of [1, 45, 3650, 0])
+    expect(validatePreferences({ auditRetentionDays: days })).toEqual({ auditRetentionDays: days });
+  for (const days of [-1, 1.5, 3651, '7'])
+    expect(() => validatePreferences({ auditRetentionDays: days } as any)).toThrow();
+  expect(defaultPreferences).toMatchObject({ activityRetentionDays: 30, noteRetentionDays: 0, auditRetentionDays: 90 });
+  expect(() => validatePreferences({ noteRetentionDays: 1 })).toThrow();
+});

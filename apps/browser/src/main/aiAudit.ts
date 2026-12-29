@@ -1,3 +1,4 @@
+import { retentionCutoff } from '../browser/systemSpaceRetention';
 import fs from 'fs';
 import path from 'path';
 
@@ -118,9 +119,10 @@ export class AIAuditLog {
 
   /** Drop entries older than the retention window; returns how many were removed. */
   prune(retentionDays: number, now = Date.now()): number {
+    const cutoff = retentionCutoff(retentionDays, now);
+    if (cutoff === undefined) return 0;
     const lines = this.lines();
     if (!lines.length) return 0;
-    const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
     const kept = lines.filter((line) => {
       try {
         const time = Date.parse((JSON.parse(line) as AIAuditEntry).time);

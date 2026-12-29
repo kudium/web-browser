@@ -4,7 +4,7 @@ import {isDeviceLink} from '../../../browser/devices';
 import { useReorderPresentation } from '../../../utils/hooks/useReorderPresentation';
 import { ActiveTabLocator } from '../../UI/ActiveTabLocator';
 import FolderTabBranch from '../../UI/FolderTabBranch';
-import { tidyGroupTabs, closeTabInTree, nestedTabParent, folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
+import { tidyGroupTabs, dropTabParent, closeTabInTree, nestedTabParent, folderTabBranches, dismissTabLinks, setTabParent, tabParentId, type TabBranch } from '../../../browser/tabBranches';
 import { parseTabReference, resolveTabReference, tabDeepLink, tabAIReference, collectionDeepLink, tabLinkMarkdown } from '../../../browser/tabReferences';
 import { parseAIFollowUp, aiFollowUpLink } from '../../../browser/aiFollowUps';
 import { localDay } from '../../../browser/todos';
@@ -115,7 +115,7 @@ import {
 } from 'lucide-react';
 import { HorizontalTabList } from '../../UI/HorizontalTabList';
 import { FindBar } from '../../UI/FindBar';
-import { rememberedBuiltinPanel, SIDEBAR_PANEL_SELECTION_KEY } from '../../../browser/sidebarPanels';
+import { rememberedBuiltinPanel, RECENT_TABS_PANEL_ID, SIDEBAR_PANEL_SELECTION_KEY } from '../../../browser/sidebarPanels';
 import { useSidebarPanels } from '../../../utils/useSidebarPanels';
 import { useArchiveRetention } from '../../../utils/hooks/useArchiveRetention';
 import { Archive } from '../Settings/tabs/Archive';
@@ -383,32 +383,36 @@ export function Main() {
   const rightPages = useSidebarPages(savedAIOpen, savedAIPane);
   const aiOpen = rightPages.pages.length > 0;
   const aiPane = rightPages.activePage;
+  const [aiMounted, setAIMounted] = useState(
+    () => aiOpen || hasFloatingAssistantPanels()
+  );
   const setAIPane = useCallback((pane: SidebarPage) => {
     if (focusAssistantPanel(pane)) return;
+    setAIMounted(true);
     rightPages.openPage(pane);
     if (!pane.startsWith('native-')) setSavedAIPane(pane as import('../../../utils/hooks/useSidebarPages').BuiltinSidebarPage);
     setSavedAIOpen(true);
   }, [rightPages.openPage, setSavedAIPane, setSavedAIOpen]);
-  const [deviceRequest, setDeviceRequest] = useState(0);
+  const [panelRequests, setPanelRequests] = useState({ devices: 0, autofill: 0, [RECENT_TABS_PANEL_ID]: 0 });
   const revealDevices = useCallback(() => {
     if (windowWorkspace.state()?.private) return;
     browser.devices({ action: 'reveal' }).catch(error => setMoveMessage(String(error)));
   }, []);
-  const openDevices = useCallback(() => {
+  const openBuiltinPanel = useCallback((id: keyof typeof panelRequests) => {
     if (windowWorkspace.state()?.private) return;
     // The shared host may mount after this request.
-    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, 'devices'); } catch { /* Optional preference. */ }
-    setDeviceRequest(value => value + 1);
+    try { localStorage.setItem(SIDEBAR_PANEL_SELECTION_KEY, id); } catch { /* Optional preference. */ }
+    setPanelRequests(previous => ({ ...previous, [id]: previous[id] + 1 }));
     setAIPane('panels');
   }, [setAIPane]);
   useEffect(() => {
-    const unsubscribe = browser.onDeviceReveal(openDevices);
+    const unsubscribe = browser.onDeviceReveal(() => openBuiltinPanel('devices'));
     window.addEventListener('kudium-open-devices', revealDevices);
     return () => {
       unsubscribe();
       window.removeEventListener('kudium-open-devices', revealDevices);
     };
-  }, [openDevices, revealDevices]);
+  }, [openBuiltinPanel, revealDevices]);
   const setAIOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
     rightPages.setOpen(next);
   }, [rightPages.setOpen]);
@@ -419,9 +423,6 @@ export function Main() {
   const sidebarPanels = useSidebarPanels(rightPages.pages.includes('panels'));
   const lastPanelRequest = useRef(0);
 
-  const [aiMounted, setAIMounted] = useState(
-    () => aiOpen || hasFloatingAssistantPanels()
-  );
   useEffect(() => {
     if (sidebarPanels.activeId && sidebarPanels.openRequest > lastPanelRequest.current) {
       lastPanelRequest.current = sidebarPanels.openRequest;
@@ -1141,15 +1142,15 @@ export function Main() {
   >('downloads');
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
-  const [viewedDownloads, setViewedDownloads] = useState<Set<string>>(() => new Set());
+  const unseenDownloads = downloadRecords.filter(
+    record => record.state === 'completed' && !record.viewed
+  ).length;
   const markDownloadsViewed = useCallback(() => {
-    setViewedDownloads(previous => {
-      const completed = downloadRecords.filter(record => record.state === 'completed');
-      if (completed.every(record => previous.has(record.id))) return previous;
-      return new Set([...previous, ...completed.map(record => record.id)]);
-    });
-  }, [downloadRecords]);
-  useEffect(() => { if (downloadsOpen) markDownloadsViewed(); }, [downloadsOpen, markDownloadsViewed]);
+    if (unseenDownloads) void browser.downloads('viewed').catch(() => {});
+  }, [unseenDownloads]);
+  useEffect(() => {
+    if (downloadsOpen && libraryTab === 'downloads') markDownloadsViewed();
+  }, [downloadsOpen, libraryTab, markDownloadsViewed]);
   useEffect(() => {
     let alive = true;
     let updated = false;
@@ -1333,8 +1334,7 @@ export function Main() {
   type SidebarGroup = 'favorites' | 'quick' | 'unread' | { groupId: string };
   const [sidebarSection, setSidebarSection] = useState<Record<string, SidebarGroup | undefined>>({});
   const browsing = sidebarSection[active.id];
-  const displayedLayout = browsing === 'unread' ? 'groups' : spaceLayout.layout;
-  const groupLayout = displayedLayout === 'groups' && !scopeActive && !compact;
+  const groupLayout = spaceLayout.layout === 'groups' && !scopeActive && !compact;
   const groupView = groupLayout && !searchingGroups && !filteringGroups;
   useLayoutEffect(() => {
     if (browsing === 'unread' && !unreadTabs.length)
@@ -2460,7 +2460,8 @@ export function Main() {
     browser.command({ id: '', action: 'focus-chrome' });
     const selector = target
       ? `.favorites-column [data-sidebar-group-id="${CSS.escape(groupKey(target))}"]`
-      : browse ? `.group-view-system [title="${unread ? 'Unread' : quick ? 'Quick Tabs' : 'Favorites'}"]`
+      : unread ? '.unread-trigger'
+      : browse ? `.group-view-system [title="${quick ? 'Quick Tabs' : 'Favorites'}"]`
       : quick ? '.quick-tabs-heading' : '.favorites-grid [data-favorite-key]';
     requestAnimationFrame(() => {
       if (SpaceManager.activeId() !== active.id) return;
@@ -3130,6 +3131,7 @@ export function Main() {
       name: item.name,
       sessionId: share ? item.sessionId : crypto.randomUUID(),
       sessionProfileId: share ? item.sessionProfileId : undefined,
+      aiTrusted: share ? item.aiTrusted : undefined,
       spaceId: active.id,
       favorite: false,
       tabFavorite: false,
@@ -3498,7 +3500,9 @@ export function Main() {
               ? `${verb} this tab to ${target.sessionName || target.name}?`
               : 'Move this tab to a new group?',
             detail: target
-              ? `${copy ? 'The original tab will stay in its current group.' : 'This tab will move out of its current group.'} Its website session will be copied if the selected group has no existing session for this site; otherwise the selected group’s session will be used.`
+              ? copy
+                ? 'The original tab will stay here. Kudium will copy its website session if the other group has no site data. Otherwise, you can choose which session to use.'
+                : 'This tab will move out of its current group. Kudium will copy its website session if the other group has no site data. Otherwise, you can choose which session to use.'
               : 'This tab will move out of its current group. Its website session will be copied into a separate session for the new group.',
             confirm: `${verb} tab`,
           });
@@ -3514,7 +3518,10 @@ export function Main() {
     setMoveMessage(copy ? 'Copying tab…' : 'Moving tab…');
     {
       try {
-        const result = await prepareTabSessionTransfer(browser, source.id, target?.id, copy);
+        const result = await prepareTabSessionTransfer(
+          browser, source.id, target?.id, copy,
+          target && (target.sessionName || target.name)
+        );
         if (!result) {
           setMoveMessage(copy ? 'Copy cancelled' : 'Move cancelled');
           return;
@@ -3755,7 +3762,7 @@ export function Main() {
             ? moveGroupToFolder(apps, source, active.id, target.folderId)
             : moveGroupToSection(apps, source.id, sectionOf(target), active.id);
         } else if (parentId !== undefined) {
-          destination = setTabParent(apps, source.id, parentId);
+          destination = dropTabParent(apps, source, parentId);
         }
         AppManager.set(
           reorderTabs(destination, source.id, target.id, movingGroup,
@@ -4155,7 +4162,8 @@ export function Main() {
       smartLabelsEnabled
     );
   const unreadLabels = new Map<string, string>();
-  if (groupView && section === 'unread') {
+  const showInlineSections = !groupView && !filteringGroups && !scopeActive && !compact && !listingSpaceTabs;
+  if ((groupView || showInlineSections) && section === 'unread') {
     const groups = new Map<string, IApp[]>();
     for (const tab of unreadTabs) groups.set(groupKey(tab), []);
     for (const tab of appList) {
@@ -4298,6 +4306,31 @@ export function Main() {
           onCollapsedChange={setLinksCollapsed} />
       ))}
     </div>
+  );
+  const unreadTrigger = unreadTabs.length > 0 && (
+    <button type="button" className="sidebar-app unread-trigger" title="Unread"
+      aria-label={`Unread, ${unreadTabs.length}`}
+      aria-pressed={groupView ? section === 'unread' : undefined}
+      aria-expanded={groupView ? undefined : section === 'unread'}
+      onClick={() => {
+        if (!groupView && section === 'unread') chooseSection();
+        else browseSection('unread');
+      }}>
+      <Inbox size={17} /><span>Unread</span>
+      <span className="unread-count">{unreadTabs.length}</span>
+      {!groupView && <ChevronDown size={14} aria-hidden />}
+      <ShortcutHint action="show-unread" />
+    </button>
+  );
+  const renderUnreadTabs = () => (
+    <UnreadTabs inline={!groupView} tabs={unreadTabs} activity={tabActivity}
+      title={tab => tab.customName || sidebarLabel(unreadLabels.get(tab.id) || states[tab.id]?.title || tab.name)}
+      search={tab => searchableTabText(tab) + ' ' + (unreadLabels.get(tab.id) || '')} clear={markTabs}
+      menu={tab => showTabContextMenu(tab.id, false, 'folder')}
+      open={tab => {
+        window.electron.browser.windowRequest({ action: 'reveal-tab', id: tab.id })
+          .catch(error => setMoveMessage(String(error)));
+      }} />
   );
   const renderQuickTabs = () => (
     <section className="quick-tabs" aria-label="Quick tabs" data-empty={!quickTabs.length || undefined}>
@@ -6310,7 +6343,7 @@ export function Main() {
               {titleLine && spaceSearchModes}
               {groupLayout && !titleLine && <>{spaceHeading}{spaceSearchModes}</>}
               <FavoritesLayout onWidgetColumns={setWidgetColumns} enabled={!scopeActive && !compact}
-                layout={displayedLayout} spaceId={active.id}
+                layout={spaceLayout.layout} spaceId={active.id}
                 layoutMenu={() => spaceLayout.menu(active.id)}
                 onReset={() => spaceLayout.change(active.id, 'default')}
                 onChange={async layout => spaceLayout.change(active.id, layout)}
@@ -6320,16 +6353,7 @@ export function Main() {
                 }}
                 groupPanel={groupView && (
                   <div ref={groupPane} className={section === 'favorites' ? 'group-view-tabs' : 'group-view-tabs sidebar-apps'} key={`${active.id}:${section}:${section === 'group' && selectedGroup ? groupKey(selectedGroup) : ''}`}>
-                    {section === 'unread' ? (
-                      <UnreadTabs tabs={unreadTabs} activity={tabActivity}
-                        title={tab => tab.customName || sidebarLabel(unreadLabels.get(tab.id) || states[tab.id]?.title || tab.name)}
-                        search={tab => searchableTabText(tab) + ' ' + (unreadLabels.get(tab.id) || '')} clear={markTabs}
-                        menu={tab => showTabContextMenu(tab.id, false, 'folder')}
-                        open={tab => {
-                          window.electron.browser.windowRequest({ action: 'reveal-tab', id: tab.id })
-                            .catch(error => setMoveMessage(String(error)));
-                        }} />
-                    ) : section === 'quick' ? renderQuickTabs() : section === 'favorites' ? (
+                    {section === 'unread' ? renderUnreadTabs() : section === 'quick' ? renderQuickTabs() : section === 'favorites' ? (
                       <GroupTabFilter kind="favorites" title="Favorites" items={favoriteItems}
                         reveal={!!revealRequest}
                         searchableText={({ tab, kind }) => {
@@ -6397,17 +6421,19 @@ export function Main() {
                           onClick={() => browseSection('quick')}>
                           <Zap size={17}/><span>Quick Tabs</span><ShortcutHint action="show-quick-tabs" />
                         </button>
-                        {unreadTabs.length > 0 && (
-                          <button type="button" className="sidebar-app" title="Unread"
-                            aria-label={'Unread, ' + unreadTabs.length} aria-pressed={section === 'unread'}
-                            onClick={() => browseSection('unread')}>
-                            <Inbox size={17}/><span>Unread</span>
-                            <span className="unread-count">{unreadTabs.length}</span>
-                            <ShortcutHint action="show-unread" />
-                          </button>
-                        )}
+                        {unreadTrigger}
                       </div>
-                    ) : !filteringGroups && !scopeActive && !compact && renderQuickTabs()}
+                    ) : showInlineSections && (
+                      <>
+                        {renderQuickTabs()}
+                        {unreadTrigger && (
+                          <section className="inline-unread" key={active.id}>
+                            {unreadTrigger}
+                            {section === 'unread' && renderUnreadTabs()}
+                          </section>
+                        )}
+                      </>
+                    )}
                     {filteringColumn && !filteredGroups.length && (
                       <div className="group-view-empty" role="status">No matching groups</div>
                     )}
@@ -6959,7 +6985,16 @@ export function Main() {
             onCommand={(request) => browser.command(request)} onSelect={select} />,
           suggestions: !windowWorkspace.state()?.private && <SuggestionsWidget expanded={showSpaceSuggestions} onHide={() => {
             void browser.preferences('update',{showSpaceSuggestions:false}).catch(error => setMoveMessage(String(error)));
-          }}><ActionSuggestions scope={selected ? personalDataScope(selected) : undefined} groupId={selected ? groupKey(selected) : undefined} onMarketplace={() => openDiscoveryLink('https://browser.kudium.com/hooks')} /></SuggestionsWidget>,
+          }}>
+            <ActionSuggestions
+              scope={selected ? personalDataScope(selected) : undefined}
+              groupId={selected ? groupKey(selected) : undefined}
+              onMarketplace={() => openDiscoveryLink('https://browser.kudium.com/hooks')}
+              onGroupView={spaceLayout.layout === 'groups' || scopeActive || searchingGroups || filteringGroups
+                ? undefined : () => applySpaceMenuChoice('layout:groups')}
+              onOpenPanel={openBuiltinPanel}
+            />
+          </SuggestionsWidget>,
         }} />
         <div
           className="sidebar-bottom"
@@ -7001,7 +7036,7 @@ export function Main() {
             {!downloadsOpen && (
               <SpaceDownloadsButton
                 records={downloadRecords}
-                unseenCount={downloadRecords.filter(record => record.state === 'completed' && !viewedDownloads.has(record.id)).length}
+                unseenCount={unseenDownloads}
                 onViewed={markDownloadsViewed}
                 onOpen={() => activateSidebarPage(DOWNLOADS_PAGE)}
               />
@@ -7434,7 +7469,9 @@ export function Main() {
                 onSidebarClose={closeSidebarPage}
                 openedPages={visibleSidebarPages}
                 retainedPages={retainedSidebarPages}
-                deviceRequest={windowWorkspace.state()?.private ? undefined : deviceRequest}
+                deviceRequest={windowWorkspace.state()?.private ? undefined : panelRequests.devices}
+                externalAutofillRequest={panelRequests.autofill}
+                externalRecentTabsRequest={panelRequests[RECENT_TABS_PANEL_ID]}
                 recentTabsSource={{
                   read: groupId => tabSwitcher.getRecentTabs(50, tab => !tab.archived && !lockedGroup(tab) && (!groupId || groupKey(tab) === groupId)).map(tab => ({ ...tab, url: states[tab.id]?.url || tab.url, name: tab.customName || states[tab.id]?.title || tab.name, icon: states[tab.id]?.icon || tab.icon })),
                   thumbnails: tabThumbnails,

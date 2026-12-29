@@ -45,7 +45,7 @@ function Fixture(){
  <SidebarWidgets space={space} columns={columns} onError={console.error} items={{
  updates:<AppUpdateBanner/>,media:<MediaSession tabs={tabs} states={states} selectedId="a" onSelect={()=>{}} onCommand={()=>{}}/>,
  reader:<SidebarReader tabs={tabs} states={states} onSelect={()=>{}}/>,
- suggestions:<SuggestionsWidget expanded onHide={()=>{}}><ActionSuggestions groupId={tips?"tips":"tasks"} onMarketplace={()=>true}/></SuggestionsWidget>
+ suggestions:<SuggestionsWidget expanded onHide={()=>{}}><ActionSuggestions groupId={tips?"tips":"tasks"} onMarketplace={()=>true} onGroupView={async()=>{}} onOpenPanel={()=>{}}/></SuggestionsWidget>
  }}/>
  <div className="sidebar-bottom">Library</div></aside>
  <div style={{position:'absolute',right:20,top:24,width:260,height:400}}>
@@ -79,7 +79,7 @@ createRoot(document.querySelector('#root')).render(<Fixture/>);
           loader: 'js',
           contents:
             p === 'browser'
-              ? `export const browser={nativeMenu:async items=>window.choice,preferences:async()=>({}),onAppUpdates:f=>{window.update=f;return()=>{}},appUpdates:async()=>({status:'available',currentVersion:'1.0.1',version:'1.0.2'})};`
+              ? `export const browser={devices:()=>new Promise((resolve,reject)=>{window.failDevice=reject}),nativeMenu:async items=>window.choice,preferences:async()=>({}),onAppUpdates:f=>{window.update=f;return()=>{}},appUpdates:async()=>({status:'available',currentVersion:'1.0.1',version:'1.0.2'})};`
               : p === 'tips'
                 ? 'export function useSyncSuggestionEligibility(){return false}'
                 : `const empty=[];const entries=['Make a crumb bread','Review article'].map((title,i)=>({title,id:String(i),noteId:'list',today:'2026-12-13'}));export function useTodoEntries(){return {entries:window.tips?empty:entries,day:'2026-12-13'}}`,
@@ -270,6 +270,51 @@ Promise.all([build, app.whenReady()])
     await wait(130);
     await checkColumn('right');
     await shot('tips-default');
+    web.debugger.attach();
+    const send = (name, args) => web.debugger.sendCommand(name, args);
+    await send('DOM.enable');
+    await send('CSS.enable');
+    const { root } = await send('DOM.getDocument');
+    const done = ['hooks', 'import', 'sync', 'appearance', 'shortcuts'];
+    for (const theme of ['light', 'dark']) {
+      if (theme === 'dark') {
+        await run("window.choice='across';document.querySelector('[data-widget=suggestions] .widget-grip').click()");
+        await wait(130);
+        await checkColumn('left');
+      }
+      await run("window.setTheme('" + theme + "')");
+      const completed = [...done];
+      for (const id of ['group-view', 'devices', 'autofill', 'recent-tabs']) {
+        await run(`localStorage.setItem('kudium-browser-recommendations-v1', JSON.stringify({
+          started: Date.now()-6*86400000, hiddenUntil:0, done:${JSON.stringify(completed)}
+        }));window.dispatchEvent(new StorageEvent('storage',{key:'kudium-browser-recommendations-v1'}))`);
+        await wait(100);
+        const button = '.recommendation-actions button:first-child';
+        const { nodeId } = await send('DOM.querySelector', {nodeId:root.nodeId,selector:button});
+        await send('CSS.forcePseudoState', {nodeId,forcedPseudoClasses:['hover']});
+        await shot(id + '-' + theme);
+        await send('CSS.forcePseudoState', {nodeId,forcedPseudoClasses:[]});
+        await run("document.querySelector('" + button + "').focus()");
+        web.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+        web.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+        await wait(70);
+        assert(await run("document.activeElement.matches('.recommendation-later:focus-visible')"));
+        await shot(id + '-focus-' + theme);
+        if (id === 'devices') {
+          await run("document.querySelector('" + button + "').click()");
+          await wait(70);
+          assert(await run("document.querySelector('.recommendation-later').disabled"));
+          await shot('pending-' + theme);
+          await run('window.failDevice(new Error())');
+          await shot('error-' + theme);
+          assert(await run("!!document.querySelector('.browser-recommendations [role=alert]')"));
+        }
+        completed.push(id);
+      }
+    }
+    web.debugger.detach();
+    await run("window.choice='reset';document.querySelector('[data-widget=suggestions] .widget-grip').click()");
+    await wait(130);
     await run("window.setGroups(false);window.setTheme('dark');window.showTips(false)");
     await wait(180);
     await run('read()');

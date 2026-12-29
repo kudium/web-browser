@@ -11,6 +11,7 @@ import {
 import { AISidebar } from '../components/UI/AISidebar';
 import type { MCPStatus } from '../browser/mcp';
 import type { AIEvent, AITaskStatus } from '../browser/ai';
+import type { AIConversationsState } from '../browser/aiConversations';
 import type { AIQueueState } from '../browser/aiComposer';
 
 beforeEach(() => {
@@ -662,7 +663,7 @@ it('shows undo at the bottom and restores the deleted chat', async () => {
     expect(conversations).toHaveBeenCalledWith({
       action: 'undo-delete',
       id: 'deleted',
-      draft: '',
+      fromId: 'replacement',
     })
   );
   await screen.findByText('Restored history');
@@ -966,7 +967,7 @@ it('sends follow-ups to the queue while running and leaves Stop available', asyn
     expect(mock.ai.queue).toHaveBeenCalledWith({
       action: 'remove',
       id: 'queued',
-    })
+    }, undefined)
   );
 });
 
@@ -984,7 +985,7 @@ it('restores pending messages and announces them in the chat when they start', a
   await screen.findByText('Queue paused · 1');
   fireEvent.click(screen.getByRole('button', { name: 'Send queued messages' }));
   await waitFor(() =>
-    expect(mock.ai.queue).toHaveBeenCalledWith({ action: 'resume' })
+    expect(mock.ai.queue).toHaveBeenCalledWith({ action: 'resume' }, undefined)
   );
   act(() =>
     mock.queueEvent({
@@ -1167,7 +1168,7 @@ it('footer new-chat requests wait for restored status and create once while pres
   await waitFor(() =>
     expect(conversations).toHaveBeenCalledWith({
       action: 'create',
-      draft: 'Keep my draft',
+      fromId: 'old',
     }),
   );
   view.rerender(<AISidebar menuPaneRequest={{ ...request }} />);
@@ -1182,7 +1183,7 @@ it('footer new-chat requests start a blank conversation while the previous chat 
   const conversations = jest.fn().mockImplementation(request => Promise.resolve(request.action === 'list' ? old : {...old,selectedId:'new',busy:false,draft:''}));
   Object.assign(mock.ai,{conversations});
   render(<AISidebar menuPaneRequest={{pane:'assistant',creation:'chat',token:1}} />);
-  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',draft:'Existing draft'}));
+  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',fromId:'old'}));
   expect(mock.ai.takeOver).not.toHaveBeenCalled();
 });
 
@@ -1195,7 +1196,7 @@ it('focuses the requested history through the existing selection path and preser
   await screen.findByText('Old conversation');
   rerender(<AISidebar menuPaneRequest={{pane:'assistant',conversationId:'working',token:1}} />);
   await screen.findByText('Correct working conversation');
-  expect(conversations).toHaveBeenCalledWith({action:'select',id:'working',draft:'Keep this draft'});
+  expect(conversations).toHaveBeenCalledWith({action:'select',id:'working',fromId:'old'});
   expect(mock.ai.run).not.toHaveBeenCalled();
 });
 
@@ -1242,7 +1243,7 @@ it('keeps the New Chat toolbar button enabled while another conversation runs', 
   const button=await screen.findByRole('button',{name:'Start new chat'});
   expect(button).toBeEnabled();
   fireEvent.click(button);
-  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',draft:'Draft in the running chat'}));
+  await waitFor(()=>expect(conversations).toHaveBeenCalledWith({action:'create',fromId:'old'}));
   expect(mock.ai.takeOver).not.toHaveBeenCalled();
 });
 
@@ -1260,4 +1261,203 @@ it('toggles a resizable log below chat without resetting the composer', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Hide activity log' }));
   expect(screen.queryByRole('region', { name: 'AI activity log' })).toBeNull();
   expect(composer).toHaveValue('Keep this draft');
+});
+
+const projectChat = {
+  selectedId: 'project', groupId: 'work', conversations: [], draft: 'Project draft',
+  history: [{type: 'user' as const, text: 'Project history'}],
+  engineProject: {groupId: 'work', root: '/work', name: 'Work'},
+};
+const browserChat = {
+  selectedId: 'browser', groupId: null, conversations: [], draft: 'Browser draft',
+  workspaceScope: 'kudium:browser', history: [{type: 'user' as const, text: 'Browser history'}],
+};
+
+it('recovers a rejected workspace switch without sending or transferring the draft', async () => {
+  const {ai} = mockAI();
+  ai.settings.mockResolvedValue({endpoint:'https://example.com', model:'test', engine: 't3', t3Model: 'codex/test'});
+  const workspace = jest.fn().mockRejectedValueOnce(new Error('Chat or scope changed. Try again.'))
+    .mockResolvedValueOnce(browserChat);
+  const conversations = jest.fn(request => request.action === 'workspace'
+    ? workspace(request)
+    : Promise.resolve({...projectChat, groupId: null}));
+  Object.assign(ai, {conversations});
+  render(<AISidebar />);
+  const retry = await screen.findByRole('button', {name: 'Retry workspace'});
+  expect(screen.getByRole('button', {name:'Send AI task'})).toBeDisabled();
+  expect(screen.getByDisplayValue('Project draft')).toBeVisible();
+  expect(workspace).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  await screen.findByText('Browser history');
+  expect(screen.getByDisplayValue('Browser draft')).toBeVisible();
+  expect(screen.getByRole('button', {name:'Send AI task'})).toBeEnabled();
+  expect(workspace).toHaveBeenCalledTimes(2);
+  expect(workspace).toHaveBeenLastCalledWith({action:'workspace', id:'project', groupId:null, fromId:'project'});
+  expect(ai.run).not.toHaveBeenCalled();
+});
+
+it('restores the selected chat and its draft together when another window switches groups', async () => {
+  const {ai} = mockAI();
+  ai.settings.mockResolvedValue({endpoint:'https://example.com', model:'test', engine:'opencode', openCodeModel:'opencode/test'});
+  ai.groups.mockResolvedValue({groupId:'work', groups:[]});
+  let notify!: (chat: typeof projectChat | typeof browserChat) => void;
+  const conversations = jest.fn().mockResolvedValue(projectChat);
+  Object.assign(ai, {conversations, onConversations: (callback: typeof notify) => { notify = callback; }});
+  render(<AISidebar />);
+  const draft = await screen.findByDisplayValue('Project draft');
+  fireEvent.change(draft, {target: {value:'Unsent edit'}});
+  act(() => notify(browserChat));
+  expect(screen.getByText('Browser history')).toBeVisible();
+  expect(screen.getByDisplayValue('Browser draft')).toBeVisible();
+  expect(screen.queryByText('Project history')).toBeNull();
+  expect(screen.getByRole('button', {name:'AI scope'})).toHaveTextContent('All groups');
+  act(() => notify(projectChat));
+  expect(screen.getByDisplayValue('Unsent edit')).toBeVisible();
+  expect(screen.getByText('Project history')).toBeVisible();
+  expect(conversations.mock.calls.some(([request]) => request.action === 'workspace')).toBe(false);
+  expect(ai.run).not.toHaveBeenCalled();
+});
+
+it('reconciles a lost workspace race with the current selection without retrying', async () => {
+  const {ai} = mockAI();
+  ai.settings.mockResolvedValue({endpoint:'https://example.com', model:'test', engine:'t3', t3Model:'codex/test'});
+  const conversations = jest.fn()
+    .mockResolvedValueOnce({...projectChat, groupId:null})
+    .mockRejectedValueOnce(new Error('Chat or scope changed. Try again.'))
+    .mockResolvedValue(browserChat);
+  Object.assign(ai, {conversations});
+  render(<AISidebar />);
+  await screen.findByText('Browser history');
+  expect(screen.getByDisplayValue('Browser draft')).toBeVisible();
+  expect(screen.queryByRole('button', {name:'Retry workspace'})).toBeNull();
+  expect(screen.getByRole('button', {name:'Send AI task'})).toBeEnabled();
+  expect(conversations.mock.calls.map(([request]) => request.action)).toEqual(['list', 'workspace', 'list']);
+  expect(ai.run).not.toHaveBeenCalled();
+});
+
+function sharedChat(initial: AIConversationsState = projectChat) {
+  const { ai } = mockAI();
+  let notify!: (value: AIConversationsState) => void;
+  const conversations = jest.fn().mockResolvedValue(initial);
+  Object.assign(ai, {
+    conversations,
+    onConversations: (callback: typeof notify) => { notify = callback; },
+  });
+  render(<AISidebar />);
+  return { ai, conversations, select: (value: AIConversationsState) => act(() => notify(value)) };
+}
+
+it('prefers a newer saved draft over an unchanged cached copy', async () => {
+  const { select, conversations } = sharedChat();
+  await screen.findByDisplayValue('Project draft');
+  select(browserChat);
+  select({ ...projectChat, draft: 'Newer draft from another window' });
+  expect(screen.getByDisplayValue('Newer draft from another window')).toBeVisible();
+  expect(conversations.mock.calls.map(([request]) => request.action)).toEqual(['list']);
+});
+
+it('discards a delayed tab attachment after another window selects a chat', async () => {
+  const { ai, select } = sharedChat();
+  await screen.findByDisplayValue('Project draft');
+  let finish!: () => void;
+  ai.attachContext.mockReturnValue(new Promise(resolve => {
+    finish = () => resolve({ kind: 'tab', id: 'tab1', groupId: 'work', name: 'Old tab', icon: '', tabCount: 1 });
+  }));
+  fireEvent.drop(screen.getByRole('complementary'), {
+    dataTransfer: {
+      getData: () => JSON.stringify({ kind: 'tab', id: 'tab1' }),
+      files: [],
+      types: ['application/x-kudiumbrowser-ai-context'],
+    },
+  });
+  expect(ai.attachContext).toHaveBeenCalled();
+  select(browserChat);
+  await act(async () => finish());
+  expect(screen.getByText('Browser history')).toBeVisible();
+  expect(screen.queryByRole('listitem', { name: 'Tab: Old tab' })).toBeNull();
+  expect(ai.run).not.toHaveBeenCalled();
+});
+
+it('ignores late task notes and autosaves edits only to the new chat', async () => {
+  const { select, conversations } = sharedChat({
+    ...projectChat, taskMemory: { decisions: ['Keep this'], unfinished: [], sources: [] },
+  });
+  await screen.findByText('Keep this');
+  let finish!: () => void;
+  conversations.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(projectChat); }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear task notes' }));
+  select(browserChat);
+  await act(async () => finish());
+  fireEvent.change(screen.getByDisplayValue('Browser draft'), { target: { value: 'Browser edits' } });
+  await waitFor(() => expect(conversations).toHaveBeenLastCalledWith({
+    action: 'draft', id: 'browser', draft: 'Browser edits', expectedDraft: 'Browser draft',
+  }));
+  expect(conversations.mock.calls.some(([r]) => r.action === 'draft' && r.id === 'project')).toBe(false);
+});
+
+it('pins Retry to the original conversation and ignores its late failure', async () => {
+  const { ai, select } = sharedChat({
+    ...browserChat, history: [...browserChat.history, { type: 'error', text: 'Network failed' }],
+  });
+  let fail!: () => void;
+  ai.run.mockReturnValue(new Promise((_, reject) => { fail = () => reject(new Error('Old error')); }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  expect(ai.run).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'browser', prompt: 'Browser history' }));
+  select({ ...projectChat, busy: true });
+  await act(async () => fail());
+  expect(screen.queryByText('Old error')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Stop AI task' })).toBeVisible();
+});
+
+it('keeps unavailable scope restricted and the draft readable', async () => {
+  const { ai } = mockAI();
+  ai.groups.mockResolvedValue({ groupId: 'work', groups: [], unavailable: true });
+  const conversations = jest.fn().mockResolvedValue(projectChat);
+  Object.assign(ai, { conversations });
+  render(<AISidebar />);
+  await screen.findByText(/Group unavailable/);
+  expect(screen.getByDisplayValue('Project draft')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send AI task' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'AI scope' })).toBeEnabled();
+  expect(ai.groups.mock.calls.every(args => !args.length)).toBe(true);
+  expect(ai.run).not.toHaveBeenCalled();
+});
+
+it.each(['Keep my edits', 'Use saved draft'])('resolves concurrent edits only after choosing %s', async choice => {
+  const { select, conversations } = sharedChat();
+  fireEvent.change(await screen.findByDisplayValue('Project draft'), { target: { value: 'Local edit' } });
+  select(browserChat);
+  select({ ...projectChat, draft: 'Remote edit' });
+  expect(screen.getByDisplayValue('Local edit')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send AI task' })).toBeDisabled();
+  expect(conversations).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: choice }));
+  if (choice === 'Keep my edits') {
+    await waitFor(() => expect(conversations).toHaveBeenLastCalledWith({
+      action: 'draft', id: 'project', draft: 'Local edit', expectedDraft: 'Remote edit',
+    }));
+  } else {
+    expect(screen.getByDisplayValue('Remote edit')).toBeVisible();
+    expect(conversations).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('discards a pending file chooser result even after switching back to the same chat', async () => {
+  const { ai, select } = sharedChat();
+  let finish!: () => void;
+  const removeAttachment = jest.fn().mockResolvedValue(true);
+  Object.assign(ai, {
+    removeAttachment,
+    pickAttachments: () => new Promise(resolve => {
+      finish = () => resolve({ attachments: [{ id: 'late', name: 'late.txt', kind: 'document', size: 1 }], errors: [] });
+    }),
+  });
+  await screen.findByDisplayValue('Project draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Attach context' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload files from computer' }));
+  select(browserChat);
+  select(projectChat);
+  await act(async () => finish());
+  expect(removeAttachment).toHaveBeenCalledWith('late');
+  expect(screen.queryByText('late.txt')).toBeNull();
 });

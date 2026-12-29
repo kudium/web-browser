@@ -38,6 +38,7 @@ export const browser: BrowserClient = {
     await (window.electron?.browser?.copyForAIFeedback?.() ?? Promise.resolve()).catch(() => {});
   },
   confirm: (prompt) => window.electron.browser.confirm(prompt),
+  choose: (prompt) => window.electron.browser.choose(prompt),
   showEmojiPicker: () => window.electron.browser.showEmojiPicker(),
   chooseSpaceIcon: () => window.electron.browser.chooseSpaceIcon(),
   onAIFillForm: (callback) => window.electron.browser.onAIFillForm(callback),

@@ -14,6 +14,12 @@ export interface NativePrompt {
   confirm: string;
 }
 
+/** A confirmation offering a second, less prominent way to continue. */
+export interface NativeChoicePrompt extends NativePrompt {
+  alternative: string;
+}
+export type NativeChoice = 'confirm' | 'alternative' | 'cancel';
+
 export interface NativeTooltipRequest {
   id: string;
   label?: string;

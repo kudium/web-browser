@@ -1,7 +1,7 @@
 import { Button, IconButton, Popover } from '@radix-ui/themes';
 import { ArrowDownToLine, ArrowUpRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { DownloadRecord } from '../../browser/downloads';
+import { hasDownloadProgress, type DownloadRecord } from '../../browser/downloads';
 import { Downloads } from '../View/Downloads/Downloads';
 
 export function SpaceDownloadsButton({
@@ -19,9 +19,11 @@ export function SpaceDownloadsButton({
   useEffect(() => {
     if (open) onViewed?.();
   }, [open, records, onViewed]);
-  const active = records.filter((record) => record.active);
-  if (!active.length && !records.some((record) => record.state === 'completed'))
+  if (!records.some((record) => record.active || record.resuming || record.resumable || record.state === 'completed'))
     return null;
+  const progressing = records.filter(hasDownloadProgress);
+  const running = progressing.filter((record) => !record.paused);
+  const active = running.length ? running : progressing;
   const unknown = active.some(
     (record) => record.totalBytes <= 0 || record.receivedBytes === 0,
   );
@@ -31,11 +33,10 @@ export function SpaceDownloadsButton({
     0,
   );
   const progress = total > 0 ? Math.max(0, Math.min(1, received / total)) : 0;
-  const running = active.some((record) => !record.paused);
   const label = active.length
     ? `Downloads — ${active.length} active${
         unknown ? '' : `, ${Math.round(progress * 100)}%`
-      }${running ? '' : ', paused'}`
+      }${running.length ? '' : ', paused'}`
     : 'Downloads';
   return (
     <Popover.Root
@@ -68,7 +69,7 @@ export function SpaceDownloadsButton({
           {active.length > 0 && (
             <svg
               className="space-downloads-progress"
-              data-indeterminate={unknown && running ? true : undefined}
+              data-indeterminate={unknown && running.length ? true : undefined}
               viewBox="0 0 28 28"
               aria-hidden="true"
             >

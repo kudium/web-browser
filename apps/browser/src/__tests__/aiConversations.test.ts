@@ -378,3 +378,13 @@ it('keeps project and browser-wide histories separate and resumes each after res
   expect(restored.current().id).not.toBe(wide.id);
   expect(restored.current().draft).toBe('');
 });
+
+it('rejects a stale draft write and accepts a repeated save of the same text', () => {
+  const store = new AIConversationStore(path.join(root, 'chats.bin'), storage);
+  const id = store.current().id;
+  store.updateDraft(id, 'Initial', '');
+  store.updateDraft(id, 'Newer edit', 'Initial');
+  expect(() => store.updateDraft(id, 'Newer edit', 'Initial')).not.toThrow();
+  expect(() => store.updateDraft(id, '', 'Initial')).toThrow('changed in another window');
+  expect(store.snapshot().draft).toBe('Newer edit');
+});

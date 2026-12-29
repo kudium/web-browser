@@ -62,6 +62,89 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  if(detail.tiles.length){assert(detail.above,'Thumbnails precede prompt');assert(detail.strip<=68,'Compact thumbnail strip');assert(detail.tiles.every(t=>t.height<=56&&Math.abs(t.top-detail.tiles[0].top)<1),'Attachments share one thumbnail row');}
  return result};
  await run(`window.electron.ai.settings({endpoint:${JSON.stringify(endpoint)},model:'gpt-4.1',key:'fixture-only',remember:false})`);await wait(200);
+ if (process.argv.includes('--chat-isolation')) {
+  const selected = () => run('window.electron.ai.conversations()');
+  const original = (await selected()).selectedId;
+  const work = (await run('window.electron.ai.groups()')).groups.find(g => g.slug === 'work').id;
+  const old = JSON.stringify(original);
+  await run(`window.electron.ai.groups(${JSON.stringify(work)}, ${old})`);
+  await input('Keep this draft');
+  await wait(520);
+  assert.equal((await selected()).draft, 'Keep this draft');
+  await assert.rejects(run(`window.electron.ai.conversations({action:'draft',id:${old},draft:'Stale',expectedDraft:''})`), /changed in another window/);
+  const next = await run(`window.electron.ai.conversations({action:'create',fromId:${old}})`);
+  assert.notEqual(next.selectedId, original);
+  for (const request of [
+    `conversations({action:'select',id:${old},fromId:${old},draft:'Wrong draft'})`,
+    `groups(null,${old})`, `queue({action:'resume'},${old})`, `resume(${old})`,
+    `addAttachment('stale.txt',new Uint8Array([1]),${old})`, `clearAttachments(${old})`,
+    `run({conversationId:${old},prompt:'Retry',attachmentIds:[]})`,
+  ]) await assert.rejects(run('window.electron.ai.' + request), /Chat changed/);
+  assert.equal((await selected()).draft, '');
+  assert.equal((await selected()).groupId, work);
+  await run(`window.electron.ai.conversations({action:'select',id:${old}})`);
+  tabs = groups.slice(1);
+  await win.loadFile(path.join(root, 'index.html'));
+  await wait(420);
+  const missing = await run('window.electron.ai.groups()');
+  assert.equal(missing.groupId, work);
+  assert(missing.unavailable);
+  await assert.rejects(run(`window.electron.ai.run({conversationId:${old},prompt:'Do not send',attachmentIds:[]})`), /Selected group is unavailable/);
+  win.show();win.webContents.focus();
+  for (const theme of ['light','dark']) for (const width of [240,400]) {
+    win.setSize(width+48,540);
+    await run(`document.querySelector('.ai-sidebar').style.setProperty('--ai-sidebar-width','${width}px');window.setFixtureTheme('${theme}')`);
+    await wait(180);
+    const status = await run(`(() => {
+      const notice=document.querySelector('.ai-project-breadcrumb'), picker=document.querySelector('.ai-group-picker');
+      return {text:notice.textContent, fits:notice.scrollWidth<=notice.clientWidth && notice.scrollHeight<=notice.clientHeight,
+        draft:document.querySelector('textarea').value, disabled:document.querySelector('.ai-send-button').disabled,
+        picker:picker.textContent, rect:picker.getBoundingClientRect().toJSON()};
+    })()`);
+    assert(status.text.includes('Group unavailable') && status.fits && status.disabled, JSON.stringify(status));
+    assert.equal(status.draft,'Keep this draft');
+    assert(!status.picker.includes('All groups'));
+    const {x,y}=status.rect;
+    win.webContents.sendInputEvent({type:'mouseMove',x:Math.round(x+8),y:Math.round(y+8)});
+    await shot(`${theme}-${width}-unavailable-hover`);
+    win.webContents.sendInputEvent({type:'mouseMove',x:2,y:2});
+    win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+    win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+    await run("document.querySelector('.ai-group-picker').focus()");
+    assert(await run("document.querySelector('.ai-group-picker').matches(':focus-visible')"));
+    await shot(`${theme}-${width}-unavailable-focus`);
+  }
+  await click('AI scope');
+  await run("Array.from(document.querySelectorAll('.group-picker-results button')).find(b=>b.textContent.includes('All groups')).click()");
+  await wait(240);
+  assert.equal((await selected()).groupId,null);
+  assert(!await run("document.querySelector('.ai-send-button').disabled"));
+  assert.equal(await run("document.querySelector('textarea').value"),'Keep this draft');
+  await shot('recovered');
+  await assert.rejects(run(`window.electron.ai.run({conversationId:${old},groupId:${JSON.stringify(work)},prompt:'Stale scope',attachmentIds:[]})`), /Group changed before sending/);
+  await run(`window.electron.ai.conversations({action:'draft',id:${old},draft:'Newer draft',expectedDraft:'Keep this draft'})`);
+  await input('Local edit');
+  await wait(500);
+  for (const [width,theme] of [[240,'dark'],[400,'light']]) {
+    win.setSize(width+48,540);
+    await run(`document.querySelector('.ai-sidebar').style.setProperty('--ai-sidebar-width','${width}px');window.setFixtureTheme('${theme}')`);
+    await wait(180);
+    assert(await run("document.querySelector('.ai-send-button').disabled"));
+    const rect = await run("document.querySelector('.ai-draft-options button').getBoundingClientRect().toJSON()");
+    assert(rect.bottom<540 && rect.x>0);
+    win.webContents.sendInputEvent({type:'mouseMove',x:Math.round(rect.x+10),y:Math.round(rect.y+10)});
+    win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+    win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+    await run("document.querySelector('.ai-draft-options button:last-child').focus()");
+    await shot(`${theme}-${width}-conflict`);
+  }
+  assert.equal((await selected()).draft,'Newer draft');
+  await run("document.querySelector('.ai-draft-options button').click()");
+  await wait(180);
+  assert.equal(await run("document.querySelector('textarea').value"),'Newer draft');
+  assert.equal(bodies.length,0);
+  dispose();win.destroy();provider.close();console.log('Chat isolation checks passed');app.exit(0);return;
+ }
  if(process.argv.includes('--controls')){
   const reading=(await run('window.electron.ai.groups()')).groups.find(g=>g.slug==='reading');
   const longModel='gemini-3.8-flash-preview-with-a-deliberately-long-model-identifier';
@@ -161,11 +244,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  // Error rendering, short-height footer reachability, keyboard focus, and native-picker cancellation.
  win.setSize(288,440);await run(`document.querySelector('.ai-sidebar').style.setProperty('--ai-sidebar-width','240px');undefined`);
  fs.writeFileSync(path.join(root,'notes.md'),'   ');await click('Attach images or files');await wait(150);const errorText=await run(`[...document.querySelectorAll('.ai-error')].map(e=>e.textContent).join(' | ')`);assert(errorText.includes('No readable text'),errorText);assert(await run(`!document.querySelector('[aria-label="Send AI task"]').disabled`),'A remaining valid attachment can be sent after a partial import error');await shot('dark-240-error-short');await checkLayout();await click('Remove reference.png');pickerMode='cancel';await click('Attach images or files');assert.equal(await run(`document.querySelectorAll('.ai-attachment').length`),0);
- // Saved human choices survive controller replacement; missing groups safely fall back.
+ // Saved human choices survive controller replacement; missing groups remain restricted until explicitly changed.
  const group=JSON.stringify(['work','default']);await run(`window.electron.ai.groups(${JSON.stringify(group)})`);await run(`window.electron.ai.permissions('full')`);await run(`window.electron.ai.settings({endpoint:${JSON.stringify(endpoint)},model:'gemini-3.8-flash-preview-long-name',remember:false})`);
  dispose();dispose=register(win,access);assert.equal((await run(`window.electron.ai.permissions()`)).mode,'full');assert.equal((await run(`window.electron.ai.groups()`)).groupId,group);assert.equal((await run(`window.electron.ai.settings()`)).model,'gemini-3.8-flash-preview-long-name');assert(!JSON.parse(fs.readFileSync(path.join(root,'profile','ai-settings.json'))).key);
  const rogue=new BrowserWindow({show:false,webPreferences:{preload:path.join(root,'preload.cjs')}});await rogue.loadFile(path.join(root,'index.html'));assert(await rogue.webContents.executeJavaScript(`window.electron.ai.addAttachment('x.txt',new Uint8Array([65])).then(()=>false,e=>e.message.includes('Untrusted'))`));assert(await rogue.webContents.executeJavaScript(`window.electron.ai.attachContext({kind:'tab',id:'work'}).then(()=>false,e=>e.message.includes('Untrusted'))`));rogue.destroy();
- tabs=[];dispose();dispose=register(win,access);assert.equal((await run(`window.electron.ai.groups()`)).groupId,null);
- fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({widths:[240,320,368,480],themes:['light','dark'],states:['empty','focus','open pickers','attachments','busy','error','short height'],nativePicker:'stubbed with local files and cancellation',verified:['real attachment IPC','drop','paste','provider multimodal payload','malicious attachment cannot change access','saved access/group/model','missing group fallback','untrusted IPC rejected','tab/group drops','duplicate and covered-reference removal','scope remains human-selected','bounded on-demand browser context']},null,2));
+ tabs=[];dispose();dispose=register(win,access);const missing=await run('window.electron.ai.groups()');
+ assert.equal(missing.groupId,group);assert(missing.unavailable);
+ await assert.rejects(run("window.electron.ai.run('Missing group')"),/Selected group is unavailable/);
+ assert.equal((await run("window.electron.ai.groups(null)")).groupId,null);
+ fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({widths:[240,320,368,480],themes:['light','dark'],states:['empty','focus','open pickers','attachments','busy','error','short height'],nativePicker:'stubbed with local files and cancellation',verified:['real attachment IPC','drop','paste','provider multimodal payload','malicious attachment cannot change access','saved access/group/model','missing group retained','untrusted IPC rejected','tab/group drops','duplicate and covered-reference removal','scope remains human-selected','bounded on-demand browser context']},null,2));
  dispose();win.destroy();provider.close();console.log('AI composer native layout and functional checks passed:',out);app.exit(0);
 })().catch(error=>{console.error(error);app.exit(1)});

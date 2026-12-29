@@ -113,6 +113,15 @@ if (process.argv.includes('--page-panels-only')) {
   ipcMain.handle('password-manager', (_event, request) =>
     ['notes','todos','hookSuggestions'].includes(request.action) ? [] : {});
 }
+if (process.argv.includes('--discovery-tips')) {
+  ipcMain.handle('browser-storage-ready', () => ({available:true,needsRecovery:false}));
+  ipcMain.handle('password-manager', (_, request) =>
+    request.action === 'autofillPanel' ? {status:{enabled:false,items:[]}} : []);
+  ipcMain.handle('devices', (event, request) => {
+    if (request.action === 'reveal') event.sender.send('device-reveal');
+    return {phones:[], prefs:{enabled:false}};
+  });
+}
 let notesFixture, notesSaves = [];
 if (process.argv.includes('--notes-editor-only')) {
   notesFixture = {id:'production-note',kind:'note',title:'Production editor fixture: Property Detail — 12 Units of Uncompleted Two Bedroom Apartments with Parking and Amenities',notes:'# Fixture heading\n\nOriginal **bold** text.\n\n```js\nconst fixture = true;\n```',fields:[],origin:'',username:'',password:'',allowAI:false};
@@ -292,7 +301,7 @@ app
         const api = require(path.join(runtimeDir, 'electronBrowser.js'));
         const coordinator = api.getBrowserWindows() || api.registerBrowserWindows(() => create('main-secondary', 1160, 900));
         coordinator.register(win);
-        if(process.argv.includes('--windows-only') || process.argv.includes('--folder-group-switch-only') || process.argv.includes('--recent-panel-native-only'))api.registerSidebarPanelWindow(win);
+        if(process.argv.includes('--windows-only') || process.argv.includes('--folder-group-switch-only') || process.argv.includes('--recent-panel-native-only') || process.argv.includes('--discovery-tips'))api.registerSidebarPanelWindow(win);
         registerBrowser(win);
       }
       if (view === 'task-manager') { win.setParentWindow(windows.main); require(path.join(runtimeDir,'electronBrowser.js')).registerTaskManagerWindow(win); }
@@ -905,8 +914,8 @@ app
       main.webContents.send('browser-tab-request', {action:'ai-tab-updated',id:'window-one'});
       await untilUI(detached, "!!localStorage.getItem('kudium-unread-tab:window-one')");
       main.webContents.send('browser-shortcut','show-unread');
-      await untilUI(main, "!!document.querySelector('.unread-section [data-sidebar-tab-id=window-one]')");
-      await evaluate(main, "document.querySelector('.unread-section [data-sidebar-tab-id=window-one]').click();undefined");
+      await untilUI(main, "!!document.querySelector('.unread-section [data-unread-tab-id=window-one]')");
+      await evaluate(main, "document.querySelector('.unread-section [data-unread-tab-id=window-one]').click();undefined");
       await untilUI(main, "!localStorage.getItem('kudium-unread-tab:window-one')");
       assert(detached.isFocused(), 'Unread reveals the live detached window');
       assert.equal(live.webContents.id, originalId);

@@ -486,6 +486,58 @@ it('reads later option pages and revalidates their private receipts before selec
   }
 });
 
+it('ignores draft headings and wrapping labels while preserving real payment captions', () => {
+  const rects = jest.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 20 }] as any);
+  try {
+    const inspect = (draft: string, caption = 'Draft') => {
+      document.body.innerHTML = `<div role="dialog"><label>${caption}<div contenteditable="true">${draft}</div></label><h2>Create post</h2><button>Post</button></div>`;
+      const page = readAIPage();
+      return actAIPage('inspect', page.elements.find(item => item.label === 'Post')!.id, '', page.snapshotId);
+    };
+    const initial = inspect('First draft');
+    if (typeof initial !== 'object' || !('reviewTarget' in initial))
+      throw new Error('Expected a control inspection');
+    const changed = inspect('<h2>Buy flowers</h2> and <a href="/news">subscribe</a>');
+    expect(changed).toMatchObject({ financialAction: false, sensitiveAction: true, reviewTarget: initial.reviewTarget });
+    document.body.innerHTML = '<div role="dialog"><div contenteditable="true"><h1>Payment guide</h1></div><button>Next</button></div>';
+    const next = () => {
+      const page = readAIPage();
+      return actAIPage('inspect', page.elements.find(item => item.label === 'Next')!.id, '', page.snapshotId);
+    };
+    expect(next()).toMatchObject({ financialAction: false });
+    document.body.insertAdjacentHTML('beforeend', '<h1>Checkout</h1>');
+    expect(next()).toMatchObject({ financialAction: true });
+    expect(inspect('First draft', 'Card number')).toMatchObject({ financialAction: true });
+    expect(inspect('<button>Confirm payment</button>')).toMatchObject({ financialAction: true });
+  } finally {
+    rects.mockRestore();
+    document.body.replaceChildren();
+  }
+});
+
+it('separates inline composer links from the control and transaction being reviewed', () => {
+  const rects = jest.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{ width: 20 }] as any);
+  try {
+    document.body.innerHTML = `<div role="dialog">
+      <div contenteditable="true"><a href="/article">Payment</a></div>
+      <blockquote><a href="/topic">Subscribe</a></blockquote>
+      <button>Post</button></div>`;
+    const inspect = (label: string) => {
+      const page = readAIPage();
+      const target = page.elements.find(item => item.label === label)!;
+      return actAIPage('inspect', target.id, '', page.snapshotId);
+    };
+    expect(inspect('Post')).toMatchObject({ financialAction: false, sensitiveAction: true, safeInteraction: false });
+    expect(inspect('Payment')).toMatchObject({ financialAction: true });
+    expect(inspect('Subscribe')).toMatchObject({ financialAction: true });
+    document.querySelector('button')!.insertAdjacentHTML('beforebegin', '<a href="/billing">Payment</a>');
+    expect(inspect('Post')).toMatchObject({ financialAction: true });
+  } finally {
+    rects.mockRestore();
+    document.body.replaceChildren();
+  }
+});
+
 it('permits routine login and form targets while flagging sensitive submissions', () => {
   document.body.innerHTML =
     '<form><input type="password" aria-label="Password" /><button>Sign in</button></form>';

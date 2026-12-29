@@ -1,0 +1,293 @@
+{
+  "before": {
+    "recordedAt": "2026-12-29T04:03:08.108Z",
+    "cpu": "Apple M1 Max",
+    "fixture": "40 and 320 tabs with 4 KB icons, 150 notes, 400 activity entries, single-panel layout",
+    "results": {
+      "40 tabs": {
+        "notes": {
+          "firstOpenMs": 55.6,
+          "paintMs": {
+            "median": 89.5,
+            "p95": 97.2
+          },
+          "settledMs": {
+            "median": 89.5,
+            "p95": 97.2
+          },
+          "parses": 423,
+          "parseMs": 21.4
+        },
+        "activity": {
+          "firstOpenMs": 270.5,
+          "paintMs": {
+            "median": 265.3,
+            "p95": 272.1
+          },
+          "settledMs": {
+            "median": 265.3,
+            "p95": 272.1
+          },
+          "parses": 832,
+          "parseMs": 36.6
+        },
+        "panels": {
+          "firstOpenMs": 146.4,
+          "paintMs": {
+            "median": 80.5,
+            "p95": 81.4
+          },
+          "settledMs": {
+            "median": 80.5,
+            "p95": 81.4
+          },
+          "parses": 422,
+          "parseMs": 19.5
+        },
+        "assistant": {
+          "firstOpenMs": 209.1,
+          "paintMs": {
+            "median": 193.3,
+            "p95": 195
+          },
+          "settledMs": {
+            "median": 193.3,
+            "p95": 195
+          },
+          "parses": 1259,
+          "parseMs": 54.6
+        }
+      },
+      "320 tabs": {
+        "notes": {
+          "firstOpenMs": 64.2,
+          "paintMs": {
+            "median": 222.1,
+            "p95": 571.9
+          },
+          "settledMs": {
+            "median": 222.1,
+            "p95": 571.9
+          },
+          "parses": 415,
+          "parseMs": 122.5
+        },
+        "activity": {
+          "firstOpenMs": 509.4,
+          "paintMs": {
+            "median": 516,
+            "p95": 567.4
+          },
+          "settledMs": {
+            "median": 516,
+            "p95": 567.4
+          },
+          "parses": 816,
+          "parseMs": 238.6
+        },
+        "panels": {
+          "firstOpenMs": 395.7,
+          "paintMs": {
+            "median": 221.7,
+            "p95": 248.1
+          },
+          "settledMs": {
+            "median": 221.7,
+            "p95": 248.1
+          },
+          "parses": 414,
+          "parseMs": 122.5
+        },
+        "assistant": {
+          "firstOpenMs": 557.5,
+          "paintMs": {
+            "median": 578.8,
+            "p95": 667.7
+          },
+          "settledMs": {
+            "median": 578.8,
+            "p95": 667.7
+          },
+          "parses": 1235,
+          "parseMs": 361.5
+        }
+      }
+    }
+  },
+  "before-small-activity": {
+    "recordedAt": "2026-12-29T04:03:49.978Z",
+    "cpu": "Apple M1 Max",
+    "fixture": "320 tabs with 4 KB icons, 150 notes, 3 activity entries, single-panel layout",
+    "results": {
+      "320 tabs": {
+        "notes": {
+          "firstOpenMs": 64,
+          "paintMs": {
+            "median": 41.4,
+            "p95": 49.2
+          },
+          "settledMs": {
+            "median": 41.4,
+            "p95": 49.2
+          },
+          "parses": 17,
+          "parseMs": 7.4
+        },
+        "activity": {
+          "firstOpenMs": 55.2,
+          "paintMs": {
+            "median": 40.2,
+            "p95": 48
+          },
+          "settledMs": {
+            "median": 40.2,
+            "p95": 48
+          },
+          "parses": 20,
+          "parseMs": 8.4
+        },
+        "panels": {
+          "firstOpenMs": 64.3,
+          "paintMs": {
+            "median": 40.3,
+            "p95": 47
+          },
+          "settledMs": {
+            "median": 40.3,
+            "p95": 47
+          },
+          "parses": 16,
+          "parseMs": 7.7
+        },
+        "assistant": {
+          "firstOpenMs": 75.9,
+          "paintMs": {
+            "median": 67.5,
+            "p95": 69.1
+          },
+          "settledMs": {
+            "median": 67.5,
+            "p95": 69.1
+          },
+          "parses": 41,
+          "parseMs": 19.2
+        }
+      }
+    }
+  },
+  "after": {
+    "recordedAt": "2026-12-29T04:30:50.035Z",
+    "cpu": "Apple M1 Max",
+    "fixture": "40 and 320 tabs with 4 KB icons, 150 notes, 400 activity entries, single-panel layout",
+    "results": {
+      "40 tabs": {
+        "notes": {
+          "firstOpenMs": 45.3,
+          "paintMs": {
+            "median": 23.5,
+            "p95": 23.9
+          },
+          "settledMs": {
+            "median": 23.5,
+            "p95": 23.9
+          },
+          "parses": 4,
+          "parseMs": 0.2
+        },
+        "activity": {
+          "firstOpenMs": 57.8,
+          "paintMs": {
+            "median": 47.9,
+            "p95": 48.1
+          },
+          "settledMs": {
+            "median": 47.9,
+            "p95": 48.1
+          },
+          "parses": 3,
+          "parseMs": 0
+        },
+        "panels": {
+          "firstOpenMs": 32.2,
+          "paintMs": {
+            "median": 22.8,
+            "p95": 23.9
+          },
+          "settledMs": {
+            "median": 22.8,
+            "p95": 23.9
+          },
+          "parses": 3,
+          "parseMs": 0.1
+        },
+        "assistant": {
+          "firstOpenMs": 36.9,
+          "paintMs": {
+            "median": 31.2,
+            "p95": 38.2
+          },
+          "settledMs": {
+            "median": 31.2,
+            "p95": 38.2
+          },
+          "parses": 6,
+          "parseMs": 0.3
+        }
+      },
+      "320 tabs": {
+        "notes": {
+          "firstOpenMs": 45.7,
+          "paintMs": {
+            "median": 31.5,
+            "p95": 40.1
+          },
+          "settledMs": {
+            "median": 31.5,
+            "p95": 40.1
+          },
+          "parses": 4,
+          "parseMs": 0.7
+        },
+        "activity": {
+          "firstOpenMs": 73.4,
+          "paintMs": {
+            "median": 48.7,
+            "p95": 56.4
+          },
+          "settledMs": {
+            "median": 48.7,
+            "p95": 56.4
+          },
+          "parses": 3,
+          "parseMs": 0.4
+        },
+        "panels": {
+          "firstOpenMs": 47.7,
+          "paintMs": {
+            "median": 30.6,
+            "p95": 31.1
+          },
+          "settledMs": {
+            "median": 30.6,
+            "p95": 31.1
+          },
+          "parses": 3,
+          "parseMs": 0.3
+        },
+        "assistant": {
+          "firstOpenMs": 42.2,
+          "paintMs": {
+            "median": 38.2,
+            "p95": 40.3
+          },
+          "settledMs": {
+            "median": 38.2,
+            "p95": 40.3
+          },
+          "parses": 6,
+          "parseMs": 1.5
+        }
+      }
+    }
+  }
+}

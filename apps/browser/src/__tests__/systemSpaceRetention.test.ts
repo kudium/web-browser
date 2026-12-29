@@ -11,6 +11,7 @@ import { registerSystemSpaceRetention } from '../main/systemSpaceRetention';
 jest.mock('electron', () => ({
   app: Object.assign(new (jest.requireActual('events').EventEmitter)(), {
     whenReady: jest.fn(async () => {}),
+    getPath: () => '/retention-test',
   }),
 }));
 jest.mock('../main/preferences', () => ({
@@ -21,8 +22,14 @@ jest.mock('../main/history', () => ({
   pruneBrowsingHistory: jest.fn(async () => {}),
 }));
 jest.mock('../main/downloads', () => ({ expireAIDownloads: jest.fn(), pruneDownloadHistory: jest.fn() }));
+const mockPrune = jest.fn();
+const mockAudit = jest.fn();
+let mockEncrypted = true;
+jest.mock('../main/activity', () => ({ browserActivity: () => ({ prune: mockPrune }) }));
+jest.mock('../main/aiAudit', () => ({ AI_AUDIT_FILE: 'a', AIAuditLog: jest.fn(() => ({ prune: mockAudit })) }));
+jest.mock('../main/localStorage', () => ({ safeStorage: { isEncryptionAvailable: () => mockEncrypted } }));
 const settle = async () => {
-  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  for (let i = 0; i < 16; i += 1) await Promise.resolve();
 };
 beforeEach(() => {
   jest.useFakeTimers();
@@ -95,4 +102,19 @@ it('continues download cleanup if history storage fails', async () => {
     stop();
     error.mockRestore();
   }
+});
+
+it('clears activity only once secure storage has started, and AI logs either way', async () => {
+  mockEncrypted = false;
+  (getBrowserPreferences as jest.Mock).mockReturnValue({ systemSpaceRetentionDays: 0, activityRetentionDays: 30, auditRetentionDays: 7 });
+  let ready!: () => void;
+  const stop = registerSystemSpaceRetention(new Promise<void>((done) => { ready = done; }));
+  await settle();
+  expect(mockPrune).not.toHaveBeenCalled();
+  expect(mockAudit).toHaveBeenLastCalledWith(7);
+  mockEncrypted = true;
+  ready();
+  await settle();
+  expect(mockPrune).toHaveBeenLastCalledWith(Date.now() - 30 * 86400000);
+  stop();
 });

@@ -85,3 +85,15 @@ test('hidden and unmounted panels cancel pending scrolling', () => {
   test.frame();
   expect(test.node.scrollTo).not.toHaveBeenCalled();
 });
+
+test('keeps the empty chat heading visible on resize without resetting follow mode', () => {
+  const test = setup();
+  test.node.dataset.emptyChat = 'true';
+  test.frame();
+  expect(test.node.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
+  test.follow.current = false;
+  delete test.node.dataset.emptyChat;
+  act(() => resize());
+  test.frame();
+  expect(test.node.scrollTo).toHaveBeenCalledTimes(1);
+});

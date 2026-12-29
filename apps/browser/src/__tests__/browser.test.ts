@@ -234,6 +234,7 @@ test('tab session transfer resolves profiles from trusted workspace tabs and cre
   });
   const profile = jest.spyOn(tabSessionTransfer, 'sessionForTabProfile').mockImplementation(partition => ({partition} as any));
   const copy = jest.spyOn(tabSessionTransfer, 'copyTabSiteSession').mockResolvedValue('copied');
+  const reload = jest.spyOn(tabSessionTransfer, 'reloadSitePages').mockImplementation(() => {});
   const timer = jest.spyOn(global, 'setInterval').mockReturnValue({unref:jest.fn()} as any);
   const dispose = registerBrowser(window as any);
   try {
@@ -251,8 +252,14 @@ test('tab session transfer resolves profiles from trusted workspace tabs and cre
     expect(contents.send).toHaveBeenCalledTimes(sent);
     ipcMain.emit('browser-unobserve-tab-thumbnails',event);
     expect(contents.listenerCount('destroyed')).toBe(listenerCount);
-    await expect(invoke(event,source.id,target.id)).resolves.toEqual({result:'copied'});
-    expect(copy).toHaveBeenLastCalledWith({partition:'persist:kudiumbrowser-source-profile'},{partition:'persist:kudiumbrowser-target-profile'},source.url,expect.any(Function),undefined);
+    await expect(invoke(event,source.id,target.id)).resolves.toEqual({result:'copied',origin:'https://example.com'});
+    expect(copy).toHaveBeenLastCalledWith({partition:'persist:kudiumbrowser-source-profile'},{partition:'persist:kudiumbrowser-target-profile'},source.url,expect.any(Function),undefined,false);
+    await expect(invoke(event,source.id,target.id,{replace:'https://example.com'})).resolves.toEqual({result:'copied',origin:'https://example.com'});
+    expect(copy.mock.calls.at(-1)![5]).toBe(true);
+    expect(reload.mock.calls).toEqual([[{partition:'persist:kudiumbrowser-target-profile'},source.url]]);
+    const writes = copy.mock.calls.length;
+    await expect(invoke(event,source.id,target.id,{replace:'https://other.test'})).rejects.toThrow('tab or group changed');
+    expect(copy).toHaveBeenCalledTimes(writes);
     await expect(invoke(event,source.id,source.id)).resolves.toEqual({result:'shared'});
     const fresh = await invoke(event,source.id);
     expect(fresh.result).toBe('copied');
@@ -266,7 +273,7 @@ test('tab session transfer resolves profiles from trusted workspace tabs and cre
     destroyed = true;
     expect(stillCurrent()).toBe(false);
     expect(() => invoke(event,source.id,target.id)).toThrow('Untrusted tab move');
-  } finally { dispose(); profile.mockRestore(); copy.mockRestore(); timer.mockRestore(); }
+  } finally { dispose(); profile.mockRestore(); copy.mockRestore(); reload.mockRestore(); timer.mockRestore(); }
 });
 it.each([false, true])(
   'keeps the browser attached while storage is pending (closed: %s)',

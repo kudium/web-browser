@@ -1,10 +1,12 @@
-import { ipcMain, session, WebContentsView } from 'electron';
+import { ipcMain, session, webContents, WebContentsView } from 'electron';
 import type { Cookie, CookiesSetDetails, IpcMainInvokeEvent, Session, WebContents } from 'electron';
 import type { TabSessionTransferReply } from '../browser/contracts';
 import { tabSessionFailureReasons } from '../browser/tabSessionTransfer';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const DEADLINE_MS = 5000;
+// Replacement gets its own budget once every read has succeeded.
+const REPLACE_DEADLINE_MS = 10000;
 export type TabSessionTransferResult = 'copied' | 'existing' | 'shared' | 'empty';
 
 /** Native storage errors can contain stored values; only our own messages leave main. */
@@ -129,8 +131,8 @@ const storageScript = String.raw`async (action, payload) => {
     if(result.length>8388608) throw new Error('This site has too much storage to transfer safely.');
     return result;
   }
-  if(action==='write') {
-    if(localStorage.length || databases.length) return false;
+  if(action==='write' || action==='replace') {
+    if(databases.length || (action==='write' && localStorage.length)) return false;
     const snapshot=JSON.parse(payload);
     const created=[];
     const localWritten=[];
@@ -161,6 +163,8 @@ const storageScript = String.raw`async (action, payload) => {
           });
         } finally { db.close(); }
       }
+      // An open page may write between clearing and this synchronous overwrite.
+      if(action==='replace') localStorage.clear();
       if(localStorage.length) throw new Error('Destination site storage changed during the move.');
       for(const [key,value] of snapshot.local) { localStorage.setItem(key,value); localWritten.push([key,value]); }
       return true;
@@ -192,49 +196,57 @@ export function transferredCookie(cookie: Cookie): CookiesSetDetails {
 
 const queues = new WeakMap<Session, Promise<unknown>>();
 
-/** Copy just the moved site's persistent state, never the whole login partition. */
-export async function copyTabSiteSession(source: Session, destination: Session, url: string, current = () => true, sourcePage?: WebContents): Promise<TabSessionTransferResult> {
+/**
+ * Copy just the moved site's persistent state, never the whole login partition.
+ * An existing destination session is kept unless `replace` was explicitly chosen.
+ */
+export async function copyTabSiteSession(source: Session, destination: Session, url: string, current = () => true, sourcePage?: WebContents, replace = false): Promise<TabSessionTransferResult> {
   if (source === destination) return 'shared';
   const page = new URL(url);
   if (!['http:', 'https:'].includes(page.protocol)) return 'empty';
   const previous = queues.get(destination) || Promise.resolve();
   const probes: WebContentsView[] = [];
+  const restoring: WebContentsView[] = [];
   let cancelled = false;
+  let committing = false;
   let timer: ReturnType<typeof setTimeout>;
   const closeProbes = () => probes.forEach(view => { const contents = view.webContents; if (contents && !contents.isDestroyed()) contents.close(); });
-  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => {
+  let expire: () => void;
+  const deadline = new Promise<never>((_, reject) => { expire = () => {
     cancelled = true;
     closeProbes();
     reject(new Error('Site session transfer timed out. The tab was not moved.'));
-  }, DEADLINE_MS); });
+  }; });
+  deadline.catch(() => {});
+  timer = setTimeout(expire!, DEADLINE_MS);
   const task = previous.catch(() => {}).then(async () => {
     let phase: keyof typeof tabSessionFailureReasons = 'destinationCookies';
     const check = () => { if (cancelled || !current()) throw new Error('The tab or group changed. Try the move again.'); };
-    const storage = (contents: WebContents, isolated = false) => async (action: string, payload?: string) => {
-      check();
+    const storage = (contents: WebContents, isolated = false, verify = check) => async (action: string, payload?: string) => {
+      verify();
       const code = `(${storageScript})(${JSON.stringify(action)},${JSON.stringify(payload)}).catch(error => ({transferError: String(error.message || error)}))`;
       const result = isolated
         ? await contents.executeJavaScriptInIsolatedWorld(1004, [{code}])
         : await contents.executeJavaScript(code);
-      check();
+      verify();
       if (result && typeof result === 'object' && typeof result.transferError === 'string') throw new Error(result.transferError);
       return result;
     };
-    const probe = async (target: Session) => {
-      check();
+    const probe = async (target: Session, verify = check) => {
+      verify();
       const view = new WebContentsView({ webPreferences: { session: target, sandbox: true, contextIsolation: true, nodeIntegration: false, focusOnNavigation: false } });
-      probes.push(view);
+      if (verify === check) probes.push(view); else restoring.push(view);
       const contents = view.webContents;
       await contents.loadURL('data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">', { baseURLForDataURL: `${page.origin}/` });
-      check();
-      return storage(contents);
+      verify();
+      return storage(contents, false, verify);
     };
     const transfer = async (): Promise<TabSessionTransferResult> => {
       const cookiesFor = async (target: Session) => (await target.cookies.get({})).filter(c => cookieBelongsToHost(c, page.hostname));
-      if ((await cookiesFor(destination)).length) return 'existing';
+      if (!replace && (await cookiesFor(destination)).length) return 'existing';
       phase = 'destinationStorage';
       const destinationStorage = await probe(destination);
-      if (await destinationStorage('exists')) return 'existing';
+      if (!replace && await destinationStorage('exists')) return 'existing';
       phase = 'sourceStorage';
       // Only reuse a native-owned source page in this exact session and origin.
       // Website JavaScript cannot replace storage APIs in the isolated world.
@@ -248,6 +260,61 @@ export async function copyTabSiteSession(source: Session, destination: Session, 
       const cookies = await cookiesFor(source);
       if (Buffer.byteLength(snapshot) + Buffer.byteLength(JSON.stringify(cookies)) > MAX_BYTES) throw new Error('This site has too much storage to transfer safely.');
       check();
+      const copied = () => {
+        const state = JSON.parse(snapshot);
+        return cookies.length || state.local.length || state.databases.length ? 'copied' as const : 'empty' as const;
+      };
+      if (replace) {
+        // Nothing is removed until both sessions have been read in full.
+        phase = 'destinationStorage';
+        const previousStorage: string = await destinationStorage('read');
+        phase = 'destinationCookies';
+        const previousCookies = await cookiesFor(destination);
+        check();
+        committing = true;
+        clearTimeout(timer);
+        timer = setTimeout(expire, REPLACE_DEADLINE_MS);
+        const put = async (nextCookies: Cookie[], nextStorage: string, verify: () => void) => {
+          phase = 'writeCookies';
+          for (const cookie of await cookiesFor(destination)) {
+            verify();
+            await destination.cookies.remove(transferredCookie(cookie).url, cookie.name);
+          }
+          for (const cookie of nextCookies) { verify(); await destination.cookies.set(transferredCookie(cookie)); }
+          phase = 'writeStorage';
+          verify();
+          const target = await probe(destination, verify);
+          let written = false;
+          // An open page can recreate a database right after it is cleared.
+          for (let attempt = 0; attempt < 5 && !written; attempt++) {
+            // Chromium closes other tabs' database connections, so open pages
+            // cannot block this the way they block indexedDB.deleteDatabase().
+            await destination.clearStorageData({ origin: page.origin, storages: ['localstorage', 'indexdb'] });
+            written = await target('replace', nextStorage);
+          }
+          if (!written) throw new Error('Destination site storage changed during the move.');
+          phase = 'writeCookies';
+          await destination.cookies.flushStore();
+        };
+        try {
+          await Promise.race([put(cookies, snapshot, check), deadline]);
+          check();
+        } catch (error) {
+          const failed = phase;
+          let restoreTimer: ReturnType<typeof setTimeout>;
+          try {
+            await Promise.race([
+              put(previousCookies, previousStorage, () => {}),
+              new Promise<never>((_, reject) => { restoreTimer = setTimeout(() => reject(new Error('Restore timed out.')), REPLACE_DEADLINE_MS); }),
+            ]);
+          } catch { throw new Error(tabSessionFailureReasons.restore); } finally { clearTimeout(restoreTimer!); }
+          phase = failed;
+          throw error;
+        }
+        // Offline workers and caches can still hold the previous account's pages.
+        await destination.clearStorageData({ origin: page.origin, storages: ['serviceworkers', 'cachestorage'] }).catch(() => {});
+        return copied();
+      }
       phase = 'destinationCookies';
       if ((await cookiesFor(destination)).length) return 'existing';
       const written: Cookie[] = [];
@@ -271,8 +338,7 @@ export async function copyTabSiteSession(source: Session, destination: Session, 
         await destination.cookies.flushStore();
       } catch (error) { await rollback(); throw error; }
       check();
-      const state = JSON.parse(snapshot);
-      return cookies.length || state.local.length || state.databases.length ? 'copied' : 'empty';
+      return copied();
     };
     try {
       return await transfer();
@@ -283,20 +349,32 @@ export async function copyTabSiteSession(source: Session, destination: Session, 
       if (safe.message !== 'The website session could not be copied. The tab was not moved.') throw safe;
       throw new Error(tabSessionFailureReasons[phase]);
     } finally {
+      probes.push(...restoring);
       closeProbes();
     }
   });
   queues.set(destination, task);
   const release = () => { if (queues.get(destination) === task) queues.delete(destination); };
   task.then(release, release);
-  try { return await Promise.race([task, deadline]); } finally { clearTimeout(timer!); }
+  // A replacement reports its outcome only after any rollback has finished.
+  try { return await (replace ? Promise.race([task, deadline.catch(async error => committing ? task : Promise.reject(error))]) : Promise.race([task, deadline])); } finally { clearTimeout(timer!); }
 }
 
-const handlers = new Set<(event: IpcMainInvokeEvent, sourceId: string, targetId?: string, copySession?: boolean) => Promise<TabSessionTransferReply> | undefined>();
+/** Refresh open pages of one site after their profile's session was replaced. */
+export function reloadSitePages(target: Session, url: string) {
+  const { origin, protocol } = new URL(url);
+  if (!['http:', 'https:'].includes(protocol)) return;
+  for (const page of webContents.getAllWebContents()) {
+    if (page.isDestroyed() || page.session !== target || !URL.canParse(page.getURL())) continue;
+    if (new URL(page.getURL()).origin === origin) page.reload();
+  }
+}
+
+const handlers = new Set<(event: IpcMainInvokeEvent, sourceId: string, targetId?: string, copySession?: boolean | { replace: string }) => Promise<TabSessionTransferReply> | undefined>();
 export function registerTabSessionTransfer(handler: typeof handlers extends Set<infer T> ? T : never) {
   if (!handlers.size) ipcMain.handle('browser-transfer-tab-session', (event, sourceId: unknown, targetId: unknown, copySession: unknown) => {
-    if (typeof sourceId !== 'string' || (targetId !== undefined && typeof targetId !== 'string') || (copySession !== undefined && typeof copySession !== 'boolean')) throw new Error('Invalid tab move.');
-    for (const candidate of handlers) { const result = candidate(event, sourceId, targetId, copySession); if (result) return result; }
+    if (typeof sourceId !== 'string' || (targetId !== undefined && typeof targetId !== 'string') || (copySession !== undefined && typeof copySession !== 'boolean' && (!targetId || typeof (copySession as { replace?: unknown } | null)?.replace !== 'string'))) throw new Error('Invalid tab move.');
+    for (const candidate of handlers) { const result = candidate(event, sourceId, targetId, copySession as boolean | { replace: string } | undefined); if (result) return result; }
     throw new Error('Untrusted tab move.');
   });
   handlers.add(handler);

@@ -9,7 +9,7 @@ import { refreshNativeDecorationsForWindow } from './hookNativeDecorations';
 import { observeSidebarHoverEdge } from './sidebarHoverEdge';
 import { TabThumbnailCache, captureTabThumbnail } from './tabThumbnails';
 import { tabThumbnailIdentity, type TabThumbnail } from '../browser/tabThumbnails';
-import { copyTabSiteSession, registerTabSessionTransfer, sessionForTabProfile, tabSessionTransferError } from './tabSessionTransfer';
+import { copyTabSiteSession, registerTabSessionTransfer, reloadSitePages, sessionForTabProfile, tabSessionTransferError } from './tabSessionTransfer';
 import { ProjectWorkspaceSync } from './projectWorkspaceSync';
 import { activeNoteFor, sameActiveNote } from './activeNote';
 import { captureSelectedText } from './selectionCapture';
@@ -1446,6 +1446,7 @@ export function registerElectronBrowser(
                   openerTabId: newSession ? undefined : source.id,
                   parentTabId: newSession ? undefined : source.id,
                   sessionId: newSession ? randomUUID() : source.sessionId,
+                  aiTrusted: newSession ? undefined : source.aiTrusted,
                   groupDisplay: newSession ? 'folder' : source.groupDisplay,
                   sessionMode: newSession ? 'separate' : source.sessionMode,
                   sessionProfileId: newSession
@@ -3384,6 +3385,10 @@ export function registerElectronBrowser(
     // A user-approved move without session data still goes through ownership,
     // lock and removal checks above. It never reads or writes site storage.
     if (!copySession) return Promise.resolve({result:'empty',...(newSessionId && {sessionId:newSessionId})});
+    const origin = URL.canParse(url) ? new URL(url).origin : '';
+    const replacing = typeof copySession === 'object';
+    // The page may have moved to another website while the user was choosing.
+    if (replacing && copySession.replace !== origin) return Promise.reject(new Error('The tab or group changed. Try the move again.'));
     return copyTabSiteSession(
       sessionForTabProfile(profilePartition(sourceProfile)),
       sessionForTabProfile(profilePartition(targetProfile)),
@@ -3393,7 +3398,14 @@ export function registerElectronBrowser(
         (!targetId || (allowed(configurations.get(targetId)) && loginProfileKey(configurations.get(targetId)!) === targetProfile)) &&
         (!contents || (!contents.isDestroyed() && (contents.getURL() || source!.url) === url)),
       contents && !contents.isDestroyed() ? contents : undefined,
-    ).then(result => ({result,...(newSessionId && {sessionId:newSessionId})})).catch(error => { throw tabSessionTransferError(error); });
+      replacing,
+    ).then(result => {
+      // Tabs, pop-ups and panels in that profile still hold the replaced account.
+      if (replacing && result !== 'shared') {
+        reloadSitePages(sessionForTabProfile(profilePartition(targetProfile)), url);
+      }
+      return result;
+    }).then(result => ({result,origin,...(newSessionId && {sessionId:newSessionId})})).catch(error => { throw tabSessionTransferError(error); });
   });
   const disposeGroupRemoval = privateMode
     ? () => {}

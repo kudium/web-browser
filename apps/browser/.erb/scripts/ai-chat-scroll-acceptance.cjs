@@ -66,13 +66,19 @@ module.exports = async ({ main, evaluate, out }) => {
       main,
       `document.querySelector('[aria-label^="Toggle Chat sidebar"]').click();undefined`,
     );
-  const pane = async (value) => {
-    await evaluate(
-      main,
-      `localStorage.setItem('kudiumbrowser-ai-page-pane',JSON.stringify(${JSON.stringify(value)}));window.dispatchEvent(new CustomEvent('ai-page-preference-changed',{detail:'kudiumbrowser-ai-page-pane'}));undefined`,
+  const chatHidden = (hidden) =>
+    until(
+      `document.querySelector('.ai-log')?.closest('[data-hook-panel=assistant]').parentElement.hidden===${hidden}`,
     );
-    await wait(80);
-  };
+  // One page at a time, so opening Activity hides Chat.
+  await evaluate(
+    main,
+    `localStorage.setItem('kudium-sidebar-layout',JSON.stringify({pages:[],activePage:'assistant',layoutMode:'single'}));localStorage.setItem('kudiumbrowser-ai-page-open','false');undefined`,
+  );
+  const reloaded = new Promise((resolve) => main.webContents.once('did-finish-load', resolve));
+  main.webContents.reload();
+  await reloaded;
+  await until(`!!document.querySelector('[aria-label^="Toggle Chat sidebar"]')`);
   await toggle();
   await bottom();
   const opened = await metrics();
@@ -93,8 +99,13 @@ module.exports = async ({ main, evaluate, out }) => {
   await bottom();
   const reopened = await metrics();
   await top();
-  await pane('tasks');
-  await pane('assistant');
+  await evaluate(
+    main,
+    `document.querySelector('[aria-label^="Toggle Activity sidebar"]').click();undefined`,
+  );
+  await chatHidden(true);
+  await toggle();
+  await chatHidden(false);
   await bottom();
   await top();
   await evaluate(

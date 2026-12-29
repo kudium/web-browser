@@ -14,9 +14,12 @@ fs.writeFileSync(
 import React from 'react';import {createRoot} from 'react-dom/client';import {Theme} from '@radix-ui/themes';
 import '${project}/node_modules/@radix-ui/themes/styles.css';import '${project}/src/renderer/index.css';
 import {AISettingsPage} from '${project}/src/components/View/Settings/AISettingsPage';
+let approvals=[{id:'one',title:'x.com · Click “Post”',detail:'Connector · Socials'},{id:'two',title:'long-workspace-name.example.com · Click “Send message”',detail:'Kudium AI · Workspace with an unusually long name'}];
 let saved={endpoint:'https://api.openai.com/v1',model:'gpt-4.1',hasKey:false,remembered:false};
 window.calls=[];window.fail=false;
 window.electron={browser:{preferences:async()=>({showStats:true})},ai:{
+ rememberedActions:async id=>{if(!id){if(window.failLoad)throw Error('Read failed');return approvals;}return new Promise((resolve,reject)=>{window.finishApproval=ok=>{if(!ok)return reject(Error('Save failed'));approvals=approvals.filter(item=>id!=='all'&&item.id!==id);resolve(approvals)}})},
+ onRememberedActions:callback=>{window.reloadApprovals=callback;return()=>{}},
  settings:async patch=>{if(patch){window.calls.push(patch);if(window.fail)throw Error('Could not save group context. Try again.');saved={...saved,...patch};}return saved;},onSettings:()=>()=>{},
  personalAgents:async()=>({agents:[]}),mcpStatus:async()=>({enabled:false,running:false}),onMCP:()=>()=>{},models:async()=>[]}} as any;
 createRoot(document.getElementById('root')).render(<Theme appearance={new URLSearchParams(location.search).get('theme') as any}>
@@ -41,11 +44,11 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   for (const theme of ['light', 'dark'])
     for (const width of [900, 360]) {
       const win = new BrowserWindow({
-        show: true,
+        show: false,
         width,
         height: 800,
         useContentSize: true,
-        webPreferences: { contextIsolation: false },
+        webPreferences: { contextIsolation: false, backgroundThrottling: false },
       });
       const run = (code) => win.webContents.executeJavaScript(code);
       await win.loadFile(path.join(root, 'index.html'), { query: { theme } });
@@ -62,7 +65,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         ),
         4,
       );
-      win.focus();
+
       win.webContents.focus();
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
@@ -106,6 +109,47 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           (await win.webContents.capturePage()).toPNG(),
         );
       }
+      const capture = async state => {
+        await pause(160);
+        if (evidence) fs.writeFileSync(path.join(evidence, width+'-'+theme+'-'+state+'.png'), (await win.webContents.capturePage()).toPNG());
+      };
+      const manage = '.ai-display-preferences .preference-row > button[aria-expanded]';
+      await run(`document.querySelector('${manage}').click()`);
+      await pause(100);
+      await run("document.querySelector('#ai-remembered-actions').scrollIntoView({block:'center'})");
+      assert(await run("document.querySelectorAll('#ai-remembered-actions .ai-client-row').length===2 && document.documentElement.scrollWidth<=innerWidth"));
+      const debug = win.webContents.debugger;
+      debug.attach();
+      await debug.sendCommand('DOM.enable');
+      await debug.sendCommand('CSS.enable');
+      const {root:doc} = await debug.sendCommand('DOM.getDocument');
+      const {nodeId} = await debug.sendCommand('DOM.querySelector',{nodeId:doc.nodeId, selector:'#ai-remembered-actions .ai-client-row'});
+      await debug.sendCommand('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:['hover']});
+      await capture('hover');
+      const revoke = '#ai-remembered-actions .ai-client-revoke';
+      assert(await run(`Number(getComputedStyle(document.querySelector('${revoke}')).opacity)>.95`));
+      await debug.sendCommand('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:[]});
+      debug.detach();
+      await run(`document.querySelector('${manage}').focus()`);
+      for(const type of ['keyDown','keyUp']) win.webContents.sendInputEvent({type,keyCode:'Tab'});
+      await capture('focus');
+      assert(await run(`document.activeElement.matches('${revoke}:focus-visible')`));
+      await run(`document.querySelector('${revoke}').click()`);
+      await capture('pending');
+      assert(await run(`document.querySelector('${revoke}').disabled`));
+      await run('window.finishApproval(false)');
+      await capture('error');
+      assert(await run("document.body.innerText.includes('Could not revoke')"));
+      await run(`document.querySelector('${revoke}').click();window.finishApproval(true)`);
+      await pause(100);
+      assert.equal(await run(`document.querySelectorAll('${revoke}').length`),1);
+      await run("document.querySelector('#ai-remembered-actions li:last-child button').click();window.finishApproval(true)");
+      await capture('empty');
+      assert(await run("document.body.innerText.includes('No actions saved')"));
+      await run('window.failLoad=true;window.reloadApprovals()');
+      await capture('load-error');
+      assert(await run("document.body.innerText.includes('Could not load remembered actions')&&document.documentElement.scrollWidth<=innerWidth"));
+      await run('window.failLoad=false;window.reloadApprovals()');
       await run(
         `window.fail=true;const e=document.querySelector('.ai-group-context-control select');e.value='disallow';e.dispatchEvent(new Event('change',{bubbles:true}));`,
       );

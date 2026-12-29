@@ -98,9 +98,9 @@ it('copies a tab into the destination session and leaves existing tabs intact', 
     sessionName: 'Work', spaceId: 'work-space', folderId: 'projects',
     sessionFocusColor: 'blue', sessionChromeColor: 'green',
     url: 'https://example.com/messages', customName: 'Messages',
-    parentTabId: null, tabPinned: true, tags: ['mail'],
+    tabPinned: true, tags: ['mail'],
   });
-  for (const key of ['openerTabId', 'protectionGroupId', 'restorationId', 'extensionInstallTarget', 'aiTrusted', 'aiTier'] as const) {
+  for (const key of ['parentTabId', 'openerTabId', 'protectionGroupId', 'restorationId', 'extensionInstallTarget', 'aiTrusted', 'aiTier'] as const) {
     expect(copy[key]).toBeUndefined();
   }
   expect(copy.tags).not.toBe(source.tags);
@@ -149,6 +149,7 @@ it('copies open group tabs with fresh sessions and remapped opener identities', 
       sessionProfileId: 'shared',
       sessionSlug: 'personal',
       protectionGroupId: 'protected',
+      aiTrusted: true,
     },
     { ...tabs[1], openerTabId: 'a', parentTabId: 'a', customName: 'Messages', tabPinned: true },
     tabs[2],
@@ -174,6 +175,7 @@ it('copies open group tabs with fresh sessions and remapped opener identities', 
   expect(copies[0].sessionName).toBe('Personal · Group 2');
   expect(copies[0].sessionProfileId).toBeUndefined();
   expect(copies[0].protectionGroupId).toBeUndefined();
+  expect(copies[0].aiTrusted).toBeUndefined();
   expect(copies[0].sessionSlug).toBeUndefined();
   expect(copies[1].openerTabId).toBe(copies[0].id);
   expect(copies[1].parentTabId).toBe(copies[0].id);
@@ -182,4 +184,24 @@ it('copies open group tabs with fresh sessions and remapped opener identities', 
   expect(source[0].sessionProfileId).toBe('shared');
   expect(duplicateGroup(source, 'archived')).toBe(source);
   expect(duplicateGroup(source, 'missing')).toBe(source);
+});
+
+it('gives a moved tab the destination group’s lock, AI access and identity instead of its old group’s', () => {
+  const trusted = { ...tabs[1], aiTrusted: true, aiTier: 'control' as const, protectionGroupId: 'old-lock', sessionSlug: 'personal' };
+  const plain = moveTab([trusted, tabs[2]], 'b', trusted.url, tabs[2])[0];
+  expect(plain.aiTrusted).toBeUndefined();
+  expect(plain.aiTier).toBeUndefined();
+  expect(plain.protectionGroupId).toBeUndefined();
+  expect(plain.sessionSlug).toBeUndefined();
+  const locked = moveTab([tabs[1], tabs[2]], 'b', tabs[1].url, { ...tabs[2], protectionGroupId: 'work-lock', aiTrusted: true })[0];
+  expect(locked).toMatchObject({ protectionGroupId: 'work-lock', aiTrusted: true });
+});
+
+it('starts a new group untrusted and forgets the old group’s main-list choice', () => {
+  const source = { ...tabs[1], aiTrusted: true, aiTier: 'control' as const, parentTabId: null };
+  const moved = moveTab([tabs[0], source], 'b', source.url)[1];
+  expect(moved.aiTrusted).toBeUndefined();
+  expect(moved.aiTier).toBe('control');
+  expect(moved.parentTabId).toBeUndefined();
+  expect(moveTab([source, tabs[2]], 'b', source.url, tabs[2])[0].parentTabId).toBeUndefined();
 });

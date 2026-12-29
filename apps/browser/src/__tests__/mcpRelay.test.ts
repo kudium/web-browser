@@ -433,6 +433,7 @@ it.each(['ask', 'standard', 'full'] as const)('routes %s relay permissions throu
       connector: { id: 'c9', name: 'Claude', ceiling, projectTools: ceiling === 'full', remote: true },
       sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       sessionName: 'claude',
+      approvalIdentity: expect.stringMatching(/^[a-f0-9]{64}$/),
       clientIdentity: expect.stringMatching(/^[0-9a-f-]{36}:c9$/),
     }]);
     // Dropping the socket ends the relayed MCP session on the server.

@@ -123,9 +123,12 @@ assignments. Skip P, Q and T for existing commands. Center each hint on its
 row, aligned to the trailing edge or centered in the icon rail. Filtering and
 collapsing collections must keep these assignments stable.
 
-Unread appears below Quick Tabs in Group View only while there are unread
-tabs in the space. Option+U (Alt+U) opens it without changing the saved layout
-or group slots. The count tracks individual tabs. Group them under collapsible
+Unread appears below Quick Tabs in every space layout while the space has
+unread tabs. Automatic, Icons and List expand the collection inline. Group View
+shows the same collection in its tab column. Option+U (Alt+U) opens it without
+changing the layout, sidebar width or group slots. Verify with
+`node .erb/scripts/background-electron.cjs browser-ui-smoke.cjs --space-sidebar-only --unread-layouts`.
+The count tracks individual tabs. Group them under collapsible
 headings in order of latest activity and search across collapsed sections.
 A blue dot uses the tab icon's activity slot after AI finishes. Explicit
 Mark as unread and Mark as read belong on tab menus only. The row checkmark
@@ -411,6 +414,17 @@ in the sandboxed origin probe. Cancellation and deadlines must close only the
 auxiliary probes, never the user's tab. Preserve fixed diagnostic messages for
 the failing cookie/storage step; do not display native errors containing values.
 
+Copying or moving into a group that already has the site's session offers three choices in
+one native dialog: Cancel (initial focus), Replace session (secondary) and Use
+existing session (primary). Replacement is explicit only, never a default or an
+automatic retry. Read both sessions in full before removing anything, restore the
+destination's previous session if a write fails, then reload every
+open page of that origin in the destination login, including pop-ups. Moving never changes the original group's session.
+Replace applies only to the website named in the dialog; reject it if the source
+tab has since gone elsewhere. A moved or copied tab takes the destination's lock
+and AI access settings, never the original group's. New groups start untrusted,
+however they are created.
+
 ## Chat message actions
 
 User messages expose Edit and completed assistant replies expose Reply to.
@@ -475,6 +489,15 @@ preference-card share a 12px vertical inset and the preference-inset horizontal
 spacing. Use preference-card-note for a standalone disclosure. Never put helper
 text against a card border or remove its insets to make a section compact.
 Retain detailed requirements inside a disclosure and preserve meaningful errors.
+
+## Automatic clearing
+
+Privacy & security lists four matching selects: history, downloads and archive;
+activity; AI logs; and notes. Every list ends with Never. Notes start at Never
+because they are the user's own writing and deletion is permanent. Choosing a
+period that would delete notes now asks first and states how many; other changes
+save without a prompt. Show a saved custom period as its own option. Check with
+`.erb/scripts/data-retention-review.cjs`.
 
 ## AI engine settings
 
@@ -570,6 +593,20 @@ native keyboard/pointer verification with the production stylesheet.
 model setting, required reply selection and explicit submission. Set
 `KUDIUM_RICH_RESPONSE_EVIDENCE` to save captures for visual inspection.
 Both fixtures run through `run-ai-chat-ui-smoke.cjs` before signed releases.
+
+## Remembered website actions
+
+Reserve **Always allow this action** for explicit website decisions that can
+be saved across launches. The review identifies who shares the decision and
+where to revoke it. Temporary grants name their lifetime. Connection-wide
+Full access and group context remain separate controls.
+
+Settings → AI Assistant shows the saved count with Manage. Expand in place
+to review the site, action, requester and group, using the shared
+`ExternalAIClientRow` revoke control. Revoke all stays within the expanded list.
+Keep credential identifiers, scripts, typed values and comparison keys out of
+the renderer. The group context UI fixture covers normal and narrow layouts,
+both appearances, hover, keyboard focus, pending, error and empty states.
 
 ## AI group context permissions
 
@@ -828,7 +865,7 @@ Show the group name and a secondary `@slug` on hover. Keep the slug on one line 
 
 Reuse one access gate for group pages and group editing. Keep explicit spacing between the lock icon, group name, short explanation, unlock action, and authentication feedback. Check both light/dark appearance and narrow layouts. A locked group retains its name/icon/reference, but hides tab contents and disables changes. Locking during editing must remove the editor immediately.
 
-Group protection is persisted by stable group ID. OS authentication grants access to that group for the running browser process, including across window/renderer reloads. Restart, OS lock, sleep, or **Lock now** revoke grants. Removing protection requires authentication. Reuse the Personal Data OS-authentication adapter without granting access to saved Personal Data secrets. Unsupported devices must clearly disable protection rather than simulate a secure lock.
+Group protection is persisted by stable group ID. OS authentication grants access to that group for the running browser process, including across window/renderer reloads. Restart, OS lock, sleep, or **Lock now** revoke grants. Removing protection requires authentication. Reuse the Personal Data OS-authentication adapter without granting access to saved Personal Data secrets. Windows open before secure storage is ready, so check support again once it starts; never cache an early failure. Unsupported devices must clearly disable protection rather than simulate a secure lock.
 
 Enforce access in the main process as well as the UI: unload locked pages and popups, reject commands/forged layouts, and exclude locked tabs from AI/MCP page access. Verify cancellation and in-flight authentication revocation. This is browser access protection; it does not encrypt group cookies/history or erase earlier chat/history records.
 

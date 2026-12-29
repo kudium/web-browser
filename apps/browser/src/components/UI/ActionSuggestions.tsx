@@ -28,7 +28,7 @@ import {
   type SuggestionActions,
 } from './SuggestionMenu';
 import { PanelPopoverContent } from './PanelDialog';
-import { BrowserRecommendations } from './BrowserRecommendations';
+import { BrowserRecommendations, type RecommendationActions } from './BrowserRecommendations';
 import { useTodoEntries } from './useTodoEntries';
 import { discussTodoWithAI, openTodoNote } from './noteNavigation';
 const noHooks: HookSuggestion[] = [];
@@ -48,11 +48,10 @@ function reconcile(order: string[], ids: string[]) {
 export function ActionSuggestions({
   scope,
   groupId,
-  onMarketplace,
-}: {
+  ...actions
+}: RecommendationActions & {
   scope?: string;
   groupId?: string;
-  onMarketplace: () => boolean;
 }) {
   const { entries, day, pending } = useTodoEntries(scope, false, true);
   const [result, setResult] = useState<{ groupId?: string; items: HookSuggestion[] }>();
@@ -369,7 +368,7 @@ export function ActionSuggestions({
           </div>
         </section>
       );
-    return <BrowserRecommendations onMarketplace={onMarketplace} />;
+    return <BrowserRecommendations {...actions} />;
   }
   return (
     <SuggestionMenu

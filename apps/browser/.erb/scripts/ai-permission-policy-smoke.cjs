@@ -15,7 +15,12 @@ const fs = require('fs'),
   path = require('path'),
   net = require('net'),
   assert = require('assert');
-const root = fs.mkdtempSync(
+const phase = process.env.KUDIUM_APPROVAL_PHASE;
+const profile = process.env.KUDIUM_APPROVAL_PROFILE;
+const restart = ['grant', 'verify', 'revoked'].includes(phase) &&
+  /^kudium-approval-restart-[a-zA-Z0-9]+$/.test(profile);
+if (phase) assert(restart, 'Invalid restart fixture');
+const root = restart ? path.join(os.tmpdir(), profile) : fs.mkdtempSync(
   path.join(os.tmpdir(), 'kudium-permission-policy-'),
 );
 app.setPath('userData', root);
@@ -40,7 +45,13 @@ const build = require('esbuild').build({
 });
 fs.writeFileSync(
   path.join(root, 'preload.cjs'),
-  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:r=>ipcRenderer.invoke('ai-external-sessions',r)});`,
+  `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('test',{mcp:(a,p)=>ipcRenderer.invoke('ai-mcp',a,p),permissions:m=>ipcRenderer.invoke('ai-permissions',m),sessions:r=>ipcRenderer.invoke('ai-external-sessions',r),
+    settings:p=>ipcRenderer.invoke('ai-settings',p),
+    run:()=>new Promise((resolve,reject)=>{
+      const receive=(_,event)=>{if(event.type==='done'){ipcRenderer.removeListener('ai-event',receive);resolve(true)}};
+      ipcRenderer.on('ai-event',receive);
+      ipcRenderer.invoke('ai-run','Click the local fixture Post button.').catch(reject);
+    })});`,
 );
 let host, view, dispose;
 const clients = [];
@@ -51,6 +62,7 @@ const clients = [];
   await new Promise((resolve) => socket.listen(0, '127.0.0.1', resolve));
   const port = socket.address().port;
   await new Promise((resolve) => socket.close(resolve));
+  const fixtureConnector = 'e'.repeat(64);
   const limitedToken = 'f'.repeat(64);
   fs.writeFileSync(
     path.join(root, 'mcp-settings.json'),
@@ -58,6 +70,7 @@ const clients = [];
       enabled: true,
       port,
       privateDataDisclosed: true,
+      connectorToken: fixtureConnector,
       clients: [
         {
           id: 'limited',
@@ -123,7 +136,7 @@ const clients = [];
     return { response: 1, checkboxChecked: false };
   };
   const evaluate = (code) => host.webContents.executeJavaScript(code);
-  await evaluate("test.permissions('full')");
+  await evaluate(restart ? "test.permissions('standard')" : "test.permissions('full')");
   const configuration = (await evaluate("test.mcp('connection')")).mcpServers
     .kudiumbrowser;
   const connect = async (headers) => {
@@ -163,6 +176,122 @@ const clients = [];
       snapshotId: page.snapshotId,
     });
   };
+  const sessionless = (headers) => ({
+    callTool: async params => {
+      const response = await fetch(configuration.url, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }),
+      });
+      const result = await response.json();
+      assert(result.result && !result.result.isError, JSON.stringify(result));
+      return result.result;
+    },
+  });
+  if (restart) {
+    tab.url = 'https://x.com/home';
+    await view.webContents.loadURL(tab.url);
+    await view.webContents.executeJavaScript(`document.body.innerHTML =
+      '<div role="dialog"><h2>New post</h2><div contenteditable="true">Local fixture only</div><button>Post</button></div>';undefined`);
+    const headers = { Authorization: 'Bearer ' + fixtureConnector };
+    const connector = sessionless(headers);
+    const list = () => evaluate("test.mcp('remembered-actions')");
+    rememberAction = phase === 'grant';
+    await click(connector, 'Post');
+    rememberAction = false;
+    assert.equal(reviews.length, phase === 'verify' ? 0 : 1, phase);
+    const actions = await list();
+    assert.equal(actions.length, phase === 'revoked' ? 0 : 1);
+    if (phase === 'grant') {
+      assert.match(reviews[0].detail, /across restarts/);
+      assert.deepEqual(Object.keys(actions[0]).sort(), ['detail', 'id', 'title']);
+      assert(!fs.readFileSync(path.join(root,'ai-action-approvals.bin')).includes('x.com'));
+    }
+    if (phase === 'verify') {
+      const again = await connect(headers);
+      await click(again, 'Post');
+      assert.equal(reviews.length, 0, 'Same credential after reconnect');
+      await click(full, 'Post');
+      assert.equal(reviews.length, 1, 'Different credential must ask');
+      tab.sessionProfileId = 'other-profile';
+      await click(connector, 'Post');
+      assert.equal(reviews.length, 2, 'Different login profile must ask');
+      delete tab.sessionProfileId;
+      await click(connector, 'Post');
+      assert.equal(reviews.length, 2, 'Original profile is still authorized');
+      await view.webContents.executeJavaScript(`document.body.insertAdjacentHTML('beforeend','<button>Sort</button>');undefined`);
+      await click(again, 'Sort');
+      assert(reviews.at(-1).buttons.includes('Allow interactions on this site'));
+      await click(again, 'Sort');
+      assert.equal(reviews.length, 3, 'A temporary site grant is active');
+      await evaluate(`test.mcp('remembered-actions',${JSON.stringify(actions[0].id)})`);
+      await click(again, 'Post');
+      assert.equal(reviews.length, 4, 'Revoking Post also clears overlapping session access');
+      await click(connector, 'Post');
+      assert.equal(reviews.length, 5, 'A site permission for a different login profile cannot cover Post');
+      await evaluate("test.mcp('remembered-actions','all')");
+      await click(again, 'Post');
+      assert.equal(reviews.length, 6, 'Revoke all clears temporary site access, too');
+      tab.sessionProfileId = 'disposable:fixture';
+      await click(again, 'Post');
+      assert.equal(reviews.length, 7);
+      assert(!reviews.at(-1).buttons.includes('Always allow this action'));
+      delete tab.sessionProfileId;
+    }
+    if (phase === 'verify') {
+      // A second message in the same built-in chat used to discard the decision.
+      let step = 0;
+      const provider = require('node:http').createServer(async (req, res) => {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const request = JSON.parse(body);
+        const message = request.tools?.length && step++ === 0
+          ? {role:'assistant',content:null,tool_calls:[{id:'post',type:'function',function:{
+              name:'click',arguments:JSON.stringify({tabId:'page',selector:'text=Post'})}}]}
+          : {role:'assistant',content:'Fixture complete.'};
+        res.setHeader('Content-Type','application/json');
+        res.end(JSON.stringify({choices:[{message}]}));
+      });
+      await new Promise(resolve => provider.listen(0,'127.0.0.1',resolve));
+      await evaluate(`test.settings({endpoint:'http://127.0.0.1:${provider.address().port}/v1',model:'fixture',key:'local-fixture-key',remember:false})`);
+      await view.webContents.executeJavaScript("document.querySelector('button').onclick=()=>window.clicks=(window.clicks||0)+1;undefined");
+      const turn = async () => {
+        step = 0;
+        let timer;
+        try {
+          await Promise.race([evaluate('test.run()'), new Promise((_,reject)=>{
+            timer=setTimeout(()=>reject(Error('Fixture chat timeout')),10000);
+          })]);
+        } finally {clearTimeout(timer);}
+      };
+      reviews.length=0;
+      rememberAction=true;
+      await turn();
+      rememberAction=false;
+      await turn();
+      assert.equal(await view.webContents.executeJavaScript('window.clicks'),2);
+      assert.equal(reviews.length,1,'One review across two chat turns');
+      await evaluate(`test.settings({endpoint:'http://127.0.0.1:${provider.address().port}/v1',model:'fixture',key:'local-fixture-key',remember:false,t3Model:'example/unused-model'})`);
+      await turn();
+      assert.equal(reviews.length,1,'Changing an inactive engine leaves the active model approval intact');
+      await evaluate("test.mcp('remembered-actions','all')");
+      await turn();
+      assert.equal(reviews.length,2,'Revoke all clears the built-in chat grant');
+      assert.deepEqual(await list(),[]);
+      provider.close();
+    }
+    console.log('PASS remembered actions ' + phase);
+    await Promise.all(clients.map(client => client.close()));
+    dispose();
+    view.webContents.close();
+    host.destroy();
+    app.exit(0);
+    return;
+  }
   for (let i = 0; i < 3; i++) await click(full);
   assert.equal(
     reviews.length,
@@ -337,23 +466,10 @@ const clients = [];
   await evaluate("test.permissions('standard')");
   // A relay can send independent tools/call requests without initializing MCP.
   const scriptReview = async (id, source = 'return 42;', intent = 'Read fixture') => {
-    const client = {
-      callTool: async params => {
-        const response = await fetch(configuration.url, {
-          method: 'POST',
-          headers: {
-            ...configuration.headers,
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'x-kudium-relay-connector': JSON.stringify({ id, name: 'Connector', ceiling: 'standard' }),
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }),
-        });
-        const result = await response.json();
-        assert(result.result && !result.result.isError, JSON.stringify(result));
-        return result.result;
-      },
-    };
+    const client = sessionless({
+      ...configuration.headers,
+      'x-kudium-relay-connector': JSON.stringify({ id, name: 'Connector', ceiling: 'standard' }),
+    });
     const result = await call(client,'evaluate',{tabId:'page',source,intent});
     assert.equal(result.ok,true,JSON.stringify(result));
   };
@@ -371,6 +487,42 @@ const clients = [];
   // HTTPS is served entirely by this fixture's protocol handler.
   tab.url = 'https://x.com/compose/post';
   await view.webContents.loadURL(tab.url);
+  // Independent requests from the default Connector, with no MCP session.
+  const connector = sessionless({Authorization: 'Bearer ' + fixtureConnector});
+  const draft = (link, quote, heading = 'New post') => view.webContents.executeJavaScript(`
+    document.body.innerHTML = '<div role="dialog"><h2>${heading}</h2><div contenteditable="true">Read <a href="/article">${link}</a></div><span data-testid="tweetText"><a href="/topic">${quote}</a></span><button>Post</button></div>';undefined`);
+  await draft('news', 'music');
+  rememberAction = true;
+  await click(connector, 'Post');
+  rememberAction = false;
+  assert.match(reviews.at(-1).detail, /using this credential and connector/);
+  assert.doesNotMatch(reviews.at(-1).detail, /may be irreversible/);
+  const postCount = reviews.length;
+  await draft('news', 'music');
+  await click(connector, 'Post');
+  assert.equal(reviews.length, postCount, 'A rebuilt Post button keeps its approval');
+  await draft('Payment', 'Buy');
+  await click(connector, 'Post');
+  assert.equal(reviews.length, postCount, 'Draft links and quoted topics do not change the Post control');
+  await view.webContents.executeJavaScript(`document.body.innerHTML =
+    '<div role="dialog"><h2>New post</h2><label>Draft<div contenteditable="true">Buy a book</div></label><button>Post</button></div>';undefined`);
+  await click(connector, 'Post');
+  assert.equal(reviews.length, postCount, 'A wrapping label does not turn the draft into a transaction');
+  await draft('Payment', 'Buy', 'Confirm payment');
+  rememberAction = true;
+  await click(connector, 'Post');
+  rememberAction = false;
+  assert.equal(reviews.length, postCount + 1, 'Real transaction context still requires review');
+  assert.match(reviews.at(-1).detail, /may be irreversible/);
+  await draft('news', 'music', 'Confirm payment');
+  await click(connector, 'Post');
+  assert.equal(reviews.length, postCount + 1, 'Remembered transaction stays scoped to the same control');
+  await draft('news', 'music', 'Delete account');
+  await click(connector, 'Post');
+  assert.equal(reviews.length, postCount + 2, 'Different irreversible actions still ask');
+  console.log('PASS sessionless Connector Post approvals and transaction isolation');
+  await view.webContents.loadURL(tab.url);
+  reviews.length = 0;
   const first = await connect(configuration.headers);
   const second = await connect(configuration.headers);
   await view.webContents.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',

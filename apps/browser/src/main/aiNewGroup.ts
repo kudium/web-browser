@@ -49,6 +49,8 @@ export function aiNewGroupFields(
     protectionGroupId: shareSession
       ? source!.protectionGroupId || source!.sessionId || 'legacy'
       : undefined,
+    // Trust is granted per group by the user, never inherited by a new one.
+    aiTrusted: undefined,
     extensionInstallTarget: undefined,
     sessionName: name,
     sessionNameCustom: true,

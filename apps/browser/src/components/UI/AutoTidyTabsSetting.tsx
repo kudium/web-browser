@@ -17,7 +17,8 @@ export function AutoTidyTabsSetting({
           Auto tidy tabs
         </Text>
         <PreferenceHint label="Auto tidy tabs">
-          When you leave a group, nest related tabs from the same site.
+          When you leave a group, nest tabs from the same site. Tabs you move
+          to the main list stay there.
           Requires “Nest opened links” in Appearance.
         </PreferenceHint>
       </div>

@@ -177,7 +177,10 @@ export class AIActivityLogStore {
     this.clearedThrough = this.sequence;
     return this.clearedThrough;
   }
-  read() {
+  /** Entries from `cutoff` on; older ones are dropped. */
+  read(cutoff = 0) {
+    if (this.entries.some((entry) => entry.time < cutoff))
+      this.entries = this.entries.filter((entry) => entry.time >= cutoff);
     return this.entries.slice();
   }
 }

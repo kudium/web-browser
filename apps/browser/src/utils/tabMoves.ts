@@ -59,6 +59,22 @@ export function reorderTabs(
   return rest.map((item, position) => ({ ...item, position: position + 1 }));
 }
 
+/**
+ * Group-wide settings a tab must take from the group it joins. A group is
+ * AI-trusted when any of its tabs is, so keeping the old value would leak it.
+ */
+const joinedGroupSettings = (target: IApp): Partial<IApp> => ({
+  protectionGroupId: target.protectionGroupId,
+  sessionSlug: target.sessionSlug,
+  sessionChromeColor: target.sessionChromeColor,
+  sessionChromeCollapsed: target.sessionChromeCollapsed,
+  sessionChromeUngrouped: target.sessionChromeUngrouped,
+  collectionName: target.collectionName,
+  sessionFocusColor: target.sessionFocusColor,
+  aiTrusted: target.aiTrusted,
+  aiTier: target.aiTier,
+});
+
 export function moveTab(
   apps: IApp[],
   sourceId: string,
@@ -98,6 +114,9 @@ export function moveTab(
           browserEmails: target?.browserEmails,
           favorite: target?.favorite || false,
           pinned: target ? target.pinned : true,
+          // Being kept on the old group's main list says nothing about this one.
+          parentTabId: item.parentTabId === null ? undefined : item.parentTabId,
+          ...(target ? joinedGroupSettings(target) : { aiTrusted: undefined }),
         }
       : item
   );
@@ -122,20 +141,11 @@ export function copyTabToGroup(
     tabFavoriteOrder: undefined,
     favoriteOrder: undefined,
     position: undefined,
-    parentTabId: null,
+    parentTabId: undefined,
     openerTabId: undefined,
     tabLinksCollapsed: undefined,
     restorationId: undefined,
     extensionInstallTarget: undefined,
-    protectionGroupId: target.protectionGroupId,
-    sessionSlug: target.sessionSlug,
-    sessionChromeColor: target.sessionChromeColor,
-    sessionChromeCollapsed: target.sessionChromeCollapsed,
-    sessionChromeUngrouped: target.sessionChromeUngrouped,
-    collectionName: target.collectionName,
-    sessionFocusColor: target.sessionFocusColor,
-    aiTrusted: target.aiTrusted,
-    aiTier: target.aiTier,
     tags: source.tags ? [...source.tags] : undefined,
   };
   const members = apps.filter(tab => !tab.archived &&
@@ -175,6 +185,7 @@ export function duplicateGroup(apps: IApp[], sourceId: string): IApp[] {
     browserEmail: undefined,
     browserEmails: undefined,
     protectionGroupId: undefined,
+    aiTrusted: undefined,
     extensionInstallTarget: undefined,
     restorationId: undefined,
     sessionSlug: undefined,

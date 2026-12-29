@@ -212,6 +212,11 @@ export class AIRunConsent {
     this.remembered.add('review:' + key);
   }
 
+  forgetReview(review: string, permission?: 'type' | 'interact', site?: string) {
+    this.remembered.delete('review:' + review);
+    if (permission && site) this.remembered.delete(permission + '@' + site.toLowerCase());
+  }
+
   clear() {
     this.remembered.clear();
   }

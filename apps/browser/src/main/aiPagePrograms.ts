@@ -920,6 +920,7 @@ export function actAIPage(
     // Draft prose is not a transaction signal, regardless of which step the
     // composer is on. Keep the actual target, headings and payment fields.
     const composer = 'textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]';
+    const proseSelector = composer + ', blockquote, [data-testid="tweetText"]';
     const hasEditor = !!form?.querySelector(composer);
     let formText = hasEditor ? '' : form?.textContent?.slice(0, 4000) || '';
     if (form && hasEditor) {
@@ -927,28 +928,42 @@ export function actAIPage(
       for (let text = walker.nextNode(); text && formText.length < 4000; text = walker.nextNode()) {
         const parent = text.parentElement;
         if (!parent) continue;
-        const interactive = parent.closest('button, a, [role="button"], label, h1, h2, h3, [role="heading"]');
-        if (!interactive && parent.closest(composer + ', blockquote, [data-testid="tweetText"]')) continue;
+        // Inline links are part of the draft or quoted text, too. The actual
+        // clicked link is checked separately via its label and destination.
+        const prose = parent.closest(proseSelector);
+        // A label wrapping the whole editor also wraps every word of the
+        // draft. Keep its caption outside the editor and real buttons inside.
+        if (prose) {
+          const button = parent.closest('button, [role="button"]');
+          if (!button || !prose.contains(button)) continue;
+        }
         formText += ' ' + (text.nodeValue || '').slice(0, 4000 - formText.length);
       }
     }
     const context = `${label} ${control.getAttribute('href') || ''} ${control.getAttribute('formaction') || ''} ${form?.getAttribute('action') || ''} ${formText} ${Array.from(form?.querySelectorAll('input') || [])
       .map((input) => `${input.name} ${input.autocomplete} ${input.getAttribute('aria-label') || ''}`)
       .join(' ')}`;
+    const firstHeading = (root: ParentNode, selector: string) => {
+      const first = root.querySelector(selector);
+      if (!first?.closest(proseSelector)) return first;
+      return Array.from(root.querySelectorAll(selector)).find(item => !item.closest(proseSelector));
+    };
     const financialAction = transaction.test(actionLabel) ||
       (transaction.test(context) && (control.matches('button, [role="button"], input[type="submit"], input[type="image"]') || !!form)) ||
       (/^(?:confirm|approve|sign|send|submit|continue|next)$/i.test(actionLabel) &&
         /wallet|crypto|checkout|payment|transaction|transfer|withdraw|banking|order summary|total due|delete account|close account/i.test(
-          document.title + ' ' + location.pathname + ' ' + (document.querySelector('h1')?.textContent || '')
+          document.title + ' ' + location.pathname + ' ' + (firstHeading(document, 'h1')?.textContent || '')
         ));
     // Match a reviewed control independently of pointer position, the AI's
     // stated goal and the user's editable draft. Distinguish different forms
     // and transaction contexts even if their buttons have identical labels.
+    const headings = 'h1,h2,h3,[role="heading"],legend';
+    const heading = form && firstHeading(form, headings);
     const reviewTarget = JSON.stringify([
       control.tagName, control.getAttribute('role'), control.getAttribute('type'),
       actionLabel, control.getAttribute('href'), control.getAttribute('formaction'),
       form?.getAttribute('action'), form?.getAttribute('aria-label'),
-      form?.querySelector('h1,h2,h3,[role="heading"],legend')?.textContent?.trim().slice(0, 180),
+      heading?.textContent?.trim().slice(0, 180),
       financialAction ? context.match(new RegExp(transaction.source, 'gi')) : undefined,
     ]);
     const sensitiveAction =

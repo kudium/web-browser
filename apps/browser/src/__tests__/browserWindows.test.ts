@@ -552,3 +552,16 @@ it('keeps live selections and group scope, excluding temporary tab windows', () 
   second.close();
   expect(windows.sessionHosts()).toHaveLength(1);
 });
+
+it('never carries AI trust into a detached group or a group the tab joins', async () => {
+  const { root, windows, created } = fixture();
+  windows.setLayout(root, layout([tab('one', { aiTrusted: true }), tab('two', { aiTrusted: true })]));
+  await windows.request(root, { action: 'open-tab', id: 'one' });
+  const [detached] = windows.snapshot(created[0]).tabs;
+  expect(detached.aiTrusted).toBeUndefined();
+  expect(detached.parentTabId).toBeUndefined();
+  const token = randomUUID();
+  await windows.request(created[0], { action: 'begin-drag', token, kind: 'tab', id: 'one' });
+  await windows.request(root, { action: 'drop', token, targetId: 'two' });
+  expect(windows.snapshot(root).pendingTabs[0].aiTrusted).toBe(true);
+});

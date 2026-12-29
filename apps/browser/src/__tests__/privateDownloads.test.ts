@@ -42,7 +42,7 @@ it('isolates private lists, broadcasts and controls without writing history or d
     isDestroyed: () => false,
     webContents: { session, send: jest.fn() },
   });
-  const hosts = [host(regular), host(first), host(second)];
+  const hosts = [host(regular), host(first), host(second), host(regular)];
   (BrowserWindow.getAllWindows as jest.Mock).mockReturnValue(hosts);
   const publicDocument = jest.fn();
   registerDownloadLibrary(jest.fn(), () => true, publicDocument);
@@ -152,6 +152,20 @@ it('isolates private lists, broadcasts and controls without writing history or d
       performDownloadAction('retry', retryRecord.id, second),
     ).rejects.toThrow('no longer in history');
     expect(fs.readFileSync(historyFile)).toEqual(diskBefore);
+    await handler(event, 'viewed');
+    expect(getDownloadHistory(second)[0].viewed).toBe(true);
+    expect(getDownloadHistory(first).find(entry => entry.id === record.id)?.viewed).toBe(false);
+    expect(getDownloadHistory()[0].viewed).toBe(false);
+    expect(fs.readFileSync(historyFile)).toEqual(diskBefore);
+    hosts.forEach(win => win.webContents.send.mockClear());
+    await performDownloadAction('viewed');
+    for (const index of [0, 3]) {
+      expect(hosts[index].webContents.send).toHaveBeenCalledWith(
+        'browser-downloads-changed', [expect.objectContaining({ viewed: true })],
+      );
+    }
+    expect(hosts[1].webContents.send).not.toHaveBeenCalled();
+    expect(hosts[2].webContents.send).not.toHaveBeenCalled();
     await performDownloadAction('clear');
     expect(getDownloadsForContents(contents as any)).toHaveLength(2);
     await performDownloadAction('clear', undefined, first);

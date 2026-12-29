@@ -22,7 +22,7 @@ import http from 'http';
 import https from 'https';
 import path from 'path';
 import fs from 'fs';
-import { randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
@@ -595,6 +595,8 @@ export interface MCPExecuteContext {
   sessionName?: string;
   /** Display grouping only, derived from the authenticated credential, never grants. */
   clientIdentity?: string;
+  /** Stable only for the same accepted credential and connector. Never exposed in status. */
+  approvalIdentity?: string;
   connector?: RelayConnectorContext;
   /** The paired client behind the token: its name and permission ceiling. */
   client?: MCPClientContext;
@@ -820,6 +822,7 @@ export function createMCPController(options: {
         credentialIdentities.set(accepted, credentialId);
       }
       return { clientIdentity: `${credentialId}:${connector?.id || 'local'}`,
+        approvalIdentity: createHash('sha256').update(JSON.stringify(['action-v1', accepted, connector?.id])).digest('hex'),
         ...(managedTokens.has(accepted) ? { managedControllerId: managedTokens.get(accepted)?.controllerId } : {}),
         ...(connector ? { connector } : {}), ...(client ? { client } : {}) };
     };

@@ -37,6 +37,7 @@ import {
   Database,
 } from 'lucide-react';
 import { AppManager } from '../../../utils/AppManager';
+import { clearUnusedNotes } from '../../../utils/noteRetention';
 import { PreferenceHint } from '../../UI/PreferenceHint';
 import { PasswordManager } from './PasswordManager';
 import { AISettingsPage } from './AISettingsPage';
@@ -329,6 +330,25 @@ export function Settings() {
       return false;
     } finally {
       setBusy(false);
+    }
+  };
+  const saveNoteRetention = async (days: number) => {
+    setError('');
+    try {
+      const count = days ? await clearUnusedNotes(days) : 0;
+      if (
+        count &&
+        !(await browser.confirm({
+          message: `Delete ${count} old ${count === 1 ? 'note' : 'notes'} now?`,
+          detail:
+            'They have not been opened or changed in this time and cannot be restored. Later, notes are deleted when they reach the same age.',
+          confirm: 'Delete old notes',
+        }))
+      )
+        return;
+      await save({ noteRetentionDays: days });
+    } catch (reason) {
+      setError(String(reason));
     }
   };
   const action = async (name: PreferenceAction) => {
@@ -647,7 +667,9 @@ export function Settings() {
                         value={String(preferences[control.key])}
                         disabled={!ready || busy}
                         onValueChange={(value) =>
-                          save({
+                          control.key === 'noteRetentionDays'
+                            ? saveNoteRetention(Number(value))
+                            : save({
                             [control.key]:
                               typeof defaultPreferences[control.key] ===
                               'number'
@@ -664,7 +686,15 @@ export function Settings() {
                                 value: engine.id,
                               }))
                             : control.options
-                          )?.map((option) => (
+                          )
+                            // Keep showing a period chosen before the list existed.
+                            ?.concat(
+                              control.key === 'auditRetentionDays' &&
+                                !control.options?.some(({ value }) => value === preferences.auditRetentionDays)
+                                ? [{ label: `After ${preferences.auditRetentionDays} days`, value: preferences.auditRetentionDays }]
+                                : []
+                            )
+                            .map((option) => (
                             <Select.Item
                               key={option.value}
                               value={String(option.value)}

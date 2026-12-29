@@ -107,11 +107,11 @@ it('drags completed downloads by opaque ID and does not drag unfinished files', 
 });
 
 it('bounds thumbnail requests and stops queued work when filtering the list', async () => {
-  const resolve: ((value: null) => void)[] = [];
+  const resolvers: ((value: null) => void)[] = [];
   jest.mocked(browser.downloadThumbnail).mockClear();
   jest
     .mocked(browser.downloadThumbnail)
-    .mockImplementation(() => new Promise((done) => resolve.push(done)));
+    .mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)));
   jest
     .mocked(browser.downloads)
     .mockResolvedValue(
@@ -124,12 +124,12 @@ it('bounds thumbnail requests and stops queued work when filtering the list', as
   );
   await screen.findByRole('button', { name: 'file-0.jpg' });
   expect(browser.downloadThumbnail).toHaveBeenCalledTimes(4);
-  await act(async () => resolve[0](null));
+  await act(async () => resolvers[0](null));
   expect(browser.downloadThumbnail).toHaveBeenCalledTimes(5);
   fireEvent.change(screen.getByLabelText('Search downloads'), {
     target: { value: 'no match' },
   });
-  await act(async () => resolve.slice(1).forEach((done) => done(null)));
+  await act(async () => resolvers.slice(1).forEach((done) => done(null)));
   expect(browser.downloadThumbnail).toHaveBeenCalledTimes(5);
   jest.mocked(browser.downloadThumbnail).mockResolvedValue(null);
 });
@@ -151,4 +151,63 @@ it.each([true, false])('confirms deletion across filters and allows cancellation
   fireEvent.click(confirm);
   expect(await screen.findByText('Some AI files are in use.')).toBeVisible();
   expect(downloads).toHaveBeenLastCalledWith('clear', undefined);
+});
+
+it('keeps live completion ahead of a stale history read and stops waiting and paused indicators', async () => {
+  const pending: DownloadRecord = {...record('file'), state:'progressing', active:true, totalBytes:0};
+  jest.mocked(browser.downloads).mockResolvedValue([pending]);
+  render(<Theme><Downloads embedded /></Theme>);
+  const update = jest.mocked(browser.onDownloads).mock.calls.at(-1)![0];
+  await act(async () => { update([record('file')]); });
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByRole('button',{name:'file.jpg'})).toBeEnabled();
+  act(() => update([{...pending, awaitingSaveLocation:true}]));
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  act(() => update([{...pending, paused:true}]));
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  act(() => update([pending]));
+  expect(screen.getByRole('progressbar')).toBeVisible();
+});
+
+it('keeps completion when Resume returns an older progress snapshot', async () => {
+  const file = record('resumed');
+  const interrupted: DownloadRecord = {...file, state:'interrupted', active:true, resumable:true};
+  jest.mocked(browser.downloads).mockResolvedValueOnce([interrupted])
+    .mockResolvedValueOnce([{...interrupted, state:'progressing'}]);
+  render(<Theme><Downloads embedded /></Theme>);
+  const resume = await screen.findByRole('button', {name:'Resume resumed.jpg'});
+  expect(resume.querySelector('.lucide-play')).toBeTruthy();
+  const update = jest.mocked(browser.onDownloads).mock.calls.at(-1)![0];
+  await act(async () => {
+    fireEvent.click(resume);
+    update([file]);
+  });
+  expect(browser.downloads).toHaveBeenCalledWith('resume', file.id);
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByRole('button',{name:file.name})).toBeEnabled();
+});
+
+it('limits Active to transfers in progress and shows resume and stall feedback', async () => {
+  const live = (id: string): DownloadRecord => ({
+    ...record(id), active: true, state: 'progressing', receivedBytes: 1,
+  });
+  const stopped = { ...live('partial'), state: 'interrupted' as const, active: false };
+  jest.mocked(browser.downloads).mockResolvedValue([
+    live('running'),
+    { ...live('waiting'), awaitingSaveLocation: true },
+    { ...live('paused'), paused: true },
+    { ...live('interrupted'), state: 'interrupted' },
+    { ...live('idle'), stalled: true },
+    { ...stopped, resuming: true },
+    { ...stopped, id: 'failed', name: 'failed.jpg', resumeFailed: true, resumable: true },
+  ]);
+  render(<Theme><Downloads embedded /></Theme>);
+  expect(await screen.findByText('Waiting for data')).toBeVisible();
+  expect(screen.getByText('Resuming…')).toBeVisible();
+  expect(screen.getByText('Resume timed out. Try again.')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Remove partial.jpg from history'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Resume failed.jpg'})).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Filter downloads'), { target: { value: 'Active' } });
+  expect(screen.getByRole('button', {name: 'running.jpg'})).toBeVisible();
+  expect(document.querySelectorAll('.download-library-row')).toHaveLength(1);
 });

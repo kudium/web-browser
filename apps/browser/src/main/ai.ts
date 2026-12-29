@@ -8,6 +8,7 @@ import { aiActivityToolMetadata, aiActivityDebugCapture } from './aiActivityDebu
 import { AI_SENSITIVE_ACTIVITY, aiActivitySummary, aiTransferLogMetadata, type AIActivityAllowance } from '../browser/aiActivityLog';
 import { personalDataWebsiteOrigin } from '../browser/personalDataWebsite';
 import { hasUploadPermission, rememberUploadPermission, uploadPermissionFolder } from './aiUploadPermission';
+import { AIActionApprovals } from './aiActionApprovals';
 import { AIControllerSessions } from './aiControllerSessions';
 import { AIExternalOperations } from './aiExternalOperations';
 import { AIUploadData } from './aiUploadData';
@@ -60,7 +61,7 @@ import { groupSessions } from '../browser/aiTabSearch';
 import { tabOrigins } from './aiSessionIdentity';
 import type { AIFlowTraceStep } from '../browser/aiFlowRecorder';
 import { aiRunGroups } from '../browser/aiRun';
-import { DISPOSABLE_PROFILE_PREFIX, profilePartition } from '../utils/groups';
+import { DISPOSABLE_PROFILE_PREFIX, isDisposableProfile, profilePartition } from '../utils/groups';
 import { scopedAIIPC } from './aiIpc';
 import fs from 'fs';
 import path from 'path';
@@ -140,6 +141,7 @@ import { aiProjectGroups, aiProjectReference } from './aiGroupProjects';
 import { aiDeveloperProjectInfo, aiDeveloperProjectAccess, aiLinkDeveloperProject } from './siteDeveloperLibrary';
 import { aiWorkspaceTool } from './aiWorkspace';
 import { AIRunCapCounter, AIRunCaps, aiRunCaps } from '../browser/aiRunCaps';
+import { retentionCutoff } from '../browser/systemSpaceRetention';
 import { AI_AUDIT_FILE, AIAuditApproval, AIAuditLog, aiAuditSince } from './aiAudit';
 import { MCPClientContext } from './mcpClients';
 import { getBrowserPreferences } from './preferences';
@@ -152,7 +154,7 @@ import { fileURLToPath } from 'url';
 import { projectScripts } from './projectScripts';
 import { cachedWorkspaceManifest, loadWorkspaceSkills } from './workspaceManifest';
 import { workspaceOwnOrigins } from '../browser/workspaceManifest';
-import { isGroupLocked } from './groupLocks';
+import { isGroupLocked, refreshGroupLockSupport } from './groupLocks';
 import { hookNotifications, hookScriptHash } from './hookNotifications';
 import { browserActivity } from './activity';
 import { emailService } from './email';
@@ -464,6 +466,16 @@ return function registerScopedAI(
   const dataRoot = privateMode
     ? fs.mkdtempSync(path.join(app.getPath('temp'), 'kudium-private-ai-'))
     : app.getPath('userData');
+  const approvals = privateMode ? undefined : new AIActionApprovals(
+    path.join(dataRoot, 'ai-action-approvals.bin'), safeStorage, () => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && (window === host || access.settingsWindow?.(window.webContents)))
+          window.webContents.send('ai-action-approvals-changed');
+      }
+    },
+  );
+  const stopApprovalRevocation = approvals && onPersonalDataRevoked(() =>
+    approvals.invalidate('private'));
   const hostContents = host.webContents;
   const tabWindow = (id?: string) => (id && getBrowserWindows(host)?.host(id)) || host;
   const focusTabWindow = (id?: string) => {
@@ -727,6 +739,7 @@ return function registerScopedAI(
       executionState().activeCheckpoint!.accessMode = accessMode;
       saveCheckpoint();
     }
+    approvals?.invalidate('all');
     permissionsChanged(true);
   };
   /**
@@ -737,6 +750,7 @@ return function registerScopedAI(
    */
   const useFullAccess = () => {
     composerPreferences.save({accessMode:'full'});
+    approvals?.invalidate('all');
     accessMode = 'full';
     if (!executionState().externalRun) executionState().taskAccessMode = undefined;
     if (executionState().activeCheckpoint) {
@@ -765,7 +779,6 @@ return function registerScopedAI(
   let notifyExternalSessions = (_fresh = false) => {};
   let groupId: string | null =
     activeCheckpoint?.groupId ?? composerPreferences.value.groupId;
-  try { scopedAITabs(access.tabs(), groupId); } catch { if (!groupId || !parseCollectionReference(groupId)) groupId = null; }
   const scopeChanged = () => {
     if (!controllers.current() || controllers.current()?.state.conversationId === conversationStore!.current().id) sendUI('ai-scope-changed', executionState().groupId);
   };
@@ -897,6 +910,14 @@ return function registerScopedAI(
       settings.model,
       createHash('sha256').update(key).digest('hex'),
     ]);
+  // An unused provider setting cannot change who performs a website action.
+  // Keep private conversation disclosure checks on their own recipient binding.
+  const actionRecipient = () => {
+    const engine = aiEngine(settings.engine);
+    return JSON.stringify(engine === 'direct'
+      ? [engine, settings.endpoint, settings.model, createHash('sha256').update(key).digest('hex')]
+      : [engine, engine === 't3' ? settings.t3Model : settings.openCodeModel]);
+  };
   const reviewAction = async (
     name: AITool,
     options: MessageBoxOptions & { technicalDetail?: string; technicalDetailLabel?: string },
@@ -953,21 +974,23 @@ return function registerScopedAI(
       return allowed('remembered');
     if (!requiresAIActionReview({mode, tool:name, safeInteraction, privateContext:privateReview,
       hardFloor, scopeReview:forceScopeReview, forceReview})) return allowed(mode === 'full' ? 'automatic' : trustedGroup() ? 'trusted' : 'not-needed');
-    // Reuse a concrete interaction approval only within this controller's
-    // current authority and private context. Sensitive/forced actions stay separate.
+    // Temporary interaction approvals remain bound to this controller and authority.
     const actionConsent = executionState().actionConsent;
+    const recipient = executionState().externalRun ? undefined : actionRecipient();
+    const targetScope = target && [target.spaceId || 'default', groupKey(target), loginProfileKey(target)];
+    const site = origin && createHash('sha256').update(JSON.stringify([origin, targetScope])).digest('hex');
     const consentContext = JSON.stringify([executionState().authorityRevision,
       executionState().groupId, mode, executionState().externalClient?.ceiling,
-      executionState().relayConnector?.ceiling, aiRecipient(), privateBrowserContext(), personalDataRevision()]);
+      executionState().relayConnector?.ceiling, recipient, privateBrowserContext(), personalDataRevision()]);
     // Remember an explicit decision independently from broad Full access.
-    // Only hashes live in the connection/chat. Never persist raw review text.
+    // Store a digest of the exact action, never raw arguments or review text.
     const external = !!executionState().externalRun;
     const session = executionState().externalSessionInfo;
     const reviewKey = options.buttons?.length === 2 && (options.cancelId ?? 0) === 0 &&
       (!external || session?.stateful || session?.authenticated)
       ? createHash('sha256').update(JSON.stringify([
-          external ? session?.clientId : executionState().conversationId || currentConversation().id,
-          target && [target.spaceId || 'default', groupKey(target), loginProfileKey(target)],
+          external ? session?.approvalIdentity || session?.clientId : executionState().conversationId || currentConversation().id,
+          targetScope,
           origin, name === 'click_at' ? 'click' : name, hardFloor, privateReview, forceScopeReview, forcePrivateReview, context.transaction,
           // Bind script grants to executable inputs, not a paraphrased intent.
           name === 'evaluate' && !context.transaction && context.requestArgs
@@ -975,12 +998,25 @@ return function registerScopedAI(
             : context.reviewTarget || [context.requestArgs, options.message, options.detail, options.technicalDetail],
         ])).digest('hex')
       : undefined;
-    if (actionConsent.coversReview(reviewKey, consentContext))
+    // Only concrete website actions have a lasting target. Session permissions,
+    // task overrides, private windows and forced disclosures stay temporary.
+    const chatId = external ? undefined : executionState().conversationId;
+    const identity = external ? session?.approvalIdentity : chatId && recipient;
+    const durableKey = reviewKey && approvals?.available() && identity && target &&
+      !isDisposableProfile(loginProfileKey(target)) &&
+      origin && /^https?:\/\//.test(origin) && (context.reviewTarget || (name === 'evaluate' && context.requestArgs?.source)) &&
+      !forcePrivateReview && !forceScopeReview && !executionState().taskAccessMode &&
+      !executionState().disclosureContext.startsWith('task:')
+      ? createHash('sha256').update(JSON.stringify([
+          'site-action-v1', identity, reviewKey, mode, executionState().externalClient?.ceiling,
+          executionState().relayConnector?.ceiling,
+        ])).digest('hex') : undefined;
+    if (durableKey ? approvals?.covers(durableKey) : actionConsent.coversReview(reviewKey, consentContext))
       return { ...allowed('remembered'), rememberedReview: true };
     const reusableInteraction = mode === 'standard' &&
       (actionClass === 'interact' || actionClass === 'type') &&
       !hardFloor && !forcePrivateReview && !forceScopeReview && !forceReview && !aiSensitiveAction(name);
-    if (reusableInteraction && actionConsent.covers(actionClass, origin, consentContext))
+    if (reusableInteraction && actionConsent.covers(actionClass, site, consentContext))
       return allowed('remembered');
     if (actionClass !== 'interact' && actionClass !== 'type' &&
         !privateReview && !hardFloor && !forceScopeReview && !forceReview &&
@@ -1002,6 +1038,13 @@ return function registerScopedAI(
               privateChanged = true;
             })
           : () => {};
+        const approvalScope = {
+          chatId, clientId: session?.client?.id, privateContext: privateReview,
+          owner: session?.approvalIdentity, site, review: reviewKey,
+          permission: actionClass === 'interact' || actionClass === 'type' ? actionClass : undefined,
+          connectionGrant: executionState().sessionFullAccess ? session?.approvalIdentity : undefined,
+        } as const;
+        const pendingReview = approvals?.beginReview(approvalScope);
         try {
           const buttons = [...(options.buttons || [])];
           if (reusableInteraction && buttons[1] === 'Allow action')
@@ -1010,15 +1053,19 @@ return function registerScopedAI(
             ? `${options.detail || ''}\n\nSite access lasts for this AI session. Changes to permissions, group or private data reset it.`
             : options.detail || '';
           const fullIndex = offerFull ? buttons.push(external ? 'Always allow for this connection (Full access)' : AI_FULL_ACCESS_REVIEW_CHOICE) - 1 : undefined;
-          const rememberIndex = reviewKey ? buttons.push('Always allow this action') - 1 : undefined;
+          const rememberLabel = durableKey ? 'Always allow this action' :
+            !external ? 'Allow for this task' : session?.stateful ? 'Allow for this connection' : 'Allow until quit';
+          const rememberIndex = reviewKey ? buttons.push(rememberLabel) - 1 : undefined;
           const reviewScope = name === 'evaluate' ? 'script and inputs on this page'
             : context.reviewTarget ? 'control on this site' : 'action';
-          const reviewLifetime = !external ? 'this chat ends'
+          const reviewLifetime = !external ? 'this task ends'
             : session?.stateful ? 'you disconnect this AI' : 'you stop this AI or quit Kudium';
           const reviewDetail = [
             approvalDetail,
-            reviewKey && `“Always allow this action” covers the same ${reviewScope} in this group until ${reviewLifetime} or permissions change.`,
-            reviewKey && external && !session?.stateful &&
+            durableKey
+              ? `“Always allow this action” remembers the same ${reviewScope} in this group across restarts for ${external ? 'all requests using this credential and connector' : 'this chat and model'}. Revoke in Settings → AI Assistant → Remembered actions.`
+              : reviewKey && `Applies to the same ${reviewScope} in this group until ${reviewLifetime} or permissions change.`,
+            !durableKey && reviewKey && external && !session?.stateful &&
               'Applies to all requests using this credential and connector.',
             offerFull && (external ? sessionAccessDetail : AI_FULL_ACCESS_REVIEW_DETAIL),
           ].filter(Boolean).join('\n\n');
@@ -1052,7 +1099,23 @@ return function registerScopedAI(
             throw new Error(
               'Private-data access changed during action review.'
             );
-          recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: answer.response === 1 ? 'completed' : 'cancelled', summary: remember ? 'Always allow this action' : answer.response === 1 ? 'Action approved' : 'Action declined' });
+          if (answer.response === 1 && (remember || reusableInteraction))
+            pendingReview?.assertCurrent(reusableInteraction && !remember);
+          if (remember && durableKey && approvals && target) {
+            const requester = requesterName(reviewRequester());
+            const group = reviewLocation(target)?.group || 'Tab group';
+            const control = context.click?.control.replace(/[\p{Cc}\p{Bidi_Control}\s]+/gu, ' ').trim().slice(0, 80);
+            try {
+              approvals.remember({
+                ...approvalScope, key: durableKey,
+                title: `${origin?.replace(/^https:\/\//, '')} · ${control ? 'Click “' + control + '”' : name.replace(/_/g, ' ')}`,
+                detail: `${requester} · ${group}`,
+              });
+            } catch {
+              throw new Error('Could not save this approval. Retry or choose Allow once.');
+            }
+          }
+          recordActivity({ ...activityIdentity(), tool: name, kind: 'approval', status: answer.response === 1 ? 'completed' : 'cancelled', summary: remember ? rememberLabel : answer.response === 1 ? 'Action approved' : 'Action declined' });
           executionState().activeRun?.approvals.push({
             tool: name,
             answer: answer.response === 1 ? 'allowed' : 'declined',
@@ -1066,9 +1129,9 @@ return function registerScopedAI(
               ? 'review'
               : mode,
           });
-          if (remember && reviewKey) actionConsent.rememberReview(reviewKey, consentContext);
+          if (remember && reviewKey && !durableKey) actionConsent.rememberReview(reviewKey, consentContext);
           if (answer.response === 1 && reusableInteraction && !remember)
-            actionConsent.remember(actionClass, origin, consentContext);
+            actionConsent.remember(actionClass, site, consentContext);
           // Other non-sensitive approvals may also be remembered within the run.
           if (
             answer.response === 1 && !remember &&
@@ -1089,6 +1152,7 @@ return function registerScopedAI(
           if (answer.response === 1) allowed('approved');
           return answer;
         } finally {
+          pendingReview?.dispose();
           unsubscribe();
         }
       }
@@ -1300,11 +1364,17 @@ return function registerScopedAI(
     )
       throw new Error('Untrusted AI request.');
   };
+  const assertSelectedChat = (id?: string) => {
+    if (id !== undefined && id !== conversationStore!.current().id)
+      throw new Error('Chat changed. Return to the original conversation.');
+  };
   const composerImport = (
     event: IpcMainInvokeEvent,
-    changedMessage = 'Chat or access changed while importing. Attach the file again.'
+    changedMessage = 'Chat or access changed while importing. Attach the file again.',
+    chatId?: string
   ) => {
     trusted(event);
+    assertSelectedChat(chatId);
     const chat = currentConversation();
     const frame = event.senderFrame;
     const revision = executionState().composerRevision;
@@ -1333,6 +1403,7 @@ return function registerScopedAI(
         if (
           revoked ||
           event.sender.mainFrame !== frame ||
+          conversationStore!.current() !== chat ||
           currentConversation() !== chat ||
           executionState().composerRevision !== revision ||
           executionState().authorityRevision !== authority ||
@@ -1709,7 +1780,7 @@ return function registerScopedAI(
     externalScopePending: undefined as { groupId: string | null } | undefined,
     externalScopeError: undefined as string | undefined,
     sessionFullAccess: false,
-    externalSessionInfo: undefined as { stateful: boolean; authenticated: boolean; clientId: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
+    externalSessionInfo: undefined as { stateful: boolean; authenticated: boolean; clientId: string; approvalIdentity?: string; app: string; startedAt: number; lastUsedAt: number; tool: string; tabName?: string; client?: MCPClientContext; relayCeiling?: AIAccessMode; requestedMode?: AIAccessMode } | undefined,
     agentId: undefined as string | undefined,
     agentName: undefined as string | undefined,
   };
@@ -1912,6 +1983,8 @@ return function registerScopedAI(
           trusted(event, true);
           if (!canGrant() || state.authorityRevision !== revision) throw new Error('The connection changed. Review it again.');
         }
+        if (!request.enabled && info?.approvalIdentity)
+          approvals?.invalidate({connectionGrant: info.approvalIdentity});
         state.sessionFullAccess = request.enabled === true;
         state.groupContextPermission.invalidate();
         hookSessions.stop(state);
@@ -7343,6 +7416,7 @@ return function registerScopedAI(
         executionState().workingTabId = undefined;
         executionState().run = new AbortController();
         if (task.script) {
+          executionState().disclosureContext = `task:${task.id}`;
           // Deterministic replay: the script runs with no model; the
           // instructions are only the fallback when it fails.
           const controller = executionState().run!;
@@ -7503,6 +7577,7 @@ return function registerScopedAI(
     storageRecoveryBusy = true;
     try {
       const status = await retryLocalStorage();
+      if (status.available) refreshGroupLockSupport().catch(() => {});
       trusted(event, true);
       if (!status.available)
         throw new Error(
@@ -7849,7 +7924,9 @@ return function registerScopedAI(
   const chatSnapshot = () => {
     const snapshot = conversationStore!.snapshot();
     const state = controllers.state(`chat:${snapshot.selectedId}`);
-    return {...snapshot, busy:!!state?.run, feedbackId:state?.pendingFeedback?.id,
+    return {...snapshot,
+      groupId: state ? state.groupId : conversationStore!.current().groupId ?? null,
+      busy:!!state?.run, feedbackId:state?.pendingFeedback?.id,
       streamingText:state?.streamingText || '', queue:state?.composerQueue?.snapshot() || {messages:[],paused:false},
       conversations:snapshot.conversations.map(chat => ({...chat,running:!!controllers.state(`chat:${chat.id}`)?.run}))};
   };
@@ -7924,12 +8001,11 @@ return function registerScopedAI(
       )
         throw new Error('Draft is too long.');
       if (request.action === 'draft') {
-        const chat = store.find(request.id);
-        if (!chat) throw new Error('Chat is no longer available.');
-        chat.draft = request.draft;
+        store.updateDraft(request.id, request.draft, request.expectedDraft);
         store.save();
         return chatSnapshot();
       }
+      if ('fromId' in request) assertSelectedChat(request.fromId);
       if (request.action === 'workspace') {
         const state = executionState();
         if (request.id !== store.current().id || request.groupId !== state.groupId ||
@@ -7939,7 +8015,7 @@ return function registerScopedAI(
         scopedAITabs(access.tabs(), state.groupId);
       }
       if ('draft' in request && request.draft !== undefined)
-        store.current().draft = request.draft;
+        store.updateDraft(store.current().id, request.draft, request.expectedDraft);
       store.current().groupId = executionState().groupId;
       store.current().checkpoint = executionState().activeCheckpoint;
       store.save();
@@ -7958,6 +8034,7 @@ return function registerScopedAI(
       if (request.action === 'delete') {
         const owner = controllers.state(`chat:${request.id}`);
         if (owner && (owner.run || owner.dialogs.busy() || owner.composerQueue?.hasPending)) throw new Error('Stop this conversation before deleting it.');
+        approvals?.invalidate({chatId: request.id});
         controllers.remove(`chat:${request.id}`);
         store.deleteWithUndo(request.id, () => {
           if (target?.checkpoint?.taskId)
@@ -7980,8 +8057,12 @@ return function registerScopedAI(
           executionState().activeCheckpoint = currentConversation().checkpoint;
           if (executionState().activeCheckpoint?.expires && executionState().activeCheckpoint!.expires <= Date.now()) executionState().activeCheckpoint = undefined;
         }
+        // Other windows share the selected chat. Deliver its transcript, draft
+        // and scope together before the scope notification refreshes group lists.
+        const next = chatSnapshot();
+        sendUI('ai-conversations-changed', next);
         scopeChanged();
-        return chatSnapshot();
+        return next;
       });
     }
   );
@@ -8030,8 +8111,9 @@ return function registerScopedAI(
     if (mode !== undefined) changeWorkspaceAccess(mode);
     return permissionStatus();
   });
-  ipcMain.handle('ai-groups', (event, next) => {
+  ipcMain.handle('ai-groups', (event, next, chatId) => {
     trusted(event);
+    assertSelectedChat(chatId);
     if (next !== undefined) {
       if (
         executionState().run ||
@@ -8045,16 +8127,19 @@ return function registerScopedAI(
       composerPreferences.save({ groupId: next });
       setScope(next);
     }
-    try { scopedAITabs(access.tabs(), executionState().groupId); } catch {
-      if (!executionState().groupId || !parseCollectionReference(executionState().groupId!)) {
-        executionState().groupId = null;
-        scopeChanged();
-      }
-    }
-    return { groupId: executionState().groupId, groups: aiScopeGroups(access.tabs(), executionState().groupId) };
+    // Reading the picker must never broaden a missing group's scope.
+    const tabs = access.tabs();
+    const selected = executionState().groupId;
+    const groups = aiScopeGroups(tabs, selected);
+    const collection = selected && parseCollectionReference(selected);
+    const unavailable = selected !== null && (collection
+      ? !tabs.some(tab => !tab.archived && tab.folderId === collection.collection &&
+          (tab.spaceId || 'default') === collection.space)
+      : !groups.some(group => group.id === selected));
+    return { groupId: selected, groups, unavailable };
   });
-  ipcMain.handle('ai-composer-pick', async (event) => {
-    const request = composerImport(event);
+  ipcMain.handle('ai-composer-pick', async (event, chatId?: string) => {
+    const request = composerImport(event, undefined, chatId);
     const attachments: AIComposerAttachment[] = [];
     try {
       const selection = await dialog.showOpenDialog(host, {
@@ -8115,8 +8200,8 @@ return function registerScopedAI(
       request.dispose();
     }
   });
-  ipcMain.handle('ai-composer-add', async (event, name, bytes) => {
-    const request = composerImport(event);
+  ipcMain.handle('ai-composer-add', async (event, name, bytes, chatId?: string) => {
+    const request = composerImport(event, undefined, chatId);
     let file: AIComposerAttachment | undefined;
     try {
       file = await composerAttachments.add(name, bytes, request.assert);
@@ -8147,7 +8232,7 @@ return function registerScopedAI(
       if (!host.isDestroyed()) sendUI('ai-activity-log-cleared', through);
       return through;
     }
-    return activityLog.read();
+    return activityLog.read(retentionCutoff(getBrowserPreferences().auditRetentionDays));
   });
   const lookupHook = (tab:IApp,target:import('../browser/aiContext').HookTarget) => {
     if(isGroupLocked(tab)) return;
@@ -8238,8 +8323,9 @@ return function registerScopedAI(
       request.dispose();
     }
   });
-  ipcMain.handle('ai-composer-clear', (event) => {
+  ipcMain.handle('ai-composer-clear', (event, chatId?: string) => {
     trusted(event);
+    assertSelectedChat(chatId);
     if (executionState().run || executionState().externalRun)
       throw new Error('Stop AI before clearing attachments.');
     executionState().composerRevision += 1;
@@ -8467,8 +8553,9 @@ return function registerScopedAI(
   );
   initializeChatQueue = state => { state.composerQueue = makeComposerQueue(); };
   withSelectedChat(() => {});
-  ipcMain.handle('ai-queue', (event, request: AIQueueRequest) => {
+  ipcMain.handle('ai-queue', (event, request: AIQueueRequest, chatId?: string) => {
     trusted(event);
+    assertSelectedChat(chatId);
     if (request?.action === 'resume') {
       if (humanControl || executionState().activeCheckpoint)
         throw new Error(
@@ -8479,12 +8566,14 @@ return function registerScopedAI(
       executionState().composerQueue!.remove(request.id);
     } else if (request?.action !== 'list')
       throw new Error('Invalid queue request.');
-    return executionState().composerQueue!.snapshot();
+    return { ...executionState().composerQueue!.snapshot(), conversationId: executionState().conversationId };
   });
   ipcMain.handle('ai-run', (event, input: string | AIComposerTask) => {
     trusted(event);
     if (typeof input !== 'string' && input?.conversationId && input.conversationId !== currentConversation().id)
       throw new Error('Chat changed before sending. Return to the original conversation.');
+    if (typeof input !== 'string' && input?.groupId !== undefined && input.groupId !== executionState().groupId)
+      throw new Error('Group changed before sending. Check the selected group and try again.');
     if (!executionState().run && !executionState().externalRun && !executionState().composerQueue!.hasPending)
       return startComposerTask(input);
     const responseReaction = typeof input !== 'string' && input.responseReaction
@@ -8571,8 +8660,9 @@ return function registerScopedAI(
       emit({ type: 'error', text: (error as Error).message });
     }
   };
-  ipcMain.handle('ai-resume', (event) => {
+  ipcMain.handle('ai-resume', (event, chatId?: string) => {
     trusted(event);
+    assertSelectedChat(chatId);
     // Continuing a saved chat must not release an independent external pause.
     const returningControl = handoffRevisions.get(executionState()) === controlRevision || executionState().pauseRequested;
     const result = resumeSavedTask();
@@ -8669,7 +8759,7 @@ return function registerScopedAI(
     filename: path.join(dataRoot, 'mcp-settings.json'),
     defaultEnabled: !privateMode,
     sessionClosed: id => {
-      // Where a review is required, a closed connection keeps nothing it was allowed.
+      // Disconnect ends session rights. Explicit site approvals belong to the credential.
       const app = controllers.state(id)?.externalSessionInfo?.app;
       if (app && aiGroupContextPolicy(settings.groupContextPolicy) !== 'always-allow') externalScopes.forget(app);
       controllers.remove(id); notifyExternalSessions();
@@ -8696,6 +8786,7 @@ return function registerScopedAI(
       stopOwnedWork(false).catch(() => {});
     },
     clientPermissionsChanged: (clientId) => {
+      approvals?.invalidate({clientId});
       for (const state of controllers.values()) {
         if (state.externalSessionInfo?.client?.id === clientId) {
           state.sessionFullAccess = false;
@@ -8759,7 +8850,7 @@ return function registerScopedAI(
       const clientId = context?.clientIdentity || identity;
       if (state.externalSessionInfo?.clientId !== clientId) state.actionConsent.clear();
       if (!context?.sessionId || state.externalSessionInfo?.clientId !== clientId) state.sessionFullAccess = false;
-      state.externalSessionInfo = { stateful: !!context?.sessionId, authenticated: !!context?.clientIdentity, clientId, app,
+      state.externalSessionInfo = { stateful: !!context?.sessionId, authenticated: !!context?.clientIdentity, clientId, approvalIdentity: context?.approvalIdentity, app,
         startedAt: state.externalSessionInfo?.startedAt ?? now, lastUsedAt: now, tool: name, client: context?.client, relayCeiling: context?.connector?.ceiling, requestedMode: accessMode };
       if (isDeviceTool(name)) {
         notifyExternalSessions();
@@ -9027,6 +9118,26 @@ return function registerScopedAI(
         binding.assert();
         return { ...mcp.status(), paused: humanControl || controllers.hasStopped() };
       }
+      if (action === 'remembered-actions') {
+        binding.assert();
+        if (!approvals) return [];
+        if (patch !== undefined) {
+          if (typeof patch !== 'string' || !patch) throw new Error('Choose a remembered action.');
+          const removed = approvals.revoke(patch);
+          // A broader temporary site decision must not silently re-authorize
+          // the action the person just removed on another live connection.
+          for (const state of [primaryExecutionState, ...controllers.values()]) {
+            if (!removed || !removed.review) {
+              state.actionConsent.clear();
+              continue;
+            }
+            if (removed.chatId ? state.conversationId === removed.chatId :
+                removed.owner && state.externalSessionInfo?.approvalIdentity === removed.owner)
+              state.actionConsent.forgetReview(removed.review, removed.permission, removed.site);
+          }
+        }
+        return approvals.list();
+      }
       if (action === 'connection') return mcp.connection();
       if (action === 'clients') return mcp.clients();
       if (action === 'client-ceiling') {
@@ -9035,6 +9146,7 @@ return function registerScopedAI(
       }
       if (action === 'client-revoke') {
         mcp.revokeClient(String(patch?.id));
+        approvals?.invalidate({clientId: String(patch?.id)});
         return mcp.clients();
       }
       if (action === 'export-audit') {
@@ -9088,6 +9200,7 @@ return function registerScopedAI(
           (patch.port === undefined || patch.port === before.port);
         const enable = patch?.enabled === true && !advertisingOnly;
         const status = await mcp.update(patch, binding.assert);
+        if (!status.enabled || patch.rotate) approvals?.invalidate('external');
         binding.assert();
         if (enable && status.running) setHumanControl(false);
         notifyMCP(status);
@@ -9134,6 +9247,7 @@ return function registerScopedAI(
     executionState().externalAccessReview.cancel();
     executionState().externalRun?.abort();
     executionState().dialogs.stop().catch(() => {});
+    stopApprovalRevocation?.();
     stopRelayAccountChanges?.();
     relay?.dispose().catch(() => {});
     powerMonitor?.removeListener('resume', resumeRelay);

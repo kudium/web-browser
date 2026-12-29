@@ -13,6 +13,10 @@ export interface OrdinaryNotesStorage {
   get?(id: string): VaultItem | undefined;
   upsert?(note: VaultItem): void;
   remove?(id: string): void;
+  /** Notes not opened or changed since `cutoff`. */
+  unusedSince?(cutoff: number): string[];
+  /** Record that a note was opened. */
+  touch?(id: string): void;
 }
 interface Entry {
   summary: VaultSummary;
@@ -165,6 +169,25 @@ export function ordinaryNotesStorage(file: string): OrdinaryNotesStorage {
     summaries: () => readIndex().map((entry) => ({ ...entry.summary })),
     get,
     load: () => readIndex().map((entry) => get(entry.summary.id)!),
+    // Every change writes a new file, so a file's time is the note's last use.
+    unusedSince: (cutoff) =>
+      readIndex()
+        .filter((entry) => {
+          try {
+            return (
+              fs.statSync(path.join(directory, entry.file)).mtimeMs < cutoff
+            );
+          } catch {
+            return false;
+          }
+        })
+        .map((entry) => entry.summary.id),
+    touch: (id) => {
+      const entry = readIndex().find((item) => item.summary.id === id);
+      if (!entry) return;
+      const now = new Date();
+      fs.utimesSync(path.join(directory, entry.file), now, now);
+    },
     save: (notes) => commit(notes, false),
     upsert: (note) => commit([note], true),
     remove: (id) => {

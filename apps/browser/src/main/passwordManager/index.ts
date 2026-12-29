@@ -10,7 +10,8 @@ import { aiGroups } from '../../browser/aiGroups';
 import { personalDataScope } from '../../utils/groups';
 import { getReferenceTabs } from '../tabReferences';
 import { validAutofillPopupPlacement } from '../../browser/autofillPopupPlacement';
-import { setActiveNote } from '../activeNote';
+import { activeNoteFor, setActiveNote } from '../activeNote';
+import { retentionCutoff } from '../../browser/systemSpaceRetention';
 import { showAppToast } from '../appToast';
 import { listSuggestions, runSuggestion } from '../hookSuggestions';
 import { listTodos, addTodo, changeTodo, deleteCompletedTodos } from '../todos';
@@ -1518,9 +1519,45 @@ export function registerPasswordManager(
         if (note) return vault.noteSummaries();
         break;
       }
+      case 'notePrune': {
+        const days = request.previewDays ?? getBrowserPreferences().noteRetentionDays;
+        const cutoff = retentionCutoff(days);
+        if (
+          !Array.isArray(request.keep) ||
+          request.keep.length > 10000 ||
+          request.keep.some((id) => typeof id !== 'string')
+        )
+          throw new Error('Invalid notes to keep.');
+        if (cutoff === undefined) return 0;
+        const keep = new Set(request.keep);
+        // A note left open in any window is in use.
+        for (const window of BrowserWindow.getAllWindows()) {
+          const open = activeNoteFor(window.webContents);
+          if (open) keep.add(open.id);
+        }
+        const unused = vault.unusedNotes(
+          cutoff,
+          keep,
+          autofillScopeAvailable,
+        );
+        if (request.previewDays !== undefined) return unused.length;
+        let removed = 0;
+        for (const note of unused) {
+          try {
+            vault.delete(note.id, note.scope);
+            removed += 1;
+          } catch {
+            /* A group being removed handles its own notes. */
+          }
+        }
+        return removed;
+      }
       case 'edit': {
-        if (vault.isOrdinaryNote(request.id))
-          return vault.edit(request.id, request.scope);
+        if (vault.isOrdinaryNote(request.id)) {
+          const note = vault.edit(request.id, request.scope);
+          vault.touchNote(request.id);
+          return note;
+        }
         if (vault.noteSummaries().some((item) => item.id === request.id)) {
           await authenticate();
           return vault.edit(request.id, request.scope);

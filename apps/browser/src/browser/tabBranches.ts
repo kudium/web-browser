@@ -55,6 +55,10 @@ export function setTabParent(tabs: IApp[], sourceId: string, parentId: string | 
   }
   return tabs.map(tab => tab.id === sourceId ? { ...tab, parentTabId: parentId } : tab);
 }
+/** Reordering a tab already on the main list is not a request to keep it there. */
+export function dropTabParent(tabs: IApp[], source: IApp, parentId: string | null): IApp[] {
+  return parentId === null && !nestedTabParent(tabs, source) ? tabs : setTabParent(tabs, source.id, parentId);
+}
 /** Folder presentation stays one level deep without rewriting Chromium openers. */
 export function folderTabBranches(tabs: IApp[], enabled = true): TabBranch[] {
   if (!enabled) return tabs.map(tab => ({ tab, children: [] }));
@@ -113,8 +117,9 @@ export function closeTabInTree(tabs: IApp[], tab: IApp, parent: IApp | undefined
 }
 
 
-/** Nest related roots in a single workspace edit. Never rewrite a live opener. */
-export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<string>): IApp[] {
+/** Nest related roots in a single workspace edit. Never rewrite a live opener.
+ * Auto tidy passes the tabs it may move, and which are new: older tabs lead. */
+export function tidyGroupTabs(tabs: IApp[], group: IApp, movable?: ReadonlySet<string>, fresh?: ReadonlySet<string>): IApp[] {
   const members = groupTabs(tabs, group);
   const roots = tabBranches(members);
   const memberIds = new Set(members.map(tab => tab.id));
@@ -123,7 +128,7 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<str
   for (const branch of roots) {
     const { tab } = branch;
     // A manual move to the main list is an explicit opt-out from automatic nesting.
-    if (added && tab.parentTabId === null && !branch.children.length && !tab.tabPinned && !isGroupHomeTab(tab)) continue;
+    if (movable && tab.parentTabId === null && !branch.children.length && !tab.tabPinned && !isGroupHomeTab(tab)) continue;
     // Leave malformed cycles alone.
     if (memberIds.has(tabParentId(tab) || '')) continue;
     let url: URL;
@@ -148,10 +153,11 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, added?: ReadonlySet<str
     if (related.length < 2) continue;
     const parent = related.find(branch => protectedRoot(branch.tab)) ||
       related.find(branch => branch.children.length) ||
-      related.find(branch => !added?.has(branch.tab.id)) || related[0];
+      related.find(branch => !fresh?.has(branch.tab.id)) || related[0];
     for (const branch of related) {
-      if (added && !added.has(branch.tab.id)) continue;
-      if (branch !== parent && !protectedRoot(branch.tab) && !branch.children.length)
+      if (movable && !movable.has(branch.tab.id)) continue;
+      // A branch moves whole: its own nested tabs keep their parent.
+      if (branch !== parent && !protectedRoot(branch.tab))
         parents.set(branch.tab.id, parent.tab.id);
     }
   }

@@ -166,3 +166,28 @@ it('nests a newly added sibling subdomain on group exit without rewriting other 
   flush();
   expect(AppManager.set).toHaveBeenCalledWith([...existing,{...pages[2],parentTabId:'docs'}]);
 });
+
+it('regroups tabs left loose by a closed parent, but not ones moved to the main list', () => {
+  const nested = [tab('root'), { ...tab('a1'), parentTabId: 'root' }, { ...tab('a2'), parentTabId: 'root' }, { ...tab('kept'), parentTabId: 'root' }];
+  const { rerender } = mount();
+  rerender({ tabs: nested, group: 'a' });
+  rerender({ tabs: nested, group: 'b' });
+  flush();
+  expect(AppManager.set).not.toHaveBeenCalled();
+  const loose = [nested[1], nested[2], { ...nested[3], parentTabId: null }];
+  jest.mocked(AppManager.getAll).mockReturnValue(loose);
+  rerender({ tabs: loose, group: 'a' });
+  rerender({ tabs: loose, group: 'b' });
+  flush();
+  expect(AppManager.set).toHaveBeenCalledWith([loose[0], { ...loose[1], parentTabId: 'a1' }, loose[2]]);
+});
+
+it('settles after tidying instead of saving again', () => {
+  const { rerender } = mount();
+  rerender({ tabs: added, group: 'b' });
+  flush();
+  const tidied = jest.mocked(AppManager.set).mock.calls[0][0] as IApp[];
+  rerender({ tabs: tidied, group: 'b' });
+  expect(jobs.size).toBe(0);
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+});

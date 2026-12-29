@@ -1325,6 +1325,45 @@ export class PasswordVault {
     }
   }
 
+  /** Opening a note counts as using it. Never blocks reading the note. */
+  touchNote(id: string) {
+    try {
+      this.ordinaryNotes?.touch?.(id);
+    } catch {
+      /* It keeps its last recorded use. */
+    }
+  }
+
+  /**
+   * Unlocked notes not used since `cutoff`, leaving out unread notes, any with
+   * a to-do (done or not) and those in `keep` or a group the caller excludes.
+   */
+  unusedNotes(
+    cutoff: number,
+    keep: ReadonlySet<string>,
+    available: (scope: string) => boolean = () => true,
+  ) {
+    const unused = new Set(this.ordinaryNotes?.unusedSince?.(cutoff) || []);
+    return this.publicNoteSummaries(undefined, true).filter((summary) => {
+      if (
+        !unused.has(summary.id) ||
+        keep.has(summary.id) ||
+        summary.asRead === false ||
+        summary.noteType === 'todo' ||
+        (summary.scope && !available(summary.scope))
+      )
+        return false;
+      try {
+        const note = this.ordinaryNotes?.get?.(summary.id);
+        return (
+          !!note && !note.todo && !/^\s*[-+*]\s+\[[ xX]\]/m.test(note.notes || '')
+        );
+      } catch {
+        return false;
+      }
+    });
+  }
+
   delete(id: string, scope?: string) {
     if (this.isOrdinaryNote(id) && this.ordinaryNotes) {
       const note = this.publicNoteSummaries(undefined, true).find(

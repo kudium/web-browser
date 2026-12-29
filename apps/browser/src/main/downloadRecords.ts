@@ -112,6 +112,8 @@ export function parseDownloadRecords(value: unknown) {
       totalBytes: Math.max(0, item.totalBytes),
       state: item.state === 'progressing' ? 'interrupted' : item.state,
       paused: false,
+      // Older history predates badges that survive a restart.
+      ...(item.state === 'completed' && { viewed: item.viewed !== false }),
       ...(retrySource && { retrySource }),
     });
   });

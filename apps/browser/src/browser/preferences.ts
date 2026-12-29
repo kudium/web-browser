@@ -29,8 +29,12 @@ export interface BrowserPreferences {
   shareUsageDiagnostics: boolean;
   usageDiagnosticsConsentVersion: number;
   writeBrowserInstructions: boolean;
-  /** Days of AI run audit log (JSON lines) to keep before pruning. */
+  /** Days of AI activity and AI run audit log to keep; 0 keeps everything. */
   auditRetentionDays: number;
+  /** Days of Activity panel entries to keep; 0 keeps everything. */
+  activityRetentionDays: number;
+  /** Days a note without to-dos may go unopened before it is deleted; 0 never. */
+  noteRetentionDays: number;
   tabDisplayMode: 'horizontal' | 'horizontal-only' | 'hover' | 'click';
   tabOverflowMode: 'dropdown' | 'scroll';
   horizontalTabPreviews: boolean;
@@ -105,6 +109,8 @@ export const defaultPreferences: BrowserPreferences = {
   usageDiagnosticsConsentVersion: 0,
   writeBrowserInstructions: true,
   auditRetentionDays: 90,
+  activityRetentionDays: 30,
+  noteRetentionDays: 0,
   tabDisplayMode: 'horizontal',
   tabOverflowMode: 'scroll',
   horizontalTabPreviews: false,
@@ -196,15 +202,58 @@ export const preferenceControls: PreferenceControl[] = [
   {
     key: 'systemSpaceRetentionDays',
     section: 'privacy',
-    title: 'Keep system space records',
+    title: 'Clear old history, downloads and archive',
     description:
-      'Automatically remove older Downloads, History, and Archive entries. Your files, active downloads, protected groups, and website logins are kept. AI downloads expire separately under Storage.',
+      'Your files, active downloads, protected groups and website logins are kept. AI downloads expire separately under Storage.',
     kind: 'select',
     options: [
-      { label: '14 days', value: 14 },
-      { label: '30 days', value: 30 },
-      { label: '90 days', value: 90 },
-      { label: 'Keep forever', value: 0 },
+      { label: 'After 14 days', value: 14 },
+      { label: 'After 30 days', value: 30 },
+      { label: 'After 90 days', value: 90 },
+      { label: 'Never', value: 0 },
+    ],
+  },
+  {
+    key: 'activityRetentionDays',
+    section: 'privacy',
+    title: 'Clear old activity',
+    description:
+      'Removes older updates from the Activity panel, read or unread. The pages and notes they link to are kept.',
+    kind: 'select',
+    options: [
+      { label: 'After 7 days', value: 7 },
+      { label: 'After 30 days', value: 30 },
+      { label: 'After 90 days', value: 90 },
+      { label: 'Never', value: 0 },
+    ],
+  },
+  {
+    key: 'auditRetentionDays',
+    section: 'privacy',
+    title: 'Clear old AI logs',
+    description:
+      'Removes older AI activity and the AI run log you can export from External AI. Your chats are kept.',
+    kind: 'select',
+    options: [
+      { label: 'After 7 days', value: 7 },
+      { label: 'After 30 days', value: 30 },
+      { label: 'After 90 days', value: 90 },
+      { label: 'After 1 year', value: 365 },
+      { label: 'Never', value: 0 },
+    ],
+  },
+  {
+    key: 'noteRetentionDays',
+    section: 'privacy',
+    title: 'Clear old notes',
+    description:
+      'Permanently deletes notes you have not opened or changed for this long. Notes with to-dos and notes that are pinned, unread or locked are kept.',
+    kind: 'select',
+    options: [
+      { label: 'After 90 days', value: 90 },
+      { label: 'After 6 months', value: 180 },
+      { label: 'After 1 year', value: 365 },
+      { label: 'Never', value: 0 },
     ],
   },
 
@@ -396,16 +445,6 @@ export const preferenceControls: PreferenceControl[] = [
     title: 'Low battery alerts',
     description: 'Show a browser toast at 20% battery or below while unplugged. Hook-created toasts remain available.',
     kind: 'toggle',
-  },
-  {
-    key: 'auditRetentionDays',
-    section: 'ai',
-    title: 'Keep the AI run audit log for',
-    description:
-      'Enter 1–3650 days. Each act or run_script run is logged (agent, group, steps, approvals, outcome) and can be exported as JSON lines from External AI.',
-    kind: 'number',
-    min: 1,
-    max: 3650,
   },
   {
     key: 'discardAfterMinutes',

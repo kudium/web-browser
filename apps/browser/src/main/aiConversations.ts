@@ -189,6 +189,15 @@ export class AIConversationStore {
     return this.chats.find((chat) => chat.id === id);
   }
 
+  updateDraft(id: string, draft: string, expected?: string) {
+    const chat = this.find(id);
+    if (!chat) throw new Error('Chat is no longer available.');
+    if (chat.draft === draft) return;
+    if (expected !== undefined && chat.draft !== expected)
+      throw new Error('This draft changed in another window. Copy your edits before reopening the chat.');
+    chat.draft = draft;
+  }
+
   save() {
     const chat = this.current();
     chat.updatedAt = Date.now();

@@ -78,5 +78,9 @@ for(const theme of ['light','dark'])for(const width of [240,368,640]){
  await run("document.querySelector('.activity-copy').focus()");await shot('focused');
  await run("document.querySelector('.activity-summary').click()");await shot('collapsed-again');
  await run("document.querySelector('.activity-read-all').click()");await shot('all-read');assert(await run("document.querySelector('.activity-read-all').disabled"),'read-all disabled');
+ mode='normal';entries=Array.from({length:130},(_,i)=>({id:`many-${i}`,title:`Activity ${i+1}`,message:'No change was detected.',source:'hook',asRead:true,createdAt:Date.now()-i*60000}));await load();
+ const rows=()=>run("document.querySelectorAll('.activity-item').length");assert.equal(await rows(),100,'long lists start short');
+ await run("document.querySelector('.activity-show-more').scrollIntoView({block:'end'});document.querySelector('.activity-show-more').focus({focusVisible:true})");await shot('show-more');
+ await run("document.querySelector('.activity-show-more').click()");await pause(60);assert.equal(await rows(),130,'Show more draws the rest');assert(await run("!document.querySelector('.activity-show-more')"),'button leaves when everything is shown');
  mode='empty';await load();await shot('empty');mode='error';await load();await shot('error');win.destroy();
-}console.log('48 Activity Electron captures passed at 240, 368 and 640px in light/dark.');app.quit();}catch(e){console.error(e);app.exit(1);}});
+}console.log('54 Activity Electron captures passed at 240, 368 and 640px in light/dark.');app.quit();}catch(e){console.error(e);app.exit(1);}});

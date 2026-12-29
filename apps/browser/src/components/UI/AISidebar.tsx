@@ -9,7 +9,7 @@ import type { SidebarPageDocks } from '../../utils/hooks/useSidebarPageDocks';
 import type { SidebarPageWidths } from '../../utils/hooks/useSidebarPageWidths';
 import { SidebarPageColumns } from './SidebarPageColumns';
 import type { BuiltinSidebarPage, SidebarPage } from '../../utils/hooks/useSidebarPages';
-import { createElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Settings2,
@@ -83,7 +83,8 @@ import {
 import { GroupPicker } from './GroupPicker';
 import { AIContextPicker } from './AIContextPicker';
 import { GroupIcon } from './GroupIcon';
-import { AppManager } from '../../utils/AppManager';
+import { tabSnapshot } from '../../utils/tabSnapshot';
+import type { IApp } from '../../types';
 import {
   AI_CONTEXT_MIME,
   AI_CONTEXT_LIMIT,
@@ -161,6 +162,8 @@ export function AISidebar({
   onPageResizingChange,
   onPanelDraggingChange,
   deviceRequest,
+  externalAutofillRequest = 0,
+  externalRecentTabsRequest = 0,
   recentTabsSource,
 }: {
   sidebarPanels?: SidebarPanelState;
@@ -189,6 +192,8 @@ export function AISidebar({
   onPageResizingChange?: (resizing: boolean) => void;
   onPanelDraggingChange?: (dragging: boolean) => void;
   deviceRequest?: number;
+  externalAutofillRequest?: number;
+  externalRecentTabsRequest?: number;
   recentTabsSource?: RecentTabsSource;
   visible?: boolean;
   promptRequest?: { text: string; token: number; append?: boolean };
@@ -242,6 +247,9 @@ export function AISidebar({
   });
   const [storedGroups, setGroups] = useState<AIGroup[]>([]);
   const [groupId, setGroupId] = useState<string | null>(null);
+  const scopeRevision = useRef(0);
+  const [missingGroup, setMissingGroup] = useState<string | null>(null);
+  const scopeUnavailable = groupId !== null && missingGroup === groupId;
   const [scopeReady, setScopeReady] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -266,6 +274,7 @@ export function AISidebar({
     onSidebarClose ? onSidebarClose('panels') : setPane('assistant'));
   const [activityLogOpen, setActivityLogOpen] = useState(false);
   const pageOpen = (page: SidebarPage) => openedPages ? openedPages.includes(page) : pane === page;
+  const chatShown = visible && pageOpen('assistant');
 
   const [showStats] = useAIPagePreference('showStats', true);
   const [notesScopeRequest, setNotesScopeRequest] = useState<
@@ -350,7 +359,7 @@ export function AISidebar({
   const [sentFiles, setSentFiles] = useState<AIComposerAttachment[]>([]);
   const [contexts, setContexts] = useState<AIContextAttachment[]>([]);
   const groupAccess = useGroupAccess();
-  const allContextTabs = AppManager.getAll();
+  const allContextTabs = tabSnapshot() as IApp[];
   const contextTabs = allContextTabs.filter(
     (tab) => !lockedGroup(tab, groupAccess)
   );
@@ -369,6 +378,10 @@ export function AISidebar({
   const attachmentRef = useRef<AIComposerAttachment[]>([]);
   attachmentRef.current = attachments;
   const selectedChatId = useRef<string | undefined>(undefined);
+  // A round trip away from and back to the same chat also invalidates old work.
+  const chatRevision = useRef(0);
+  const savedDraft = useRef('');
+  const [conflictingDraft, setConflictingDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [externalBusy, setExternalBusy] = useState(false);
   const [chatReady, setChatReady] = useState(false);
@@ -390,6 +403,7 @@ export function AISidebar({
       string,
       {
         prompt: string;
+        saved: string;
         attachments: AIComposerAttachment[];
         contexts: AIContextAttachment[];
         sentFiles: AIComposerAttachment[];
@@ -415,7 +429,10 @@ export function AISidebar({
     );
   }, []);
   useEffect(() => {
-    window.electron.ai.savedAttachments?.().then(setSentFiles).catch(showError);
+    const revision = chatRevision.current;
+    window.electron.ai.savedAttachments?.().then(files => {
+      if (revision === chatRevision.current) setSentFiles(files);
+    }).catch(showError);
   }, [showError]);
   const connect = useCallback(
     () =>
@@ -435,10 +452,12 @@ export function AISidebar({
     let mounted = true;
     const refresh = () => {
       if (!window.electron.ai.groups) return;
+      const revision = ++scopeRevision.current;
       window.electron.ai
         .groups()
         .then((value) => {
-          if (mounted) {
+          if (mounted && revision === scopeRevision.current) {
+            setMissingGroup(value.unavailable ? value.groupId : null);
             setGroups(value.groups);
             setGroupId(value.groupId);
             setScopeReady(true);
@@ -519,15 +538,20 @@ export function AISidebar({
   const boundProject = chatState?.engineProject;
   // The group is known even while Developer loads the folder metadata.
   // Main validates the actual folder and binding for every submission.
+  const [workspaceFailure, setWorkspaceFailure] = useState<{key: string; message: string}>();
+  const workspaceKey = JSON.stringify([chatState?.selectedId, groupId]);
   const chatScope = boundProject?.groupId ?? chatState?.workspaceScope;
   const switchWorkspace = engine !== 'direct' && !!chatScope &&
     chatScope !== (groupId ?? browserWorkspaceId);
+  const failedWorkspace = switchWorkspace && workspaceFailure?.key === workspaceKey;
   const folderMismatch = !engineProject.loading && !engineProject.error &&
     engineWorkspaceMismatch(boundProject, groupId, engineProject.project);
-  const engineProjectBlocked = engine !== 'direct' &&
-    (switchWorkspace || folderMismatch || engineProject.project?.available === false);
-  const workspaceReason = switchWorkspace
-    ? 'Opening workspace…'
+  const engineProjectBlocked = scopeUnavailable || (engine !== 'direct' &&
+    (switchWorkspace || folderMismatch || engineProject.project?.available === false));
+  const workspaceReason = scopeUnavailable
+    ? 'Group unavailable. Choose a group.'
+    : switchWorkspace
+    ? failedWorkspace ? 'Retry opening the workspace.' : 'Opening workspace…'
     : 'Restore the linked folder to continue this chat.';
   let projectQuery = slash?.[1];
   try {
@@ -681,15 +705,20 @@ export function AISidebar({
   const engineGroupOpenChange=useCallback((open:boolean)=>{setEngineGroupPickerOpen(open);if(!open)pendingProjectLink.current=false;},[]);
   const changeScope = useCallback(
     async (next: string) => {
+      const revision = chatRevision.current;
       try {
-        const value = await window.electron.ai.groups(
-          next === 'all' ? null : next
-        );
+        const target = next === 'all' ? null : next;
+        const id = selectedChatId.current;
+        const value = id
+          ? await window.electron.ai.groups(target, id)
+          : await window.electron.ai.groups(target);
+        if (revision !== chatRevision.current) return;
+        setMissingGroup(value.unavailable ? value.groupId : null);
         setGroupId(value.groupId);
         setGroups(value.groups);
         return value;
       } catch (reason) {
-        showError(reason as Error);
+        if (revision === chatRevision.current) showError(reason as Error);
       }
     },
     [showError]
@@ -697,6 +726,7 @@ export function AISidebar({
   const changeEngineScope=async(next:string)=>{
     const link=pendingProjectLink.current;pendingProjectLink.current=false;
     const value=await changeScope(next);
+    if (value) setWorkspaceFailure(undefined);
     if(!link || !value || value.groupId===null)return;
     const source=value.groups.find(group=>group.id===value.groupId)?.tabs[0]?.id;
     if(!source)return;
@@ -831,16 +861,21 @@ export function AISidebar({
   const changeQueue = async (
     request: Parameters<typeof window.electron.ai.queue>[0]
   ) => {
+    const revision = chatRevision.current;
     try {
-      setQueue(await window.electron.ai.queue(request));
+      const next = await window.electron.ai.queue(request, activeChatId);
+      if (revision === chatRevision.current && (!next.conversationId || next.conversationId === activeChatId))
+        setQueue(next);
     } catch (reason) {
-      showError(reason as Error);
+      if (revision === chatRevision.current) showError(reason as Error);
     }
   };
   const refreshChats = () => {
     window.electron.ai
       .conversations?.({ action: 'list' })
-      .then(setChatState)
+      .then(next => {
+        if (next.selectedId === selectedChatId.current) setChatState(next);
+      })
       .catch(showError);
   };
   useEffect(() => {
@@ -856,70 +891,142 @@ export function AISidebar({
     }, Math.max(0, deletion.expiresAt - Date.now()));
     return () => clearTimeout(timer);
   }, [chatState?.undoDeletion]);
+  const rememberDraft = () => {
+    if (!chatState || chatState.selectedId !== selectedChatId.current) return;
+    chatDrafts.current[chatState.selectedId] = {
+      prompt,
+      saved: savedDraft.current,
+      attachments,
+      contexts,
+      sentFiles,
+    };
+  };
+  const restoreChat = (next: AIConversationsState) => {
+    chatRevision.current++;
+    setAttaching(false);
+    submitting.current = false;
+    if (next.groupId !== undefined) {
+      scopeRevision.current++;
+      setGroupId(next.groupId);
+    }
+    setWorkspaceFailure(undefined);
+    selectedChatId.current = next.selectedId;
+    setChatState(next);
+    setBusy(!!next.busy);
+    setFeedbackId(next.feedbackId);
+    setStreamingText(visibleAIStreamText(next.streamingText || ''));
+    setQueue(next.queue || {messages:[],paused:false});
+    followLog.current = true;
+    setEvents(next.history);
+    const cached = chatDrafts.current[next.selectedId];
+    // A cached copy is useful only for edits that haven't reached the store.
+    // A clean cache must never supersede a newer draft from another window.
+    const edited = cached && cached.prompt !== cached.saved && cached.prompt !== next.draft;
+    const conflict = edited && cached.saved !== next.draft;
+    savedDraft.current = conflict ? cached.saved : next.draft;
+    setConflictingDraft(conflict ? next.draft : undefined);
+    setPrompt(edited ? cached.prompt : next.draft);
+    setAttachments(cached?.attachments || []);
+    setContexts(cached?.contexts || []);
+    setSentFiles(cached?.sentFiles || []);
+    setResumable(
+      next.conversations.find((chat) => chat.id === next.selectedId)
+        ?.paused || false
+    );
+    setError('');
+    setNotice('');
+  };
+  const receiveChat = useEffectEvent((next: AIConversationsState) => {
+    if (next.selectedId === selectedChatId.current) {
+      if (conflictingDraft === undefined && promptValue.current === savedDraft.current) {
+        savedDraft.current = next.draft;
+        setPrompt(next.draft);
+      }
+      setChatState(next);
+      return;
+    }
+    rememberDraft();
+    restoreChat(next);
+  });
+  const checkDraftConflict = useCallback(async (reason: Error) => {
+    if (!reason.message.includes('draft changed in another window')) return false;
+    const revision = chatRevision.current;
+    const current = await window.electron.ai.conversations({ action: 'list' }).catch(() => undefined);
+    if (revision !== chatRevision.current) return true;
+    if (!current || current.selectedId !== selectedChatId.current) return false;
+    setConflictingDraft(current.draft);
+    return true;
+  }, []);
+  const updateChatMetadata = async (request: AIConversationRequest) => {
+    const revision = chatRevision.current;
+    try {
+      const next = await window.electron.ai.conversations(request);
+      if (revision === chatRevision.current && next.selectedId === selectedChatId.current)
+        setChatState(next);
+    } catch (reason) {
+      if (revision === chatRevision.current) showError(reason as Error);
+    }
+  };
   const changeChat = async (request: AIConversationRequest) => {
     if (changingChat || !chatState) return;
     if (request.action === 'select' && request.id === chatState.selectedId)
       return;
     if (request.action === 'rename' || request.action === 'reorder') {
-      try {
-        setChatState(await window.electron.ai.conversations(request));
-      } catch (reason) {
-        showError(reason as Error);
-      }
-      return;
+      return updateChatMetadata(request);
     }
     if (attaching || (request.action !== 'select' && request.action !== 'create' && (busy || queue.messages.length))) return;
-    chatDrafts.current[chatState.selectedId] = {
-      prompt,
-      attachments,
-      contexts,
-      sentFiles,
-    };
+    rememberDraft();
     setChangingChat(true);
     try {
       const next = await window.electron.ai.conversations({
         ...request,
-        draft: prompt,
+        fromId: chatState.selectedId,
+        ...(conflictingDraft === undefined && prompt !== savedDraft.current ? { draft: prompt, expectedDraft: savedDraft.current } : {}),
       } as AIConversationRequest);
-      selectedChatId.current = next.selectedId;
-      setChatState(next);
-      setBusy(!!next.busy);
-      setFeedbackId(next.feedbackId);
-      setStreamingText(visibleAIStreamText(next.streamingText || ''));
-      setQueue(next.queue || {messages:[],paused:false});
-      followLog.current = true;
-      setEvents(next.history);
-      const cached = chatDrafts.current[next.selectedId];
-      setPrompt(cached?.prompt ?? next.draft);
-      setAttachments(cached?.attachments || []);
-      setContexts(cached?.contexts || []);
-      setSentFiles(cached?.sentFiles || []);
-      setResumable(
-        next.conversations.find((chat) => chat.id === next.selectedId)
-          ?.paused || false
-      );
-      setError('');
-      setNotice('');
+      if (selectedChatId.current === chatState.selectedId) restoreChat(next);
     } catch (reason) {
-      showError(reason as Error);
+      if (selectedChatId.current !== chatState.selectedId) return;
+      if (await checkDraftConflict(reason as Error)) return;
+      if (request.action !== 'workspace') {
+        showError(reason as Error);
+      } else if (selectedChatId.current === request.id) {
+        // Another window may already have completed this switch. Reconcile
+        // once without replaying the request or submitting the draft.
+        const revision = scopeRevision.current;
+        const current = await window.electron.ai.conversations({ action: 'list' }).catch(() => undefined);
+        if (selectedChatId.current !== request.id) return;
+        if (current && current.selectedId !== request.id) {
+          restoreChat(current);
+          return;
+        }
+        if (current && revision === scopeRevision.current && current.groupId !== undefined) {
+          setGroupId(current.groupId);
+          setChatState(current);
+        }
+        const message = (reason as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+        const target = groupId === null ? 'All groups' : groups.find(group => group.id === groupId)?.name;
+        setWorkspaceFailure({
+          key: workspaceKey,
+          message: message === 'Chat or scope changed. Try again.'
+            ? `Couldn’t open ${target || 'the workspace'}. Your draft is still in this chat.`
+            : message,
+        });
+      }
     } finally {
       setChangingChat(false);
     }
   };
-  const openingWorkspace = useRef<string | undefined>(undefined);
+  const assistantOpen = pageOpen('assistant');
   useEffect(() => {
     if (!switchWorkspace) {
-      openingWorkspace.current = undefined;
+      setWorkspaceFailure(undefined);
       return;
     }
-    if (!scopeReady || !chatState || changingChat || busy || attaching ||
-        queue.messages.length || feedbackId || !pageOpen('assistant')) return;
-    const key = JSON.stringify([chatState.selectedId, groupId]);
-    if (openingWorkspace.current === key) return;
-    openingWorkspace.current = key;
+    if (conflictingDraft !== undefined || !scopeReady || scopeUnavailable || !chatState || changingChat || busy || attaching ||
+        queue.messages.length || feedbackId || !assistantOpen || failedWorkspace) return;
     void changeChat({ action: 'workspace', id: chatState.selectedId, groupId });
-  }, [switchWorkspace, scopeReady, chatState?.selectedId, groupId, changingChat,
-    busy, attaching, queue.messages.length, feedbackId, pane]);
+  }, [switchWorkspace, conflictingDraft, scopeReady, scopeUnavailable, chatState?.selectedId, groupId, changingChat,
+    busy, attaching, queue.messages.length, feedbackId, assistantOpen, failedWorkspace]);
   const handledFocusChat = useRef<number | undefined>(undefined);
   useEffect(() => {
     const id = menuPaneRequest?.conversationId;
@@ -968,6 +1075,7 @@ export function AISidebar({
       .then(setPermissions)
       .catch(showError);
   const log = useRef<HTMLDivElement>(null);
+  const emptyChat = !events.length && !streamingText && !error && !notice && !failedWorkspace && conflictingDraft === undefined;
   useChatAutoScroll(
     log,
     followLog,
@@ -987,8 +1095,9 @@ export function AISidebar({
     window.electron.ai
       .conversations?.({ action: 'list' })
       .then((value) => {
-        if (!mounted) return undefined;
+        if (!mounted || selectedChatId.current && selectedChatId.current !== value.selectedId) return undefined;
         selectedChatId.current = value.selectedId;
+        savedDraft.current = value.draft;
         setChatState(value);
         if (value.busy !== undefined) setBusy(value.busy);
         if (value.streamingText !== undefined) setStreamingText(visibleAIStreamText(value.streamingText));
@@ -999,7 +1108,7 @@ export function AISidebar({
         return undefined;
       })
       .catch(showError);
-    const chatsCleanup = window.electron.ai.onConversations?.(setChatState);
+    const chatsCleanup = window.electron.ai.onConversations?.(receiveChat);
     const feedbackByAgent = new Map<string, string>();
     const currentFeedback = () => feedbackByAgent.get(`chat:${selectedChatId.current}`) || feedbackByAgent.get('builtin') || [...feedbackByAgent].find(([owner]) => !owner.startsWith('chat:') && owner !== 'builtin')?.[1];
     const activeExternalAgents = new Set<string>();
@@ -1081,22 +1190,27 @@ export function AISidebar({
     };
   }, [connect, showError]);
   useEffect(() => {
-    if (followLog.current)
-      log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [events, streamingText, error, notice]);
+    if (followLog.current) log.current?.scrollTo({ top: emptyChat ? 0 : log.current.scrollHeight });
+  // Replies that arrived while Chat was hidden are drawn when it is shown again.
+  }, [events, streamingText, error, notice, emptyChat, failedWorkspace, conflictingDraft, chatShown]);
+  const saveDraft = useCallback(async (id: string, draft: string) => {
+    if (id !== selectedChatId.current || draft === savedDraft.current) return;
+    const revision = chatRevision.current;
+    try {
+      await window.electron.ai.conversations({
+        action: 'draft', id, draft, expectedDraft: savedDraft.current,
+      });
+      if (revision === chatRevision.current) savedDraft.current = draft;
+    } catch (reason) {
+      if (revision === chatRevision.current && !(await checkDraftConflict(reason as Error)))
+        showError(reason as Error);
+    }
+  }, [showError, checkDraftConflict]);
   useEffect(() => {
-    if (!chatState?.selectedId || changingChat) return undefined;
-    const timer = setTimeout(() => {
-      window.electron.ai
-        .conversations?.({
-          action: 'draft',
-          id: chatState.selectedId,
-          draft: prompt,
-        })
-        .catch(showError);
-    }, 400);
+    if (!activeChatId || changingChat || conflictingDraft !== undefined || prompt === savedDraft.current) return;
+    const timer = setTimeout(() => void saveDraft(activeChatId, prompt), 400);
     return () => clearTimeout(timer);
-  }, [prompt, chatState?.selectedId, changingChat, showError]);
+  }, [prompt, activeChatId, changingChat, conflictingDraft, saveDraft]);
   const pendingQuestion = feedbackId ? [...events].reverse().find((event): event is AIEvent => event.type === 'message' && event.feedbackId === feedbackId) : undefined;
   const pendingDecision = !!pendingQuestion?.messageId && pendingQuestion.source !== 'external' && !!chatState?.selectedId && aiReactionDecision(pendingQuestion, feedbackId);
   const latestReply = [...events]
@@ -1120,7 +1234,8 @@ export function AISidebar({
       attaching ||
       !aiConnected ||
       unavailable ||
-      submitting.current
+      submitting.current ||
+      engineProjectBlocked
     )
       return;
     if (resumable) {
@@ -1131,36 +1246,43 @@ export function AISidebar({
       .reverse()
       .find((event) => event.type === 'user');
     if (!request || request.type !== 'user') return;
+    const revision = chatRevision.current;
     submitting.current = true;
     setBusy(true);
     setError('');
     try {
       const accepted = await window.electron.ai.run({
+        conversationId: activeChatId,
+        ...(activeChatId ? { groupId } : {}),
         prompt: request.text,
         attachmentIds: request.attachments?.map((file) => file.id) || [],
         contextReferences:
           request.contexts?.map(({ kind, id }) => ({ kind, id })) || [],
       });
-      if (accepted === false) setBusy(false);
+      if (revision === chatRevision.current && accepted === false) setBusy(false);
     } catch (reason) {
+      if (revision !== chatRevision.current) return;
       setBusy(false);
       showError(reason as Error);
     } finally {
-      submitting.current = false;
+      if (revision === chatRevision.current) submitting.current = false;
     }
   };
   const openSettings = () =>
     window.electron.ai.openPreferences().catch(showError);
   const continueTask = async () => {
-    if (changingChat) return false;
+    const revision = chatRevision.current;
+    if (changingChat || scopeUnavailable) return false;
     if (busy || !aiConnected || unavailable) return false;
     setBusy(true);
     setError('');
     try {
-      await window.electron.ai.resume();
+      await window.electron.ai.resume(activeChatId);
+      if (revision !== chatRevision.current) return false;
       setResumable(false);
       return true;
     } catch (reason) {
+      if (revision !== chatRevision.current) return false;
       setBusy(false);
       showError(reason as Error);
       return false;
@@ -1188,7 +1310,7 @@ export function AISidebar({
     if (!input) return;
     input.style.height = 'auto';
     input.style.height = `${Math.min(feedbackId ? 96 : 160, Math.max(feedbackId ? 42 : engine !== 'direct' ? 36 : 52, input.scrollHeight))}px`;
-  }, [prompt, pane, feedbackId, engine]);
+  }, [prompt, chatShown, feedbackId, engine]);
   const handledPromptRequest = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (
@@ -1217,20 +1339,28 @@ export function AISidebar({
   }, [promptRequest, changingChat, setPane]);
   const pickAttachments = async () => {
     if (attaching || busy) return;
+    const revision = chatRevision.current;
     setAttaching(true);
     setError('');
     try {
-      const result = await window.electron.ai.pickAttachments();
+      const result = await window.electron.ai.pickAttachments(selectedChatId.current);
+      if (revision !== chatRevision.current) {
+        result.attachments.forEach(file => window.electron.ai.removeAttachment(file.id).catch(() => {}));
+        return;
+      }
       setAttachments((previous) => [...previous, ...result.attachments]);
       if (result.errors.length) setError(result.errors.join('\n'));
     } catch (reason) {
-      showError(reason as Error);
+      if (revision === chatRevision.current) showError(reason as Error);
     } finally {
-      setAttaching(false);
-      taskInput.current?.focus();
+      if (revision === chatRevision.current) {
+        setAttaching(false);
+        taskInput.current?.focus();
+      }
     }
   };
   const addFiles = async (files: File[]) => {
+    const revision = chatRevision.current;
     if (attaching || busy) return;
     setShowTasks(false);
     setAttaching(true);
@@ -1241,12 +1371,16 @@ export function AISidebar({
       try {
         if (file.size > AI_ATTACHMENT_BYTES)
           throw new Error('Choose a file up to 20 MB.');
-        const added = await window.electron.ai.addAttachment(
-          file.name,
-          new Uint8Array(await file.arrayBuffer())
-        );
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (revision !== chatRevision.current) return;
+        const added = await window.electron.ai.addAttachment(file.name, bytes, activeChatId);
+        if (revision !== chatRevision.current) {
+          void window.electron.ai.removeAttachment(added.id).catch(() => {});
+          return;
+        }
         setAttachments((previous) => [...previous, added]);
       } catch (reason) {
+        if (revision !== chatRevision.current) return;
         errors.push(`${file.name}: ${(reason as Error).message}`);
       }
     }
@@ -1257,6 +1391,7 @@ export function AISidebar({
   };
   const addContext = useCallback(
     async (payload: string) => {
+      const revision = chatRevision.current;
       if (attaching) return;
       setShowTasks(false);
       setAttaching(true);
@@ -1264,6 +1399,7 @@ export function AISidebar({
       try {
         const reference = validateAIContext(JSON.parse(payload));
         const added = await window.electron.ai.attachContext(reference);
+        if (revision !== chatRevision.current) return false;
         const alreadyIncluded = contexts.some(
           (ref) =>
             (ref.kind === added.kind && ref.id === added.id) ||
@@ -1292,10 +1428,10 @@ export function AISidebar({
         taskInput.current?.focus();
         return true;
       } catch (reason) {
-        showError(reason as Error);
+        if (revision === chatRevision.current) showError(reason as Error);
         return false;
       } finally {
-        setAttaching(false);
+        if (revision === chatRevision.current) setAttaching(false);
       }
     },
     [attaching, contexts, showError, setShowTasks]
@@ -1378,6 +1514,7 @@ export function AISidebar({
     if (
       connecting ||
       !scopeReady ||
+      scopeUnavailable ||
       !freshChat ||
       !activeChatId ||
       !activeContextGroupId ||
@@ -1407,7 +1544,7 @@ export function AISidebar({
     const assign = async () => {
       try {
         if (engineScope === undefined) {
-          const value = await window.electron.ai.groups(activeContextGroupId);
+          const value = await window.electron.ai.groups(activeContextGroupId, chatId);
           if (cancelled) return;
           setGroupId(value.groupId);
           setGroups(value.groups);
@@ -1442,6 +1579,7 @@ export function AISidebar({
   }, [
     connecting,
     scopeReady,
+    scopeUnavailable,
     engineScope,
     freshChat,
     activeChatId,
@@ -1452,17 +1590,21 @@ export function AISidebar({
   ]);
   const saveAttachment = async (file: AIComposerAttachment) => {
     setError('');
+    const revision = chatRevision.current;
     setNotice(`Saving ${file.name}…`);
     setAttaching(true);
     try {
-      if (await window.electron.ai.saveAttachment(file.id))
+      const saved = await window.electron.ai.saveAttachment(file.id);
+      if (revision !== chatRevision.current) return;
+      if (saved)
         setNotice(`Saved ${file.name} to Personal Data.`);
       else setNotice('');
     } catch (reason) {
+      if (revision !== chatRevision.current) return;
       setNotice('');
       showError(reason as Error);
     } finally {
-      setAttaching(false);
+      if (revision === chatRevision.current) setAttaching(false);
     }
   };
   const referenceGroups = groups.filter(
@@ -1504,6 +1646,7 @@ export function AISidebar({
     }
   };
   const attachmentMenu = (file: AIComposerAttachment) => {
+    const revision = chatRevision.current;
     browser
       .nativeMenu([
         ...(file.kind === 'document'
@@ -1518,6 +1661,7 @@ export function AISidebar({
         { id: 'remove', label: 'Remove attachment', enabled: !busy },
       ])
       .then((choice) => {
+        if (revision !== chatRevision.current) return;
         if (choice === 'save' && !busy && !attaching) saveAttachment(file);
         if (choice === 'remove' && !busy) removeAttachment(file.id);
         return undefined;
@@ -1531,18 +1675,20 @@ export function AISidebar({
       ? contexts[0].groupId
       : 'all';
   const submit = async () => {
-    if (submitting.current || taskInput.current?.form?.querySelector('.chat-dictation[data-active]')) return;
+    const revision = chatRevision.current;
+    if (conflictingDraft !== undefined || submitting.current || taskInput.current?.form?.querySelector('.chat-dictation[data-active]')) return;
     if (feedbackId) {
       if (!prompt.trim() || changingChat) return;
       const answer = prompt.trim();
       try {
         await window.electron.ai.feedback(feedbackId, answer);
+        if (revision !== chatRevision.current) return;
         setEvents((previous) => [...previous, { type: 'user', text: answer }]);
         setPrompt('');
         setFeedbackId(undefined);
         setError('');
       } catch (reason) {
-        showError(reason as Error);
+        if (revision === chatRevision.current) showError(reason as Error);
       }
       return;
     }
@@ -1598,6 +1744,7 @@ export function AISidebar({
         !!chatState?.selectedId || sentAttachments.length || sentContexts.length
           ? {
               conversationId:chatState?.selectedId,
+              ...(activeChatId ? { groupId } : {}),
               prompt: task,
               attachmentIds: sentAttachments.map((file) => file.id),
               ...(sentContexts.length
@@ -1611,7 +1758,7 @@ export function AISidebar({
             }
           : task
       );
-      if (chatState?.selectedId && chatState.selectedId !== selectedChatId.current) return;
+      if (revision !== chatRevision.current || activeChatId !== selectedChatId.current) return;
       if (accepted !== false)
         setEvents((previous) => [
           ...previous,
@@ -1633,14 +1780,7 @@ export function AISidebar({
       if (accepted !== false)
         setSentFiles((current) => [...current, ...sentAttachments]);
       refreshChats();
-      if (chatState)
-        window.electron.ai
-          .conversations?.({
-            action: 'draft',
-            id: chatState.selectedId,
-            draft: '',
-          })
-          .catch(showError);
+      if (activeChatId && promptValue.current === sentPrompt) void saveDraft(activeChatId, '');
       setPrompt((current) => (current === sentPrompt ? '' : current));
       setContexts((current) =>
         current.filter(
@@ -1656,10 +1796,11 @@ export function AISidebar({
         )
       );
     } catch (reason) {
+      if (revision !== chatRevision.current) return;
       if (!busy) setBusy(false);
       showError(reason as Error);
     } finally {
-      submitting.current = false;
+      if (revision === chatRevision.current) submitting.current = false;
     }
   };
   const otherInternalBusy = workingTabs.some(tab => tab.conversationId && tab.conversationId !== chatState?.selectedId);
@@ -1793,7 +1934,7 @@ export function AISidebar({
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={closeSharedPanel}>
-      <SidebarPanels onOpenDevices={revealDevices} sharedTabs={sharedTabs} deviceTabOpen={pageTabs.deviceTabOpen} requestedPanel={pageTabs.requestedPanel} onPanelSelection={pageTabs.onPanelSelection} retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest} recentTabsRequest={recentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
+      <SidebarPanels onOpenDevices={revealDevices} sharedTabs={sharedTabs} deviceTabOpen={pageTabs.deviceTabOpen} requestedPanel={pageTabs.requestedPanel} onPanelSelection={pageTabs.onPanelSelection} retained={retainedPages?.includes('panels')} deviceRequest={deviceRequest} autofillRequest={autofillRequest + externalAutofillRequest} recentTabsRequest={recentTabsRequest + externalRecentTabsRequest} renderAutofill={(renderHeader, active) => <RenderErrorBoundary label="Autofill"><AutofillPanel tabs={allContextTabs} currentTabId={focusedTabId} currentURL={focusedTabURL} active={active} renderHeader={renderHeader} /></RenderErrorBoundary>} recentTabs={recentTabsSource} panel="panels" layoutVersion={JSON.stringify([openedPages, pageWidths, pageDocks])} state={sidebarPanels.openedPanels ? (() => {
         const opened = sidebarPanels.openedPanels.find(entry => sidebarPanels.panels.some(info => info.id === entry.id && info.kind === 'hook' && info.sourceId));
         return { ...sidebarPanels, openRequest: opened?.id === sidebarPanels.activeId ? sidebarPanels.openRequest : 0, activeId: opened?.id, floating: opened?.floating, snapshot: opened?.snapshot, error: opened?.error };
       })() : sidebarPanels} active={visible && pageOpen('panels')} onClose={closeSharedPanel} />
@@ -1944,6 +2085,7 @@ export function AISidebar({
           )}
           <div
             className="ai-log"
+            data-empty-chat={emptyChat || undefined}
             ref={log}
             role="log"
             aria-live="polite"
@@ -1972,14 +2114,14 @@ export function AISidebar({
                     Connect AI
                   </button>
                 )}
-                <AIStarterActions
+                {!scopeUnavailable && conflictingDraft === undefined && <AIStarterActions
                   disabled={changingChat || busy}
                   onChoose={(text) => {
                     setPrompt(text);
                     setCursor(text.length);
                     requestAnimationFrame(() => taskInput.current?.focus());
                   }}
-                />
+                />}
               </div>
             )}
             {chatState?.taskMemory &&
@@ -2016,13 +2158,7 @@ export function AISidebar({
                     type="button"
                     disabled={busy || changingChat}
                     onClick={() => {
-                      window.electron.ai
-                        .conversations({
-                          action: 'clear-memory',
-                          id: chatState.selectedId,
-                        })
-                        .then(setChatState)
-                        .catch(showError);
+                      void updateChatMetadata({ action: 'clear-memory', id: chatState.selectedId });
                     }}
                   >
                     Clear task notes
@@ -2057,7 +2193,7 @@ export function AISidebar({
                       ? async reaction => {
                         const id = chatState.selectedId;
                         const next = await window.electron.ai.conversations({ action: 'react', id, messageId: event.messageId!, reaction });
-                        if (selectedChatId.current !== id) return;
+                        if (selectedChatId.current !== id || next.selectedId !== id) return;
                         const saved = next.history.find(item => item.type === 'message' && item.messageId === event.messageId);
                         if (!saved || saved.type !== 'message') throw new Error('Response is no longer available.');
                         setChatState(next);
@@ -2077,13 +2213,14 @@ export function AISidebar({
                         const task = aiReactionPrompt(event.text, reaction, decision);
                         if (!busy && !queue.messages.length) setBusy(true);
                         try {
-                          const accepted = await window.electron.ai.run({ conversationId: id, prompt: task, attachmentIds: [], responseReaction: { messageId: event.messageId!, value: reaction, ...(decision ? {decision:true} : {}) } });
+                          const accepted = await window.electron.ai.run({ conversationId: id, groupId, prompt: task, attachmentIds: [], responseReaction: { messageId: event.messageId!, value: reaction, ...(decision ? {decision:true} : {}) } });
                           if (selectedChatId.current !== id) return;
                           if (accepted !== false) setEvents(previous => [...previous, { type: 'user', text: task, responseReaction: reaction, ...(decision ? {responseDecision:true} : {}) }]);
                           else {
                             if (!busy) setBusy(false);
                           }
                         } catch (reason) {
+                          if (selectedChatId.current !== id) return;
                           if (!busy) setBusy(false);
                           throw reason;
                         }
@@ -2135,7 +2272,9 @@ export function AISidebar({
                         changingChat ||
                         attaching ||
                         !aiConnected ||
-                        unavailable
+                        unavailable ||
+                        scopeUnavailable ||
+                        (engineProjectBlocked && !aiProjectSetupError(event.text))
                       }
                       onClick={engine !== 'direct' && aiProjectSetupError(event.text) && engineProjectBlocked ? ()=>groupId === null ? chooseEngineProjectGroup(true) : projectSourceId && window.electron.siteDeveloper.project(projectSourceId,'link').then(project=>{if(project)developerProjectStore.set(projectSourceId,project);}).catch(showError) : retryTask}
                     >
@@ -2209,6 +2348,32 @@ export function AISidebar({
                 {notice}
               </p>
             )}
+            {conflictingDraft !== undefined && (
+              <div className="ai-error" role="alert">
+                <div>This draft changed in another window.</div>
+                <div className="ai-draft-options">
+                  <button type="button" className="ai-error-retry" onClick={() => {
+                    savedDraft.current = conflictingDraft;
+                    setPrompt(conflictingDraft);
+                    setConflictingDraft(undefined);
+                  }}>Use saved draft</button>
+                  <button type="button" className="ai-error-retry" onClick={() => {
+                    savedDraft.current = conflictingDraft;
+                    setConflictingDraft(undefined);
+                  }}>Keep my edits</button>
+                </div>
+              </div>
+            )}
+            {failedWorkspace && workspaceFailure && (
+              <div className="ai-error" role="alert">
+                <div>{workspaceFailure.message}</div>
+                <button type="button" className="ai-error-retry"
+                  disabled={busy || changingChat || attaching || !!queue.messages.length || !!feedbackId}
+                  onClick={() => setWorkspaceFailure(undefined)}>
+                  <RotateCcw size={13} aria-hidden="true" /> Retry workspace
+                </button>
+              </div>
+            )}
             {error && (
               <div className="ai-error" role="alert">
                 <span>{error}</span>
@@ -2223,7 +2388,7 @@ export function AISidebar({
                     type="button"
                     className="ai-error-retry"
                     disabled={
-                      busy || changingChat || !aiConnected || unavailable
+                      busy || changingChat || !aiConnected || unavailable || engineProjectBlocked
                     }
                     onClick={retryTask}
                   >
@@ -2242,7 +2407,7 @@ export function AISidebar({
             <button
               type="button"
               className="ai-retry"
-              disabled={!aiConnected || unavailable}
+              disabled={!aiConnected || unavailable || scopeUnavailable}
               onClick={continueTask}
             >
               <Play size={14} /> Continue task
@@ -2293,7 +2458,8 @@ export function AISidebar({
                   disabled={changingChat || busy}
                   onClick={async () => {
                     try {
-                      await window.electron.ai.clearAttachments();
+                      await window.electron.ai.clearAttachments(activeChatId);
+                      if (activeChatId !== selectedChatId.current) return;
                       setSentFiles([]);
                       setAttachments([]);
                     } catch (reason) {
@@ -2307,7 +2473,11 @@ export function AISidebar({
               </details>
             </div>
           )}
-          {<AIEngineProjectNotice breadcrumb onOpenError={showError} sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
+          {scopeUnavailable ? (
+            <div className="ai-project-breadcrumb" role="status">{workspaceReason}</div>
+          ) : switchWorkspace && changingChat ? (
+            <div className="ai-project-breadcrumb" role="status">Opening workspace…</div>
+          ) : <AIEngineProjectNotice breadcrumb onOpenError={showError} sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
           {chatVisible && !prompt && !busy && !feedbackId &&
             !attaching && !changingChat && !connecting && !resumable && !unavailable &&
             !blockedContext && !attachments.length && (
@@ -2353,7 +2523,7 @@ export function AISidebar({
                   }} />}
               </div>
             )}
-            {!feedbackId && engineProjectBlocked && !switchWorkspace && (
+            {!feedbackId && engineProjectBlocked && !switchWorkspace && !scopeUnavailable && (
               <div className="ai-scope-notice" role="status">{workspaceReason}</div>
             )}
             {(blockedMention || blockedContext) && (
@@ -2754,7 +2924,8 @@ export function AISidebar({
 
                 <GroupPicker
                   label="AI scope"
-                  header={<AIEngineProjectNotice sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
+                  unselectedLabel="Unavailable"
+                  header={!scopeUnavailable && <AIEngineProjectNotice sourceId={projectSourceId} groupId={groupId} engineName={engine === 't3' ? 'T3 Code' : engine === 'opencode' ? 'OpenCode' : 'Chat'} snapshot={engineProject} binding={chatState?.engineProject} onChooseGroup={chooseEngineProjectGroup} disabled={busy || changingChat || attaching} />}
                   open={engineGroupPickerOpen}
                   onOpenChange={engineGroupOpenChange}
                   onContextMenu={onGroupContextMenu}
@@ -2782,7 +2953,7 @@ export function AISidebar({
                       leadingIcon: parseCollectionReference(group.id) ? <Layers size={14} /> : undefined,
                     })),
                   ]}
-                  value={groupId ?? 'all'}
+                  value={scopeUnavailable ? '' : groupId ?? 'all'}
                   onChange={changeEngineScope}
                 />
                 <GroupPicker
@@ -2931,6 +3102,7 @@ export function AISidebar({
                 disabled={
                   changingChat ||
                   changingProvider ||
+                  conflictingDraft !== undefined ||
                   (!feedbackId && engineProjectBlocked) ||
                   (!feedbackId && !aiConnected) ||
                   (!prompt.trim() && !attachments.length && !contexts.length) ||

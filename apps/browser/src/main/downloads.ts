@@ -106,8 +106,54 @@ interface InterruptedTransfer {
   file: { dev: number; ino: number; size: number; mtimeMs: number };
 }
 const interruptedTransfers = new Map<string, InterruptedTransfer>();
-const pendingResumes = new WeakMap<Session, InterruptedTransfer>();
 const pendingResumeIds = new Set<string>();
+const pendingResumes = new WeakMap<Session, InterruptedTransfer & {
+  timer: ReturnType<typeof setTimeout>;
+}>();
+const timedOutResumes = new WeakSet<DownloadRecord>();
+const stalled = new WeakSet<DownloadItem>();
+const activityTimers = new WeakMap<DownloadItem, ReturnType<typeof setTimeout>>();
+
+function clearPendingResume(owner: Session) {
+  const pending = pendingResumes.get(owner);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingResumes.delete(owner);
+  pendingResumeIds.delete(pending.record.id);
+}
+
+function checkPartialFile(transfer: InterruptedTransfer) {
+  const { record, file: previous } = transfer;
+  let file: fs.Stats;
+  try {
+    file = fs.lstatSync(record.path);
+  } catch {
+    throw new Error('The partial file was moved or removed. Use Download again.');
+  }
+  if (!file.isFile() || file.nlink !== 1 || file.dev !== previous.dev ||
+      file.ino !== previous.ino || file.size !== previous.size ||
+      file.mtimeMs !== previous.mtimeMs) {
+    throw new Error('The partial file was changed or replaced. Use Download again.');
+  }
+}
+
+// Silence the indicator after a gap in bytes without cancelling the transfer.
+// Same-byte progress notifications must not keep the animation alive.
+function watchProgress(item: DownloadItem, record: DownloadRecord, target?: Session) {
+  clearTimeout(activityTimers.get(item));
+  activityTimers.delete(item);
+  stalled.delete(item);
+  if (items.get(record.id) !== item || record.state !== 'progressing' ||
+      record.paused || (savePickers.has(item) && !item.getSavePath())) return;
+  const deadline = setTimeout(() => {
+    activityTimers.delete(item);
+    if (items.get(record.id) !== item) return;
+    stalled.add(item);
+    publish(target);
+  }, 30000);
+  deadline.unref?.();
+  activityTimers.set(item, deadline);
+}
 export const bindDownloadSource = (
   contents: WebContents,
   sourceKey: string,
@@ -209,30 +255,24 @@ const recordsFor = (target?: Session) =>
     : history();
 export const getDownloadHistory = (target?: Session) =>
   recordsFor(target)
-    .map(({ retrySource, ...record }) => ({
-      ...record,
-      ...(record.aiManaged && record.state === 'completed' && !target && {canKeep:true}),
-      active: items.has(record.id),
-      awaitingSaveLocation: Boolean(
-        items.get(record.id) &&
-        savePickers.has(items.get(record.id)!) &&
-        !items.get(record.id)!.getSavePath(),
-      ),
-      resumable:
-        items.get(record.id)?.canResume() ||
-        (interruptedTransfers.has(record.id) &&
-          !pendingResumeIds.has(record.id)),
-      retryable:
-        !items.has(record.id) &&
-        !pendingResumeIds.has(record.id) &&
-        ['interrupted', 'cancelled'].includes(record.state) &&
-        Boolean(
-          parseDownloadRetrySource(
-            retrySource,
-            !!target && isPrivateSession(target),
-          ),
-        ),
-    }))
+    .map(entry => {
+      const { retrySource, ...record } = entry;
+      const item = items.get(record.id);
+      const resuming = pendingResumeIds.has(record.id);
+      return {
+        ...record,
+        ...(record.aiManaged && record.state === 'completed' && !target && { canKeep: true }),
+        active: !!item,
+        ...(item && stalled.has(item) && { stalled: true }),
+        ...(resuming && { resuming: true }),
+        ...(timedOutResumes.has(entry) && { resumeFailed: true }),
+        awaitingSaveLocation: !!item && savePickers.has(item) && !item.getSavePath(),
+        resumable: !!item?.canResume() || (interruptedTransfers.has(record.id) && !resuming),
+        retryable: !item && !resuming &&
+          ['interrupted', 'cancelled'].includes(record.state) &&
+          !!parseDownloadRetrySource(retrySource, !!target && isPrivateSession(target)),
+      };
+    })
     .sort((a, b) => b.startedAt - a.startedAt);
 export const getDownloadsForContents = (contents: WebContents) =>
   getDownloadHistory(contents.session).filter(
@@ -241,7 +281,9 @@ export const getDownloadsForContents = (contents: WebContents) =>
       (!!record.sourceKey && record.sourceKey === sourceKeys.get(contents)),
   );
 
-function publish(target?: Session) {
+function publish(owner?: Session) {
+  const target = owner && isPrivateSession(owner) ? owner : undefined;
+  let snapshot: DownloadRecord[] | undefined;
   downloadListeners.forEach(listener => { try { listener(target); } catch { /* Extension listeners must not interrupt native downloads. */ } });
   BrowserWindow.getAllWindows().forEach((window) => {
     if (
@@ -253,7 +295,7 @@ function publish(target?: Session) {
     )
       window.webContents.send(
         'browser-downloads-changed',
-        getDownloadHistory(target),
+        snapshot ??= getDownloadHistory(target),
       );
   });
 }
@@ -390,21 +432,33 @@ function occupiedPath(entryPath: string) {
 export function trackDownloads(browserSession: Session) {
   if (sessions.has(browserSession)) return;
   sessions.add(browserSession);
-  browserSession.on('will-download', (_, item, contents) => {
-    const requestURL = item.getURLChain?.()[0];
+  browserSession.on('will-download', (event, item, contents) => {
+    const privateMode = isPrivateSession(browserSession);
+    // Electron creates a detached, interrupted item for createInterruptedDownload.
+    // A late callback must never become a new download or consume a URL request.
+    const restored = !contents && item.getState() === 'interrupted' && !!item.getSavePath();
+    const resuming = restored ? pendingResumes.get(browserSession) : undefined;
+    if (restored) {
+      if (!resuming || item.getSavePath() !== resuming.record.path ||
+          item.getReceivedBytes() !== resuming.options.offset ||
+          item.getTotalBytes() !== resuming.options.length) {
+        event.preventDefault();
+        return;
+      }
+      clearPendingResume(browserSession);
+      interruptedTransfers.delete(resuming.record.id);
+      try {
+        checkPartialFile(resuming);
+      } catch {
+        event.preventDefault();
+        publish(privateMode ? browserSession : undefined);
+        return;
+      }
+      delete resuming.record.endedAt;
+    }
+    const requestURL = resuming ? undefined : item.getURLChain?.()[0];
     const extensionRequest = requestURL ? extensionRequests.get(browserSession)?.get(requestURL) : undefined;
     if (extensionRequest) { clearTimeout(extensionRequest.timer); extensionRequests.get(browserSession)!.delete(requestURL!); }
-    const continuation = pendingResumes.get(browserSession);
-    const resuming =
-      continuation && item.getSavePath() === continuation.record.path
-        ? continuation
-        : undefined;
-    if (resuming) {
-      pendingResumes.delete(browserSession);
-      pendingResumeIds.delete(resuming.record.id);
-      interruptedTransfers.delete(resuming.record.id);
-    }
-    const privateMode = isPrivateSession(browserSession);
     if (privateMode && !privateRecords.has(browserSession))
       privateRecords.set(browserSession, []);
     const target = privateMode ? browserSession : undefined;
@@ -518,12 +572,21 @@ export function trackDownloads(browserSession: Session) {
       record.paused = item.isPaused();
     };
     item.on('updated', () => {
+      if (items.get(id) !== item) return;
+      const { receivedBytes, paused, state } = record;
       update();
+      if (receivedBytes !== record.receivedBytes || paused !== record.paused ||
+          state !== record.state || (!activityTimers.has(item) && !stalled.has(item)))
+        watchProgress(item, record, target);
       changed(false, target);
     });
     item.once('done', (_event, state) => {
+      if (items.get(id) !== item) return;
+      clearTimeout(activityTimers.get(item));
+      activityTimers.delete(item);
       update();
       record.state = state;
+      if (state === 'completed') record.viewed = false;
       if (record.aiManaged && state === 'completed') { try { fs.chmodSync(record.path, 0o600); } catch { /* Folder remains private. */ } }
       record.paused = false;
       record.endedAt = Date.now();
@@ -582,7 +645,25 @@ export function trackDownloads(browserSession: Session) {
     });
     changed(true, target);
     if (!privateMode && !preferences.askDownloadLocation) animate();
-    if (resuming) item.resume();
+    if (resuming) {
+      try {
+        item.resume();
+        if (items.get(id) !== item) return;
+        update();
+        changed(true, target);
+      } catch {
+        if (items.get(id) === item) {
+          items.delete(id);
+          record.state = 'interrupted';
+          record.endedAt = Date.now();
+          interruptedTransfers.set(id, { record, session: browserSession, options: resuming.options, file: resuming.file });
+          event.preventDefault();
+          changed(true, target);
+        }
+        return;
+      }
+    }
+    watchProgress(item, record, target);
   });
 }
 // Register before browser views load so downloads from native viewers and
@@ -600,6 +681,7 @@ export async function performDownloadAction(
   if (
     ![
       'get',
+      'viewed',
       'open',
       'open-file',
       'open-browser',
@@ -627,6 +709,14 @@ export async function performDownloadAction(
     return getDownloadHistory();
   }
   if (action === 'get') return getDownloadHistory(target);
+  if (action === 'viewed') {
+    const unseen = recordsFor(target).filter(entry => entry.state === 'completed' && !entry.viewed);
+    if (unseen.length) {
+      unseen.forEach(entry => { entry.viewed = true; });
+      changed(true, target);
+    }
+    return getDownloadHistory(target);
+  }
   if (action === 'open') {
     opener?.();
     return getDownloadHistory(target);
@@ -675,36 +765,30 @@ export async function performDownloadAction(
       pendingResumes.has(continuation.session)
     )
       throw new Error('This download cannot be resumed. Use Download again.');
-    let file: fs.Stats;
+    timedOutResumes.delete(record);
     try {
-      file = fs.lstatSync(record.path);
-    } catch {
+      checkPartialFile(continuation);
+    } catch (error) {
       interruptedTransfers.delete(record.id);
-      throw new Error(
-        'The partial file was moved or removed. Use Download again.',
-      );
+      publish(target);
+      throw error;
     }
-    const previous = continuation.file;
-    if (
-      !file.isFile() ||
-      file.nlink !== 1 ||
-      file.dev !== previous.dev ||
-      file.ino !== previous.ino ||
-      file.size !== previous.size ||
-      file.mtimeMs !== previous.mtimeMs
-    ) {
-      interruptedTransfers.delete(record.id);
-      throw new Error(
-        'The partial file was changed or replaced. Use Download again.',
-      );
-    }
-    pendingResumes.set(continuation.session, continuation);
+    const owner = continuation.session;
+    const deadline = setTimeout(() => {
+      if (pendingResumes.get(owner)?.timer !== deadline) return;
+      clearPendingResume(owner);
+      timedOutResumes.add(record);
+      publish(target);
+    }, 15000);
+    deadline.unref?.();
+    pendingResumes.set(owner, { ...continuation, timer: deadline });
     pendingResumeIds.add(record.id);
     try {
-      continuation.session.createInterruptedDownload(continuation.options);
+      owner.createInterruptedDownload(continuation.options);
+      if (pendingResumeIds.has(record.id)) publish(target);
     } catch (error) {
-      pendingResumes.delete(continuation.session);
-      pendingResumeIds.delete(record.id);
+      clearPendingResume(owner);
+      publish(target);
       throw error;
     }
   } else if (action === 'retry') {
@@ -734,14 +818,21 @@ export async function performDownloadAction(
   } else if (['pause', 'resume', 'cancel'].includes(action)) {
     if (!item || !['progressing', 'interrupted'].includes(item.getState()))
       throw new Error('This download is no longer active');
-    if (action === 'pause') item.pause();
+    if (action === 'pause') {
+      if (item.getState() !== 'progressing' || (savePickers.has(item) && !item.getSavePath()))
+        throw new Error('This download cannot be paused.');
+      item.pause();
+    }
     if (action === 'resume') {
       if (item.getState() === 'interrupted' && !item.canResume())
         throw new Error('This download cannot be resumed');
       item.resume();
     }
     if (action === 'cancel') item.cancel();
+    if (items.get(record.id) !== item) return getDownloadHistory(target);
+    record.state = item.getState();
     record.paused = item.isPaused();
+    watchProgress(item, record, target);
     changed(true, target);
   } else throw new Error('Unknown download action');
   return getDownloadHistory(target);
@@ -919,11 +1010,12 @@ export function downloadMenu(): MenuItemConstructorOptions[] {
             },
           },
           {
-            label: record.paused ? 'Resume' : 'Pause',
-            enabled: items.has(record.id),
+            label: record.paused || record.state === 'interrupted' ? 'Resume' : 'Pause',
+            enabled: record.state === 'interrupted' ? !!record.resumable :
+              !!record.active && !record.awaitingSaveLocation,
             click: () => {
               performDownloadAction(
-                record.paused ? 'resume' : 'pause',
+                record.paused || record.state === 'interrupted' ? 'resume' : 'pause',
                 record.id,
               ).catch(() => {});
             },
@@ -943,14 +1035,19 @@ export function downloadMenu(): MenuItemConstructorOptions[] {
 export function clearPrivateDownloads(target: Session) {
   const current = privateRecords.get(target) || [];
   privateRecords.delete(target);
-  pendingResumes.delete(target);
+  clearPendingResume(target);
   current.forEach((record) => {
-    items.get(record.id)?.cancel();
+    const item = items.get(record.id);
+    if (item) {
+      clearTimeout(activityTimers.get(item));
+      items.delete(record.id);
+      item.cancel();
+    }
+    recordSessions.delete(record.id);
     if (record.aiManaged) {
       forgetAIDownloadText(record.id);
       try { fs.unlinkSync(record.path); fs.rmdirSync(path.dirname(record.path)); } catch { /* Missing or still closing file. */ }
     }
-    items.delete(record.id);
     interruptedTransfers.delete(record.id);
     pendingResumeIds.delete(record.id);
     sourceContents.delete(record.id);

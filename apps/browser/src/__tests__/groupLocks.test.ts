@@ -2,10 +2,11 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { app, BrowserWindow, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
 import {
   GroupLockService,
   getGroupLocks,
+  refreshGroupLockSupport,
   registerGroupLocks,
 } from '../main/groupLocks';
 
@@ -160,4 +161,24 @@ it('relocks protected groups on system lock and sleep, broadcasts state, and req
   expect(authenticate).toHaveBeenCalledTimes(3);
   app.emit('before-quit');
   expect(locks.locked('work')).toBe(true);
+});
+
+it('enables locks once secure storage finishes starting, without a restart', async () => {
+  (app.getPath as jest.Mock).mockReturnValue(root);
+  const contents: any = Object.assign(new (jest.requireActual('events').EventEmitter)(), { send: jest.fn(), mainFrame: {}, isDestroyed: () => false, getURL: () => 'app://kudium' });
+  (BrowserWindow.getAllWindows as jest.Mock).mockReturnValue([{ isDestroyed: () => false, webContents: contents }]);
+  let ready = false;
+  const available = jest.fn(async () => ready);
+  (ipcMain.handle as jest.Mock).mockClear();
+  registerGroupLocks((candidate) => candidate === contents, { authenticate: jest.fn(), available });
+  const request = (ipcMain.handle as jest.Mock).mock.calls[0][1];
+  const event = { sender: contents, senderFrame: contents.mainFrame };
+  await expect(request(event, { action: 'status' })).resolves.toMatchObject({ available: false });
+  ready = true;
+  await refreshGroupLockSupport();
+  expect(contents.send).toHaveBeenLastCalledWith('group-lock-state', expect.objectContaining({ available: true }));
+  await expect(request(event, { action: 'status' })).resolves.toMatchObject({ available: true });
+  const checks = available.mock.calls.length;
+  await refreshGroupLockSupport();
+  expect(available).toHaveBeenCalledTimes(checks);
 });

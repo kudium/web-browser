@@ -261,13 +261,16 @@ export type { BrowserPreferences } from './preferences';
 export interface TabSessionTransferReply {
   result: 'copied' | 'existing' | 'shared' | 'empty';
   sessionId?: string;
+  /** The website checked in main; Replace is limited to it. */
+  origin?: string;
 }
 export interface BrowserClient {
   visualRequest(request: unknown): Promise<void>;
   hookVisuals(): Promise<import('./hookVisuals').HookVisualState>;
   onHookVisuals(callback: (state: import('./hookVisuals').HookVisualState) => void): () => void;
   onTabThumbnails(callback: (update: TabThumbnailUpdate) => void): () => void;
-  transferTabSession(sourceId: string, targetId?: string, copySession?: boolean): Promise<TabSessionTransferReply>;
+  /** `replace` names the approved site origin whose destination session is overwritten; ask first. */
+  transferTabSession(sourceId: string, targetId?: string, copySession?: boolean | { replace: string }): Promise<TabSessionTransferReply>;
   devices(request: DeviceRequest): Promise<DeviceReply>;
   onDevices(callback: () => void): () => void;
   onDeviceReveal(callback: () => void): () => void;
@@ -286,6 +289,7 @@ export interface BrowserClient {
   /** Announce an automatic Favorites layout change, with Undo. */
   favoritesLayoutSwitched(shown: 'icons' | 'list'): Promise<void>;
   confirm(prompt: NativePrompt): Promise<boolean>;
+  choose(prompt: import('./nativeUi').NativeChoicePrompt): Promise<import('./nativeUi').NativeChoice>;
   showEmojiPicker(): Promise<void>;
   chooseSpaceIcon(): Promise<string | null>;
   onAIFillForm?(callback: (sourceId: string) => void): () => void;

@@ -65,6 +65,64 @@ app.whenReady().then(async()=>{
     assert.equal(await probe(existing,`localStorage.getItem('login')`),null);
   }
   console.log('PASS existing cookie, local-storage and IndexedDB sessions are preserved');
+  const replace=(from,to,current=()=>true)=>copyTabSiteSession(from,to,'https://app.example.com/account/home',current,undefined,true);
+  const signedIn=async()=>{
+    const target=fresh();
+    await target.cookies.set({url:'https://example.com/',domain:'.example.com',name:'old',value:'fictional-old',secure:true,httpOnly:true});
+    await target.cookies.set({url:'https://unrelated.test/',name:'keep',value:'fictional-keep'});
+    await probe(target,`new Promise(resolve=>{localStorage.setItem('old','fictional-old');const r=indexedDB.open('old-db',3);r.onupgradeneeded=()=>r.result.createObjectStore('s').put('fictional-old','k');r.onsuccess=()=>{r.result.close();resolve(true);};})`);
+    await probe(target,`localStorage.setItem('keep','fictional-keep')`,'https://unrelated.test');
+    return target;
+  };
+  const inspect=async target=>({
+    cookies:(await target.cookies.get({})).map(c=>c.name).sort(),
+    local:await probe(target,`JSON.stringify(Object.keys(localStorage))`),
+    databases:await probe(target,`indexedDB.databases().then(d=>d.map(x=>x.name+':'+x.version).sort().join())`),
+    unrelated:await probe(target,`localStorage.getItem('keep')`,'https://unrelated.test'),
+  });
+  const original={cookies:['keep','old'],local:'["old"]',databases:'old-db:3',unrelated:'fictional-keep'};
+  const replaced={cookies:['keep','login'],local:'["login"]',databases:'login-db:2',unrelated:'fictional-keep'};
+  const overwritten=await signedIn();
+  assert.deepEqual(await inspect(overwritten),original);
+  assert.equal(await replace(source,overwritten),'copied');
+  assert.deepEqual(await inspect(overwritten),replaced);
+  assert.equal((await source.cookies.get({})).length,2);
+  console.log('PASS explicit replacement swaps only this site and leaves the source and other sites alone');
+  for(const broken of ['write','stale','clear']) {
+    const target=await signedIn();
+    const set=target.cookies.set.bind(target.cookies),clear=target.clearStorageData.bind(target);
+    let checks=0;
+    if(broken==='write') target.cookies.set=details=>details.name==='login'?Promise.reject(new Error('fictional-secret-value')):set(details);
+    if(broken==='clear') {let failed=false;target.clearStorageData=options=>{if(failed)return clear(options);failed=true;return clear(options).then(()=>{throw new Error('fictional-secret-value');});};}
+    let removed=false;const remove=target.cookies.remove.bind(target.cookies);
+    if(broken==='stale') target.cookies.remove=(...args)=>{removed=true;return remove(...args);};
+    await assert.rejects(replace(source,target,()=>!removed),error=>!error.message.includes('fictional-secret'));
+    target.cookies.set=set;target.clearStorageData=clear;target.cookies.remove=remove;
+    assert.deepEqual(await inspect(target),original,broken);
+    assert.equal(await probe(target,`new Promise(resolve=>{const r=indexedDB.open('old-db');r.onsuccess=()=>{const g=r.result.transaction('s').objectStore('s').get('k');g.onsuccess=()=>{r.result.close();resolve(g.result);};};})`),'fictional-old');
+  }
+  console.log('PASS failed replacements restore the previous cookies, local storage and databases');
+  const busy=await signedIn();
+  busy.protocol.handle('https',()=>new Response('<title>Open destination tab</title>'));
+  const openTab=new WebContentsView({webPreferences:{session:busy,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  views.add(openTab);
+  await openTab.webContents.loadURL('https://app.example.com/open');
+  await openTab.webContents.executeJavaScript(`(()=>{const hold=()=>{const r=indexedDB.open('old-db',3);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>{window.db=r.result;r.result.onclose=()=>setTimeout(hold,100);};};hold();setInterval(()=>localStorage.setItem('old','again'),20);})();new Promise(r=>setTimeout(r,200))`);
+  assert.equal(await replace(source,busy),'copied');
+  assert.ok((await inspect(busy)).databases.includes('login-db:2'));
+  assert.equal(await probe(busy,`localStorage.getItem('login')`),'fictional-local');
+  const {reloadSitePages}=require(path.join(root,'src/main/tabSessionTransfer.ts'));
+  const popup=new WebContentsView({webPreferences:{session:busy,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  views.add(popup);
+  await popup.webContents.loadURL('https://other.example.com/popup');
+  let otherReloads=0;popup.webContents.on('did-start-loading',()=>otherReloads++);
+  const refreshed=new Promise(resolve=>openTab.webContents.once('did-finish-load',resolve));
+  reloadSitePages(busy,'https://app.example.com/account');
+  await refreshed;
+  assert.equal(otherReloads,0);
+  popup.webContents.close();views.delete(popup);
+  openTab.webContents.close();views.delete(openTab);
+  console.log('PASS an open destination tab holding its database cannot block replacement');
   const simultaneous=fresh();
   assert.deepEqual(await Promise.all([copyTabSiteSession(source,simultaneous,'https://app.example.com/account/home'),copyTabSiteSession(source,simultaneous,'https://app.example.com/account/home')]),['copied','existing']);
   const cancelled=fresh();
@@ -103,6 +161,9 @@ app.whenReady().then(async()=>{
   })()`);
   await assert.rejects(copyTabSiteSession(unsupported,untouched,'https://app.example.com/'),/cannot be transferred safely/);
   assert.equal(await probe(untouched,'indexedDB.databases().then(d=>d.length)'),0);
+  const guarded=await signedIn();
+  await assert.rejects(replace(unsupported,guarded),/cannot be transferred safely/);
+  assert.deepEqual(await inspect(guarded),original);
   const oversized=fresh(),sizeTarget=fresh();
   await probe(oversized,`(async()=>{
     const db=await new Promise(resolve=>{const r=indexedDB.open('oversized');r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);});

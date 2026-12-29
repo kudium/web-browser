@@ -79,6 +79,8 @@ async function child() {
     console.log('READY_FOR_FORCED_EXIT');
     await new Promise(() => {});
   } else if (phase === 'live') {
+    const previous = downloads.getDownloadHistory().find(item => item.state === 'completed');
+    assert.equal(previous?.viewed, true, 'Viewed downloads must stay acknowledged on relaunch');
     const window = new BrowserWindow({
       show: false,
       webPreferences: { session: original, sandbox: true },
@@ -132,6 +134,8 @@ async function child() {
         .getDownloadHistory()
         .find((item) => item.id !== old.id && item.state === 'completed'),
     );
+    assert.equal(completed.viewed, false);
+    await downloads.performDownloadAction('viewed');
     assert.notEqual(completed.path, old.path);
     assert(
       fs.readFileSync(old.path).equals(before),
@@ -225,7 +229,7 @@ async function parent() {
       new Promise((resolve, reject) => {
         const processChild = spawn(
           require('electron'),
-          [__filename, `--phase=${phase}`],
+          [...require('./background-electron.cjs').background(env), __filename, `--phase=${phase}`],
           { env, stdio: ['ignore', 'pipe', 'pipe'] },
         );
         let output = '';
@@ -304,6 +308,7 @@ async function parent() {
             'Original login session cookie',
             'Fresh complete transfer',
             'Partial file preservation',
+            'Viewed download badge across process restart',
             'Live pause/resume after connection loss with HTTP byte-range continuation',
           ],
           limitations: [

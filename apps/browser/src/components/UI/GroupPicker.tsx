@@ -21,7 +21,7 @@ import {
 } from 'react';
 import { PanelPopoverContent } from './PanelDialog';
 import { aiGroupId } from '../../browser/aiGroups';
-import { AppManager } from '../../utils/AppManager';
+import { tabSnapshot } from '../../utils/tabSnapshot';
 import { IApp } from '../../types';
 import { groupKey, loginProfileKey } from '../../utils/groups';
 import { GroupIcon } from './GroupIcon';
@@ -107,7 +107,7 @@ export function GroupPicker({
   unselectedLabel?: string;
 }) {
   const shortcut = shortcutPresentation(useShortcutBinding(shortcutAction));
-  const tabs = AppManager.getAll();
+  const tabs = tabSnapshot() as IApp[];
   const renderIcon = (option: GroupOption) => {
     if (optionIcon) return optionIcon(option);
     if (option.leadingIcon) return option.leadingIcon;

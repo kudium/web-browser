@@ -1,7 +1,8 @@
 import { openActivityDestination } from '../../browser/activity';
 import { useAssistantPanelVisible } from './AssistantPanelContext';
 import { Popover, Select, Switch, Text } from '@radix-ui/themes';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import {
   Copy,
   Trash2,
@@ -23,7 +24,8 @@ import { PreferenceHint } from './PreferenceHint';
 import { ChromeIconButton } from './ChromeIconButton';
 import { browser } from '../../browser/client';
 import { AppIcon } from './AppIcon/AppIcon';
-import { AppManager } from '../../utils/AppManager';
+import { tabSnapshot } from '../../utils/tabSnapshot';
+import type { IApp } from '../../types';
 import { loginProfileKey } from '../../utils/groups';
 import { savedSiteIcon } from '../../utils/siteIcon';
 import type {
@@ -31,8 +33,20 @@ import type {
   HookActivityTrigger,
 } from '../../browser/activity';
 
-function hookSource(trigger: HookActivityTrigger) {
-  return AppManager.getAll().find(
+/** Rows drawn at first and added by Show more. */
+const PAGE_SIZE = 100;
+// Building a formatter costs far more than using one.
+const shortDate = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+});
+const dateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'short',
+  timeStyle: 'medium',
+});
+
+function hookSource(trigger: HookActivityTrigger, tabs: readonly IApp[]) {
+  return tabs.find(
     (tab) =>
       !tab.archived &&
       loginProfileKey(tab) === trigger.profile &&
@@ -41,11 +55,11 @@ function hookSource(trigger: HookActivityTrigger) {
         : tab.url.startsWith(`${trigger.origin}/`))
   );
 }
-function activitySiteIcon(entry: BrowserActivity) {
-  const source = entry.trigger ? hookSource(entry.trigger) : undefined;
+function activitySiteIcon(entry: BrowserActivity, tabs: readonly IApp[]) {
+  const source = entry.trigger ? hookSource(entry.trigger, tabs) : undefined;
   if (source?.icon) return source.icon;
   return savedSiteIcon(
-    AppManager.getAll(),
+    tabs as IApp[],
     entry.trigger?.origin || entry.url || '',
     entry.trigger?.profile
   );
@@ -56,11 +70,122 @@ function activityTime(timestamp: number) {
   if (minutes < 1) return 'Now';
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+  return shortDate.format(timestamp);
 }
+
+interface ActivityRowActions {
+  open: (entry: BrowserActivity) => void;
+  showHook: (entry: BrowserActivity) => void;
+  copy: (entry: BrowserActivity) => void;
+  disableHook: (entry: BrowserActivity) => void;
+  remove: (entry: BrowserActivity) => void;
+}
+
+/** Rows redraw only when something they show changes. */
+const ActivityRow = memo(function ActivityRow({
+  entry,
+  time,
+  tabs,
+  selected,
+  hookDisabled,
+  actions,
+}: {
+  entry: BrowserActivity;
+  time: string;
+  tabs: readonly IApp[];
+  selected: boolean;
+  hookDisabled: boolean;
+  actions: RefObject<ActivityRowActions | null>;
+}) {
+  return (
+    <article
+      id={`activity-${entry.id}`}
+      className={`activity-item${
+        selected ? ' activity-selected' : ''
+      }`}
+    >
+      <button
+        type="button"
+        className="activity-summary"
+        aria-label={entry.title}
+        onClick={() => actions.current?.open(entry)}
+        aria-expanded={
+          entry.noteId || entry.url ? undefined : selected
+        }
+      >
+        {entry.source === 'hook' && (
+          <span
+            className="activity-site-icon"
+            title={entry.trigger?.origin}
+            aria-hidden="true"
+          >
+            <AppIcon icon={activitySiteIcon(entry, tabs)} title="" />
+          </span>
+        )}
+        <span className="activity-title">{entry.title}</span>
+        {!entry.asRead && (
+          <span
+            className="notes-unread-dot"
+            aria-label="Unread activity"
+          />
+        )}
+        <time
+          dateTime={new Date(entry.createdAt).toISOString()}
+          title={dateTime.format(entry.createdAt)}
+        >
+          {time}
+        </time>
+      </button>
+      <p className="activity-message">{entry.message}</p>
+      <div className="activity-actions">
+        {entry.source === 'hook' && entry.trigger ? (
+          <button
+            type="button"
+            className="activity-source activity-source-link"
+            title={`${entry.trigger.hookName} · ${entry.trigger.origin}`}
+            aria-label={`Open hook: ${entry.trigger.hookName}`}
+            onClick={() => actions.current?.showHook(entry)}
+          >
+            <Code2 size={12} aria-hidden="true" />
+            Page hook
+          </button>
+        ) : (
+          <small className="activity-source">
+            {entry.source === 'hook' ? 'Page hook' : 'Assistant'}
+          </small>
+        )}
+        {(entry.noteId || entry.url) && (
+          <span className="activity-destination">
+            {entry.noteId ? 'Note' : 'Page'}
+          </span>
+        )}
+        <ChromeIconButton
+          icon={Copy}
+          label="Copy link"
+          className="activity-copy"
+          onClick={() => actions.current?.copy(entry)}
+        />
+        {entry.trigger && (
+          <ChromeIconButton
+            icon={Power}
+            label={
+              hookDisabled ? 'Hook disabled' : 'Disable hook'
+            }
+            className="activity-disable"
+            disabled={hookDisabled}
+            onClick={() => actions.current?.disableHook(entry)}
+          />
+        )}
+        <ChromeIconButton
+          icon={Trash2}
+          label="Delete activity"
+          className="activity-delete"
+          onClick={() => actions.current?.remove(entry)}
+        />
+      </div>
+    </article>
+  );
+});
 
 export function ActivityPage({
   active: requestedActive,
@@ -112,7 +237,16 @@ export function ActivityPage({
   const refresh = useCallback(async () => {
     if (!window.electron.activity) return;
     try {
-      setEntries((await window.electron.activity({ action: 'list' })) || []);
+      const next: BrowserActivity[] =
+        (await window.electron.activity({ action: 'list' })) || [];
+      // Only its read state changes once an entry exists, so keep known ones.
+      setEntries((previous) => {
+        const known = new Map(previous.map((entry) => [entry.id, entry]));
+        return next.map((entry) => {
+          const old = known.get(entry.id);
+          return old?.asRead === entry.asRead ? old : entry;
+        });
+      });
     } catch {
       setError('Activity is unavailable.');
     }
@@ -148,14 +282,72 @@ export function ActivityPage({
     };
   }, [refresh, read]);
   useEffect(() => {
-    if (!active) return;
-    refresh();
-    if (target.current) {
-      document
-        .getElementById(`activity-${target.current}`)
-        ?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [active, entries.length, refresh]);
+    if (!active || !target.current) return;
+    const row = document.getElementById(`activity-${target.current}`);
+    if (!row) return;
+    target.current = undefined;
+    row.scrollIntoView?.({ block: 'nearest' });
+  }, [active, entries.length, selected]);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  // A linked entry is always drawn, however old it is.
+  const shown = entries.slice(
+    0,
+    Math.max(limit, entries.findIndex((entry) => entry.id === selected) + 1)
+  );
+  const tabs = tabSnapshot();
+  const rowActions = useRef<ActivityRowActions>(null);
+  rowActions.current = {
+    open: (entry) => {
+      if (entry.noteId || entry.url) {
+        read(entry.id);
+        openActivityDestination(entry);
+      } else if (selected === entry.id) setSelected(undefined);
+      else read(entry.id);
+    },
+    showHook: ({ trigger }) => {
+      const source = trigger && hookSource(trigger, tabSnapshot());
+      if (!source) {
+        setError(
+          'The source tab is closed. Reopen its page to manage this hook.'
+        );
+        return;
+      }
+      browser.command({
+        id: source.id,
+        action: 'open-site-developer',
+        url: trigger.origin,
+        hookId: trigger.hookId,
+      });
+    },
+    copy: async (entry) => {
+      try {
+        await navigator.clipboard.writeText(
+          `#kudiumbrowser-activity-${entry.id}`
+        );
+      } catch {
+        setError('Link could not be copied.');
+      }
+    },
+    disableHook: async (entry) => {
+      try {
+        await window.electron.activity({ action: 'disableHook', id: entry.id });
+        setDisabledTriggers((previous) => [...previous, entry.id]);
+        setError('');
+      } catch {
+        setError('The triggering hook could not be disabled.');
+      }
+    },
+    remove: async (entry) => {
+      try {
+        await window.electron.activity({ action: 'delete', id: entry.id });
+        if (selected === entry.id) setSelected(undefined);
+        setError('');
+        await refresh();
+      } catch {
+        setError('Activity could not be deleted.');
+      }
+    },
+  };
   return (
     <section className="activity-page" aria-label="Activity workspace">
       <AssistantPageHeader className="activity-heading">
@@ -415,152 +607,26 @@ export function ActivityPage({
         </div>
       )}
       <div className="activity-list">
-        {entries.map((entry) => (
-          <article
-            id={`activity-${entry.id}`}
+        {shown.map((entry) => (
+          <ActivityRow
             key={entry.id}
-            className={`activity-item${
-              selected === entry.id ? ' activity-selected' : ''
-            }`}
-          >
-            <button
-              type="button"
-              className="activity-summary"
-              aria-label={entry.title}
-              onClick={() => {
-                if (entry.noteId || entry.url) {
-                  read(entry.id);
-                  openActivityDestination(entry);
-                } else if (selected === entry.id) setSelected(undefined);
-                else read(entry.id);
-              }}
-              aria-expanded={
-                entry.noteId || entry.url ? undefined : selected === entry.id
-              }
-            >
-              {entry.source === 'hook' && (
-                <span
-                  className="activity-site-icon"
-                  title={entry.trigger?.origin}
-                  aria-hidden="true"
-                >
-                  <AppIcon icon={activitySiteIcon(entry)} title="" />
-                </span>
-              )}
-              <span className="activity-title">{entry.title}</span>
-              {!entry.asRead && (
-                <span
-                  className="notes-unread-dot"
-                  aria-label="Unread activity"
-                />
-              )}
-              <time
-                dateTime={new Date(entry.createdAt).toISOString()}
-                title={new Date(entry.createdAt).toLocaleString()}
-              >
-                {activityTime(entry.createdAt)}
-              </time>
-            </button>
-            <p className="activity-message">{entry.message}</p>
-            <div className="activity-actions">
-              {entry.source === 'hook' && entry.trigger ? (
-                <button
-                  type="button"
-                  className="activity-source activity-source-link"
-                  title={`${entry.trigger.hookName} · ${entry.trigger.origin}`}
-                  aria-label={`Open hook: ${entry.trigger.hookName}`}
-                  onClick={() => {
-                    const trigger = entry.trigger!;
-                    const source = hookSource(trigger);
-                    if (!source) {
-                      setError(
-                        'The source tab is closed. Reopen its page to manage this hook.'
-                      );
-                      return;
-                    }
-                    browser.command({
-                      id: source.id,
-                      action: 'open-site-developer',
-                      url: trigger.origin,
-                      hookId: trigger.hookId,
-                    });
-                  }}
-                >
-                  <Code2 size={12} aria-hidden="true" />
-                  Page hook
-                </button>
-              ) : (
-                <small className="activity-source">
-                  {entry.source === 'hook' ? 'Page hook' : 'Assistant'}
-                </small>
-              )}
-              {(entry.noteId || entry.url) && (
-                <span className="activity-destination">
-                  {entry.noteId ? 'Note' : 'Page'}
-                </span>
-              )}
-              <ChromeIconButton
-                icon={Copy}
-                label="Copy link"
-                className="activity-copy"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(
-                      `#kudiumbrowser-activity-${entry.id}`
-                    );
-                  } catch {
-                    setError('Link could not be copied.');
-                  }
-                }}
-              />
-              {entry.trigger && (
-                <ChromeIconButton
-                  icon={Power}
-                  label={
-                    disabledTriggers.includes(entry.id)
-                      ? 'Hook disabled'
-                      : 'Disable hook'
-                  }
-                  className="activity-disable"
-                  disabled={disabledTriggers.includes(entry.id)}
-                  onClick={async () => {
-                    try {
-                      await window.electron.activity({
-                        action: 'disableHook',
-                        id: entry.id,
-                      });
-                      setDisabledTriggers((previous) => [
-                        ...previous,
-                        entry.id,
-                      ]);
-                      setError('');
-                    } catch {
-                      setError('The triggering hook could not be disabled.');
-                    }
-                  }}
-                />
-              )}
-              <ChromeIconButton
-                icon={Trash2}
-                label="Delete activity"
-                className="activity-delete"
-                onClick={async () => {
-                  try {
-                    await window.electron.activity({
-                      action: 'delete',
-                      id: entry.id,
-                    });
-                    if (selected === entry.id) setSelected(undefined);
-                    setError('');
-                    await refresh();
-                  } catch {
-                    setError('Activity could not be deleted.');
-                  }
-                }}
-              />
-            </div>
-          </article>
+            entry={entry}
+            time={activityTime(entry.createdAt)}
+            tabs={tabs}
+            selected={selected === entry.id}
+            hookDisabled={disabledTriggers.includes(entry.id)}
+            actions={rowActions}
+          />
         ))}
+        {entries.length > shown.length && (
+          <button
+            type="button"
+            className="activity-read-all activity-show-more"
+            onClick={() => setLimit(shown.length + PAGE_SIZE)}
+          >
+            Show more
+          </button>
+        )}
       </div>
       </div>
     </section>

@@ -409,6 +409,21 @@ content. Clip partially visible slots to the window, and hide only fully
 offscreen or invalid slots. The registry regression preserves the reported
 1514 × 684 window and 3-pixel bottom overflow that blanked Muse.
 
+## Fast page switching
+
+`SidebarPanelHost` stops passing parent renders to a page while it is hidden. The
+page keeps its state and its own updates, and receives current props when it is
+shown again. Do not rely on a parent render to reach a hidden page; use an event
+or shared store for work that must continue there. Undocked pages always update.
+
+Read the tab list with `tabSnapshot()` when rendering. It is shared and read-only.
+`AppManager.getAll()` parses every saved tab, icons included, on each call; keep
+it for changes. Never call either once per row. Activity draws 100 entries at a
+time and memoizes its rows.
+
+Measure with `node .erb/scripts/panel-switch-performance.cjs [label]` after a
+production build. Results: [panel-switch.json](benchmarks/panel-switch.json).
+
 ## Reuse rules
 
 Sidebar panels share the page frame and 36px header in

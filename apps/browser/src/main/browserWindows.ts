@@ -637,6 +637,7 @@ export class BrowserWindows {
             : undefined),
         sessionName: tab.customName || tab.name,
         sessionSlug: undefined,
+        aiTrusted: undefined,
         sessionHomeURL: undefined,
         browserEmail: undefined,
         browserEmails: undefined,
@@ -648,7 +649,7 @@ export class BrowserWindows {
         tabPinned: false,
         archived: false,
         openerTabId: undefined,
-        parentTabId: null,
+        parentTabId: undefined,
       };
       this.reserved.set(tab.id, destination.id);
       this.parents.set(
@@ -852,8 +853,10 @@ export class BrowserWindows {
       if (drag.kind === 'group') group = groupKey(tab);
       else if (target && loginProfileKey(target) === loginProfileKey(tab))
         group = groupKey(target);
+      const joined = target && groupKey(target) === group ? target : undefined;
       const moved = items.map((item) => ({
         ...item,
+        ...(drag.kind !== 'group' && { aiTrusted: joined?.aiTrusted, aiTier: joined ? joined.aiTier : item.aiTier }),
         sessionId: group,
         sessionProfileId: loginProfileKey(item),
         protectionGroupId:
@@ -864,9 +867,7 @@ export class BrowserWindows {
             ? this.parents.get(groupKey(item))
             : undefined),
         sessionName:
-          target && groupKey(target) === group
-            ? target.sessionName
-            : item.sessionName,
+          joined ? joined.sessionName : item.sessionName,
         spaceId: target?.spaceId || item.spaceId,
         folderId: target?.folderId,
         favorite: drag.kind === 'group' ? item.favorite : false,

@@ -59,6 +59,8 @@ export interface AutofillPanelState {
 }
 type VaultOperation =
   | { action: 'notes' }
+  /** Delete unused notes, or only count them for a period being considered. */
+  | { action: 'notePrune'; keep: string[]; previewDays?: number }
   | { action: 'todos'; all?: boolean }
   | { action: 'hookSuggestions'; groupId?: string }
   | { action: 'hookSuggestionRun'; id: string; groupId?: string }

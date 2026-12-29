@@ -20,14 +20,24 @@ export interface DownloadRecord {
   state: DownloadState;
   paused: boolean;
   active?: boolean;
+  viewed?: boolean;
+  stalled?: boolean;
+  resuming?: boolean;
+  resumeFailed?: boolean;
   awaitingSaveLocation?: boolean;
   resumable?: boolean;
   retryable?: boolean;
   /** Main-process persistence only; removed from renderer responses. */
   retrySource?: { url: string; profile?: string };
 }
+// Electron retains controllable items during save prompts and interruptions.
+export function hasDownloadProgress(record: DownloadRecord) {
+  return record.active && record.state === 'progressing' && !record.awaitingSaveLocation && !record.stalled;
+}
+
 export type DownloadAction =
   | 'get'
+  | 'viewed'
   | 'open'
   | 'open-file'
   | 'keep'

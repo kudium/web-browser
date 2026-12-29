@@ -55,7 +55,7 @@ import { saveWindowSession, restoreWindowSession, type WindowSessionEntry } from
 import { rememberWindowSize, restoreWindowSize } from './windowSize';
 import { version as projectVersion } from '../../package.json';
 import { restrictPackagedDebugging } from './runtimeSecurity';
-import { registerGroupLocks } from './groupLocks';
+import { registerGroupLocks, refreshGroupLockSupport } from './groupLocks';
 import { validateAdvanced } from '../browser/advancedPreferences';
 import { configureDNS, registerAdvancedLifecycle } from './advancedPreferences';
 import { getBrowserPreferences, registerPreferences, onBrowserPreferencesChanged } from './preferences';
@@ -178,6 +178,7 @@ const startStorage = (window: BrowserWindow) => {
         );
       } finally {
         finishStorageStartup();
+        refreshGroupLockSupport().catch(() => {});
       }
     })();
   }
@@ -646,7 +647,7 @@ registerPreferences(
   (contents) => windowOwnsContents(activeWindows.settings, contents)
 );
 
-registerSystemSpaceRetention();
+registerSystemSpaceRetention(storageReady);
 
 registerAppUpdates(
   (contents) =>

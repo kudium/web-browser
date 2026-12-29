@@ -1,8 +1,8 @@
 import type { Cookie } from 'electron';
-import { cookieBelongsToHost, transferredCookie, registerTabSessionTransfer, tabSessionTransferError } from '../main/tabSessionTransfer';
-import { ipcMain } from 'electron';
+import { cookieBelongsToHost, transferredCookie, registerTabSessionTransfer, reloadSitePages, tabSessionTransferError } from '../main/tabSessionTransfer';
+import { ipcMain, webContents } from 'electron';
 
-jest.mock('electron', () => ({ ipcMain: { handle: jest.fn(), removeHandler: jest.fn() } }));
+jest.mock('electron', () => ({ ipcMain: { handle: jest.fn(), removeHandler: jest.fn() }, webContents: { getAllWebContents: jest.fn() } }));
 const cookie = (domain: string, hostOnly = false): Cookie => ({domain,hostOnly,name:'login',value:'fictional',sameSite:'strict'});
 
 test('storage errors sent to the renderer never expose native error details or session values', () => {
@@ -28,6 +28,19 @@ test('preserves cookie security, scope, path and expiry without turning host-onl
   expect(transferredCookie({...cookie('app.example.com',true),session:true,expirationDate:2000000000})).not.toHaveProperty('expirationDate');
 });
 
+test('reloads only live pages of the replaced site', () => {
+  const target = {}, other = {};
+  const page = (url: string, destroyed = false, session = target) => ({ session, getURL: () => url, isDestroyed: () => destroyed, reload: jest.fn() });
+  const pages = [page('https://app.example.com/inbox'), page('https://other.example.com/'), page(''), page('https://app.example.com/', true), page('https://app.example.com/', false, other)];
+  (webContents.getAllWebContents as jest.Mock).mockReturnValue(pages);
+  reloadSitePages(target as any, 'https://app.example.com/account');
+  expect(pages.map(p => p.reload.mock.calls.length)).toEqual([1, 0, 0, 0, 0]);
+  const blank = page('about:blank');
+  (webContents.getAllWebContents as jest.Mock).mockReturnValue([blank]);
+  reloadSitePages(target as any, 'about:blank');
+  expect(blank.reload).not.toHaveBeenCalled();
+});
+
 test('shares one IPC handler, rejects invalid and unowned requests, and removes it when its last owner closes', async () => {
   const first = jest.fn(() => undefined);
   const stopFirst = registerTabSessionTransfer(first);
@@ -37,6 +50,11 @@ test('shares one IPC handler, rejects invalid and unowned requests, and removes 
   const invoke = (ipcMain.handle as jest.Mock).mock.calls[0][1];
   expect(() => invoke({},null,'target')).toThrow('Invalid tab move');
   expect(() => invoke({},'source','target','false')).toThrow('Invalid tab move');
+  expect(() => invoke({},'source','target','overwrite')).toThrow('Invalid tab move');
+  expect(() => invoke({},'source','target',null)).toThrow('Invalid tab move');
+  expect(() => invoke({},'source',undefined,{replace:'https://a.test'})).toThrow('Invalid tab move');
+  await invoke({},'source','target',{replace:'https://a.test'});
+  expect(second).toHaveBeenLastCalledWith({},'source','target',{replace:'https://a.test'});
   await expect(invoke({},'source','target',false)).resolves.toEqual({result:'existing'});
   expect(second).toHaveBeenLastCalledWith({},'source','target',false);
   await expect(invoke({},'source','target')).resolves.toEqual({result:'existing'});

@@ -162,6 +162,14 @@ export function SidebarPanelHost({
   const [panelDocument, setPanelDocument] = useState(document);
   const [visited, setVisited] = useState(active);
   const shuttingDown = useRef(false);
+  // A hidden page keeps its state and its own updates, but ignores its parent's
+  // renders until it is shown again. The render that hides it still arrives, so
+  // the page learns that it is no longer active.
+  const showing = floating || (active && visible);
+  const wasShowing = useRef(showing);
+  const content = useRef(children);
+  if (showing || wasShowing.current) content.current = children;
+  wasShowing.current = showing;
   const [error, setError] = useState('');
   const cleanup = useRef<((restore?: boolean) => void) | undefined>(undefined);
   const dockBack = () => {
@@ -327,9 +335,9 @@ export function SidebarPanelHost({
               }}
             >
               <AssistantPanelVisibilityContext.Provider
-                value={floating || (active && visible)}
+                value={showing}
               >
-                {(active || visited) && children}
+                {(active || visited) && content.current}
               </AssistantPanelVisibilityContext.Provider>
             </AssistantPanelWindowContext.Provider>
             <div className="ai-overlay-layer" ref={setOverlay} />

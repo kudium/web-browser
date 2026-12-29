@@ -187,3 +187,16 @@ it('keeps explicit action decisions separate from broad access and clears them o
   consent.clear();
   expect(consent.coversReview('button', 'group')).toBe(false);
 });
+
+it('revokes overlapping site access without forgetting unrelated actions', () => {
+  const session = new AIRunConsent('session', { classes: [], origins: [] }, 'standard');
+  session.rememberReview('post', 'group');
+  session.remember('interact', 'site', 'group');
+  session.remember('type', 'site', 'group');
+  session.remember('interact', 'other', 'group');
+  session.forgetReview('post', 'interact', 'site');
+  expect(session.coversReview('post', 'group')).toBe(false);
+  expect(session.covers('interact', 'site', 'group')).toBe(false);
+  expect(session.covers('type', 'site', 'group')).toBe(true);
+  expect(session.covers('interact', 'other', 'group')).toBe(true);
+});

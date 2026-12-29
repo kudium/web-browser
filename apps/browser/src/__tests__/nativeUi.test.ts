@@ -77,6 +77,13 @@ it('uses OS menu templates, rejects untrusted requests and confirms account chan
   };
   expect(await handler('browser-native-confirm')(event, prompt)).toBe(false);
   expect(await handler('browser-native-confirm')(event, prompt)).toBe(true);
+  const choose = handler('browser-native-choice');
+  await expect(choose({ ...event, senderFrame: {} }, { ...prompt, alternative: 'Replace' })).rejects.toThrow('Untrusted');
+  await expect(choose(event, prompt)).rejects.toThrow('Invalid prompt');
+  for (const [response, answer] of [[0, 'cancel'], [1, 'alternative'], [2, 'confirm']] as const) {
+    (showBrowserDialog as jest.Mock).mockResolvedValueOnce({ response });
+    expect(await choose(event, { ...prompt, alternative: 'Replace' })).toBe(answer);
+  }
 });
 
 it('opens the system emoji panel only for trusted main-frame requests', () => {

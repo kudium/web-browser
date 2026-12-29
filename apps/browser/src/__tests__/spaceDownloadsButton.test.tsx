@@ -155,3 +155,25 @@ it('uses an indeterminate arc for unknown sizes and stops motion when paused', (
     screen.getByRole('button', { name: 'Downloads — 1 active, paused' }),
   ).toBeInTheDocument();
 });
+
+it('keeps interrupted and pending downloads accessible without spinning', () => {
+  const button = (records: DownloadRecord[]) => (
+    <Theme><SpaceDownloadsButton records={records} onOpen={() => {}} /></Theme>
+  );
+  const { rerender } = render(button([record({ totalBytes: 0 })]));
+  for (const values of [
+    { state: 'interrupted' as const, resumable: true },
+    { awaitingSaveLocation: true },
+    { stalled: true },
+    { state: 'interrupted' as const, active: false, resuming: true },
+    { state: 'interrupted' as const, active: false, resumable: true },
+    { active: false, state: 'completed' as const },
+    { active: false, state: 'cancelled' as const },
+  ]) {
+    rerender(button([record(values)]));
+    expect(document.querySelector('.space-downloads-progress')).toBeNull();
+    if (values.active !== false || values.state === 'interrupted') expect(screen.getByRole('button', {name:'Downloads'})).toBeVisible();
+  }
+  rerender(button([record({receivedBytes: 40}), record({id:'paused', paused:true, totalBytes:0})]));
+  expect(screen.getByRole('button', {name:/1 active, 40%/})).toBeVisible();
+});

@@ -15,6 +15,7 @@ it('creates a separate named group and login without copying source group state'
     sessionProfileId: 'signed-in',
     spaceId: 'personal',
     protectionGroupId: 'locked',
+    aiTrusted: true,
     sessionSlug: 'work',
     folderId: 'folder',
     sessionHomeURL: 'https://example.com',
@@ -27,6 +28,7 @@ it('creates a separate named group and login without copying source group state'
   expect(groupKey(group)).not.toBe(groupKey(source));
   expect(loginProfileKey(group)).not.toBe(loginProfileKey(source));
   expect(group.protectionGroupId).toBeUndefined();
+  expect(group.aiTrusted).toBeUndefined();
   expect(group.sessionSlug).toBeUndefined();
   expect(group.folderId).toBeUndefined();
   expect(group.sessionHomeURL).toBeUndefined();

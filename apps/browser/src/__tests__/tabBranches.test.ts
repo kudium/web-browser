@@ -1,4 +1,4 @@
-import { tidyGroupTabs, closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
+import { tidyGroupTabs, dropTabParent, closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
 import type { IApp } from '../types';
 const tab = (id: string, openerTabId?: string, sessionId = 'group'): IApp => ({ id, openerTabId, sessionId, name:id, url:'https://example.com', icon:'' });
 it('nests source links in opening order and includes deeper children for dismissal', () => {
@@ -92,7 +92,8 @@ it('tidies a single site once, keeping existing branches, openers and tab order'
   const tabs = [loose, tab('root'), tab('child','root'), tab('deep','child'), tab('other-root'), tab('other-child','other-root')];
   const next = tidyGroupTabs(tabs, loose);
   expect(next[0]).toEqual({ ...loose, parentTabId: 'root' });
-  expect(next.slice(1)).toEqual(tabs.slice(1));
+  expect(next[4]).toEqual({ ...tabs[4], parentTabId: 'root' });
+  for (const index of [1, 2, 3, 5]) expect(next[index]).toBe(tabs[index]);
   expect(tidyGroupTabs(next, next[0])).toBe(next);
 });
 
@@ -135,4 +136,12 @@ it.each([
 ])('keeps unrelated hosts or services %s and %s separate', (first, second) => {
   const tabs = [first,second].map(host => ({ ...tab(host), url:'https://' + host }));
   expect(tidyGroupTabs(tabs, tabs[0])).toBe(tabs);
+});
+
+it('treats a drag as a main-list choice only when it takes a tab out of a branch', () => {
+  const tabs = [tab('root'), tab('child', 'root'), tab('orphan', 'closed')];
+  expect(dropTabParent(tabs, tabs[0], null)).toBe(tabs);
+  expect(dropTabParent(tabs, tabs[2], null)).toBe(tabs);
+  expect(dropTabParent(tabs, tabs[1], null)[1].parentTabId).toBeNull();
+  expect(dropTabParent(tabs, tabs[2], 'root')[2].parentTabId).toBe('root');
 });

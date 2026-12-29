@@ -177,6 +177,9 @@ export const isGroupLocked = (tab: IApp) =>
   Boolean(
     tab.protectionGroupId && getGroupLocks().locked(tab.protectionGroupId)
   );
+let refreshSupport: () => Promise<void> = async () => {};
+/** Check again after secure storage starts or recovers; windows open before it. */
+export const refreshGroupLockSupport = () => refreshSupport();
 export function registerGroupLocks(
   isTrusted: (contents: WebContents) => boolean,
   authentication: {
@@ -190,10 +193,15 @@ export function registerGroupLocks(
   let available: Promise<boolean> | undefined;
   let supportedDevice = false;
   const capability = () => {
-    available ||= authentication.available().then((supported) => {
-      supportedDevice = supported;
-      return supported;
-    });
+    if (!available) {
+      const check = authentication.available().then((supported) => {
+        // Only success is final. An early failure can be temporary.
+        if (available === check && !supported) available = undefined;
+        supportedDevice ||= supported;
+        return supportedDevice;
+      });
+      available = check;
+    }
     return available;
   };
   service ||= new GroupLockService(
@@ -201,7 +209,7 @@ export function registerGroupLocks(
     authentication.authenticate
   );
   const locks = service;
-  locks.subscribe(() => {
+  const broadcast = () => {
     BrowserWindow.getAllWindows()
       .filter(
         (window) => !window.isDestroyed() && isTrusted(window.webContents)
@@ -212,7 +220,15 @@ export function registerGroupLocks(
           locks.snapshot(supportedDevice)
         )
       );
-  });
+  };
+  locks.subscribe(broadcast);
+  refreshSupport = async () => {
+    if (supportedDevice) return;
+    // A check already running may have started before storage was ready.
+    available = undefined;
+    if (await capability()) broadcast();
+  };
+  const retrySupport = () => { refreshSupport().catch(() => {}); };
   ipcMain.handle(
     'browser-group-lock',
     async (event, request: GroupLockRequest) => {
@@ -257,6 +273,8 @@ export function registerGroupLocks(
     .then(() => {
       powerMonitor.on('lock-screen', () => locks.revoke());
       powerMonitor.on('suspend', () => locks.revoke());
+      powerMonitor.on('unlock-screen', retrySupport);
+      powerMonitor.on('resume', retrySupport);
       return undefined;
     })
     .catch(() => {});

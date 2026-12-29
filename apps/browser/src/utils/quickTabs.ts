@@ -134,6 +134,8 @@ const writeTabs = (tabs: IApp[]) => {
 };
 /** This Mac's quick tabs (or a private window's), oldest first. */
 export const quickTabStore = {
+  /** The stored list itself; the same object until the quick tabs change. */
+  source: (): readonly IApp[] => readTabs(),
   all: () => readTabs().map((tab) => ({ ...tab })),
   /**
    * Replace the quick tabs. Closing a quick tab removes it: a closed

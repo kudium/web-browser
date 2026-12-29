@@ -647,3 +647,128 @@ it('expires only old AI outputs and clears remaining AI files without deleting u
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+describe('download activity and recovery', () => {
+  let directory: string;
+  let library: typeof import('../main/downloads');
+  let owner: EventEmitter & { createInterruptedDownload: jest.Mock };
+  beforeEach(() => {
+    jest.useFakeTimers();
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'download-activity-'));
+    (app.getPath as jest.Mock).mockReturnValue(directory);
+    (getBrowserPreferences as jest.Mock).mockReturnValue({ askDownloadLocation: false });
+    jest.isolateModules(() => { library = require('../main/downloads'); });
+    owner = Object.assign(new EventEmitter(), { createInterruptedDownload: jest.fn() });
+    library.registerExtensionDownloadProfile(owner as any, 'work');
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const current = () => library.getDownloadHistory()[0];
+  function transfer() {
+    let saved = '';
+    const item = Object.assign(new EventEmitter(), {
+      getFilename: () => 'sample.txt',
+      getSavePath: () => saved,
+      setSavePath: (value: string) => { saved = value; },
+      getMimeType: () => 'text/plain',
+      getTotalBytes: () => 12,
+      getReceivedBytes: jest.fn(() => 0),
+      getState: jest.fn(() => 'progressing'),
+      isPaused: jest.fn(() => false),
+      canResume: () => true,
+      getURLChain: () => ['https://fixture.test/file'],
+      getETag: () => '"fixture"',
+      resume: jest.fn(),
+      cancel: jest.fn(),
+    });
+    owner.emit('will-download', {}, item);
+    return item;
+  }
+  function interrupt() {
+    const item = transfer();
+    item.getReceivedBytes.mockReturnValue(4);
+    item.getState.mockReturnValue('interrupted');
+    fs.writeFileSync(item.getSavePath(), 'part');
+    item.emit('done', {}, 'interrupted');
+    return item;
+  }
+  it('stops spinning after idle notifications and resumes on bytes, without cancelling', () => {
+    const item = transfer();
+    jest.advanceTimersByTime(20000);
+    item.emit('updated');
+    jest.advanceTimersByTime(10000);
+    expect(current()).toMatchObject({active:true, stalled:true});
+    item.emit('updated');
+    expect(current().stalled).toBe(true);
+    item.getReceivedBytes.mockReturnValue(1);
+    item.emit('updated');
+    expect(current().stalled).toBeUndefined();
+    expect(item.cancel).not.toHaveBeenCalled();
+    item.emit('done', {}, 'completed');
+    jest.advanceTimersByTime(60000);
+    expect(current().stalled).toBeUndefined();
+  });
+  it('restores retry and removal on timeout and ignores late Electron callbacks', async () => {
+    const item = interrupt();
+    const {id} = current();
+    await library.performDownloadAction('resume', id);
+    expect(current()).toMatchObject({resuming:true, retryable:false, resumable:false});
+    jest.advanceTimersByTime(15000);
+    expect(current()).toMatchObject({resumeFailed:true, retryable:true, resumable:true});
+    await library.performDownloadAction('remove', id);
+    const event = {preventDefault:jest.fn()};
+    owner.emit('will-download', event, item);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(library.getDownloadHistory()).toEqual([]);
+  });
+  it('offers Resume in the menu and clears the old end time on continuation', async () => {
+    const item = transfer();
+    item.getState.mockReturnValue('interrupted');
+    item.emit('updated');
+    const menuAction = () => (library.downloadMenu()[1].submenu as any[])[1];
+    expect(menuAction()).toMatchObject({ label:'Resume', enabled:true });
+    menuAction().click();
+    expect(item.resume).toHaveBeenCalled();
+    item.getReceivedBytes.mockReturnValue(4);
+    fs.writeFileSync(item.getSavePath(), 'part');
+    item.emit('done', {}, 'interrupted');
+    expect(current().endedAt).toBeDefined();
+    expect(menuAction()).toMatchObject({ label:'Resume', enabled:true });
+    await library.performDownloadAction('resume', current().id);
+    const restored = Object.assign(new EventEmitter(), {
+      getFilename:item.getFilename, getSavePath:item.getSavePath,
+      getURLChain:item.getURLChain, getReceivedBytes:item.getReceivedBytes,
+      getTotalBytes:item.getTotalBytes, isPaused:item.isPaused,
+      getState:item.getState, canResume:item.canResume,
+      resume: () => item.getState.mockReturnValue('progressing'),
+    });
+    owner.emit('will-download', {preventDefault:jest.fn()}, restored);
+    expect(current()).toMatchObject({state:'progressing',active:true});
+    expect(current().endedAt).toBeUndefined();
+    expect(menuAction().label).toBe('Pause');
+  });
+  it('persists acknowledged completions across restarts and keeps later files new', async () => {
+    transfer().emit('done', {}, 'completed');
+    const readAfterRestart = () => {
+      let result: any;
+      jest.isolateModules(() => { result = require('../main/downloads').getDownloadHistory(); });
+      return result;
+    };
+    expect(readAfterRestart()[0].viewed).toBe(false);
+    await library.performDownloadAction('viewed');
+    jest.advanceTimersByTime(100);
+    transfer().emit('done', {}, 'completed');
+    expect(readAfterRestart().map((entry: any) => entry.viewed)).toEqual([false,true]);
+  });
+  it('does not access a destroyed download after synchronous cancellation', async () => {
+    const item = transfer();
+    item.cancel.mockImplementation(() => {
+      item.emit('done', {}, 'cancelled');
+      item.isPaused.mockImplementation(() => { throw new Error('destroyed'); });
+    });
+    await library.performDownloadAction('cancel', current().id);
+    expect(current()).toMatchObject({active:false,state:'cancelled'});
+  });
+});

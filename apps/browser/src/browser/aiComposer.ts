@@ -10,6 +10,7 @@ export interface AIComposerAttachment {
 export interface AIComposerTask {
   responseReaction?: { messageId: string; value: import('./ai').AIReaction; decision?: boolean };
   conversationId?: string;
+  groupId?: string | null;
   prompt: string;
   attachmentIds: string[];
   contextReferences?: AIContextReference[];

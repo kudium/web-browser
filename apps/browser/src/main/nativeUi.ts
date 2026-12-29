@@ -16,7 +16,7 @@ import type { NativeTooltipRequest } from '../browser/nativeUi';
 import { parseNativeMenu } from './nativeMenu';
 import { isAssistantPanelOf } from './windowNavigation';
 import { showBrowserDialog } from './dialogs';
-import { NativeMenuItem, NativePrompt } from '../browser/nativeUi';
+import { NativeMenuItem, NativePrompt, NativeChoicePrompt, NativeChoice } from '../browser/nativeUi';
 import { loadLocalIcon } from './localImage';
 import { showCopyForAIToast } from './appToast';
 
@@ -189,31 +189,46 @@ export function registerNativeUi(
       }
     });
   });
+  /** One guarded dialog for both plain confirmations and two-way choices. */
+  const ask = async (
+    event: IpcMainInvokeEvent,
+    prompt: NativePrompt & Partial<NativeChoicePrompt>,
+    choice: boolean
+  ): Promise<NativeChoice> => {
+    const owner = ownerOf(event);
+    const labels = choice
+      ? [prompt?.alternative, prompt?.confirm]
+      : [prompt?.confirm];
+    if (
+      !prompt ||
+      [prompt.message, prompt.detail, ...labels].some(
+        (value) => typeof value !== 'string' || value.length > 1000
+      )
+    )
+      throw new Error('Invalid prompt');
+    const request = watchRequest(event, owner);
+    try {
+      const { response } = await showBrowserDialog(owner, {
+        message: prompt.message,
+        detail: prompt.detail,
+        buttons: ['Cancel', ...(labels as string[])],
+        ...(choice && { secondary: [1] }),
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (!request.active() || response === 0) return 'cancel';
+      return response === labels.length ? 'confirm' : 'alternative';
+    } finally {
+      request.dispose();
+    }
+  };
   ipcMain.handle(
     'browser-native-confirm',
-    async (event, prompt: NativePrompt) => {
-      const owner = ownerOf(event);
-      if (
-        !prompt ||
-        [prompt.message, prompt.detail, prompt.confirm].some(
-          (value) => typeof value !== 'string' || value.length > 1000
-        )
-      )
-        throw new Error('Invalid prompt');
-      const request = watchRequest(event, owner);
-      try {
-        const answer = await showBrowserDialog(owner, {
-          message: prompt.message,
-          detail: prompt.detail,
-          buttons: ['Cancel', prompt.confirm],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        return request.active() && answer.response === 1;
-      } finally {
-        request.dispose();
-      }
-    }
+    async (event, prompt: NativePrompt) =>
+      (await ask(event, prompt, false)) === 'confirm'
+  );
+  ipcMain.handle('browser-native-choice', (event, prompt: NativeChoicePrompt) =>
+    ask(event, prompt, true)
   );
   ipcMain.handle('browser-emoji-picker', (event) => {
     ownerOf(event);

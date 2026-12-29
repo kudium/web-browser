@@ -277,6 +277,7 @@ const electronHandler = {
     | import('../browser/hookSuggestions').HookSuggestion[]
     | {recordId: string; taskId?: string; deepLink: string}
     | VaultStatus
+    | number
     | { filled: number }
     | { imported: number; skipped: number; canceled?: boolean }
     | { removed: boolean }
@@ -323,9 +324,9 @@ const electronHandler = {
         ipcRenderer.removeListener('ai-permissions-changed', listener);
     },
     groups(
-      groupId?: string | null
-    ): Promise<{ groupId: string | null; groups: AIGroup[] }> {
-      return invokeWhenReady('ai-groups', groupId);
+      groupId?: string | null, chatId?: string
+    ): Promise<{ groupId: string | null; groups: AIGroup[]; unavailable?: boolean }> {
+      return invokeWhenReady('ai-groups', groupId, chatId);
     },
     onScope(callback: (groupId: string | null) => void) {
       const listener = (_event: IpcRendererEvent, value: string | null) =>
@@ -358,6 +359,14 @@ const electronHandler = {
       const listener = (_event: IpcRendererEvent, value: AIExternalSessions) => callback(value);
       ipcRenderer.on('ai-external-sessions-changed', listener);
       return () => ipcRenderer.removeListener('ai-external-sessions-changed', listener);
+    },
+    rememberedActions(revoke?: string): Promise<import('../browser/aiActionApprovals').AIActionApproval[]> {
+      return invokeWhenReady('ai-mcp', 'remembered-actions', revoke);
+    },
+    onRememberedActions(callback: () => void) {
+      const listener = () => callback();
+      ipcRenderer.on('ai-action-approvals-changed', listener);
+      return () => ipcRenderer.removeListener('ai-action-approvals-changed', listener);
     },
     mcpStatus(): Promise<MCPStatus> {
       return invokeWhenReady('ai-mcp', 'status');
@@ -472,17 +481,17 @@ const electronHandler = {
     }): Promise<AISettings> {
       return invokeWhenReady('ai-settings', patch);
     },
-    pickAttachments(): Promise<{
+    pickAttachments(chatId?: string): Promise<{
       attachments: AIComposerAttachment[];
       errors: string[];
     }> {
-      return invokeWhenReady('ai-composer-pick');
+      return invokeWhenReady('ai-composer-pick', chatId);
     },
     addAttachment(
       name: string,
-      bytes: Uint8Array
+      bytes: Uint8Array, chatId?: string
     ): Promise<AIComposerAttachment> {
-      return invokeWhenReady('ai-composer-add', name, bytes);
+      return invokeWhenReady('ai-composer-add', name, bytes, chatId);
     },
     savedAttachments(): Promise<AIComposerAttachment[]> {
       return invokeWhenReady('ai-composer-files');
@@ -490,8 +499,8 @@ const electronHandler = {
     saveAttachment(id: string): Promise<boolean> {
       return invokeWhenReady('ai-composer-save', id);
     },
-    clearAttachments(): Promise<boolean> {
-      return invokeWhenReady('ai-composer-clear');
+    clearAttachments(chatId?: string): Promise<boolean> {
+      return invokeWhenReady('ai-composer-clear', chatId);
     },
     removeAttachment(id: string): Promise<boolean> {
       return invokeWhenReady('ai-composer-remove', id);
@@ -505,8 +514,8 @@ const electronHandler = {
     run(prompt: string | AIComposerTask): Promise<boolean> {
       return trackedInvoke('ai_run', 'ai-run', prompt);
     },
-    queue(request: AIQueueRequest = { action: 'list' }): Promise<AIQueueState> {
-      return invokeWhenReady('ai-queue', request);
+    queue(request: AIQueueRequest = { action: 'list' }, chatId?: string): Promise<AIQueueState> {
+      return invokeWhenReady('ai-queue', request, chatId);
     },
     onQueue(callback: (state: AIQueueState) => void) {
       const listener = (_event: IpcRendererEvent, state: AIQueueState) =>
@@ -531,8 +540,8 @@ const electronHandler = {
     taskStatus(): Promise<AITaskStatus> {
       return invokeWhenReady('ai-task-status');
     },
-    resume(): Promise<boolean> {
-      return invokeWhenReady('ai-resume');
+    resume(chatId?: string): Promise<boolean> {
+      return invokeWhenReady('ai-resume', chatId);
     },
     takeOver(): Promise<void> {
       return invokeWhenReady('ai-takeover');
@@ -894,7 +903,7 @@ const electronHandler = {
         if (!thumbnailSubscriptions) ipcRenderer.send('browser-unobserve-tab-thumbnails');
       };
     },
-    transferTabSession(sourceId: string, targetId?: string, copySession?: boolean): Promise<import('../browser/contracts').TabSessionTransferReply> {
+    transferTabSession(sourceId: string, targetId?: string, copySession?: boolean | { replace: string }): Promise<import('../browser/contracts').TabSessionTransferReply> {
       return ipcRenderer.invoke('browser-transfer-tab-session', sourceId, targetId, copySession);
     },
     taskManager(request: TaskManagerRequest): Promise<TaskManagerState> {
@@ -1014,6 +1023,9 @@ const electronHandler = {
     },
     confirm(prompt: NativePrompt): Promise<boolean> {
       return ipcRenderer.invoke('browser-native-confirm', prompt);
+    },
+    choose(prompt: import('../browser/nativeUi').NativeChoicePrompt): Promise<import('../browser/nativeUi').NativeChoice> {
+      return ipcRenderer.invoke('browser-native-choice', prompt);
     },
     showEmojiPicker(): Promise<void> {
       return ipcRenderer.invoke('browser-emoji-picker');

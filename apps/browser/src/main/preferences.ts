@@ -248,6 +248,17 @@ export function validatePreferences(
       } else validated.startPageURL = '';
       return;
     }
+    // Any whole number of days was allowed before this became a list.
+    if (
+      key === 'auditRetentionDays' &&
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= 3650
+    ) {
+      validated.auditRetentionDays = value;
+      return;
+    }
     const control = preferenceControls.find((item) => item.key === key);
     if (control?.kind === 'toggle' && typeof value === 'boolean')
       Object.assign(validated, { [key]: value });

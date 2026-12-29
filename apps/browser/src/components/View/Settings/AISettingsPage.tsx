@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { Button, Callout, Switch } from '@radix-ui/themes';
 import { StorageRecoveryAction } from '../../UI/StorageRecoveryAction';
 import { AISkillsSettings } from './AISkillsSettings';
+import { RememberedActions } from './RememberedActions';
 import { ExternalAISettings } from './ExternalAISettings';
 import {
   AI_PROVIDERS,
@@ -545,6 +546,7 @@ export function AISettingsPage({ children, onOpenAccount }: { children?: ReactNo
             onCheckedChange={setShowStats}
           />
         </div>
+        <RememberedActions />
         {children}
       </div>
     </div>

@@ -10,6 +10,7 @@ jest.mock('../browser/client', () => ({
     preferences: jest.fn(),
     preferenceAction: jest.fn(),
     onPreferences: jest.fn(() => () => {}),
+    confirm: jest.fn(),
   },
 }));
 jest.mock('../components/View/Settings/tabs/ManageApp', () => ({
@@ -312,8 +313,8 @@ it('shows fourteen-day system-space retention in searchable privacy settings', a
   (browser.preferences as jest.Mock).mockResolvedValue(defaultPreferences);
   (browser.preferenceAction as jest.Mock).mockResolvedValue({ profiles: [], languages: ['en-US'], versions: {} });
   render(<Theme><Settings /></Theme>);
-  fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'Keep system space records' } });
-  const control = await screen.findByRole('combobox', { name: 'Keep system space records' });
+  fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'Clear old history, downloads and archive' } });
+  const control = await screen.findByRole('combobox', { name: 'Clear old history, downloads and archive' });
   await waitFor(() => expect(control).toBeEnabled());
   expect(control).toHaveTextContent('14 days');
 });
@@ -331,4 +332,31 @@ it('opens the start-page preview separately from the appearance selectors', asyn
   expect(await screen.findByRole('dialog', { name: 'Start page preview' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('says how many notes a chosen period deletes now, and changes nothing when cancelled', async () => {
+  (browser.preferences as jest.Mock).mockImplementation(async (_action, patch) => ({ ...defaultPreferences, ...patch }));
+  (browser.preferenceAction as jest.Mock).mockResolvedValue({ profiles: [], languages: ['en-US'], versions: {} });
+  const original = window.electron;
+  Object.defineProperty(window, 'electron', { configurable: true, value: { ...original, passwordManager: jest.fn(async () => 3) } });
+  Element.prototype.scrollIntoView ||= jest.fn();
+  Element.prototype.hasPointerCapture ||= jest.fn(() => false);
+  render(<Theme><Settings /></Theme>);
+  fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'Clear old notes' } });
+  const control = await screen.findByRole('combobox', { name: 'Clear old notes' });
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(control).toHaveTextContent('Never');
+  const choose = async () => {
+    fireEvent.keyDown(control, { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'After 1 year' }), { key: 'Enter' });
+  };
+  (browser.preferences as jest.Mock).mockClear();
+  (browser.confirm as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await choose();
+  await waitFor(() => expect(browser.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: 'Delete 3 old notes now?' })));
+  expect(browser.preferences).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
+  await choose();
+  await waitFor(() => expect(browser.preferences).toHaveBeenCalledWith('update', { noteRetentionDays: 365 }));
+  Object.defineProperty(window, 'electron', { configurable: true, value: original });
 });

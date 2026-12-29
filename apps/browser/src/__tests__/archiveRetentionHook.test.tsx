@@ -10,6 +10,8 @@ jest.mock('../browser/client', () => ({
 jest.mock('../utils/AppManager', () => ({
   AppManager: { pruneArchive: jest.fn() },
 }));
+const mockNotes = jest.fn(async () => 0);
+jest.mock('../utils/noteRetention', () => ({ clearUnusedNotes: () => mockNotes() }));
 jest.mock('../utils/groupAccess', () => {
   const access = { ready: true };
   return { useGroupAccess: () => access };
@@ -66,4 +68,19 @@ it('loads the initial retention setting and ignores late results after unmount',
     })
   );
   expect(AppManager.pruneArchive).toHaveBeenCalledTimes(1);
+});
+
+it('clears unused notes when enabled and hourly, not on every workspace update', async () => {
+  (browser.preferences as jest.Mock).mockResolvedValue({ systemSpaceRetentionDays: 14, noteRetentionDays: 0 });
+  const { unmount } = renderHook(useArchiveRetention);
+  await act(async () => {});
+  act(() => jest.advanceTimersByTime(3600000));
+  expect(mockNotes).not.toHaveBeenCalled();
+  act(() => (browser.onPreferences as jest.Mock).mock.calls[0][0]({ systemSpaceRetentionDays: 14, noteRetentionDays: 90 }));
+  expect(mockNotes).toHaveBeenCalledTimes(1);
+  act(() => (windowWorkspace.subscribe as jest.Mock).mock.calls[0][0]());
+  expect(mockNotes).toHaveBeenCalledTimes(1);
+  act(() => jest.advanceTimersByTime(3600000));
+  expect(mockNotes).toHaveBeenCalledTimes(2);
+  unmount();
 });

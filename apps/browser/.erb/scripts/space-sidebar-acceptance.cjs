@@ -37,6 +37,90 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const hover = async (selector) => { const point = await at(selector); for (const step of [3, 0]) { main.webContents.sendInputEvent({ type: 'mouseMove', x: point.x + step, y: point.y }); await wait(160); } await wait(160); };
   const click = async (selector) => { const point = await at(selector); main.webContents.sendInputEvent({ type: 'mouseMove', ...point }); for (const type of ['mouseDown', 'mouseUp']) main.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...point }); await wait(220); };
 
+  if (process.argv.includes('--discovery-tips')) {
+    await run(`window.electron.browser.preferences('update',{showSpaceSuggestions:true})`);
+    await run(`localStorage.setItem('kudium-browser-recommendations-v1',JSON.stringify({
+      started: Date.now()-6*86400000, hiddenUntil:0, done:['hooks','import','sync','appearance','shortcuts']
+    }))`);
+    await appearance('light');
+    const button = '.browser-recommendations .recommendation-actions button:first-child';
+    for (const [label, destination] of [
+      ['Switch view', '.favorites-space-layout[data-group-view]'],
+      ['Open Devices', '.phone-panel'],
+      ['Open Autofill', '.autofill-panel'],
+      ['Open Recent tabs', '.recent-tabs-panel'],
+    ]) {
+      await until(`document.querySelector('${button}')?.textContent === '${label}'`, label);
+      await wait(200);
+      await click(button);
+      await until(`document.querySelector('${destination}')?.checkVisibility({visibilityProperty:true})`, destination);
+      await wait(200);
+      await shot(label.replaceAll(' ', '-'));
+    }
+    return;
+  }
+
+  if (process.argv.includes('--unread-layouts')) {
+    for (const layout of ['auto', 'icons', 'list', 'groups']) {
+      for (const theme of ['light', 'dark']) {
+        const width = theme === 'light' ? 240 : 480;
+        const name = 'unread-' + layout + '-' + theme;
+        const grouped = layout === 'groups';
+        await run(`localStorage.setItem('kudium-space-layouts', JSON.stringify({default:'${layout}'}));
+          localStorage.setItem('kudiumbrowser-sidebar-width','${width}');undefined`);
+        await appearance(theme);
+        assert(!await run("!!document.querySelector('.unread-trigger')"));
+        const snapshot = () => run(`(() => {
+          const node=document.querySelector('.favorites-space-layout');
+          return [node.dataset.layout,!!node.dataset.groupView,node.clientWidth,localStorage.getItem('kudium-space-layouts')];
+        })()`);
+        const before = await snapshot();
+        assert.equal(before[1], grouped);
+        if (layout === 'auto') assert.equal(before[0],width === 240 ? 'icons' : 'list');
+        for (const id of ['mail-1', 'mail-2', 'dev-0'])
+          main.webContents.send('browser-tab-request', {action:'ai-tab-updated',id});
+        await until("document.querySelector('.unread-count')?.textContent==='3'", name);
+        await hover('.unread-trigger');
+        await shot(name + '-hover');
+        await click('.unread-trigger');
+        await until("document.querySelectorAll('.unread-section').length===2", name + ' click');
+        assert.deepEqual(await snapshot(), before);
+        if (!grouped) {
+          await click('.unread-trigger');
+          assert(!await run("!!document.querySelector('.unread-section')"));
+        }
+        for (const type of ['keyDown','keyUp']) main.webContents.sendInputEvent({ type, keyCode:'U', modifiers:['alt'] });
+        await until("document.querySelectorAll('.unread-section').length===2 && document.activeElement.matches('.unread-trigger')", name + ' shortcut');
+        assert.deepEqual(await snapshot(), before);
+        await shot(name + '-focus');
+        const row = '.unread-section .sidebar-group-tab:has([data-unread-tab-id=dev-0])';
+        await hover(row);
+        await shot(name + '-row');
+        assert(await run(`[...document.querySelectorAll('.unread-section,.unread-trigger,.unread-section .sidebar-group-tab')].every(el=>el.scrollWidth<=el.clientWidth+1)`), name + ' bounds');
+        await click(row + ' .sidebar-group-tab-close');
+        await until("document.querySelector('.unread-count')?.textContent==='2'", 'mark one read');
+        await click('.unread-heading');
+        await click('[aria-label="Filter unread tabs"]');
+        await main.webContents.insertText('SMS');
+        await until("document.querySelectorAll('.unread-section .sidebar-group-tab').length===1", 'search collapsed tabs');
+        await main.webContents.insertText(' no match');
+        await until("document.querySelector('.group-tab-results')?.textContent.includes('No matching unread tabs')", name + ' empty search');
+        await shot(name + '-empty');
+        await click('[title="Mark all as read"]');
+        await until("!document.querySelector('.unread-trigger')", name + ' mark all');
+        main.webContents.send('browser-tab-request', {action:'ai-tab-updated',id:'mail-1'});
+        await until("!!document.querySelector('.unread-trigger')", name + ' new reminder');
+        await click('.unread-trigger');
+        await click('[data-unread-tab-id=mail-1]');
+        await until("!document.querySelector('.unread-trigger') && !localStorage.getItem('kudium-unread-tab:mail-1')", name + ' visit original tab');
+        await run("document.getElementById('page-tab-mail-0').click();undefined");
+        await wait(180);
+        assert.deepEqual(await snapshot(), before);
+        console.log('PASS', name, before);
+      }
+    }
+    return;
+  }
   const checkFavoriteStacks = async expected => {
     const counts = await run(`[...document.querySelectorAll('.favorites-grid .sidebar-app .group-icon-slot')].map(tile => {
       const box = tile.getBoundingClientRect();

@@ -29,6 +29,7 @@ import {
   downloadBytes,
   downloadDateGroup,
   downloadKind,
+  hasDownloadProgress,
 } from '../../../browser/downloads';
 
 const clearMessage = 'This clears all download history, even when filtered, and deletes AI downloads. Your own files and active downloads stay.';
@@ -44,6 +45,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
   const [source, setSource] = useState('All');
   const [limit, setLimit] = useState(100);
   const [icons, setIcons] = useState<Record<string, string>>({});
+  const liveRevision = useRef(0);
   const mounted = useRef(false);
   const requested = useRef(new Set<string>());
   const thumbnailQueue = useRef<DownloadRecord[]>([]);
@@ -56,20 +58,24 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
   useEffect(() => {
     let alive = true;
     mounted.current = true;
+    const revision = liveRevision.current;
     const stop = browser.onDownloads((next) => {
-      if (alive) setRecords(next);
+      if (!alive) return;
+      liveRevision.current += 1;
+      setRecords(next);
+      setReady(true);
     });
     browser
       .downloads('get')
       .then((next) => {
-        if (alive) {
+        if (alive && revision === liveRevision.current) {
           setRecords(next);
           setReady(true);
         }
         return null;
       })
       .catch(() => {
-        if (alive) {
+        if (alive && revision === liveRevision.current) {
           setError('Download history could not be loaded.');
           setReady(true);
         }
@@ -99,7 +105,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
           (source === 'All' ||
             (source === 'AI' ? record.aiManaged === true : !record.aiManaged)) &&
           (filter === 'All' ||
-            (filter === 'Active' && record.active) ||
+            (filter === 'Active' && hasDownloadProgress(record) && !record.paused) ||
             (filter === 'Completed' && record.state === 'completed') ||
             downloadKind(record) === filter),
       ),
@@ -129,7 +135,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
         if (requested.current.has(record.id)) continue;
         requested.current.add(record.id);
         thumbnailWorkers.current += 1;
-        browser
+        void browser
           .downloadThumbnail(record.id)
           .then((icon) => {
             if (mounted.current && icon)
@@ -149,7 +155,9 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
     setBusy(true);
     setError('');
     try {
-      setRecords(await browser.downloads(action, id));
+      const revision = liveRevision.current;
+      const next = await browser.downloads(action, id);
+      if (revision === liveRevision.current) setRecords(next);
       if (action === 'clear') {
         setClearOpen(false);
         setRecovery({ status: 'none', canReveal: false });
@@ -206,7 +214,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
             noun="download"
             clearLabel="Clear downloads"
             title={recent ? 'Recent downloads' : undefined}
-            disabled={busy || !records.some((record) => !record.active)}
+            disabled={busy || !records.some((record) => !record.active && !record.resuming)}
             onClear={() => setClearOpen(true)}
           />
         ) : (
@@ -220,7 +228,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
             </div>
             <Button
               variant="soft"
-              disabled={busy || !records.some((record) => !record.active)}
+              disabled={busy || !records.some((record) => !record.active && !record.resuming)}
               onClick={() => setClearOpen(true)}
             >
               <Trash2 size={15} />
@@ -351,6 +359,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
               <h2>{group}</h2>
               <ul>
                 {downloads.map((record) => {
+                  const showResume = record.paused || record.state === 'interrupted';
                   const kind = downloadKind(record);
                   const Icon =
                     (
@@ -379,6 +388,9 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                     if (!record.paused && record.totalBytes > 0)
                       status += ` of ${downloadBytes(record.totalBytes)}`;
                   }
+                  if (record.stalled) status = 'Waiting for data';
+                  if (record.resuming) status = 'Resuming…';
+                  if (record.resumeFailed) status = 'Resume timed out. Try again.';
                   if (record.awaitingSaveLocation)
                     status = 'Choose save location';
                   if (record.aiManaged) status = `AI download · ${status}`;
@@ -418,7 +430,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                           {record.name}
                         </button>
                         <p>{status}</p>
-                        {record.state === 'progressing' && (
+                        {hasDownloadProgress(record) && (!record.paused || progress !== undefined) && (
                           <progress
                             aria-label={`Download progress for ${record.name}`}
                             max={100}
@@ -429,38 +441,21 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                       <div className="download-library-actions">
                         {record.active ? (
                           <>
-                            <Tooltip
-                              content={
-                                record.paused || record.state === 'interrupted'
-                                  ? 'Resume'
-                                  : 'Pause'
-                              }
-                            >
+                            <Tooltip content={showResume ? 'Resume' : 'Pause'}>
                               <IconButton
                                 className="workspace-row-action"
                                 variant="ghost"
-                                aria-label={`${
-                                  record.paused ||
-                                  record.state === 'interrupted'
-                                    ? 'Resume'
-                                    : 'Pause'
-                                } ${record.name}`}
+                                aria-label={`${showResume ? 'Resume' : 'Pause'} ${record.name}`}
                                 disabled={
-                                  busy ||
+                                  busy || record.awaitingSaveLocation ||
                                   (record.state === 'interrupted' &&
                                     !record.resumable)
                                 }
                                 onClick={() =>
-                                  act(
-                                    record.paused ||
-                                      record.state === 'interrupted'
-                                      ? 'resume'
-                                      : 'pause',
-                                    record.id,
-                                  )
+                                  act(showResume ? 'resume' : 'pause', record.id)
                                 }
                               >
-                                {record.paused ? (
+                                {showResume ? (
                                   <Play size={16} />
                                 ) : (
                                   <Pause size={16} />
@@ -537,7 +532,7 @@ export function Downloads({ embedded = false, recent = false }: { embedded?: boo
                                 className="workspace-row-action"
                                 variant="ghost"
                                 aria-label={`Remove ${record.name} from history`}
-                                disabled={busy}
+                                disabled={busy || record.resuming}
                                 onClick={() => act('remove', record.id)}
                               >
                                 <X size={16} />
