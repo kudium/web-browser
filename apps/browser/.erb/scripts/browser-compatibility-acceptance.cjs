@@ -353,7 +353,7 @@ module.exports = async ({ main, evaluate, runtimeDir, out, windows }) => {
             await contents.executeJavaScript('probe.identity()');
           const expected = identities.document.js;
           assert(expected.includes(`Chrome/${process.versions.chrome}`));
-          assert(expected.includes(`Electron/${process.versions.electron}`));
+          assert(!expected.includes('Electron/'));
           assert(!/kudium|touch-?box/i.test(expected));
           assert.equal(
             identities.nodeExposed,
@@ -402,7 +402,8 @@ module.exports = async ({ main, evaluate, runtimeDir, out, windows }) => {
           let prompts = 0;
           dialogs.showBrowserDialog = async () => {
             prompts += 1;
-            return { response: 1 };
+            // Remember the grant so the reload can test revocation.
+            return { response: 1, checkboxChecked: true };
           };
           assert.deepEqual(
             await media(
@@ -497,6 +498,55 @@ module.exports = async ({ main, evaluate, runtimeDir, out, windows }) => {
         );
       },
     );
+    await check('Google Accounts identity stays inside sign-in across popup redirects', async () => {
+      // All HTTPS requests in this disposable session are served in memory.
+      const accounts = 'https://accounts.google.com';
+      const ordinary = 'https://calendar.google.com';
+      const chromium = await first.executeJavaScript('navigator.userAgent');
+      const runtime = chromium.replace(' Safari/', ` Electron/${process.versions.electron} Safari/`);
+      const protocol = first.session.protocol;
+      const navigations = [];
+      protocol.handle('https', request => {
+        if (!request.url.endsWith('/favicon.ico')) navigations.push(request.url);
+        if (request.url === ordinary + '/login') return Response.redirect(accounts + '/start');
+        if (request.url === accounts + '/done') return Response.redirect(ordinary + '/return');
+        return new Response('<script>window.initialUA = navigator.userAgent</script>', {
+          headers: { 'content-type': 'text/html' },
+        });
+      });
+      try {
+        await first.executeJavaScript(`window.open('${ordinary}/login', '_blank');undefined`, true);
+        const child = await until(() => page(main, accounts + '/start'));
+        await until(() => !child.isLoading());
+        // Chromium starts a renderer-created popup with its inherited JS
+        // user agent. The provider test also checks the actual HTTP headers.
+        assert.equal(child.getUserAgent(), runtime);
+        assert.equal(await first.executeJavaScript('navigator.userAgent'), chromium);
+        assert.equal(first.session.getUserAgent(), chromium);
+        await child.executeJavaScript(`location.href = '${accounts}/done';undefined`);
+        await until(() => child.getURL() === ordinary + '/return' && !child.isLoading());
+        assert.equal(child.getUserAgent(), chromium);
+        assert.equal(await child.executeJavaScript('navigator.userAgent'), chromium);
+        await child.loadURL(accounts + '/direct');
+        await until(() => !child.isLoading());
+        assert.equal(await child.executeJavaScript('window.initialUA'), runtime);
+        // A browser-initiated navigation with an active UA override used to
+        // crash the main process when the redirect changed the override.
+        await child.loadURL(accounts + '/done');
+        await until(() => !child.isLoading());
+        assert.equal(child.getURL(), ordinary + '/return');
+        assert.equal(child.getUserAgent(), chromium);
+        assert.equal(await child.executeJavaScript('navigator.userAgent'), chromium);
+        assert.deepEqual(navigations, [
+          ordinary + '/login', accounts + '/start', accounts + '/done', ordinary + '/return',
+          accounts + '/direct', accounts + '/done', ordinary + '/return',
+        ], 'Each redirect hop runs exactly once');
+        await child.executeJavaScript('window.close()').catch(() => {});
+        await until(() => child.isDestroyed());
+      } finally {
+        protocol.unhandle('https');
+      }
+    });
     await check(
       'Service-worker cache survives reload without hitting network fallback',
       async () => {

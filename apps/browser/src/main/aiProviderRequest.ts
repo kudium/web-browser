@@ -1,3 +1,4 @@
+import { browserAISignal, requireBrowserAI } from './browserLockAccess';
 import { fetchAppleAI } from './aiApple';
 import { fetchOllamaThinking } from './aiOllamaThinking';
 /* Retry inference only: browser effects remain outside this request boundary. */
@@ -35,6 +36,7 @@ async function boundedJSON(response: Response, limit: number, signal: AbortSigna
 
 /** Never forward private provider requests through an endpoint redirect. */
 export async function fetchAIProvider(url: string, request: RequestInit) {
+  requireBrowserAI();
   const response =
     (await fetchAppleAI(aiProviderURL(url), request)) ??
     (await fetchOllamaThinking(aiProviderURL(url), request)) ??
@@ -64,6 +66,8 @@ export async function requestAIProvider(
     maxResponseBytes?: number;
   } = {}
 ): Promise<any> {
+  requireBrowserAI();
+  signal = AbortSignal.any([signal, browserAISignal()]);
   const endpoint = aiProviderURL(url);
   const providerURL = new URL(endpoint);
   const streamingUsage =

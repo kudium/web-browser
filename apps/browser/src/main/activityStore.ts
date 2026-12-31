@@ -1,24 +1,56 @@
-/* The constructor stores injected persistence and clock services. */
-/* eslint-disable no-useless-constructor, no-empty-function */
 import { randomUUID } from 'crypto';
 import { validateActivity, activityLink } from '../browser/activity';
 import { expiredRecord } from '../browser/systemSpaceRetention';
 import type { BrowserActivity, ActivityInput } from '../browser/activity';
+const updateLimit = 1000;
+const runLimit = 100;
+export const activityLimit = updateLimit + runLimit;
+
+// Old automatic receipts had no type. Match the complete host-generated
+// signature, including the aggregate trigger, rather than a title alone.
+function classify(entry: BrowserActivity): BrowserActivity {
+  if (
+    entry.source === 'hook' &&
+    entry.asRead &&
+    !entry.noteId &&
+    entry.trigger?.hookName === 'Page hooks' &&
+    !entry.trigger.hookId &&
+    entry.url &&
+    entry.url === entry.trigger.pageURL &&
+    entry.title === 'Page hooks completed' &&
+    entry.message === 'The hooks finished for this page.'
+  )
+    return { ...entry, hookRun: true, message: undefined };
+  return entry;
+}
+
+function bounded(entries: BrowserActivity[]) {
+  let updates = 0;
+  let runs = 0;
+  return entries.filter((entry) =>
+    entry.hookRun ? ++runs <= runLimit : ++updates <= updateLimit,
+  );
+}
+
 /** Bounded, transactional timeline; source and scope are assigned by the host. */
 export class ActivityStore {
   private entries: BrowserActivity[] | undefined;
 
   constructor(
     private persistence: {
-      created?: (entry: BrowserActivity, delivery: { silent?: boolean }) => void;
+      created?: (
+        entry: BrowserActivity,
+        delivery: { silent?: boolean },
+      ) => void;
       load: () => BrowserActivity[];
-      save: (entries: BrowserActivity[]) => void;
+      save: (entries: BrowserActivity[], runsOnly?: boolean) => void;
     },
-    private now = Date.now
+    private now = Date.now,
   ) {}
 
   private all() {
-    if (!this.entries) this.entries = this.persistence.load();
+    if (!this.entries)
+      this.entries = bounded(this.persistence.load().map(classify));
     return this.entries;
   }
 
@@ -28,19 +60,22 @@ export class ActivityStore {
 
   create(
     input: ActivityInput,
-    context: Pick<BrowserActivity, 'source' | 'scope' | 'groupId' | 'trigger'>,
+    context: Pick<
+      BrowserActivity,
+      'source' | 'scope' | 'groupId' | 'trigger' | 'hookRun'
+    >,
     asRead = false,
-    delivery: { silent?: boolean } = {}
+    delivery: { silent?: boolean } = {},
   ) {
     const activity: BrowserActivity = {
       ...validateActivity(input),
       ...context,
       id: randomUUID(),
       createdAt: this.now(),
-      asRead,
+      asRead: context.hookRun || asRead,
     };
-    const next = [activity, ...this.all()].slice(0, 1000);
-    this.persistence.save(next);
+    const next = bounded([activity, ...this.all()]);
+    this.persistence.save(next, activity.hookRun);
     this.entries = next;
     try {
       this.persistence.created?.(activity, delivery);
@@ -54,7 +89,7 @@ export class ActivityStore {
   prune(cutoff: number | undefined) {
     const current = this.all();
     const next = current.filter(
-      (entry) => !expiredRecord(entry.createdAt, cutoff)
+      (entry) => !expiredRecord(entry.createdAt, cutoff),
     );
     if (next.length === current.length) return 0;
     this.persistence.save(next);
@@ -73,7 +108,7 @@ export class ActivityStore {
     const next = this.all().map((entry) =>
       !id || (Array.isArray(id) ? id.includes(entry.id) : entry.id === id)
         ? { ...entry, asRead: true }
-        : entry
+        : entry,
     );
     this.persistence.save(next);
     this.entries = next;

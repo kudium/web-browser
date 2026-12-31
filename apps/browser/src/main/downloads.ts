@@ -1,4 +1,5 @@
 import { localDocumentURL } from './localDocuments';
+import { isNotificationPage } from './backgroundNotifications';
 import { profilePartition } from '../utils/groups';
 import fs from 'fs';
 import { workspaceOptions } from './kudiumWorkspace';
@@ -433,6 +434,10 @@ export function trackDownloads(browserSession: Session) {
   if (sessions.has(browserSession)) return;
   sessions.add(browserSession);
   browserSession.on('will-download', (event, item, contents) => {
+    if (contents && isNotificationPage(contents)) {
+      event.preventDefault();
+      return;
+    }
     const privateMode = isPrivateSession(browserSession);
     // Electron creates a detached, interrupted item for createInterruptedDownload.
     // A late callback must never become a new download or consume a URL request.

@@ -32,11 +32,8 @@ export const browser: BrowserClient = {
   shortcutHints: (hints) => window.electron?.browser?.shortcutHints?.(hints) ?? Promise.resolve(false),
   nativeMenu: (items) => window.electron.browser.nativeMenu(items),
   favoritesLayoutSwitched: shown => window.electron?.browser?.favoritesLayoutSwitched?.(shown) ?? Promise.resolve(),
-  copyForAI: async reference => {
-    await navigator.clipboard.writeText(reference);
-    // Copy remains successful if its optional feedback cannot be displayed.
-    await (window.electron?.browser?.copyForAIFeedback?.() ?? Promise.resolve()).catch(() => {});
-  },
+  copyLinks: (links, markdown) => window.electron.browser.copyLinks(links, markdown),
+  copyForAI: reference => window.electron.browser.copyForAI(reference),
   confirm: (prompt) => window.electron.browser.confirm(prompt),
   choose: (prompt) => window.electron.browser.choose(prompt),
   showEmojiPicker: () => window.electron.browser.showEmojiPicker(),

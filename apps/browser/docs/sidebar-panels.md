@@ -233,7 +233,11 @@ profile without owning a sidebar host. Sidebar refresh skips those windows.
 Extension pages retain their logical workspace owner when popped out:
 `windows.getCurrent`, `tabs.query({currentWindow:true})`, and `tabs.create`
 without an explicit window use that owner rather than an unrelated focused
-authentication window. Native extension views are not added to browser tab
+authentication window. A worker without an owning tab resolves current-window
+queries against the last focused workspace. A missing or conflicting window
+scope returns no matches. The tab adapter refreshes the committed URL before
+subresources finish loading and respects the host selection when an asynchronous
+tab creation finishes. Native extension views are not added to browser tab
 lists. `tabs.create` requests use regular Kudium tabs in the existing group,
 including cross-site authentication pages. They retain the group's profile
 and use normal navigation, history, and context menus. Extension-package
@@ -271,9 +275,13 @@ Bitwarden's installed package uses `popup/index.html?uilocation=sidebar` when
 its manifest declares `sidePanel`, `sidepanel-disabled.html` and the matching
 `popup/index.html` action. Match this vendor layout and extension identity,
 not an exact release version: compatible package updates must keep the vault
-panel available. Explicit toolbar popup choices still apply. Check an actual
-package without signing in using
-`electron .erb/scripts/bitwarden-panel-package-smoke.cjs /path/to/package`.
+panel available. Explicit toolbar popup choices still apply.
+
+The signed-out package check verifies the panel’s active tab stays on a local
+login form when another tab registers in the background, then follows explicit
+switches. Run it with
+`node .erb/scripts/background-electron.cjs bitwarden-panel-package-smoke.cjs /path/to/package`.
+It uses an isolated profile and never fills credentials.
 
 Only resources inside the loaded extension package may be panel documents.
 Views use that extension's session, never the workspace renderer's session or

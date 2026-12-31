@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import {
   app,
+  clipboard,
   ipcMain,
   BrowserWindow,
   Menu,
@@ -8,6 +9,7 @@ import {
   nativeImage,
 } from 'electron';
 import { showBrowserDialog } from '../main/dialogs';
+import { markPrivateSession } from '../main/privateSessions';
 import { registerNativeUi } from '../main/nativeUi';
 import { loadLocalIcon } from '../main/localImage';
 import { showCopyForAIToast } from '../main/appToast';
@@ -16,6 +18,7 @@ jest.mock('../main/localImage', () => ({ loadLocalIcon: jest.fn() }));
 jest.mock('../main/dialogs', () => ({ showBrowserDialog: jest.fn() }));
 jest.mock('../main/appToast', () => ({ showCopyForAIToast: jest.fn(async () => {}) }));
 jest.mock('electron', () => ({
+  clipboard: { writeText: jest.fn() },
   app: { showEmojiPanel: jest.fn() },
   ipcMain: { handle: jest.fn() },
   BrowserWindow: { fromWebContents: jest.fn(), getFocusedWindow: jest.fn() },
@@ -260,16 +263,56 @@ it('validates selected image paths, file type and size before decoding and resiz
   }
 });
 
-it('routes copy feedback only from trusted main-frame requests to their owner', async () => {
-  const sender = Object.assign(new EventEmitter(), { mainFrame: {} }) as any;
-  const owner = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as any;
+it('writes only trusted, valid AI links and shows feedback after success', async () => {
+  const sender = { mainFrame: {}, session: {} } as any;
+  const owner = { isDestroyed: () => false, webContents: sender } as any;
   (BrowserWindow.fromWebContents as jest.Mock).mockReturnValue(owner);
   (BrowserWindow.getFocusedWindow as jest.Mock).mockReturnValue(undefined);
-  registerNativeUi(contents => contents === sender);
-  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(call => call[0] === 'browser-copy-for-ai-feedback').at(-1)[1];
-  await handler({ sender, senderFrame: sender.mainFrame });
-  expect(showCopyForAIToast).toHaveBeenLastCalledWith(owner);
-  const count = (showCopyForAIToast as jest.Mock).mock.calls.length;
-  expect(() => handler({ sender, senderFrame: {} })).toThrow('Untrusted');
-  expect((showCopyForAIToast as jest.Mock).mock.calls.length).toBe(count);
+  registerNativeUi(() => true, contents => contents === sender);
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(call => call[0] === 'browser-copy-for-ai').at(-1)[1];
+  const event = { sender, senderFrame: sender.mainFrame };
+  const write = clipboard.writeText as jest.Mock;
+  const toast = showCopyForAIToast as jest.Mock;
+  write.mockClear();
+  toast.mockClear();
+  const link = 'kudium://tab/t?group=g&space=default&fallback=https%3A%2F%2Fexample.test';
+  expect(() => handler({ sender, senderFrame: {} }, link)).toThrow('Untrusted');
+  expect(() => handler({ ...event, sender: { ...sender } }, link)).toThrow('Untrusted');
+  for (const invalid of [undefined, {}, 'arbitrary text', 'kudium://tab/t', link + '&fallback=bad'])
+    expect(() => handler(event, invalid)).toThrow('Invalid');
+  expect(write).not.toHaveBeenCalled();
+  write.mockImplementationOnce(() => { throw new Error('Clipboard unavailable'); });
+  expect(() => handler(event, link)).toThrow('Clipboard unavailable');
+  expect(toast).not.toHaveBeenCalled();
+  toast.mockRejectedValueOnce(new Error('Window closed'));
+  const references = [link, 'kudium://group/work', 'kudium://collection/studio?space=default'];
+  for (const reference of references) handler(event, reference);
+  expect(write.mock.calls.slice(1)).toEqual(references.map(reference => [reference]));
+  expect(toast).toHaveBeenCalledTimes(3);
+  expect(toast).toHaveBeenLastCalledWith(owner);
+  expect(toast.mock.invocationCallOrder[0]).toBeGreaterThan(write.mock.invocationCallOrder[1]);
+  markPrivateSession(sender.session);
+  expect(() => handler(event, link)).toThrow('unavailable');
+  expect(write).toHaveBeenCalledTimes(4);
+});
+
+it('copies page and Markdown links for trusted workspace frames only', () => {
+  const sender = { mainFrame: {} } as any;
+  const owner = { isDestroyed: () => false, webContents: sender } as any;
+  (BrowserWindow.fromWebContents as jest.Mock).mockReturnValue(owner);
+  registerNativeUi(() => true, contents => contents === sender);
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.filter(call => call[0] === 'browser-copy-links').at(-1)[1];
+  const event = { sender, senderFrame: sender.mainFrame };
+  const write = clipboard.writeText as jest.Mock;
+  write.mockClear();
+  const links = [{url:'https://example.test/', title:'Example'}];
+  expect(() => handler({ sender, senderFrame: {} }, links)).toThrow('Untrusted');
+  expect(() => handler({ ...event, sender: { ...sender } }, links)).toThrow('Untrusted');
+  for (const invalid of [null, [], [{ url: 'not a URL' }], [{url: links[0].url, title: 4}]])
+    expect(() => handler(event, invalid)).toThrow('Invalid');
+  expect(write).not.toHaveBeenCalled();
+  handler(event, links);
+  expect(write).toHaveBeenLastCalledWith(links[0].url);
+  handler(event, links, true);
+  expect(write).toHaveBeenLastCalledWith('- [Example](<https://example.test/>)');
 });

@@ -1,3 +1,4 @@
+import { installPageAlerts, calendarLinks } from './pageAlertPreload';
 import { installAmbient } from '../browser/ambient';
 /*
  * Source of the site page preload. Kept free of Electron imports so the build
@@ -12,8 +13,23 @@ import { installPersonalDataAutofill } from '../browser/personalDataAutofill';
 import { createPersonalDataMatching } from '../browser/personalDataMatching';
 
 export const developerPreloadSource = String.raw`
-const { ipcRenderer, webFrame } = require('electron');
+const { ipcRenderer, webFrame, contextBridge } = require('electron');
 if (window === window.top) {
+  if (contextBridge?.executeInMainWorld && /^https?:$/.test(location.protocol)) {
+    try {
+      const links = (${calendarLinks.toString()});
+      contextBridge.executeInMainWorld({
+        func: ${installPageAlerts.toString()},
+        args: [message => {
+          let targets = [];
+          if (location.origin === 'https://calendar.google.com') {
+            try { targets = links(message, document); } catch {}
+          }
+          ipcRenderer.send('kudium-page-alert', message, targets);
+        }],
+      });
+    } catch { /* A missing bridge must not prevent normal page setup. */ }
+  }
   const ambientState = (${installAmbient.toString()})(ipcRenderer);
   (${installPageTranslation.toString()})(ipcRenderer);
   (${installPersonalDataAutofill.toString()})(ipcRenderer, (${createPersonalDataMatching.toString()})().score, (${createAutofillPopupPlacement.toString()})(), (${compareAutofillPriority.toString()}));

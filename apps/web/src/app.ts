@@ -29,6 +29,7 @@ import { privacyPage } from './privacy';
 import { managedSync, managedKeyRecord, clearCategories } from './managed-sync';
 import { analyticsConsentRequired } from './analytics-policy';
 import { createRelay } from './relay/routes';
+import { webPushRoutes } from './web-push';
 import { PostgresRelayStore } from './relay/postgres-store';
 import type { RelayStore } from './relay/store';
 import { RelayService } from './relay/service';
@@ -76,6 +77,7 @@ export function createApp({ db, auth, authenticate: testAuthenticate, assetOrigi
   });
   app.notFound(c => c.json({ error: 'not_found' }, 404));
   if (publishing) app.route('/', releasePublishing(publishing, manifests => registerReleases(db, manifests)));
+  app.route('/v1/push', webPushRoutes(db));
   app.route('/', hookRoutes(db, auth, hookAdminIds));
   // MCP relay for cloud assistants: device sockets, OAuth 2.1 and forwarded /mcp (see relay/routes.ts).
   const relayStore = relay?.store ?? new PostgresRelayStore(db);

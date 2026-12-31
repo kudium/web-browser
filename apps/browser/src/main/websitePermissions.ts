@@ -1,4 +1,5 @@
 import type { BrowserWindow, Session } from 'electron';
+import { permitsBackgroundRequest } from './backgroundNotifications';
 import { mediaAvailable, requestWebsiteMedia } from './websiteMedia';
 import { externalAppProtocol } from '../browser/websitePermissions';
 import { showBrowserDialog, websitePermissionDialog } from './dialogs';
@@ -74,7 +75,8 @@ function rememberForDocument(requester: Parameters<RequestHandler>[0], profile: 
 export function websitePermissionCheckHandler(profile: string): CheckHandler {
   return (requester, permission, requestingOrigin, details) => {
     const origin = siteOrigin(details?.securityOrigin ?? requestingOrigin);
-    if (!origin || getBrowserPreferences().permissions === 'block')
+    if (!origin || getBrowserPreferences().permissions === 'block' ||
+        (requester && !permitsBackgroundRequest(requester, permission, origin)))
       return false;
     const permissions = getSiteSettings(profile, origin).permissions;
     const mainMedia = permission === 'media' && details?.isMainFrame === true;
@@ -113,7 +115,7 @@ export function websitePermissionHandler(
         ? details.securityOrigin
         : details.requestingUrl || (details.isMainFrame ? requester.getURL() : ''),
     );
-    if (!origin) {
+    if (!origin || !permitsBackgroundRequest(requester, permission, origin)) {
       callback(false);
       return;
     }

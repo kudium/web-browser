@@ -25,14 +25,21 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     await wait(350);
     await run("document.querySelector('.onboarding-skip')?.click();undefined");
     main.setSize(width, 850); main.show(); main.focus(); main.webContents.focus();
-    await run("window.copied=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copied.push(text);if(window.copyFails)throw Error('Fixture copy failure');}});undefined");
+    // This fixture owns a disposable Electron process. Keep the Mac clipboard untouched.
+    const copied = [];
+    let copyFails = false;
+    require('electron').clipboard.writeText = text => {
+      if (copyFails) throw Error('Fixture copy failure');
+      copied.push(text);
+    };
+    await run("Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async()=>{throw new DOMException('Document is not focused.', 'NotAllowedError')}});undefined");
     const menu = await openMenu(selector);
     const copy = menu.items.find(item => item.label === 'Copy for AI');
     assert(copy && copy.enabled && !copy.submenu, 'One directly accessible Copy for AI action');
     assert.equal(menu.items.filter(item => item.label === 'Copy for AI').length, 1);
-    assert.equal(await run('window.copied.length'), 0, 'Opening the lazy menu does not load or copy data');
+    assert.equal(copied.length, 0, 'Opening the lazy menu does not load or copy data');
     copy.click(); menu.closePopup(main); await wait(160);
-    assert.deepEqual(await run('window.copied'), [scope], 'Copies only a stable collection identity');
+    assert.deepEqual(copied, [scope], 'Copies only a stable collection identity');
     const toast = main.getChildWindows().find(window => !window.isDestroyed() && window.isVisible());
     assert(toast, 'A successful copy shows the shared native toast');
     assert.equal(await toast.webContents.executeJavaScript("document.querySelector('#title')?.textContent"), 'Copied for AI');
@@ -58,13 +65,14 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert(await run(`Array.from(document.querySelectorAll('[role=option]')).some(item=>item.textContent.includes(${JSON.stringify(name)})&&item.textContent.includes('Collection'))`), 'Existing picker labels collection without an empty alias');
     assert(await run(`Array.from(document.querySelectorAll('[role=option]')).find(item=>item.title===${JSON.stringify(name)}).querySelector('strong').getBoundingClientRect().height<=36`), 'Long collection names stay within two lines, with the full name in the tooltip');
     await capture(`collection-${width}-${appearance}-picker`);
-    await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));window.copyFails=true;undefined");
+    await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));undefined");
+    copyFails = true;
     const failedMenu = await openMenu(selector); failedMenu.items.find(item => item.label === 'Copy for AI').click(); failedMenu.closePopup(main);
     await wait(120);
     assert(await run("document.querySelector('.tab-folder').textContent.includes('Could not copy link')"), 'Copy errors remain actionable');
     assert(!main.getChildWindows().some(window => !window.isDestroyed() && window.isVisible()), 'Failed copy does not show a success toast');
     await capture(`collection-${width}-${appearance}-error`);
-    await run('window.copyFails=false;undefined');
+    copyFails = false;
     const retryMenu = await openMenu(selector); retryMenu.items.find(item => item.label === 'Copy for AI').click(); retryMenu.closePopup(main);
     await wait(160);
     assert(!(await run("document.querySelector('.tab-folder').textContent.includes('Could not copy link')")), 'A successful retry clears stale copy errors');

@@ -1,3 +1,4 @@
+import { BrowserLockSetting, lockSearch } from '../../UI/BrowserLockSetting';
 import {DeviceSettings} from '../../UI/DevicesPanel';
 import { BrowserWelcome } from '../../UI/BrowserWelcome';
 import { AutoCollapseGroupSetting } from '../../UI/AutoCollapseGroupSetting';
@@ -398,6 +399,7 @@ export function Settings() {
   const visible = filter
     ? preferenceSections.filter(
         (item) =>
+          (item.id === 'privacy' && matches(lockSearch)) ||
           matches(`${item.title} ${item.description}`) ||
           preferenceControls.some(
             (control) =>
@@ -515,6 +517,7 @@ export function Settings() {
                 {item.description}
               </PreferenceHint>
             </header>
+            {item.id === 'privacy' && (!filter || matches(lockSearch) || matches(item.title)) && <BrowserLockSetting />}
             {item.id === 'devices' && <DeviceSettings />}
             {item.id === 'hooks' && <HooksSettings />}
             {item.id === 'storage' && (filter ? <Button variant="soft" onClick={() => { setSection('storage'); setQuery(''); }}>Manage storage</Button> : <StorageSettings profiles={(info?.profiles || []).filter(profile => profile.persistent !== false)}/>)}

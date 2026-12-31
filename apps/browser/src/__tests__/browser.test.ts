@@ -10,7 +10,7 @@ import {
 import fs from 'fs';
 import { flushHistory, closeHistoryPersistence } from '../main/history';
 import { getSiteSettings, updateSiteSettings } from '../main/siteSettings';
-import { applyExtensions, releaseExtensionOwner } from '../main/extensions';
+import { applyExtensions, getExtensionProfile, releaseExtensionOwner } from '../main/extensions';
 import { registerBrowser } from '../main/browser';
 import * as sidebarPanels from '../main/sidebarPanels';
 import { showBrowserDialog } from '../main/dialogs';
@@ -455,9 +455,12 @@ it('restores lazily, isolates groups, retains visited hidden views and closes re
   expect(WebContentsView).toHaveBeenCalledTimes(1);
   expect(applyExtensions).toHaveBeenCalledTimes(1);
   const first = (WebContentsView as unknown as jest.Mock).mock.results[0].value;
+  const addTab = jest.fn();
+  (getExtensionProfile as jest.Mock).mockReturnValueOnce({ api: { addTab } });
   await new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+  expect(addTab).toHaveBeenCalledWith(first.webContents, window, true);
   expect(first.webContents.loadURL).toHaveBeenCalledTimes(1);
   emit();
   expect(WebContentsView).toHaveBeenCalledTimes(1);
@@ -783,7 +786,11 @@ it('restores lazily, isolates groups, retains visited hidden views and closes re
     }),
   }));
   emit(window.webContents, [...apps, request.app], [request.app.id]);
+  // The user switches back before the new tab's async initialization finishes.
+  emit(window.webContents, [...apps, request.app], ['one'], 'one');
+  (getExtensionProfile as jest.Mock).mockReturnValueOnce({ api: { addTab } });
   const [auxiliaryContents, auxiliaryWindow] = await extensionTabPromise;
+  expect(addTab).toHaveBeenLastCalledWith(auxiliaryContents, window, false);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(BrowserWindow).not.toHaveBeenCalled();
   expect(auxiliaryWindow).toBe(window);
@@ -874,6 +881,99 @@ it('restores lazily, isolates groups, retains visited hidden views and closes re
   timer.mockRestore();
   clock.mockRestore();
 });
+
+it.each(['close-page-tab', 'close-nested-tab', 'unload-tab', 'cancel', 'sibling', 'revoke', 'reopen', 'quick'])(
+  'starts a restricted notification page only after the last confirmed close (%s)',
+  async (scenario) => {
+    const sender = Object.assign(new EventEmitter(), {
+      send: jest.fn(), isFocused: () => false, isDestroyed: () => false,
+      setIgnoreMenuShortcuts: jest.fn(), mainFrame: {},
+    });
+    const host = Object.assign(new EventEmitter(), {
+      isFocused: () => true, isVisible: () => true, isMinimized: () => false,
+      isDestroyed: () => false, webContents: sender,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+      contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
+    });
+    const timer = jest.spyOn(global, 'setInterval').mockReturnValue({ unref: jest.fn() } as any);
+    const dispose = registerBrowser(host as any);
+    try {
+      const origin = 'https://example.com';
+      const item = { id: 'mail', name: 'Mail', icon: '', url: origin,
+        sessionId: scenario === 'quick' ? 'quick:default' : 'notify-' + scenario };
+      const event = { sender, senderFrame: sender.mainFrame };
+      const command = (action: string, url = origin) => ipcMain.emit(
+        'browser-command', event, { id: item.id, action, url, choice: 'allow', permission: 'notifications' }
+      );
+      const results = (WebContentsView as unknown as jest.Mock).mock.results;
+      const apps = scenario === 'sibling' ? [item, { ...item, id: 'second' }] : [item];
+      const start = results.length;
+      ipcMain.emit('browser-sync', event, {
+        apps, visible: apps.map(({ id }) => ({ id, x: 0, y: 0, width: 600, height: 400 })),
+        focusedId: item.id,
+      });
+      const source = results[start].value.webContents;
+      if (scenario === 'sibling') results[start + 1].value.webContents.session = source.session;
+      command('set-background-notifications');
+      expect(getSiteSettings(item.sessionId, origin).backgroundNotifications).toBeFalsy();
+      command('set-permission');
+      command('set-background-notifications', 'https://stale.example');
+      expect(getSiteSettings(item.sessionId, origin).backgroundNotifications).toBeFalsy();
+      command('set-background-notifications');
+      if (scenario === 'quick') {
+        expect(getSiteSettings(item.sessionId, origin).backgroundNotifications).toBeFalsy();
+        return;
+      }
+      expect(getSiteSettings(item.sessionId, origin).backgroundNotifications).toBe(true);
+      source.getURL = () => origin + '/message/42?private=1#fragment';
+      const count = results.length;
+      command(scenario.startsWith('close-') ? scenario : 'unload-tab');
+      expect(source.close).toHaveBeenCalledWith({ waitForBeforeUnload: true });
+      expect(results).toHaveLength(count);
+      if (scenario === 'cancel') {
+        (showBrowserDialog as jest.Mock).mockResolvedValueOnce({ response: 0 });
+        source.emit('will-prevent-unload');
+        await Promise.resolve();
+        expect(results).toHaveLength(count);
+        return;
+      }
+      if (scenario === 'revoke') command('reset-permissions');
+      source.emit('destroyed');
+      if (scenario === 'sibling' || scenario === 'revoke') {
+        expect(results).toHaveLength(count);
+        return;
+      }
+      expect(results).toHaveLength(count + 1);
+      const background = results[count].value;
+      expect(background.options.webPreferences.session).toBe(source.session);
+      expect(background.options.webPreferences.preload).toBeUndefined();
+      expect(background.webContents.loadURL).toHaveBeenCalledWith(origin + '/');
+      expect(background.webContents.setAudioMuted).toHaveBeenCalledWith(true);
+      expect(host.contentView.addChildView).not.toHaveBeenCalledWith(background);
+      const check = source.session.setPermissionCheckHandler.mock.calls[0][0];
+      expect(check(background.webContents, 'notifications', origin)).toBe(true);
+      expect(check(background.webContents, 'fullscreen', origin)).toBe(false);
+      if (scenario === 'close-page-tab') {
+        const redirect = { isMainFrame: true, preventDefault: jest.fn() };
+        background.webContents.emit('will-redirect', redirect, 'https://other.example/');
+        expect(redirect.preventDefault).toHaveBeenCalled();
+      } else if (scenario === 'reopen') {
+        ipcMain.emit('browser-sync', event, {
+          apps, visible: [{ id: item.id, x: 0, y: 0, width: 600, height: 400 }], focusedId: item.id,
+        });
+        const reopened = results.at(-1)!.value.webContents;
+        reopened.emit('did-navigate', {}, origin);
+        expect(background.webContents.close).not.toHaveBeenCalled();
+        reopened.session = source.session;
+        reopened.emit('did-navigate', {}, origin + '/inbox');
+      } else command('close-group');
+      expect(background.webContents.close).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+      timer.mockRestore();
+    }
+  }
+);
 
 it.each(['same', 'cancel', 'closed', 'moved', 'frame', 'moved-during-clear'])(
   'applies delayed clear-site-data consent only to its live original tab (%s)',

@@ -31,7 +31,19 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const c=window.webContents;
   const settings={...defaultAdvanced,acceptLanguages:'en-CA,fr',webrtc:'disable_non_proxied_udp'};
   runtime.applyAdvancedContents(c,settings,'work');await runtime.waitForBrowserNetwork(c);
+  const signIn='https://accounts.google.com/ServiceLogin';
+  const globalUA={...settings,userAgent:'Custom/1'};
+  const profileUA={...globalUA,profileUserAgents:{work:'Work/2'}};
+  const siteUA={...profileUA,siteRules:[{origin:new URL(signIn).origin,userAgent:'Site/3',zoom:1}]};
+  for(const [preferences,expected] of [[siteUA,'Site/3'],[profileUA,'Work/2'],[globalUA,'Custom/1']]){
+    runtime.applyAdvancedContents(c,preferences,'work',signIn);
+    assert.equal(c.getUserAgent(),expected,'Explicit user-agent settings take priority on Google Accounts');
+  }
+  runtime.applyAdvancedContents(c,settings,'work',signIn);
+  assert(c.getUserAgent().includes(` Electron/${process.versions.electron}`));
+  assert(!profile.getUserAgent().includes('Electron/'),'The shared profile must stay on Chromium');
   await window.loadURL(url);await wait(250);
+  assert.equal(c.getUserAgent(),profile.getUserAgent(),'Leaving Google Accounts restores Chromium');
   assert(await c.executeJavaScript('window.inlineRan && window.externalRan'),'Default scripts must run');
   const iframeFetch=requests.find(item=>item.url==='/frame-fetch');assert(iframeFetch,'Cross-site frame must fetch');
   assert(!iframeFetch.ua.includes('Electron'),'Iframe fetch identity must stay clean');

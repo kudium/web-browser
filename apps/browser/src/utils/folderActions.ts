@@ -1,30 +1,21 @@
-import { IApp } from '../types';
+import type { IApp } from '../types';
 import type { Space } from './SpaceManager';
 
-export function folderLinks(
-  apps: IApp[],
-  spaceId: string,
-  folderId: string,
-  markdown = false
-) {
+export function collectionLinks(apps: IApp[], spaceId: string, folderId: string) {
   return apps
-    .filter(
-      (tab) =>
-        !tab.archived &&
-        (tab.spaceId || 'default') === spaceId &&
-        tab.folderId === folderId
-    )
-    .map((tab) => {
-      if (!markdown) return tab.url;
-      const title = (tab.customName || tab.name || tab.url)
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/[\\[\]]/g, '\\$&');
-      const url = tab.url.replace(/[\s<>]/g, (value) =>
-        encodeURIComponent(value)
-      );
-      return `- [${title}](<${url}>)`;
-    })
-    .join('\n');
+    .filter(tab => !tab.archived && (tab.spaceId || 'default') === spaceId && tab.folderId === folderId)
+    .map(tab => ({ url: tab.url, title: tab.customName || tab.name || tab.url }));
+}
+
+export function formatLinks(links: { url: string; title?: string }[], markdown = false) {
+  return links.map(link => {
+    if (!markdown) return link.url;
+    const title = (link.title || link.url)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[\\[\]]/g, '\\$&');
+    const url = link.url.replace(/[\s<>]/g, value => encodeURIComponent(value));
+    return `- [${title}](<${url}>)`;
+  }).join('\n');
 }
 
 /** Move layout membership only: tab and login/profile identities stay intact. */

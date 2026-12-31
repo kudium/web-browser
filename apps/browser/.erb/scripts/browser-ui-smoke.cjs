@@ -620,7 +620,7 @@ app
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--tab-references-only')) {
-      await require('./tab-reference-acceptance.cjs')({main,evaluate,url});
+      await require('./tab-reference-acceptance.cjs')({main,evaluate,url,nativeMenu:()=>nativeContextMenu});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--project-git-only')) {
@@ -2232,16 +2232,18 @@ app
       const openFolderMenu=async()=>{nativeContextMenu=undefined;await evaluate(main,`document.querySelector('.folder-heading').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);await wait(100);assert(nativeContextMenu,'Folder native menu missing');};
       await openFolderMenu();
       assert(nativeContextMenu.items.some(item=>item.label==='Copy all links as Markdown'));
-      // Capture the renderer clipboard call without changing the user's clipboard.
-      await evaluate(main,`window.folderCopiedText=undefined;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.folderCopiedText=text;}}});undefined`);
+      // Never touch the physical clipboard during acceptance checks.
+      let folderCopiedText;
+      require('electron').clipboard.writeText = text => { folderCopiedText = text; };
+      await evaluate(main,`Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async()=>{throw new DOMException('Document is not focused.', 'NotAllowedError')}});undefined`);
       nativeContextMenu.items.find(item=>item.label==='Copy all links').click();nativeContextMenu.closePopup(main);await wait(200);
-      assert.equal(await evaluate(main,`window.folderCopiedText`),folderTabs.map(tab=>tab.url).join('\n'));
+      assert.equal(folderCopiedText,folderTabs.map(tab=>tab.url).join('\n'));
       assert(await evaluate(main,`document.querySelector('.tab-folder [role=status]')?.textContent==='Links copied'`));
       await openFolderMenu();
       nativeContextMenu.items.find(item=>item.label==='Copy all links as Markdown').click();nativeContextMenu.closePopup(main);await wait(150);
-      const markdown=await evaluate(main,`window.folderCopiedText`);
+      const markdown=folderCopiedText;
       assert(markdown.includes(`](<${folderTabs[0].url}>)`)&&markdown.includes(`](<${folderTabs[1].url}>)`));
-      await evaluate(main,`navigator.clipboard.writeText=async()=>{throw new Error('clipboard unavailable');};undefined`);
+      require('electron').clipboard.writeText = () => {throw new Error('clipboard unavailable');};
       await openFolderMenu();nativeContextMenu.items.find(item=>item.label==='Copy all links').click();nativeContextMenu.closePopup(main);await wait(150);
       assert(await evaluate(main,`document.querySelector('.tab-folder [role=status]')?.textContent.includes('Could not copy links')`));
       await openFolderMenu();

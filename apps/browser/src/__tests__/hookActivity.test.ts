@@ -395,3 +395,15 @@ it('allows a global hook to run again after either success or failure', () => {
     config.mockRestore();
   }
 });
+
+it('classifies only automatic completion as a read hook run', () => {
+  const receive = (ipcMain.on as jest.Mock).mock.calls.find(
+    ([name]) => name === 'site-developer-event'
+  )![1];
+  receive(event, { token, kind: 'success', value: 'Hooks completed' });
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'Page hooks completed' }),
+    expect.objectContaining({ hookRun: true, groupId: 'group-a' }),
+    true, expect.anything()
+  );
+});

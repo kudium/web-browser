@@ -1,3 +1,4 @@
+import { browserAISignal, requireBrowserAI } from './browserLockAccess';
 import {deviceDescriptions} from '../browser/devices';
 import {deviceSteps} from '../browser/deviceSteps';
 import { AI_FOLLOW_UP_EXTERNAL_GUIDANCE } from '../browser/aiFollowUps';
@@ -871,6 +872,8 @@ export function createMCPController(options: {
         let name = call.params.name;
         let argsIn: unknown = call.params.arguments ?? {};
         try {
+          requireBrowserAI();
+          const lockSignal = browserAISignal();
           if (localTools && name === 'discover_tools') {
             const result = new AIToolCatalog().discover(call.params.arguments ?? {});
             const tools = result.loaded.map(tool => toolDefinition(tool as MCPTool));
@@ -900,9 +903,10 @@ export function createMCPController(options: {
           const result = await options.execute(
             checked.name,
             args,
-            signalFor(extra.requestId, extra.signal),
+            AbortSignal.any([signalFor(extra.requestId, extra.signal), lockSignal]),
             ...(executeContextValue ? [executeContextValue] : [])
           );
+          lockSignal.throwIfAborted();
           return mcpToolResult(checked.name, { encoding }, result);
         } catch (reason) {
           return {

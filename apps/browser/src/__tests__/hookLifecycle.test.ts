@@ -1,22 +1,13 @@
-import { installAmbient } from '../browser/ambient';
-import { pageHookBody } from '../../../../packages/hooks/runtime';
-/* Executes the generated preload against a controlled DOM and mocked IPC. */
-/* Sequential microtask draining exercises asynchronous preload stages. */
-/* eslint-disable no-new-func, no-await-in-loop */
-import fs from 'fs';
-import path from 'path';
+import { developerPreloadSource as source } from '../main/siteDeveloperPreloadSource';
 import { hookExamples } from '../browser/hookExamples';
 
-const file = fs.readFileSync(
-  path.join(__dirname, '../main/siteDeveloperPreloadSource.ts'),
-  'utf8'
-);
-const template = file.slice(
-  file.indexOf('String.raw`') + 11,
-  file.lastIndexOf('`;')
-);
-// Autofill has its own DOM tests; this harness isolates website hook lifecycle.
-const source = new Function('installAmbient', 'installPersonalDataAutofill', 'createPersonalDataMatching', 'createAutofillPopupPlacement', 'installPageTranslation', 'pageHookBody', 'compareAutofillPriority', `return String.raw\`${template}\``)(installAmbient, () => {}, () => ({ score: () => 0 }), () => ({}), () => {}, pageHookBody, () => 0);
+// Exercise the actual generated preload, isolating services with their own DOM tests.
+jest.mock('../browser/personalDataAutofill', () => ({ installPersonalDataAutofill: () => {} }));
+jest.mock('../browser/personalDataMatching', () => ({ createPersonalDataMatching: () => ({ score: () => 0 }) }));
+jest.mock('../browser/autofillPopupPlacement', () => ({ createAutofillPopupPlacement: () => ({}) }));
+jest.mock('../browser/pageTranslation', () => ({ installPageTranslation: () => {} }));
+jest.mock('../browser/autofillPriority', () => ({ compareAutofillPriority: () => 0 }));
+
 const flush = async () => {
   for (let index = 0; index < 40; index += 1) await Promise.resolve();
 };

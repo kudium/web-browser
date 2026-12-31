@@ -1,3 +1,4 @@
+import { attachWorkspaceView } from './browserWindowLayers';
 import { BrowserWindow, WebContentsView, type WebPreferences } from 'electron';
 import { EventEmitter } from 'events';
 import { clipSidebarPanelBounds } from '../browser/sidebarPanels';
@@ -14,7 +15,7 @@ export class HookDecorationView extends EventEmitter {
     this.view = new WebContentsView({ webPreferences: { ...preferences, focusOnNavigation: false } });
     this.view.setBackgroundColor('#00000000');
     this.view.setVisible(false);
-    owner.contentView.addChildView(this.view);
+    attachWorkspaceView(owner, this.view);
     this.webContents.once('destroyed', () => {
       this.detach();
       this.closed = true;

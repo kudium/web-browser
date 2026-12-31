@@ -1,3 +1,4 @@
+import { attachWorkspaceView, frontWorkspaceView } from './browserWindowLayers';
 import { BrowserWindow, WebContentsView } from 'electron';
 import { AI_ACTIVITY_HTML } from './aiActivityPresentation';
 import type { AIPointerActivity } from './aiProtocol';
@@ -58,7 +59,7 @@ export class AIActivityLayer {
     this.appliedVisibility = false;
     view.setBackgroundColor('#00000000');
     view.setVisible(false);
-    this.host.contentView.addChildView(view);
+    attachWorkspaceView(this.host, view);
     // Only a trusted click on the isolated view's explicit control can pause.
     // Other input is absorbed by the view without reaching the working page.
     view.webContents.on('console-message', (event) => {
@@ -256,9 +257,9 @@ export class AIActivityLayer {
       this.view.setBounds(bounds);
       this.appliedBounds = { ...bounds };
     }
-    if (this.host.contentView.children.at(-1) !== this.view) {
+    if (frontWorkspaceView(this.host) !== this.view) {
       this.host.contentView.removeChildView(this.view);
-      this.host.contentView.addChildView(this.view);
+      attachWorkspaceView(this.host, this.view);
     }
   }
 

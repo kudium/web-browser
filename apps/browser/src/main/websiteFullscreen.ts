@@ -1,3 +1,4 @@
+import { isLockCover } from './browserWindowLayers';
 import type { BrowserWindow, WebContents, WebContentsView, View, Rectangle, Screen } from 'electron';
 import { FullscreenPlacement } from './fullscreenPlacement';
 import { onWindowClosed } from './windowLifecycle';
@@ -135,6 +136,7 @@ export class WebsiteFullscreen {
     // Hiding siblings exposes the entire page without reordering native views.
     const { view } = presentation.entry;
     for (const child of window.contentView.children) {
+      if (isLockCover(window, child)) continue;
       if (!presentation.saved.has(child)) presentation.saved.set(child, { bounds: child.getBounds(), visible: child.getVisible() });
       if (child !== view && child.getVisible()) child.setVisible(false);
     }

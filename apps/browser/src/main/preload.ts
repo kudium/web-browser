@@ -1,3 +1,5 @@
+import type { BrowserLockRequest, BrowserLockState } from '../browser/browserLock';
+import { bindLockScreen } from './browserLockPreload';
 import type {DeviceRequest, DeviceReply} from '../browser/devices';
 import type { AIExternalSessions, AIExternalSessionRequest } from '../browser/aiExternalSessions';
 import type { AIActivityLogEntry } from '../browser/aiActivityLog';
@@ -124,8 +126,12 @@ const assertLegacyChannel = (channel: Channels) => {
 };
 
 // This preload is assigned only to trusted Kudium Browser UI windows.
-injectBrowserAction();
-contextBridge.executeInMainWorld({ func: retainExtensionIcons });
+const lockScreen = process.argv.includes('--kudium-browser-lock');
+if (lockScreen) window.addEventListener('DOMContentLoaded', bindLockScreen, { once: true });
+else {
+  injectBrowserAction();
+  contextBridge.executeInMainWorld({ func: retainExtensionIcons });
+}
 
 function sendTelemetry(request: Record<string, unknown>) {
   try {
@@ -225,10 +231,11 @@ const electronHandler = {
       | 'delete'
       | 'disableHook';
     id?: string;
+    hookRuns?: boolean;
   }): Promise<import('../browser/activity').BrowserActivity[] | undefined> {
     return invokeWhenReady('browser-activity', request);
   },
-  onActivityChanged(callback: () => void) {
+  onActivityChanged(callback: () => void, includeRuns = false) {
     const listener = () => callback();
     const open = (_event: IpcRendererEvent, id: string) => {
       if (typeof id === 'string')
@@ -236,9 +243,11 @@ const electronHandler = {
           new CustomEvent('kudiumbrowser-open-activity', { detail: id })
         );
     };
+    if (includeRuns) ipcRenderer.on('browser-hook-runs-changed', listener);
     ipcRenderer.on('browser-activity-changed', listener);
     ipcRenderer.on('browser-open-activity', open);
     return () => {
+      ipcRenderer.removeListener('browser-hook-runs-changed', listener);
       ipcRenderer.removeListener('browser-activity-changed', listener);
       ipcRenderer.removeListener('browser-open-activity', open);
     };
@@ -586,6 +595,15 @@ const electronHandler = {
       return () => {
         ipcRenderer.removeListener('ai-event', listener);
       };
+    },
+  },
+  browserLock: {
+    request: (request: BrowserLockRequest): Promise<BrowserLockState> =>
+      ipcRenderer.invoke('browser-lock', request),
+    onState(callback: (state: BrowserLockState) => void) {
+      const listener = (_event: IpcRendererEvent, state: BrowserLockState) => callback(state);
+      ipcRenderer.on('browser-lock-state', listener);
+      return () => { ipcRenderer.removeListener('browser-lock-state', listener); };
     },
   },
   groupLocks: {
@@ -1018,8 +1036,11 @@ const electronHandler = {
     favoritesLayoutSwitched(shown: 'icons' | 'list'): Promise<void> {
       return ipcRenderer.invoke('browser-favorites-layout-switched', shown);
     },
-    copyForAIFeedback(): Promise<void> {
-      return ipcRenderer.invoke('browser-copy-for-ai-feedback');
+    copyLinks(links: { url: string; title?: string }[], markdown = false): Promise<void> {
+      return ipcRenderer.invoke('browser-copy-links', links, markdown);
+    },
+    copyForAI(reference: string): Promise<void> {
+      return ipcRenderer.invoke('browser-copy-for-ai', reference);
     },
     confirm(prompt: NativePrompt): Promise<boolean> {
       return ipcRenderer.invoke('browser-native-confirm', prompt);
@@ -1237,6 +1258,6 @@ const electronHandler = {
 ipcRenderer.on('browser-activity-action', (_event: IpcRendererEvent, entry: import('../browser/activity').BrowserActivity) => {
   window.dispatchEvent(new CustomEvent('kudiumbrowser-activity-action', {detail:entry}));
 });
-contextBridge.exposeInMainWorld('electron', electronHandler);
+if (!lockScreen) contextBridge.exposeInMainWorld('electron', electronHandler);
 
 export type ElectronHandler = typeof electronHandler;

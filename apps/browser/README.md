@@ -153,6 +153,51 @@ process and preload bundle, and opens the Kudium Browser window.
 React Fast Refresh; main-process changes restart Electron, and preload changes
 reload the window.
 
+## Browser lock
+
+Choose **Preferences → Privacy & security → Browser lock → Set up**. Use a
+passcode of 6 to 128 characters. Supported Macs can also unlock with Touch ID.
+Keep the passcode safe. Changing the settings or disabling the lock requires it.
+The lock applies to the local browser profile, including private windows.
+It protects access to Kudium's interface and does not encrypt your profile files.
+
+With **Unlock with Touch ID** enabled, click the lock screen background,
+lock icon, title or **Use Touch ID** to open the macOS prompt. Clicking the
+passcode field and its arrow keeps you in the passcode flow. Locking,
+switching windows and waking the computer leave the prompt closed.
+
+Once enabled, Kudium locks at launch. Choose **Lock Browser** or press
+**Control + Command + L** on macOS to lock immediately. A cover appears over
+each browser window. Unlocking removes the covers and restores hidden utility
+windows. Locking revokes Group and Personal Data grants.
+
+Set either timer during setup or under **Manage**. Choose a preset, **Custom**
+for 1 to 1,440 minutes, or **Never** to turn off that timer.
+
+- **After browser inactivity** counts time since the last keyboard or pointer
+  input in Kudium. This starts at **Never**.
+- **When your computer locks or sleeps** defaults to **Immediately**. With a
+  delay, returning before the deadline cancels this timer. Time asleep counts
+  toward the delay. Screen lock detection depends on operating system support.
+
+The first timer to expire locks Kudium. Returning early from sleep does not
+cancel the inactivity timer.
+
+**Allow AI while locked** is off by default. Locking stops active assistant work
+and blocks new browser AI requests. With the setting on, the assistant, scheduled
+tasks and connected clients can continue under existing permissions while the
+computer is awake. Requests requiring approval cannot authorize themselves.
+
+After building, run these checks from `apps/browser` in disposable profiles.
+The fixture simulates biometric prompts.
+
+```sh
+node .erb/scripts/background-electron.cjs browser-lock-smoke.cjs
+node .erb/scripts/background-electron.cjs browser-lock-smoke.cjs --startup
+node .erb/scripts/background-electron.cjs browser-lock-smoke.cjs --idle
+node .erb/scripts/background-electron.cjs collection-ai-scope-smoke.cjs
+```
+
 ## Quality checks
 
 The [browser completeness checklist](../../docs/browser-completeness.md) tracks
@@ -177,17 +222,22 @@ separate checks. Reports are saved under
 An existing Electron Node-mode environment variable is removed for the child app.
 These checks do not certify real provider sign-ins, device permissions or DRM.
 
-The default website identity preserves the installed Chromium and Electron
-versions. Removing the Electron token makes Google choose a sign-in flow that
-rejects this browser host. Only Kudium's app product token is removed; the same
-identity policy applies to every website, frame and worker.
+Kudium uses the installed Chromium version by default for tabs, frames and
+workers. Requests to `https://accounts.google.com` also include the installed
+Electron version so Google selects its compatible `WebLiteSignIn` flow.
+This exception follows the request destination through redirects and leaves the
+shared session on Chromium. Explicit site, profile and global user agents take
+precedence, in that order. Popup and redirect destinations can briefly see the
+previous identity in JavaScript while loading. Each HTTP request uses its own
+destination. The tab updates when loading stops because changing the tab's
+user agent during a redirect can trigger a reload and crash Electron.
 
 Run `npm run test:browser:sign-in` from the repository root for optional network
-checks of Google's compatible sign-in entry and WhatsApp's linking page, using
-the production backend with disposable profiles. `KUDIUM_SIGNIN_EMAIL` optionally
-tests Google's account identifier step. Reports omit the email and sign-in tokens.
-This command stops before authentication; successful account sign-in needs a
-separate user-assisted check.
+checks of Google's sign-in page in a tab and popup, Linear's login page after
+leaving Google, and WhatsApp's linking page. These checks use the production
+backend with disposable profiles. Setting `KUDIUM_SIGNIN_EMAIL` tests Google's
+account identifier step in place of the popup check. Reports omit the email and
+sign-in tokens. Full sign-in requires a separate user-assisted check.
 
 
 ```bash

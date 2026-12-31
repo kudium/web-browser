@@ -44,7 +44,7 @@ const server = http.createServer((request, response) => {
   for (const request of requests) assert.strictEqual(request.ua, ua, `${request.url} used a different identity`);
   assert(!/touch-?box|kudium/i.test(ua), 'Remove normalized production branding');
   assert(ua.includes(`Chrome/${process.versions.chrome}`), 'Keep the real Chromium version');
-  assert(ua.includes(`Electron/${process.versions.electron}`), 'Keep the actual browser host so providers select compatible sign-in flows');
+  assert(!ua.includes('Electron/'), 'Ordinary websites use Chromium by default');
   assert.strictEqual(await window.webContents.executeJavaScript('navigator.userAgent'), ua);
   const frame = window.webContents.mainFrame.frames.find(item => item.url.includes('/frame'));
   assert(frame, 'Cross-site frame exists');

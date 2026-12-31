@@ -1,6 +1,6 @@
 import { openActivityDestination } from '../../browser/activity';
 import { useAssistantPanelVisible } from './AssistantPanelContext';
-import { Popover, Select, Switch, Text } from '@radix-ui/themes';
+import { Popover, SegmentedControl, Select, Switch, Text } from '@radix-ui/themes';
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import {
@@ -97,6 +97,8 @@ const ActivityRow = memo(function ActivityRow({
   hookDisabled: boolean;
   actions: RefObject<ActivityRowActions | null>;
 }) {
+  const site = entry.hookRun && entry.trigger?.origin.replace(/^https?:\/\//, '');
+  const title = site || entry.title;
   return (
     <article
       id={`activity-${entry.id}`}
@@ -107,7 +109,7 @@ const ActivityRow = memo(function ActivityRow({
       <button
         type="button"
         className="activity-summary"
-        aria-label={entry.title}
+        aria-label={title}
         onClick={() => actions.current?.open(entry)}
         aria-expanded={
           entry.noteId || entry.url ? undefined : selected
@@ -122,7 +124,7 @@ const ActivityRow = memo(function ActivityRow({
             <AppIcon icon={activitySiteIcon(entry, tabs)} title="" />
           </span>
         )}
-        <span className="activity-title">{entry.title}</span>
+        <span className="activity-title">{title}</span>
         {!entry.asRead && (
           <span
             className="notes-unread-dot"
@@ -136,7 +138,7 @@ const ActivityRow = memo(function ActivityRow({
           {time}
         </time>
       </button>
-      <p className="activity-message">{entry.message}</p>
+      <p className="activity-message">{site ? entry.title : entry.message}</p>
       <div className="activity-actions">
         {entry.source === 'hook' && entry.trigger ? (
           <button
@@ -165,7 +167,7 @@ const ActivityRow = memo(function ActivityRow({
           className="activity-copy"
           onClick={() => actions.current?.copy(entry)}
         />
-        {entry.trigger && (
+        {entry.trigger && !entry.hookRun && (
           <ChromeIconButton
             icon={Power}
             label={
@@ -192,14 +194,18 @@ export function ActivityPage({
   onAskAI,
 }: {
   active: boolean;
-  // eslint-disable-next-line react/require-default-props
   onAskAI?: () => void;
 }) {
   const panelVisible = useAssistantPanelVisible();
   const active = requestedActive && panelVisible;
-  const [entries, setEntries] = useState<BrowserActivity[]>([]);
+  const [history, setHistory] = useState<BrowserActivity[]>([]);
+  const [hookRuns, setHookRuns] = useState(false);
+  const entries = history.filter(entry => !!entry.hookRun === hookRuns);
+  const body = useRef<HTMLDivElement>(null);
+  const revision = useRef(0);
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [showExample, setShowExample] = useState(false);
   const soundId = useId();
@@ -236,11 +242,17 @@ export function ActivityPage({
   const target = useRef<string | undefined>(undefined);
   const refresh = useCallback(async () => {
     if (!window.electron.activity) return;
+    const request = ++revision.current;
     try {
       const next: BrowserActivity[] =
         (await window.electron.activity({ action: 'list' })) || [];
+      if (request !== revision.current) return;
+      setLoaded(true);
+      setError(previous => previous === 'Activity is unavailable.' ? '' : previous);
+      const linked = target.current && next.find(entry => entry.id === target.current);
+      if (linked) setHookRuns(!!linked.hookRun);
       // Only its read state changes once an entry exists, so keep known ones.
-      setEntries((previous) => {
+      setHistory((previous) => {
         const known = new Map(previous.map((entry) => [entry.id, entry]));
         return next.map((entry) => {
           const old = known.get(entry.id);
@@ -248,7 +260,7 @@ export function ActivityPage({
         });
       });
     } catch {
-      setError('Activity is unavailable.');
+      if (request === revision.current) setError('Activity is unavailable.');
     }
   }, []);
   const read = useCallback(
@@ -267,8 +279,8 @@ export function ActivityPage({
   useEffect(() => {
     if (!active) return undefined;
     refresh();
-    return window.electron.onActivityChanged?.(refresh);
-  }, [active, refresh]);
+    return window.electron.onActivityChanged?.(refresh, hookRuns);
+  }, [active, refresh, hookRuns]);
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -287,7 +299,7 @@ export function ActivityPage({
     if (!row) return;
     target.current = undefined;
     row.scrollIntoView?.({ block: 'nearest' });
-  }, [active, entries.length, selected]);
+  }, [active, history, hookRuns, selected]);
   const [limit, setLimit] = useState(PAGE_SIZE);
   // A linked entry is always drawn, however old it is.
   const shown = entries.slice(
@@ -299,7 +311,7 @@ export function ActivityPage({
   rowActions.current = {
     open: (entry) => {
       if (entry.noteId || entry.url) {
-        read(entry.id);
+        if (!entry.asRead) read(entry.id);
         openActivityDestination(entry);
       } else if (selected === entry.id) setSelected(undefined);
       else read(entry.id);
@@ -353,7 +365,7 @@ export function ActivityPage({
       <AssistantPageHeader className="activity-heading">
         <h2>Activity</h2>
         <div className="activity-heading-actions">
-          <button
+          {!hookRuns && <button
             type="button"
             className="activity-read-all"
             disabled={!entries.some((entry) => !entry.asRead)}
@@ -367,7 +379,7 @@ export function ActivityPage({
             }}
           >
             Mark all read
-          </button>
+          </button>}
           <button
             type="button"
             className="activity-read-all"
@@ -375,7 +387,7 @@ export function ActivityPage({
             onClick={async () => {
               setClearing(true);
               try {
-                await window.electron.activity({ action: 'clearAll' });
+                await window.electron.activity({ action: 'clearAll', ...(hookRuns && { hookRuns: true }) });
                 setSelected(undefined);
                 target.current = undefined;
                 setDisabledTriggers([]);
@@ -388,7 +400,7 @@ export function ActivityPage({
               }
             }}
           >
-            Clear all
+            {hookRuns ? 'Clear runs' : 'Clear all'}
           </button>
         </div>
         <Popover.Root>
@@ -537,9 +549,33 @@ export function ActivityPage({
           </Popover.Content>
         </Popover.Root>
       </AssistantPageHeader>
-      <div className="activity-page-body">
+      <SegmentedControl.Root
+        size="1"
+        className="activity-views"
+        aria-label="Activity view"
+        value={hookRuns ? 'runs' : 'updates'}
+        disabled={clearing}
+        onValueChange={value => {
+          target.current = undefined;
+          setSelected(undefined);
+          setError('');
+          setLimit(PAGE_SIZE);
+          setHookRuns(value === 'runs');
+          if (body.current) body.current.scrollTop = 0;
+        }}
+      >
+        <SegmentedControl.Item value="updates">Updates</SegmentedControl.Item>
+        <SegmentedControl.Item value="runs">Hook runs</SegmentedControl.Item>
+      </SegmentedControl.Root>
+      <div className="activity-page-body" ref={body} aria-busy={!loaded && !error}>
       {error && <p role="alert">{error}</p>}
-      {!entries.length && !error && (
+      {loaded && hookRuns && !entries.length && !error && (
+        <div className="activity-empty">
+          <h3>No hook runs yet</h3>
+          <p>Successful page hook runs appear here. Failures stay in Updates.</p>
+        </div>
+      )}
+      {loaded && !hookRuns && !entries.length && !error && (
         <div className="activity-empty">
           <h3>No activity yet</h3>
           <p>Get updates from your pages with a hook.</p>

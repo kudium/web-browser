@@ -11,6 +11,7 @@ import { showBrowserDialog } from './dialogs';
 import { passwordVault, withPersonalData } from './passwordManager';
 import { removeProfileHistory } from './history';
 import { removeSiteProfile } from './siteSettings';
+import { websitePush } from './webPush';
 import { watchIPCRequest } from './ipcRequestBinding';
 import { forgetProjectTerminals } from './projectTerminal';
 import {
@@ -216,6 +217,7 @@ export function registerGroupRemoval(
           };
           let operation = journal.begin(intent);
           committed = true;
+          websitePush?.revoke(sub => sub.group === intent.group && sub.space === intent.space);
           forgetProjectTerminals(JSON.stringify([intent.group, intent.space]));
           const steps = removalSteps(operation);
           while (operation.next < steps.length) {

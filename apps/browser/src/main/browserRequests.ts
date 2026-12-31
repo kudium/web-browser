@@ -166,12 +166,14 @@ const commands = new Set<BrowserCommand['action']>([
   'toggle-picture-in-picture',
   'toggle-ad-blocking',
   'set-permission',
+  'set-background-notifications',
   'reset-permissions',
   'close-group',
   'unload-other-groups',
   'unload-space-groups',
   'unload-tab',
   'close-nested-tab',
+  'close-page-tab',
   'open-site-developer',
   'toggle-site-hook',
   'run-site-hook',
@@ -187,6 +189,8 @@ export function isBrowserCommand(value: unknown): value is BrowserCommand {
     text(value.id) &&
     typeof value.action === 'string' &&
     commands.has(value.action as BrowserCommand['action']) &&
+    (value.action !== 'set-background-notifications' ||
+      (text(value.url) && (value.choice === 'allow' || value.choice === 'block'))) &&
     (value.action !== 'page-translation-target' || (typeof value.translationTarget === 'string' && /^[a-z]{2}$/.test(value.translationTarget))) &&
     (value.devToolsLive === undefined || typeof value.devToolsLive === 'boolean') &&
     (value.action !== 'page-devtools-resize' || (typeof value.devToolsFraction === 'number' && Number.isFinite(value.devToolsFraction) && value.devToolsFraction >= .2 && value.devToolsFraction <= .75)) &&

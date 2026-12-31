@@ -1,6 +1,11 @@
+import { browserLocked } from './browserLockAccess';
+import { attachWorkspaceView } from './browserWindowLayers';
 import { followAmbient } from './ambient';
+import { BackgroundNotifications, supportsBackgroundNotifications } from './backgroundNotifications';
+import { websitePush } from './webPush';
+import type { PushOwner } from './webPushTransport';
 import { trackPageIdle } from './pageIdle';
-import { isQuickProfile, quickGroupId } from '../utils/quickTabs';
+import { isQuickProfile, isQuickTab, quickGroupId } from '../utils/quickTabs';
 import { handleExternalAppLink } from './externalAppLinks';
 import { isLocalFileURL, localDocumentNavigation } from '../utils/localFileURL';
 import {registerHookVisualWindow} from './hookVisuals';
@@ -17,7 +22,9 @@ import { savePageSelection } from './pageSelection';
 import { registerTranslationPage, translationMenu, pageTranslationState, translationAction } from './pageTranslation';
 import { readFormContextState } from './formContextMenu';
 import { PageDevTools } from './pageDevTools';
-import { showAppToast, dismissAppToast, showCopyForAIToast } from './appToast';
+import { observePageAlerts } from './pageAlerts';
+import { showAppToast, dismissAppToast } from './appToast';
+import { copyForAI } from './copyForAI';
 import { registerStoragePressure } from './storagePressure';
 import { registerEnergySaver } from './energySaver';
 import { NativeTooltip } from './nativeTooltip';
@@ -105,6 +112,7 @@ import { registerSiteDeveloperLibrary } from './siteDeveloperLibrary';
 import { registerSiteDeveloperWindows } from './siteDeveloperWindow';
 import {
   groupKey,
+  isDisposableProfile,
   personalDataScope,
   newGroupName,
   loginProfileKey as storedProfileKey, profilePartition } from '../utils/groups';
@@ -148,7 +156,6 @@ import { showBrowserDialog, permissionSummary } from './dialogs';
 import { websitePermissionLabel } from '../browser/websitePermissions';
 import {
   applyBrowserPreferences,
-  enablePagePinchZoom,
   getBrowserPreferences,
   onBrowserPreferencesChanged,
   isAISettingsWindow,
@@ -173,6 +180,7 @@ import {
 } from './extensions';
 import {
   getSiteSettings,
+  onSiteSettingsChanged,
   clearPrivateSiteSettings,
   updateSiteSettings,
   saveSiteHooks,
@@ -289,6 +297,34 @@ export function registerElectronBrowser(
   >();
   const websiteTabRecovery = new WebsiteTabRecovery();
   const configurations = new Map<string, IApp>();
+  const openPush = (owner: PushOwner, url: string) => {
+    if (window.isDestroyed()) return;
+    const candidates = [...configurations.values()].filter(item =>
+      !item.archived && groupKey(item) === owner.group && (item.spaceId || 'default') === owner.space &&
+      loginProfileKey(item) === owner.profile && !isGroupLocked(item) && !removals.blocks(item));
+    const existing = candidates.find(item => (views.get(item.id)?.webContents.getURL() || item.url) === url);
+    const source: IApp = existing || candidates[0] || {
+      id: '', name: '', url, icon: '', sessionId: owner.group, sessionProfileId: owner.profile,
+      spaceId: owner.space, protectionGroupId: owner.protectionGroup,
+    };
+    if (isGroupLocked(source) || removals.blocks(source)) return;
+    const host = source.id ? hostFor(source.id) : window;
+    if (host.isDestroyed()) return;
+    if (host.isMinimized()) host.restore();
+    host.show();
+    host.focus();
+    host.webContents.send('browser-tab-request', existing
+      ? {action: 'select', id: existing.id}
+      : {action: 'create', app: newPageTab(source,url,randomUUID())});
+  };
+  if (!privateMode && websitePush) websitePush.onOpen = openPush;
+  const notifications = new BackgroundNotifications(
+    item => !privateMode && !window.isDestroyed() && !isGroupLocked(item) && !removals.blocks(item) &&
+      getBrowserPreferences().permissions !== 'block',
+    (session, origin, source) => [...views.values()].some(({ webContents: page }) =>
+      page !== source && !page.isDestroyed() && page.session === session && siteOrigin(page.getURL()) === origin)
+  );
+  const stopNotificationSettings = onSiteSettingsChanged(() => notifications.recheck());
   if (!privateMode) registerTabReferences(window, () => [...configurations.values()], hostFor);
   const pageDevTools = new PageDevTools(contents => {
     const found = [...views].find(([, view]) => view.webContents === contents);
@@ -345,6 +381,7 @@ export function registerElectronBrowser(
     };
     keyboardMenuResets.add(resetMenuShortcuts);
     const listener = (event: Event, input: Input) => {
+      if (browserLocked()) return;
       const target = [...views].find(
         ([, view]) => view.webContents === contents
       )?.[0];
@@ -576,6 +613,7 @@ export function registerElectronBrowser(
     linkPreviews.forEach(entry => { if (!id || entry.tabId === id) { entry.tooltip.hide(); entry.tabId = undefined; } });
   };
   const stopPiPPreferences = onBrowserPreferencesChanged?.(() => {
+    notifications.recheck();
     if (!getBrowserPreferences().showLinkPreview) hideLinkPreview();
     const enabled = getBrowserPreferences().automaticPictureInPicture;
     if(enabled === autoPiPEnabled)return;
@@ -623,6 +661,8 @@ export function registerElectronBrowser(
       view.setVisible(showing);
     const origin = siteOrigin(contents.getURL());
     const profile = loginProfileKey(configurations.get(id) || ({} as IApp));
+    const savedSite = origin ? getSiteSettings(profile, origin) : undefined;
+    const tab = configurations.get(id);
     const state: BrowserState = {
       id,
       translation: pageTranslationState(contents),
@@ -631,11 +671,15 @@ export function registerElectronBrowser(
       siteSettings: origin
         ? {
             origin,
-            protection: {enabled: getBrowserPreferences().advanced.adBlocking && !getBrowserPreferences().advanced.trackingExceptions.includes(origin) && getSiteSettings(profile,origin).adBlocking !== false,
+            protection: {enabled: getBrowserPreferences().advanced.adBlocking && !getBrowserPreferences().advanced.trackingExceptions.includes(origin) && savedSite?.adBlocking !== false,
               globallyEnabled: getBrowserPreferences().advanced.adBlocking && !getBrowserPreferences().advanced.trackingExceptions.includes(origin),
               blocked: browserProtection().count(contents.id), status:browserProtection().status()},
             certificateError: certificateErrorFor(contents.session, origin),
-            permissions: getSiteSettings(profile, origin).permissions,
+            permissions: savedSite?.permissions || {},
+            backgroundNotifications: !privateMode && tab && savedSite &&
+              savedSite.permissions.notifications === 'allow' &&
+              supportsBackgroundNotifications(tab, contents.session, origin)
+              ? !!savedSite.backgroundNotifications : undefined,
             blocked: getBrowserPreferences().permissions === 'block',
             developer: privateMode
               ? undefined
@@ -687,8 +731,11 @@ export function registerElectronBrowser(
       return false;
     }
   };
+  const pageAlerts = new Map<string, () => void>();
   const detachTabView = (id: string, view: WebContentsView) => {
     // Drop ownership before notifying any observers that can trigger a layout.
+    pageAlerts.get(id)?.();
+    pageAlerts.delete(id);
     views.delete(id);
     removeView(view);
     hiddenSince.delete(id);
@@ -954,11 +1001,39 @@ export function registerElectronBrowser(
           const content = window.getContentBounds();
           view.setBounds(pageArea || { x: 0, y: 0, width: content.width, height: content.height });
         }
-        if (!adopted) window.contentView.addChildView(view);
+        if (!adopted) attachWorkspaceView(window, view);
         backgroundTabs.delete(item.id);
         if (!visible.has(item.id)) view.setVisible(false);
         const browserView = view;
         const contents = view.webContents;
+        if (!privateMode && !isQuickTab(item) && !isDisposableProfile(loginProfileKey(item))) {
+          const owner = { profile:loginProfileKey(item),group:groupKey(item),
+            space:item.spaceId || 'default',protectionGroup:item.protectionGroupId };
+          websitePush?.bindPage(contents,owner,() => {
+            const current = configurations.get(item.id);
+            return !!current && !current.archived && views.get(item.id) === browserView &&
+              !isGroupLocked(current) && !removals.blocks(current) &&
+              loginProfileKey(current) === owner.profile && groupKey(current) === owner.group &&
+              (current.spaceId || 'default') === owner.space && current.protectionGroupId === owner.protectionGroup;
+          });
+        }
+        if (!privateMode && !extensionDocumentId(item.url)) {
+          pageAlerts.set(item.id, observePageAlerts(contents, () => {
+            const current = configurations.get(item.id);
+            if (!current || current.archived || views.get(item.id) !== browserView ||
+                isGroupLocked(current) || removals.blocks(current) ||
+                loginProfileKey(current) !== profileId || groupKey(current) !== groupKey(item)) return undefined;
+            const owner = hostFor(item.id);
+            if (owner.isDestroyed()) return undefined;
+            return {
+              owner,
+              open: link => owner.webContents.send('browser-tab-request',
+                link && link !== contents.getURL()
+                  ? { action: 'create', sourceId: current.id, app: newPageTab(current, link, randomUUID()) }
+                  : { action: 'select', id: current.id }),
+            };
+          }));
+        }
         fullscreen.observe(view, () => hostFor(item.id));
         observeSidebarHoverEdge(view, () => hostFor(item.id), host => !fullscreen.active(host) && (windows ? windows.isSidebarHidden(host) : sidebarHidden && !suspended));
         contents.on('update-target-url', (_event, url) => {
@@ -1105,7 +1180,9 @@ export function registerElectronBrowser(
           new URL(item.url).origin === 'https://chromewebstore.google.com'
         )
           configureExtensionStore(contents, loginProfileKey(item));
-        applyBrowserPreferences(contents, loginProfileKey(item));
+        // Website popups already track navigation. Reapplying the initial
+        // identity here could overwrite an in-flight sign-in redirect.
+        if (!adopted) applyBrowserPreferences(contents, loginProfileKey(item));
         bindDownloadSource(
           contents,
           JSON.stringify([loginProfileKey(item), item.id]),
@@ -1261,8 +1338,9 @@ export function registerElectronBrowser(
               });
               child.setVisible(false);
               child.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-              child.webContents.setUserAgent(contents.getUserAgent());
-              window.contentView.addChildView(child);
+              // A popup may enter or leave Google Accounts before tab adoption.
+              applyBrowserPreferences(child.webContents, profileId, url);
+              attachWorkspaceView(window, child);
               const capture = (_event: unknown, urls: string[]) => {
                 const pending = websiteTabs.get(id);
                 if (pending) pending.favicons = urls;
@@ -1276,7 +1354,6 @@ export function registerElectronBrowser(
                 childContents.on('focus', giveBack);
                 setTimeout(() => { if (!childContents.isDestroyed()) childContents.removeListener('focus', giveBack); }, 10000).unref?.();
               }
-              enablePagePinchZoom(childContents);
               if (!privateMode) trackTabIdle(childContents, id);
               if (!privateMode)
                 registerDeveloperPage(
@@ -1519,8 +1596,7 @@ export function registerElectronBrowser(
               if (!current || revision !== contextMenuRevision || isGroupLocked(current) ||
                 !visible.has(item.id) || suspended || contents.isDestroyed() ||
                 contents.getURL() !== menuURL || hostFor(item.id) !== window) return;
-              clipboard.writeText(tabAIReference({ ...current, url: menuURL }));
-              void showCopyForAIToast(window).catch(() => {});
+              copyForAI(window, tabAIReference({ ...current, url: menuURL }));
             } : undefined, passwordGenerationAvailable: () => {
               const current = configurations.get(item.id);
               return revision === contextMenuRevision && !!current && !isGroupLocked(current) &&
@@ -1554,6 +1630,10 @@ export function registerElectronBrowser(
               permissionProfile
             )(requesting, permission, allowed => {
               if (allowed && permission === 'fullscreen') fullscreen.prepare(requesting);
+              if (permission === 'notifications' && target) {
+                const current = views.get(target);
+                if (current?.webContents === requesting) publish(target, current);
+              }
               callback(allowed);
             }, details);
           }
@@ -1566,6 +1646,8 @@ export function registerElectronBrowser(
           publish(item.id, browserView);
         };
         contents.on('did-navigate', applySiteMute);
+        contents.on('did-navigate', (_event, url) => notifications.opened(contents.session, url));
+        if (adopted) notifications.opened(contents.session, contents.getURL());
 
         contents.on('did-navigate-in-page', (_, url, mainFrame) => {
           if (!privateMode && mainFrame)
@@ -1751,7 +1833,11 @@ export function registerElectronBrowser(
             if (!contents.isDestroyed()) {
               synchronizingExtensions = true;
               try {
-                getExtensionProfile(profileId)?.api.addTab(contents, hostFor(item.id));
+                // Tab registration is asynchronous. A background page can finish
+                // after the user has already selected another tab in this window.
+                const owner = hostFor(item.id);
+                const selected = windows?.focusedTabId(owner) ?? focusedId ?? visible.values().next().value;
+                getExtensionProfile(profileId)?.api.addTab(contents, owner, selected === item.id);
                 // Cleanup must run on both success and failure; the promise returns below.
                 // eslint-disable-next-line promise/always-return
               } finally {
@@ -1906,7 +1992,7 @@ export function registerElectronBrowser(
     manual = false,
     force = false,
     completed?: (unloaded: boolean) => void,
-    closingNested = false
+    closingTab = false
   ) => {
     const contents = view.webContents;
     const item = configurations.get(id);
@@ -1939,10 +2025,10 @@ export function registerElectronBrowser(
         return;
       }
       showBrowserDialog(window, {
-        message: closingNested ? 'Close this nested tab with unsaved changes?' : 'Unload this tab with unsaved changes?',
-        detail: closingNested ? 'Unsaved page changes will be lost.' :
+        message: closingTab ? 'Close this tab with unsaved changes?' : 'Unload this tab with unsaved changes?',
+        detail: closingTab ? 'Unsaved page changes will be lost.' :
           'The tab stays saved in its group, but unsaved page changes will be lost.',
-        buttons: ['Cancel', closingNested ? 'Close Tab' : 'Unload Tab'],
+        buttons: ['Cancel', closingTab ? 'Close Tab' : 'Unload Tab'],
         defaultId: 0,
         cancelId: 0,
       })
@@ -2106,21 +2192,25 @@ export function registerElectronBrowser(
     )
       return;
     if (targetGroup && isGroupLocked(targetGroup) && request.action !== 'unload-space-groups') return;
-    if (request.action === 'unload-tab' || request.action === 'close-nested-tab') {
+    if (request.action === 'unload-tab' || request.action === 'close-nested-tab' || request.action === 'close-page-tab') {
       const item = configurations.get(request.id);
       const view = views.get(request.id);
       if (!item || windows?.visibleElsewhere(window, request.id)) return;
-      if (request.action === 'close-nested-tab') {
+      const complete = view && !websitePush?.has(loginProfileKey(item), lastStates.get(item.id)?.siteSettings?.origin || '')
+        ? notifications.prepare(item, view.webContents) : undefined;
+      if (request.action !== 'unload-tab') {
         const finish = (closed: boolean) => {
+          complete?.(closed);
           if (closed && !window.isDestroyed()) window.webContents.send('browser-tab-request', {
-            action: 'nested-tab-closed', id: request.id, sourceId: item.parentTabId ?? item.openerTabId,
+            action: request.action === 'close-nested-tab' ? 'nested-tab-closed' : 'close',
+            id: request.id, sourceId: item.parentTabId ?? item.openerTabId,
           });
         };
         if (view) unloadTab(request.id, view, { x: 0, y: 0 }, true, false, finish, true);
         else finish(true);
         return;
       }
-      if (view) unloadTab(request.id, view, { x: 0, y: 0 }, true);
+      if (view) unloadTab(request.id, view, { x: 0, y: 0 }, true, false, complete);
       else resetUnloadedHistory(request.id, item, lastStates.get(request.id));
       return;
     }
@@ -2130,10 +2220,13 @@ export function registerElectronBrowser(
       const spaceGroups = request.action === 'unload-space-groups';
       const collapseIds: string[] = [];
       const otherGroups = request.action === 'unload-other-groups';
+      const inScope = (item: IApp) => spaceGroups
+        ? (item.spaceId || 'default') === (source.spaceId || 'default')
+        : sameRemovalGroup(item, source) !== otherGroups;
+      notifications.stopWhere(inScope);
       const pending: Promise<boolean>[] = [];
       configurations.forEach((item, id) => {
-        const sameGroup = groupKey(item) === groupKey(source) && (item.spaceId || 'default') === (source.spaceId || 'default');
-        if (item.archived || (spaceGroups ? (item.spaceId || 'default') !== (source.spaceId || 'default') : otherGroups ? sameGroup : !sameGroup)) return;
+        if (item.archived || !inScope(item)) return;
         collapseIds.push(id);
         const view = views.get(id);
         if (windows?.visibleElsewhere(window, id)) return;
@@ -2520,6 +2613,7 @@ export function registerElectronBrowser(
         break;
       }
       case 'set-permission':
+      case 'set-background-notifications':
       case 'reset-permissions': {
         const origin = siteOrigin(contents.getURL());
         if (!origin || origin !== request.url) break;
@@ -2527,7 +2621,20 @@ export function registerElectronBrowser(
           configurations.get(request.id) || ({} as IApp)
         );
         const latest = getSiteSettings(profile, origin);
-        if (request.action === 'set-permission') {
+        if (request.action === 'set-background-notifications') {
+          if (!targetGroup || !supportsBackgroundNotifications(targetGroup, contents.session, origin) ||
+              latest.permissions.notifications !== 'allow' || getBrowserPreferences().permissions === 'block') break;
+          try {
+            updateSiteSettings(profile, origin, { backgroundNotifications: request.choice === 'allow' });
+          } catch {
+            void showAppToast(window, {
+              id: 'background-notifications-save', type: 'error',
+              title: 'Couldn’t save notification settings',
+              message: 'The previous setting is still in effect.',
+            }).catch(() => {});
+            break;
+          }
+        } else if (request.action === 'set-permission') {
           if (
             !request.permission ||
             !(['ask', 'allow', 'block'] as unknown[]).includes(request.choice)
@@ -3222,6 +3329,7 @@ export function registerElectronBrowser(
         workspaceFor(window)
       );
   const releaseGroupLocks = getGroupLocks().subscribe(() => {
+    notifications.recheck();
     stateSignatures.clear();
     [...configurations.entries()].forEach(([id, item]) => {
       if (!isGroupLocked(item)) return;
@@ -3413,6 +3521,7 @@ export function registerElectronBrowser(
         window,
         (id) => configurations.get(id),
         (source) => {
+          notifications.stopWhere(item => sameRemovalGroup(item, source));
           return (
             [...views.entries()].every(([id, view]) => {
               const item = configurations.get(id);
@@ -3451,6 +3560,9 @@ export function registerElectronBrowser(
     workspaceSync?.dispose();
     if (disposed) return;
     disposed = true;
+    stopNotificationSettings();
+    if (websitePush?.onOpen === openPush) websitePush.onOpen = undefined;
+    notifications.stopWhere(() => true);
     fullscreen.dispose();
     thumbnails.dispose();
     thumbnailTimers.forEach(clearTimeout); thumbnailTimers.clear();
@@ -3491,6 +3603,8 @@ export function registerElectronBrowser(
     });
     websiteTabs.clear();
     websiteTabRecovery.clear();
+    pageAlerts.forEach(stop => stop());
+    pageAlerts.clear();
     views.forEach((view) => {
       const contents = view.webContents;
       if (contents && !contents.isDestroyed()) contents.close();

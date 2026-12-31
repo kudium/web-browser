@@ -21,7 +21,7 @@ import {
   siteRule,
 } from '../browser/advancedPreferences';
 import { extensionPrivacy } from './extensionPrivacy';
-import { browserUserAgent } from './browserIdentity';
+import { browserUserAgent, websiteUserAgent } from './browserIdentity';
 import { browserProtection, applyProtectionStyles } from './browserProtection';
 import { getSiteSettings } from './siteSettings';
 import { attachExtensionFiltering } from './extensionFiltering';
@@ -144,29 +144,40 @@ function identity(
   preferences: AdvancedPreferences,
   profile: string,
   page: string,
-  fallback: string
+  fallback: string,
+  destination = page
 ) {
   return (
     siteRule(preferences, page)?.userAgent ||
     preferences.profileUserAgents[profile] ||
     preferences.userAgent ||
-    fallback
+    websiteUserAgent(fallback, destination)
   );
 }
 export function applyAdvancedContents(
   contents: WebContents,
   preferences: AdvancedPreferences,
-  profile = ''
+  profile = '',
+  initialURL?: string
 ) {
   if (contents.isDestroyed()) return;
-  const target = contents.session;
+  applySessionNetwork(contents.session, preferences, profile, contents, initialURL);
+}
+
+// A service worker may start before any document exists in its profile.
+export async function prepareWorkerNetwork(target: Session, preferences: AdvancedPreferences, profile: string) {
+  applySessionNetwork(target, preferences, profile);
+  await waitForBrowserNetwork({ session: target });
+}
+
+function applySessionNetwork(target: Session, preferences: AdvancedPreferences, profile: string, contents?: WebContents, initialURL?: string) {
   profiles.set(target, profile || profiles.get(target) || '');
   configurations.set(target, preferences);
-  applyProtectionStyles(contents, profile || profiles.get(target) || '', preferences.adBlocking, preferences.trackingExceptions);
+  if (contents) applyProtectionStyles(contents, profile || profiles.get(target) || '', preferences.adBlocking, preferences.trackingExceptions);
   if (!originalIdentities.has(target))
     originalIdentities.set(
       target,
-      browserUserAgent(contents.getUserAgent?.() || app.userAgentFallback || '')
+      browserUserAgent(contents?.getUserAgent?.() || app.userAgentFallback || '')
     );
   if (!originalLanguages.has(target))
     originalLanguages.set(
@@ -175,18 +186,19 @@ export function applyAdvancedContents(
     );
   const fallback = originalIdentities.get(target)!;
   const profileId = profiles.get(target)!;
-  const ua = identity(preferences, profileId, contents.getURL(), fallback);
   target.setUserAgent?.(
     preferences.profileUserAgents[profileId] ||
       preferences.userAgent ||
       fallback,
     preferences.acceptLanguages || originalLanguages.get(target)
   );
-  contents.setUserAgent?.(ua);
-  contents.setWebRTCIPHandlingPolicy?.((extensionPrivacy.override(target, 'webRTCIPHandlingPolicy') as AdvancedPreferences['webrtc']) || effectiveWebRTC(preferences, profileId));
-  contents.setBackgroundThrottling?.(preferences.energySaver);
-  const initialRule = siteRule(preferences, contents.getURL());
-  if (initialRule) contents.setZoomFactor(initialRule.zoom);
+  if (contents) {
+    contents.setUserAgent?.(identity(preferences, profileId, initialURL || contents.getURL(), fallback));
+    contents.setWebRTCIPHandlingPolicy?.((extensionPrivacy.override(target, 'webRTCIPHandlingPolicy') as AdvancedPreferences['webrtc']) || effectiveWebRTC(preferences, profileId));
+    contents.setBackgroundThrottling?.(preferences.energySaver);
+    const initialRule = siteRule(preferences, contents.getURL());
+    if (initialRule) contents.setZoomFactor(initialRule.zoom);
+  }
   const proxy = effectiveProxy(preferences, profileId);
   const proxyKey = JSON.stringify(proxy);
   if (proxyKeys.get(target) !== proxyKey && target.setProxy) {
@@ -211,15 +223,21 @@ export function applyAdvancedContents(
       });
     pending.set(target, operation);
   }
-  if (!registered.has(contents)) {
+  if (contents && !registered.has(contents)) {
     registered.add(contents);
+    const updateIdentity = (url: string) => {
+      const settings = configurations.get(target)!;
+      const next = identity(settings, profiles.get(target)!, url, fallback);
+      if (next !== contents.getUserAgent()) contents.setUserAgent(next);
+    };
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
-      if (mainFrame && !inPlace) {
-        const settings = configurations.get(target)!;
-        contents.setUserAgent(
-          identity(settings, profiles.get(target)!, url, fallback)
-        );
-      }
+      if (mainFrame && !inPlace) updateIdentity(url);
+    });
+    // setUserAgent can synchronously reload a pending navigation. Calling it
+    // from did-redirect-navigation crashes Chromium as it handles the redirect.
+    // The request rule below handles each hop. Sync the tab once loading ends.
+    contents.on('did-stop-loading', () => {
+      if (!contents.isDestroyed() && !contents.isLoading()) updateIdentity(contents.getURL());
     });
     contents.on('did-navigate', () => {
       const settings = configurations.get(target)!;
@@ -267,11 +285,14 @@ export function applyAdvancedContents(
           }
         }
       });
+      // Keep site overrides scoped to the owning page. Resolve the built-in
+      // exception per destination, including redirects and embedded sign-in.
       headers['User-Agent'] = identity(
         settings,
         profiles.get(target)!,
         page,
-        fallback
+        fallback,
+        details.url
       );
       if (settings.acceptLanguages)
         headers['Accept-Language'] = settings.acceptLanguages;
@@ -316,7 +337,7 @@ export function applyAdvancedContents(
     );
   }
 }
-export async function waitForBrowserNetwork(contents: WebContents) {
+export async function waitForBrowserNetwork(contents: Pick<WebContents, 'session'>) {
   await pending.get(contents.session);
   const error = networkErrors.get(contents.session);
   if (error) throw new Error(`Proxy configuration failed: ${error}`);

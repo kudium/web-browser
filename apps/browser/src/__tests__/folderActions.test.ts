@@ -1,5 +1,5 @@
 import { removeGroupFolder } from '../utils/sessionFolders';
-import { folderLinks, moveFolder } from '../utils/folderActions';
+import { collectionLinks, formatLinks, moveFolder } from '../utils/folderActions';
 import { IApp } from '../types';
 import type { Space } from '../utils/SpaceManager';
 
@@ -48,11 +48,11 @@ const spaces: Space[] = [
 ];
 
 it('copies active folder pages only and escapes Markdown labels', () => {
-  expect(folderLinks(apps, 'default', 'reading')).toBe(apps[0].url);
-  expect(folderLinks(apps, 'default', 'reading', true)).toBe(
+  expect(formatLinks(collectionLinks(apps, 'default', 'reading'))).toBe(apps[0].url);
+  expect(formatLinks(collectionLinks(apps, 'default', 'reading'), true)).toBe(
     '- [A \\[guide\\] page](<https://example.com/a(b)>)'
   );
-  expect(folderLinks(apps, 'default', 'empty')).toBe('');
+  expect(formatLinks(collectionLinks(apps, 'default', 'empty'))).toBe('');
 });
 
 it('moves all folder tabs, including archived pages, without changing login identities or another folder', () => {

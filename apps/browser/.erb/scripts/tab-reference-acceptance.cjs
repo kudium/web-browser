@@ -1,5 +1,5 @@
 const assert = require('assert/strict');
-module.exports = async ({main,evaluate,url}) => {
+module.exports = async ({main,evaluate,url,nativeMenu}) => {
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
   const until = async expression => {
     for(let i=0;i<150;i++) { if(await evaluate(main,expression)) return; await wait(40); }
@@ -15,18 +15,50 @@ module.exports = async ({main,evaluate,url}) => {
   await until(`localStorage.getItem('user_last_app_id')==='two'`);
   await wait(100);
   assert.equal(await evaluate(main,`localStorage.getItem('user_last_app_id')`),'two','References select the exact group and tab even when page URLs match');
-  await evaluate(main,`Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async reference=>{window.copiedAIReference=reference;}});undefined`);
+  let copied;
+  require('electron').clipboard.writeText = reference => { copied = reference; };
+  await evaluate(main,`Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async()=>{throw new DOMException('Document is not focused.', 'NotAllowedError')}});undefined`);
   main.focus();main.webContents.focus();
-  const click=async selector=>{require('electron').app.focus({steal:true});main.focus();main.webContents.focus();await until('document.hasFocus()');const point=await evaluate(main,`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);main.webContents.sendInputEvent({type:'mouseMove',...point});await wait(80);main.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});main.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await wait(80);};
-  await click('[aria-label="Copy link"]');
+  await evaluate(main,`(()=>{
+    const trigger=document.querySelector('[aria-label="Copy link"]');
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+  })()`);
   await until(`Array.from(document.querySelectorAll('[role=menuitem]')).some(item=>item.textContent==='Copy for AI')`);
-  await evaluate(main,`Array.from(document.querySelectorAll('[role=menuitem]')).find(item=>item.textContent==='Copy for AI').dataset.copyFixture='true';undefined`);
-  await click('[data-copy-fixture=true]');await until(`!!window.copiedAIReference`);
-  const copied=await evaluate(main,`window.copiedAIReference`),parsed=new URL(copied);
+  await evaluate(main,`Array.from(document.querySelectorAll('[role=menuitem]')).find(item=>item.textContent==='Copy for AI').click()`);
+  for(let i=0;i<50&&!copied;i++) await wait(20);
+  const parsed=new URL(copied);
   assert.equal(parsed.pathname,'/two');assert.equal(parsed.searchParams.get('group'),'group-two');assert.equal(parsed.searchParams.get('space'),'default');assert.equal(parsed.searchParams.get('fallback'),tabs[1].url);
   assert.equal((await evaluate(main,`JSON.parse(localStorage.getItem('user_apps'))`)).length,2,'Copying never creates a tab');
   const site = main.contentView.children.find(view=>!view.webContents.isDestroyed()&&view.webContents.getURL()===tabs[0].url);
   assert(site,'Existing website is loaded');
+  const copyFromMenu = async (selector,expected) => {
+    copied = undefined;
+    site.webContents.focus();
+    await evaluate(main,`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`);
+    await wait(150);
+    const menu=nativeMenu();
+    const action=menu?.items.find(item=>item.label==='Copy for AI');
+    assert(action?.enabled, 'Missing Copy for AI on '+selector);
+    site.webContents.focus();
+    assert(!(await evaluate(main,'document.hasFocus()')), 'The website must have focus');
+    action.click();
+    menu.closePopup(main);
+    for(let i=0;i<50&&!copied;i++) await wait(20);
+    assert.equal(copied,expected);
+  };
+  await copyFromMenu('[data-tab-motion="horizontal-two"]',parsed.href);
+  await copyFromMenu('[data-sidebar-group-id="group-two"]','kudium://group/group-two?space=default');
+  copied = undefined;
+  await evaluate(main,`document.querySelector('[aria-label="Page menu"]').click();undefined`);
+  await wait(150);
+  const pageMenu=nativeMenu();
+  site.webContents.focus();
+  assert(!(await evaluate(main,'document.hasFocus()')));
+  pageMenu.items.find(item=>item.label==='Copy Page URL').click();
+  pageMenu.closePopup(main);
+  for(let i=0;i<50&&!copied;i++) await wait(20);
+  assert.equal(copied,tabs[1].url);
   await site.webContents.executeJavaScript(`window.open('kudium://tab/one?group=group-one&space=default');undefined`);
   await until(`localStorage.getItem('user_last_app_id')==='one'`);await wait(100);
   assert.equal(await evaluate(main,`localStorage.getItem('user_last_app_id')`),'one','Website links use the same native router');

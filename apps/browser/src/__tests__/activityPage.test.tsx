@@ -332,3 +332,31 @@ it('persists the Activity browser toast toggle independently',async()=>{
   await waitFor(()=>expect(toggle).toBeChecked());
   expect(screen.getByRole('switch',{name:'System notifications'})).not.toBeChecked();
 });
+
+it('separates successful runs from explicit updates and failures and scopes clearing to the selected list', async () => {
+  const run = {
+    ...entry, id: 'run', title: 'Page hooks completed', source: 'hook',
+    trigger: { profile: 'g', origin: 'https://example.test', hookName: 'Page hooks' },
+    asRead: true, hookRun: true,
+  };
+  const failure = { ...entry, id: 'failed', title: 'Page hook failed', source: 'hook' };
+  let runs = [run];
+  request.mockImplementation(async input => {
+    if (input.action === 'clearAll' && input.hookRuns) runs = [];
+    return input.action === 'list' ? [failure, ...runs, entry] : undefined;
+  });
+  render(<Theme><ActivityPage active /></Theme>);
+  await screen.findByText(failure.title);
+  expect(screen.queryByText(run.title)).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'Hook runs' }));
+  expect(await screen.findByText(run.title)).toBeVisible();
+  expect(screen.getByRole('button', {name:'example.test'})).toBeVisible();
+  expect(screen.queryByLabelText('Disable hook')).toBeNull();
+  expect(screen.queryByText(failure.title)).toBeNull();
+  expect(screen.queryByText('Mark all read')).toBeNull();
+  fireEvent.click(screen.getByText('Clear runs'));
+  await screen.findByText('No hook runs yet');
+  expect(request).toHaveBeenCalledWith({ action: 'clearAll', hookRuns: true });
+  fireEvent.click(screen.getByRole('radio', { name: 'Updates' }));
+  expect(await screen.findByText(entry.title)).toBeVisible();
+});

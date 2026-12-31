@@ -1,3 +1,4 @@
+import { browserLocked } from './browserLockAccess';
 import { decodedSiteIcon } from '../browser/siteIcons';
 import { usesNativeGlass } from './nativeGlass';
 import {
@@ -23,6 +24,8 @@ import {
 import { browserDialogStyles } from './browserDialogStyles';
 
 export interface BrowserDialogOptions extends MessageBoxOptions {
+  /** Reserve space for wrapping text or an expandable review. */
+  minimumHeight?: number;
   destructive?: boolean;
   formReview?: FormReviewOptions;
   /** Searchable saved-value list; selecting an item returns its index + 1. */
@@ -461,6 +464,7 @@ export async function showBrowserDialog(
 }> {
   options.signal?.throwIfAborted();
   const cancel = options.cancelId ?? 0;
+  if (browserLocked()) return { response: cancel, checkboxChecked: false };
   if (options.siteOrigin && !options.moreInformation && !options.inputs) {
     let site = options.siteOrigin;
     try {
@@ -578,6 +582,7 @@ export async function showBrowserDialog(
       )
       .then(async () => {
         if (modal.isDestroyed()) return null;
+        if (browserLocked()) return finish(cancel);
         // Let macOS establish the sheet's frame before measuring its content.
         modal.setOpacity(0);
         modal.show();
@@ -598,11 +603,16 @@ export async function showBrowserDialog(
             content.width,
           Math.min(
             640,
-            Math.max(options.siteOrigin && options.checkboxLabel ? 220 : options.moreInformation ? 260 : 180, contentHeight)
+            Math.max(
+              options.siteOrigin && options.checkboxLabel ? 220 : options.moreInformation ? 260 : 180,
+              options.minimumHeight ?? 0,
+              contentHeight
+            )
           ) +
             frame.height -
             content.height
         );
+        if (browserLocked()) return finish(cancel);
         modal.setOpacity(1);
         options.live?.((state) => {
           if (finished || modal.isDestroyed()) return;

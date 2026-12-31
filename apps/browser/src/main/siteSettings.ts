@@ -32,6 +32,7 @@ export function onSiteSettingsChanged(
 export type PermissionChoice = 'ask' | 'allow' | 'block';
 export interface SiteSettings {
   permissions: Record<string, PermissionChoice>;
+  backgroundNotifications?: boolean;
   muted: boolean;
   adBlocking?: boolean;
   developer?: SiteDeveloperConfig;
@@ -99,6 +100,10 @@ function normalize(value: unknown): SiteSettings {
       : {};
   return {
     permissions,
+    // Dropping the saved grant also revokes background access permanently.
+    ...(permissions.notifications === 'allow' && site.backgroundNotifications === true
+      ? { backgroundNotifications: true }
+      : {}),
     muted: site.muted === true,
     adBlocking: site.adBlocking !== false,
     hookRevisions: Array.isArray(site.hookRevisions)

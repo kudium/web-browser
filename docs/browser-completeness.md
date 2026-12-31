@@ -10,7 +10,8 @@ logins, project tools and assistant. Prioritize compatibility, protection and
 recovery before adding new reading features.
 
 - Reuse existing sessions, permission handling, downloads, sync and glass surfaces.
-- Fix browser capabilities generally; do not add website-specific user-agent rules.
+- Use Chromium by default. Limit the Electron compatibility exception to
+  Google Accounts and test both entry and return navigation.
 - Preserve the actual Chromium version. Never claim APIs, codecs or DRM that the
   installed runtime cannot provide.
 - Test with disposable profiles and fictional data. Record runtime versions and
@@ -32,12 +33,13 @@ stock-runtime installers must not advertise them as verified native support.
 
 - [x] Preserve real Chromium identity across documents, cross-site frames, workers
   and fresh private sessions using the existing identity regression.
-- [x] Retain the actual Electron host token for compatible provider sign-in flows.
-  On 2026-11-17, reproduced Google's insecure-browser rejection with the stripped
-  identity, then verified user-assisted Gmail sign-in and the loaded Gmail app
-  after retaining it. WhatsApp's public linking page also passed. See
-  `apps/browser/.erb/scripts/browser-signin-acceptance.cjs` for repeatable public
-  entry checks; this does not certify every account or provider.
+- [x] Retain the actual Electron host token on requests to
+  `https://accounts.google.com`. On 2026-11-17, a previous build reproduced
+  Google's insecure-browser rejection without the token and passed a user-assisted
+  Gmail sign-in with it. The narrower policy was verified through the public
+  Google entry page in a tab and popup, Linear login and WhatsApp linking.
+  See `apps/browser/.erb/scripts/browser-signin-acceptance.cjs`. A full account
+  sign-in with the narrower policy still needs a user-assisted check.
 - [x] Add one documented command for the baseline and structured result artifacts.
 - [x] Exercise the production browser backend and its actual login sessions.
 - [x] Verify two tabs sharing a login share cookies, localStorage and IndexedDB.

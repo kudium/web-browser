@@ -1,3 +1,4 @@
+import { attachWorkspaceView } from './browserWindowLayers';
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import type {
   IpcMainEvent,
@@ -134,7 +135,7 @@ export class BrowserWindows {
           [...this.owners].some(([id]) => this.runtime?.view(id) === child)
         ) {
           window.contentView.removeChildView(child);
-          this.root!.contentView.addChildView(child);
+          attachWorkspaceView(this.root!, child);
         }
       });
     });
@@ -484,7 +485,7 @@ export class BrowserWindows {
     const old = this.parent(view);
     if (target && !target.isDestroyed() && old !== target) {
       old?.contentView.removeChildView(view);
-      target.contentView.addChildView(view);
+      attachWorkspaceView(target, view);
     }
   }
 

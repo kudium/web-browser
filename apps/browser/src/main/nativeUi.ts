@@ -1,5 +1,6 @@
 import {
   app,
+  clipboard,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -9,6 +10,7 @@ import {
   IpcMainInvokeEvent,
 } from 'electron';
 import path from 'path';
+import { formatLinks } from '../utils/folderActions';
 import { onWindowClosed } from './windowLifecycle';
 import { NativeTooltip, validateTooltip } from './nativeTooltip';
 import { NativeShortcutHints, validateShortcutHints } from './nativeShortcutHints';
@@ -18,10 +20,11 @@ import { isAssistantPanelOf } from './windowNavigation';
 import { showBrowserDialog } from './dialogs';
 import { NativeMenuItem, NativePrompt, NativeChoicePrompt, NativeChoice } from '../browser/nativeUi';
 import { loadLocalIcon } from './localImage';
-import { showCopyForAIToast } from './appToast';
+import { copyForAI } from './copyForAI';
 
 export function registerNativeUi(
-  isTrusted: (contents: WebContents) => boolean
+  isTrusted: (contents: WebContents) => boolean,
+  isWorkspace = isTrusted
 ) {
   const [macMajor, macMinor] = process.platform === 'darwin' && typeof process.getSystemVersion === 'function'
     ? process.getSystemVersion().split('.').map(Number)
@@ -29,7 +32,7 @@ export function registerNativeUi(
   const supportsSublabel = macMajor > 14 || (macMajor === 14 && macMinor >= 4);
   const pendingMenus = new Map<WebContents, () => void>();
   const pendingIcons = new WeakSet<WebContents>();
-  const ownerOf = (event: IpcMainInvokeEvent) => {
+  const ownerOf = (event: IpcMainInvokeEvent, workspaceOnly = false) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (
       !owner ||
@@ -38,6 +41,10 @@ export function registerNativeUi(
       !isTrusted(event.sender)
     )
       throw new Error('Untrusted native UI request');
+    if (workspaceOnly) {
+      if (!isWorkspace(event.sender)) throw new Error('Untrusted workspace');
+      return owner;
+    }
     const focused = BrowserWindow.getFocusedWindow();
     return focused && isAssistantPanelOf(focused.webContents, event.sender)
       ? focused
@@ -97,7 +104,17 @@ export function registerNativeUi(
     }
     return overlay?.update(hints) ?? false;
   });
-  ipcMain.handle('browser-copy-for-ai-feedback', event => showCopyForAIToast(ownerOf(event)));
+  ipcMain.handle('browser-copy-links', (event, links: unknown, markdown = false) => {
+    ownerOf(event, true);
+    if (!Array.isArray(links) || !links.length || typeof markdown !== 'boolean' ||
+        links.some(link => typeof link?.url !== 'string' || /[\r\n\0]/.test(link.url) ||
+          !URL.canParse(link.url) || (link.title !== undefined && typeof link.title !== 'string')))
+      throw new Error('Invalid links.');
+    clipboard.writeText(formatLinks(links, markdown));
+  });
+  ipcMain.handle('browser-copy-for-ai', (event, reference: unknown) => {
+    copyForAI(ownerOf(event, true), reference);
+  });
   ipcMain.handle(
     'browser-native-tooltip',
     (event, request: NativeTooltipRequest) => {

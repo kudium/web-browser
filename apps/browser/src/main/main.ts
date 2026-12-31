@@ -1,3 +1,4 @@
+import { registerBrowserLock, registerLockWorkspace } from './browserLock';
 import { registerDeviceWindow, revealDevices } from './devices';
 import { isDeviceLink } from '../browser/devices';
 import { localDocumentURL } from './localDocuments';
@@ -45,6 +46,7 @@ import {
 import { onWindowClosed, windowOwnsContents } from './windowLifecycle';
 import {
   initializeLocalStorage,
+  safeStorage,
   localStorageStatus,
   confirmLocalStorageLaunch,
 } from './localStorage';
@@ -55,12 +57,14 @@ import { saveWindowSession, restoreWindowSession, type WindowSessionEntry } from
 import { rememberWindowSize, restoreWindowSize } from './windowSize';
 import { version as projectVersion } from '../../package.json';
 import { restrictPackagedDebugging } from './runtimeSecurity';
-import { registerGroupLocks, refreshGroupLockSupport } from './groupLocks';
+import { registerGroupLocks, refreshGroupLockSupport, getGroupLocks } from './groupLocks';
+import { registerWebsitePush, websitePush } from './webPush';
+import { getGroupRemovalJournal } from './groupRemoval';
 import { validateAdvanced } from '../browser/advancedPreferences';
-import { configureDNS, registerAdvancedLifecycle } from './advancedPreferences';
+import { configureDNS, registerAdvancedLifecycle, prepareWorkerNetwork } from './advancedPreferences';
 import { getBrowserPreferences, registerPreferences, onBrowserPreferencesChanged } from './preferences';
 import { browserUserAgent } from './browserIdentity';
-import { registerPasswordManager } from './passwordManager';
+import { registerPasswordManager, revokeAuthorizations } from './passwordManager';
 import { registerPasskeys } from './passkeys';
 import { startProtectedMedia } from './protectedMedia';
 import {
@@ -134,6 +138,9 @@ try {
 }
 registerAdvancedLifecycle();
 
+const browserPreload = app.isPackaged
+  ? path.join(__dirname, 'preload.js')
+  : path.join(__dirname, '../../.erb/dll/preload.js');
 const activeWindows: Partial<Record<string, BrowserWindow | null>> = {};
 const externalLinks: { url: string; activeGroup: boolean }[] = [];
 const referenceLinks: string[] = [];
@@ -341,13 +348,12 @@ export const createNewWindow = async ({
       nodeIntegration: false,
       nodeIntegrationInWorker: false,
       webviewTag: false,
-      preload: app.isPackaged
-        ? path.join(__dirname, 'preload.js')
-        : path.join(__dirname, '../../.erb/dll/preload.js'),
+      preload: browserPreload,
     },
     ...options,
   });
 
+  if (view === 'main') registerLockWorkspace(newWindow);
   if(view==='main')registerHookVisualWindow(newWindow);
   registerAppThemeWindow(newWindow, {
     producer: view === 'main',
@@ -674,7 +680,7 @@ registerPasswordManager(
 registerNativeUi((contents) =>
   Object.values(activeWindows).some(
     (window) => windowOwnsContents(window, contents)
-  )
+  ), isBrowserChrome
 );
 registerFavoritesLayoutToast((contents) =>
   Object.values(activeWindows).some((window) => windowOwnsContents(window, contents))
@@ -723,8 +729,30 @@ app
 
     // createNewWindow(ADD_APP_WINDOW);
     if (!hasInstanceLock) return;
+    registerBrowserLock(
+      contents => windowOwnsContents(activeWindows.settings, contents),
+      () => {
+        try { getGroupLocks().revoke(); } finally { revokeAuthorizations(); }
+      },
+      browserPreload
+    );
     void startProtectedMedia();
     await registerPasskeys();
+    try {
+      const locks = getGroupLocks();
+      const removals = getGroupRemovalJournal();
+      registerWebsitePush({
+        storage: safeStorage, ready: storageReady,
+        network: (target, profile) => prepareWorkerNetwork(target, getBrowserPreferences().advanced, profile),
+        allowed: owner => getBrowserPreferences().permissions !== 'block' && !locks.locked(owner.group) &&
+          (!owner.protectionGroup || !locks.locked(owner.protectionGroup)) &&
+          !removals.blocks({ id: '', name: '', url: '', icon: '', sessionId:owner.group, spaceId:owner.space, sessionProfileId:owner.profile }),
+      });
+      locks.subscribe(() => websitePush?.recheck());
+      onBrowserPreferencesChanged(() => websitePush?.recheck());
+    } catch {
+      log.warn('Website push is unavailable.');
+    }
     const { advanced } = getBrowserPreferences();
     configureDNS(advanced);
     if (advanced.startupMode === 'pages')

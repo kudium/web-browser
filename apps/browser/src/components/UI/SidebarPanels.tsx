@@ -1,3 +1,4 @@
+import { Button, Popover } from '@radix-ui/themes';
 import { DevicesPanel } from './DevicesPanel';
 import type { SidebarPage } from '../../utils/hooks/useSidebarPages';
 import {
@@ -12,6 +13,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   SquareStack,
   LocateFixed,
   CircleAlert,
@@ -43,6 +45,7 @@ import {
   type PanelHookChoice,
 } from '../../browser/hookMarketplace';
 import { HookIcon } from './HookIcon';
+import { HOOKS_CHANGED, OPEN_HOOK_MARKETPLACE } from './HookMarketplaceDialog';
 import { PinnedPanelTabs, usePanelPins } from './PinnedPanelTabs';
 
 export function panelChoices(state: SidebarPanelState, hasDevices: boolean, hasAutofill: boolean, hasRecent: boolean) {
@@ -220,6 +223,11 @@ export function SidebarPanels({
     hostPlacement,
   ]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  const [canInstallHooks] = useState(() =>
+    !!window.electron?.hookMarketplace &&
+    !new URLSearchParams(window.location.search).has('private'),
+  );
   const [hookList, setHookList] = useState<PanelHookList>();
   const [hookError, setHookError] = useState('');
   const [loadingHooks, setLoadingHooks] = useState(false);
@@ -254,10 +262,10 @@ export function SidebarPanels({
       }
     };
     void refresh();
-    window.addEventListener('kudium-hooks-changed', refresh);
+    window.addEventListener(HOOKS_CHANGED, refresh);
     return () => {
       revision++;
-      window.removeEventListener('kudium-hooks-changed', refresh);
+      window.removeEventListener(HOOKS_CHANGED, refresh);
     };
   }, [pickerOpen, pageId, pageURL]);
   const manageHook = (choice: PanelHookChoice) => {
@@ -523,6 +531,7 @@ export function SidebarPanels({
   const panelPicker = (
     <GroupPicker
       label="Sidebar panel"
+      triggerRef={pickerTrigger}
       contentClassName="panel-picker-menu"
       unselectedLabel={
         showDevices ? 'Devices' : showAutofill
@@ -535,8 +544,32 @@ export function SidebarPanels({
       placeholder="Search panels and hooks…"
       onOpenChange={setPickerOpen}
       loading={loadingHooks}
-      footer={loadingHooks ? <p role="status">Loading hooks…</p> :
-        hookError ? <p role="alert">{hookError}</p> : undefined}
+      footer={
+        <>
+          {loadingHooks ? <p role="status">Loading hooks…</p> :
+            hookError && <p role="alert">{hookError}</p>}
+          {canInstallHooks && (
+            <div className="tab-group-picker-footer">
+              <Popover.Close>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent(OPEN_HOOK_MARKETPLACE, {
+                        detail: { mode: 'import', returnFocus: pickerTrigger.current },
+                      }),
+                    );
+                  }}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  Install new hook
+                </Button>
+              </Popover.Close>
+            </div>
+          )}
+        </>
+      }
       options={[
         ...(hasRecent ? [{ id: RECENT_TABS_PANEL_ID, name: 'Recent tabs', leadingIcon: <History size={15} /> }] : []),
         ...(hasDevices ? [{ id: 'devices', name: 'Devices', leadingIcon: <Smartphone size={15} /> }] : []),
@@ -560,7 +593,7 @@ export function SidebarPanels({
       }}
       value={selectedPanel}
       disabled={
-        !hasDevices && !hasAutofill && !hasRecent && !state.panels.length && !currentPage
+        !hasDevices && !hasAutofill && !hasRecent && !state.panels.length && !currentPage && !canInstallHooks
       }
       triggerClassName="sidebar-feature-panel-picker"
       onChange={chooseOption}

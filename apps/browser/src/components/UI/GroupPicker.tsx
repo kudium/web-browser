@@ -12,6 +12,7 @@ import {
 import {
   Fragment,
   ReactNode,
+  type Ref,
   MouseEvent,
   KeyboardEvent,
   useId,
@@ -57,6 +58,7 @@ export function GroupPicker({
   showOptions = true,
   optionIcon,
   triggerClassName = '',
+  triggerRef,
   contentClassName = '',
   showTriggerIcon = true,
   onContextMenu,
@@ -95,6 +97,7 @@ export function GroupPicker({
   showOptions?: boolean;
   optionIcon?: (option: GroupOption) => ReactNode;
   triggerClassName?: string;
+  triggerRef?: Ref<HTMLButtonElement>;
   contentClassName?: string;
   showTriggerIcon?: boolean;
   onContextMenu?: (id: string) => void;
@@ -203,6 +206,7 @@ export function GroupPicker({
       <Popover.Trigger>
         {trigger || (
           <Button
+            ref={triggerRef}
             type="button"
             variant="soft"
             disabled={disabled}

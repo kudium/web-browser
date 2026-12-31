@@ -344,12 +344,14 @@ export function getBrowserPreferences(): Readonly<BrowserPreferences> {
 function apply(
   contents: WebContents,
   preferences: BrowserPreferences,
-  previous?: BrowserPreferences
+  previous?: BrowserPreferences,
+  profile = '',
+  initialURL?: string
 ) {
   if (contents.isDestroyed()) return;
   if (!previous || previous.zoom !== preferences.zoom)
     contents.setZoomFactor(preferences.zoom);
-  applyAdvancedContents(contents, preferences.advanced);
+  applyAdvancedContents(contents, preferences.advanced, profile, initialURL);
   contents.session.setSpellCheckerEnabled(preferences.spellcheck);
   if (!systemLanguages.has(contents.session))
     systemLanguages.set(
@@ -368,16 +370,14 @@ export function enablePagePinchZoom(contents: WebContents) {
     // Closing a page while its zoom limits are being set needs no recovery.
   });
 }
-export function applyBrowserPreferences(contents: WebContents, profile = '') {
+export function applyBrowserPreferences(contents: WebContents, profile = '', initialURL?: string) {
   if (contents.isDestroyed()) return;
   enablePagePinchZoom(contents);
   if (!browsers.has(contents)) {
     browsers.add(contents);
     contents.once('destroyed', () => browsers.delete(contents));
   }
-  const preferences = getBrowserPreferences();
-  applyAdvancedContents(contents, preferences.advanced, profile);
-  apply(contents, preferences);
+  apply(contents, getBrowserPreferences(), undefined, profile, initialURL);
 }
 
 function persist(preferences: BrowserPreferences) {

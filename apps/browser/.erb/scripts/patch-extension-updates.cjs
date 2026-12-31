@@ -2,7 +2,7 @@
 // Dependency updates prepare candidates; only the main-process owner may load.
 const fs = require('fs');
 const path = require('path');
-function patchSource(source) {
+function patchOwnedUpdater(source) {
   if (source.includes('// KudiumBrowser: owned extension updates v2')) return source;
   const replace = (before, after) => {
     if (!source.includes(before)) throw new Error('Extension update patch needs review: ' + before.slice(0, 70));
@@ -39,6 +39,26 @@ function patchSource(source) {
   }
   const text = Buffer.concat(chunks).toString("utf8");`);
   return source.replace('// KudiumBrowser: owned extension updates v1', '// KudiumBrowser: owned extension updates v2');
+}
+// Finish the batch even if a single download fails. Only the main process
+// knows whether the check was explicitly requested or is running on a timer.
+function patchSource(source) {
+  if (source.includes('// KudiumBrowser: owned extension updates v3')) return source;
+  source = patchOwnedUpdater(source);
+  const changes = [
+    ['    d4("update response not ok");\n    return [];', '    throw new Error("Extension update service returned HTTP " + response.status);'],
+    ['    d4("unexpected update response: %s", text);\n    return [];', '    throw new Error("Unexpected extension update response");'],
+    ['    console.error("Unable to read extension updates response", error);\n    return [];', '    throw new Error("Invalid extension update metadata");'],
+    ['  for (const update of updates) {\n    try {\n      await updateExtension(session, update, applyUpdate);',
+     '  let failure;\n  for (const update of updates) {\n    try {\n      await updateExtension(session, update, applyUpdate);'],
+    ['      console.error(`checkForUpdates: Error updating extension ${update.id}`);\n      console.error(error);\n    }\n  }',
+     '      failure ||= error;\n    }\n  }\n  if (failure) throw failure;'],
+  ];
+  for (const [before, after] of changes) {
+    if (!source.includes(before)) throw new Error('Extension update error handling needs review: ' + before.slice(0, 70));
+    source = source.replace(before, after);
+  }
+  return source.replace('// KudiumBrowser: owned extension updates v2', '// KudiumBrowser: owned extension updates v3');
 }
 function patchInstalled() {
   const root = path.resolve(__dirname, '../..');

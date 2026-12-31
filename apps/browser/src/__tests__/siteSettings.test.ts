@@ -9,6 +9,27 @@ import {
 } from '../main/siteSettings';
 
 jest.mock('electron', () => ({ app: { getPath: jest.fn() } }));
+it('requires a saved notification grant and forgets background access on reset', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-notifications-'));
+  (app.getPath as jest.Mock).mockReturnValue(directory);
+  const origin = 'https://mail.example';
+  const enabled = () => getSiteSettings('work', origin).backgroundNotifications;
+  try {
+    updateSiteSettings('work', origin, { backgroundNotifications: true });
+    expect(enabled()).toBeFalsy();
+    updateSiteSettings('work', origin, { permissions: { notifications: 'allow' } });
+    expect(enabled()).toBeFalsy();
+    updateSiteSettings('work', origin, { backgroundNotifications: true });
+    expect(enabled()).toBe(true);
+    expect(getSiteSettings('other', origin).backgroundNotifications).toBeFalsy();
+    updateSiteSettings('work', origin, { permissions: {} });
+    updateSiteSettings('work', origin, { permissions: { notifications: 'allow' } });
+    expect(enabled()).toBeFalsy();
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it('persists site decisions, permits reversing a denial, and isolates profiles and origins', () => {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'kudiumbrowser-site-settings-')

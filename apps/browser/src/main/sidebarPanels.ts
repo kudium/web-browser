@@ -1,3 +1,4 @@
+import { attachWorkspaceView } from './browserWindowLayers';
 import { registerTabNavigationKeys } from './tabNavigationKeys';
 import { BrowserWindow, ipcMain, WebContentsView } from 'electron';
 import type { Session } from 'electron';
@@ -447,7 +448,7 @@ export class SidebarPanelRegistry {
         });
         entry.view.setBorderRadius(PANEL_INNER_RADIUS);
         entry.view.setVisible(false);
-        this.window.contentView.addChildView(entry.view);
+        attachWorkspaceView(this.window, entry.view);
       } catch {
         this.error =
           'Could not open this sidebar panel. Close it and try again.';
@@ -504,7 +505,7 @@ export class SidebarPanelRegistry {
     });
     child.setMenu(null);
     this.window.contentView.removeChildView(view);
-    child.contentView.addChildView(view);
+    attachWorkspaceView(child, view);
     this.floating = { window: child, id, view };
     entry.shown = false;
     const resize = () => {
@@ -560,7 +561,7 @@ export class SidebarPanelRegistry {
       !this.window.isDestroyed() &&
       floating.view.webContents && !floating.view.webContents.isDestroyed()
     ) {
-      this.window.contentView.addChildView(floating.view);
+      attachWorkspaceView(this.window, floating.view);
       floating.view.setVisible(false);
     }
     if (!floating.window.isDestroyed()) floating.window.destroy();

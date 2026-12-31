@@ -24,6 +24,7 @@ import {
   releaseExtensionOwner,
   getExtensionProfiles,
   updateInstalledExtensions,
+  checkExtensionUpdates,
   extensionRemoteAuthority,
   registerExtensionWindow,
   storeExtensionId,
@@ -111,6 +112,11 @@ it('detaches closed window callbacks, denies late consent and reuses the group e
 });
 
 it.each([
+  'unchanged',
+  'reduced',
+  'silent load failed',
+  'silent package changed',
+  'unavailable baseline',
   'approved',
   'declined',
   'owner restored',
@@ -131,14 +137,24 @@ it.each([
       webContents: contents,
       isDestroyed: () => false,
     } as any;
-    const old = { id, path: '/fixture/old', version: '1', name: 'Old' };
+    const baseline = {
+      manifest_version: 3, key: 'store-key', version: '1',
+      permissions: ['storage', 'tabs'],
+      host_permissions: ['https://*.example.org/*'],
+    };
+    const old = {
+      id, path: '/fixture/old', version: '1', name: 'Old',
+      manifest: scenario === 'unavailable baseline' ? undefined : baseline,
+    };
+    const silent = ['unchanged', 'reduced', 'silent load failed', 'silent package changed'].includes(scenario);
+    const succeeds = ['unchanged', 'reduced', 'approved', 'unavailable baseline'].includes(scenario);
     const loaded = new Map([[id, old]]);
     const extensions = Object.assign(new EventEmitter(), {
       getAllExtensions: () => [...loaded.values()],
       getExtension: (key: string) => loaded.get(key),
       removeExtension: jest.fn((key: string) => loaded.delete(key)),
       loadExtension: jest.fn(async (filename: string) => {
-        if (filename === '/fixture/new' && scenario === 'load failed')
+        if (filename === '/fixture/new' && scenario.endsWith('load failed'))
           throw new Error('Native load failed');
         const extension = {
           ...old,
@@ -189,10 +205,14 @@ it.each([
       )
     ).toBe(false);
     const prepared = {
-      manifest: { version: '2', name: 'Updated' },
-      permissions: ['storage', 'https://new-destination.example/*'],
+      manifest: {
+        ...baseline, version: '2', name: 'Updated',
+        permissions: scenario === 'reduced' ? ['storage'] : baseline.permissions,
+        host_permissions: silent ? baseline.host_permissions : ['https://new-destination.example/*'],
+      },
+      permissions: ['storage', 'tabs', 'https://new-destination.example/*'],
       validate: jest.fn(async () => {
-        if (scenario === 'package changed') throw new Error('Package changed');
+        if (scenario.endsWith('package changed')) throw new Error('Package changed');
       }),
       commit: jest.fn(async () => '/fixture/new'),
       path: () => '/fixture/new',
@@ -202,7 +222,7 @@ it.each([
     const preparation = jest
       .spyOn(extensionPackage, 'prepareExtensionPackage')
       .mockResolvedValue(prepared as any);
-    (showBrowserDialog as jest.Mock).mockImplementationOnce(async () => {
+    (showBrowserDialog as jest.Mock).mockReset().mockImplementation(async () => {
       if (scenario === 'owner restored') {
         releaseExtensionOwner(owner);
         await applyExtensions(target, profileId, 'Update profile', owner);
@@ -227,29 +247,61 @@ it.each([
           'owner restored',
           'package changed',
           'load failed',
+          'silent load failed',
+          'silent package changed',
           'identity changed',
         ].includes(scenario)
       );
-      expect(showBrowserDialog).toHaveBeenLastCalledWith(
+      if (silent) expect(showBrowserDialog).not.toHaveBeenCalled();
+      else expect(showBrowserDialog).toHaveBeenLastCalledWith(
         owner,
         expect.objectContaining({
-          permissions: prepared.permissions,
+          permissions: scenario === 'unavailable baseline' ? prepared.permissions : ['https://new-destination.example/*'],
           defaultId: 0,
         })
       );
+      if (scenario === 'declined') {
+        const updater = async (_session: unknown, apply: any) =>
+          apply({ id, version: '2', extension: old }, '/fixture/download');
+        (updateExtensions as jest.Mock).mockImplementationOnce(updater);
+        await checkExtensionUpdates();
+        expect(showBrowserDialog).toHaveBeenCalledTimes(1);
+        (updateExtensions as jest.Mock).mockImplementationOnce(updater);
+        await checkExtensionUpdates(owner);
+        expect(showBrowserDialog).toHaveBeenCalledTimes(2);
+      }
+      if (scenario === 'unchanged') {
+        (showBrowserDialog as jest.Mock).mockClear();
+        const fail = () => (updateExtensions as jest.Mock)
+          .mockRejectedValueOnce(new TypeError('fetch failed'));
+        fail();
+        await checkExtensionUpdates();
+        expect(showBrowserDialog).not.toHaveBeenCalled();
+        fail();
+        await checkExtensionUpdates(owner);
+        expect(showBrowserDialog).toHaveBeenCalledWith(owner, expect.objectContaining({
+          message: 'Couldn’t reach the Chrome Web Store',
+          technicalDetail: undefined,
+        }));
+        (updateExtensions as jest.Mock).mockRejectedValueOnce(new Error('Download failed'));
+        await checkExtensionUpdates(owner);
+        expect(showBrowserDialog).toHaveBeenLastCalledWith(owner, expect.objectContaining({
+          technicalDetailLabel: 'Error details',
+        }));
+      }
       const updateCalls: Record<string, string[]> = {
-        approved: ['/fixture/new'],
+        'silent load failed': ['/fixture/new', '/fixture/old'],
         'load failed': ['/fixture/new', '/fixture/old'],
         'identity changed': ['/fixture/new', '/fixture/old'],
       };
       expect(
         extensions.loadExtension.mock.calls.map(([filename]) => filename)
-      ).toEqual(updateCalls[scenario] || []);
+      ).toEqual(succeeds ? ['/fixture/new'] : updateCalls[scenario] || []);
       expect(prepared.retain).toHaveBeenCalledTimes(
-        scenario === 'approved' ? 1 : 0
+        succeeds ? 1 : 0
       );
       expect(loaded.get(id)?.path).toBe(
-        scenario === 'approved' ? '/fixture/new' : '/fixture/old'
+        succeeds ? '/fixture/new' : '/fixture/old'
       );
       expect(loaded.has('b'.repeat(32))).toBe(false);
       const policy = JSON.parse(
@@ -257,10 +309,11 @@ it.each([
       );
       expect(policy.map((entry: any) => entry.id)).toEqual([id]);
       expect(policy[0].path).toBe(
-        scenario === 'approved' ? '/fixture/new' : old.path
+        succeeds ? '/fixture/new' : old.path
       );
       expect(prepared.dispose).toHaveBeenCalled();
     } finally {
+      (showBrowserDialog as jest.Mock).mockReset();
       preparation.mockRestore();
       releaseExtensionOwner(owner);
     }

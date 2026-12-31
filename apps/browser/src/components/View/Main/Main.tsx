@@ -193,7 +193,7 @@ import { activeAIByTab, updateAIActivities, type AIActivity } from '../../../bro
 import { PictureInPictureButton } from '../../UI/PictureInPictureButton';
 import { useCollapsedItems } from '../../../utils/useCollapsedItems';
 import { CollectionIcon, CollectionIconPicker } from '../../UI/CollectionIcon';
-import { folderLinks, moveFolder } from '../../../utils/folderActions';
+import { collectionLinks, moveFolder } from '../../../utils/folderActions';
 import {
   hasStorageRecovery,
   recoveryData,
@@ -842,6 +842,8 @@ export function Main() {
     | undefined
   >(undefined);
   const [states, setStates] = useState<Record<string, BrowserState>>({});
+  const tabStatesRef = useRef(states);
+  tabStatesRef.current = states;
   const { marks: unreadMarks, update: markTabs } = useUnreadTabs();
   useEffect(() => {
     if (!unreadMarks.size) return;
@@ -2122,8 +2124,9 @@ export function Main() {
     const parent = nestedTabParent(tabs, current);
     if (expectedParent && parent?.id !== expectedParent) return;
     // The native page can veto a close. Recheck its parent after the dialog.
-    if (mode !== 'approved' && parent) {
-      browser.command({ id: current.id, action: 'close-nested-tab' });
+    if (mode !== 'approved' && (parent ||
+        (mode === 'close' && tabStatesRef.current[current.id]?.siteSettings?.backgroundNotifications))) {
+      browser.command({ id: current.id, action: parent ? 'close-nested-tab' : 'close-page-tab' });
       return;
     }
     if (mode === 'shortcut') {
@@ -5107,7 +5110,8 @@ export function Main() {
       if (target) browser.command({ id: target.id, action, url });
     };
     const copyURL = () => {
-      if (target) navigator.clipboard.writeText(targetState?.url || target.url);
+      if (target) void browser.copyLinks([{ url: targetState?.url || target.url }])
+        .catch(() => setMoveMessage('Could not copy page URL. Try again.'));
     };
     const copyReference = windowWorkspace.state()?.private ? undefined : () => {
       if (target) void browser.copyForAI(tabAIReference({ ...target, url: targetState?.url || target.url })).catch(error => setMoveMessage(String(error)));
@@ -6567,27 +6571,15 @@ export function Main() {
                               ].map((label, index) => (
                                 <ContextMenu.Item
                                   key={label}
-                                  disabled={
-                                    !folderLinks(
-                                      appList.filter(
-                                        (item) => !lockedGroup(item)
-                                      ),
-                                      active.id,
-                                      folder.id
-                                    )
-                                  }
+                                  disabled={!appList.some(item =>
+                                    !item.archived && item.folderId === folder.id &&
+                                    (item.spaceId || 'default') === active.id && !lockedGroup(item)
+                                  )}
                                   onSelect={() => {
-                                    navigator.clipboard
-                                      .writeText(
-                                        folderLinks(
-                                          appList.filter(
-                                            (item) => !lockedGroup(item)
-                                          ),
-                                          active.id,
-                                          folder.id,
-                                          index === 1
-                                        )
-                                      )
+                                    void browser.copyLinks(
+                                      collectionLinks(appList.filter(item => !lockedGroup(item)), active.id, folder.id),
+                                      index === 1
+                                    )
                                       .then(() =>
                                         setFolderFeedback({
                                           id: folder.id,

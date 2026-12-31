@@ -92,6 +92,7 @@ export interface BrowserState {
     origin: string;
     certificateError?: string;
     permissions: Record<string, 'ask' | 'allow' | 'block'>;
+    backgroundNotifications?: boolean;
     blocked: boolean;
     developer?: SiteDeveloperState;
   };
@@ -180,12 +181,14 @@ export interface BrowserCommand {
     | 'toggle-picture-in-picture'
     | 'toggle-ad-blocking'
     | 'set-permission'
+    | 'set-background-notifications'
     | 'reset-permissions'
     | 'close-group'
     | 'unload-other-groups'
     | 'unload-space-groups'
     | 'unload-tab'
     | 'close-nested-tab'
+    | 'close-page-tab'
     | 'open-site-developer'
     | 'toggle-site-hook'
     | 'run-site-hook'
@@ -285,6 +288,7 @@ export interface BrowserClient {
   tooltip(request: NativeTooltipRequest): Promise<void>;
   shortcutHints?(hints: import('./nativeUi').NativeShortcutHint[]): Promise<boolean>;
   nativeMenu(items: NativeMenuItem[]): Promise<string | null>;
+  copyLinks(links: { url: string; title?: string }[], markdown?: boolean): Promise<void>;
   copyForAI(reference: string): Promise<void>;
   /** Announce an automatic Favorites layout change, with Undo. */
   favoritesLayoutSwitched(shown: 'icons' | 'list'): Promise<void>;

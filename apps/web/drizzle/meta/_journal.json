@@ -120,6 +120,13 @@
       "when": 1797137294426,
       "tag": "0016_rare_outlaw_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798580533509,
+      "tag": "0017_web_push",
+      "breakpoints": true
     }
   ]
 }

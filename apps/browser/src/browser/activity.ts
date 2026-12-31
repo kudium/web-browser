@@ -13,6 +13,8 @@ export interface HookActivityTrigger {
   hookName: string;
 }
 export interface BrowserActivity extends ActivityInput {
+  /** Assigned by the browser only for automatic completion receipts. */
+  hookRun?: true;
   trigger?: HookActivityTrigger;
   id: string;
   createdAt: number;

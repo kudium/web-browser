@@ -218,7 +218,7 @@ export const preferenceControls: PreferenceControl[] = [
     section: 'privacy',
     title: 'Clear old activity',
     description:
-      'Removes older updates from the Activity panel, read or unread. The pages and notes they link to are kept.',
+      'Removes older updates and hook runs from Activity, read or unread. Linked pages and notes are kept.',
     kind: 'select',
     options: [
       { label: 'After 7 days', value: 7 },

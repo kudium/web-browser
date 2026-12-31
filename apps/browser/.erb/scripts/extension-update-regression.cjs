@@ -16,7 +16,7 @@ const context = vm.createContext({
   getChromeVersion: () => '145.0.0.0', getOmahaPlatform: () => 'mac', getOmahaArch: () => 'arm64',
   getSessionId: () => 'session', crypto: { randomUUID: () => 'request' }, process: { env: {} },
 });
-vm.runInContext(source.slice(source.indexOf('async function fetchAvailableUpdates('), source.indexOf('async function checkForUpdates(')), context);
+vm.runInContext(source.slice(source.indexOf('async function fetchAvailableUpdates('), source.indexOf('async function maybeCheckForUpdates(')), context);
 (async () => {
   let nativeCalls = 0;
   const target = { extensions: { getExtension() { nativeCalls++; }, removeExtension() { nativeCalls++; }, loadExtension() { nativeCalls++; } } };
@@ -36,5 +36,13 @@ vm.runInContext(source.slice(source.indexOf('async function fetchAvailableUpdate
   context.fetch = async (_url, opts) => { options = opts; return { ok: true, body: (async function* () { yield Buffer.alloc(1024 * 1024 + 1); })() }; };
   await assert.rejects(context.fetchAvailableUpdates([{ id: 'id' }]), /metadata is too large/);
   assert.equal(options.redirect, 'error'); assert(options.signal instanceof AbortSignal);
+  context.fetch = async () => ({ ok: false, status: 503 });
+  await assert.rejects(context.fetchAvailableUpdates([{ id: 'id' }]), /HTTP 503/);
+  let attempts = 0;
+  await assert.rejects(context.installUpdates(target, [update, update], async () => {
+    if (++attempts === 1) throw new Error('Failed to apply');
+  }), /Failed to apply/);
+  assert.equal(attempts, 2);
+  assert.equal(nativeCalls, 0);
   console.log('PASS owned updater: missing review, declined review, delegated apply/old-package retention, bounded metadata with deadline and redirect refusal. Installed ' + (process.argv.includes('--esm') ? 'ESM' : 'CommonJS') + ' code.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

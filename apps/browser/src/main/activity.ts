@@ -1,3 +1,4 @@
+import { browserLocked } from './browserLockAccess';
 import { ALL_GROUPS_HOOK_SCOPE } from '../browser/hookMarketplace';
 import { getGlobalHooks, saveGlobalHooks, globalHookHash } from './globalHooks';
 import {
@@ -14,7 +15,7 @@ import { playActivitySound } from './activitySound';
 import { getBrowserPreferences, onBrowserPreferencesChanged } from './preferences';
 import { showAppToast, dismissAppToast } from './appToast';
 import { safeStorage } from './localStorage';
-import { ActivityStore } from './activityStore';
+import { ActivityStore, activityLimit } from './activityStore';
 import { getGroupLocks } from './groupLocks';
 import { getSiteSettings, updateSiteSettings } from './siteSettings';
 import type { BrowserActivity } from '../browser/activity';
@@ -62,7 +63,7 @@ export function browserActivity() {
     store = new ActivityStore({
       created: (entry, delivery) => {
         if (
-          entry.asRead ||
+          browserLocked() || entry.asRead ||
           (entry.groupId && getGroupLocks().locked(entry.groupId))
         )
           return;
@@ -106,11 +107,11 @@ export function browserActivity() {
         const entries = JSON.parse(
           safeStorage.decryptString(fs.readFileSync(file))
         );
-        if (!Array.isArray(entries) || entries.length > 1000)
+        if (!Array.isArray(entries) || entries.length > activityLimit)
           throw new Error('Invalid activity store.');
         return (entries as BrowserActivity[]).filter((entry) => !isRetiredAIActivity(entry));
       },
-      save: (entries) => {
+      save: (entries, runsOnly) => {
         const temporary = `${file}.${randomUUID()}.tmp`;
         try {
           fs.writeFileSync(
@@ -125,7 +126,7 @@ export function browserActivity() {
         clearStaleToasts(entries);
         watchers.forEach((contents) => {
           if (!contents.isDestroyed())
-            contents.send('browser-activity-changed');
+            contents.send(runsOnly ? 'browser-hook-runs-changed' : 'browser-activity-changed');
         });
       },
     });
@@ -144,7 +145,7 @@ export function registerActivity(
   });
   ipcMain.handle(
     'browser-activity',
-    (event, request: { action?: unknown; id?: unknown }) => {
+    (event, request: { action?: unknown; id?: unknown; hookRuns?: boolean }) => {
       if (
         !isTrusted(event.sender) ||
         event.senderFrame !== event.sender.mainFrame
@@ -166,7 +167,7 @@ export function registerActivity(
       }
       if (request?.action === 'disableHook') {
         const entry = visible.find((item) => item.id === request.id);
-        if (!entry || entry.source !== 'hook' || !entry.trigger)
+        if (!entry || entry.hookRun || entry.source !== 'hook' || !entry.trigger)
           throw new Error('Hook source is unavailable.');
         const { profile, origin, hookId } = entry.trigger;
         if (hookId?.startsWith('global:')) {
@@ -206,7 +207,9 @@ export function registerActivity(
         return undefined;
       }
       if (request?.action === 'clearAll') {
-        browserActivity().delete(visible.map((entry) => entry.id));
+        browserActivity().delete(visible
+          .filter(entry => !!entry.hookRun === (request.hookRuns === true))
+          .map(entry => entry.id));
         return undefined;
       }
       if (request?.action === 'readAll') {

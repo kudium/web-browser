@@ -80,7 +80,7 @@ export function onPersonalDataRevoked(callback: () => void) {
 }
 let authenticationAdapter = nativeAuthentication;
 export const personalDataRevision = () => authEpoch;
-function revokeAuthorizations() {
+export function revokeAuthorizations() {
   authEpoch += 1;
   authenticationAdapter.revokeOSAuthentication();
   revocations.emit('revoke');

@@ -15,6 +15,14 @@ import { sidebarPanelsFor, sidebarPanelHostFor } from './sidebarPanels';
 import { extensionDocumentId } from './extensionDocumentId';
 import { extensionPanelDefaults } from './extensionPanelDefaults';
 
+// The installed adapter supplies the explicit activation flag in
+// .erb/scripts/patch-extension-events.cjs.
+declare module 'electron-chrome-extensions' {
+  interface ElectronChromeExtensions {
+    addTab(tab: WebContents, window: BrowserWindow, active: boolean): void;
+  }
+}
+
 const panelOpeners = new WeakMap<
   ElectronChromeExtensions,
   (extensionId: string, window: BrowserWindow) => void
@@ -310,18 +318,36 @@ export function attachExtensionSidePanels(
     const original = queryTabsHandler.callback;
     queryTabsHandler.callback = (event, options = {}) => {
       object(options);
+      // Workers have no owning tab. Resolve their current window just as
+      // windows.getCurrent does, without widening a missing target to all tabs.
       const owner = ctx.store.tabToWindow.get(event.sender);
-      // Every workspace tab is in a normal window.
-      const tabs =
-        options.windowType !== undefined && options.windowType !== 'normal'
-          ? []
-          : original(
-              event,
-              owner && !owner.isDestroyed() && options.currentWindow === true
-                ? { ...options, currentWindow: false, windowId: owner.id }
-                : options,
-            );
-      return [...tabs, ...popupTabs(event.extension?.id, options)];
+      const focused = ctx.store.getCurrentWindow();
+      const last = focused && popups.has(focused)
+        ? ctx.store.tabToWindow.get(focused.webContents)
+        : focused;
+      const current = owner && !owner.isDestroyed() ? owner : last;
+      const currentId = current?.id;
+      const lastId = last?.id;
+      let windowId = options.windowId;
+      if (windowId === -2 || options.currentWindow === true) {
+        if (currentId === undefined ||
+            (windowId !== undefined && windowId !== -2 && windowId !== currentId)) return [];
+        windowId = currentId;
+      }
+      if (options.lastFocusedWindow === true) {
+        if (lastId === undefined || (windowId !== undefined && windowId !== lastId)) return [];
+        windowId = lastId;
+      }
+      const query = windowId === undefined ? options : {
+        ...options, windowId,
+        ...(options.currentWindow === true && { currentWindow: false }),
+      };
+      const tabs = options.windowType !== undefined && options.windowType !== 'normal'
+        ? [] : original(event, query);
+      const results = [...tabs, ...popupTabs(event.extension?.id, options)];
+      return results.filter(tab =>
+        (options.currentWindow !== false || tab.windowId !== currentId) &&
+        (options.lastFocusedWindow !== false || tab.windowId !== lastId));
     };
   }
   // Popup tabs stay outside the workspace tab store, so answer for them here.

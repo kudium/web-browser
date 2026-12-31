@@ -7,7 +7,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kudium-collection-scope-'));
 app.setPath('userData', root);
 app.on('window-all-closed', () => {});
 const build = require('esbuild').build({
-  entryPoints: ['src/main/ai.ts'], bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'ai.cjs'),
+  stdin: { contents: "export * from './src/main/ai'; export {setBrowserLockAccess} from './src/main/browserLockAccess';", resolveDir: process.cwd(), loader:'ts' }, bundle: true, platform: 'node', external: ['electron'], outfile: path.join(root, 'ai.cjs'),
   plugins: [{ name: 'review-response', setup(build) {
     build.onLoad({ filter: /\/dialogs\.ts$/ }, () => ({ contents: "export async function showBrowserDialog(host,options){return require('electron').dialog.showMessageBox(host,options);} export function websitePermissionDialog(){throw new Error('Unexpected website permission');}", loader: 'ts' }));
   } }],
@@ -73,6 +73,12 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   };
   const scope = 'kudium://collection/studio?space=default';
   const first = await connect('Collection Muse');
+  main.setBrowserLockAccess(true, false);
+  await assert.rejects(call(first, 'list_tabs'), /locked/);
+  await assert.rejects(evaluate("test.run('Browser lock check')"), /locked/);
+  main.setBrowserLockAccess(true, true);
+  assert.equal((await call(first, 'list_tabs')).length, 4, 'Explicit background access permits an existing client');
+  main.setBrowserLockAccess(false, false);
   await policy('disallow');
   await assert.rejects(call(first, 'resolve_reference', { reference: scope }), /Ask the user|disabled/);
   assert.equal(reviews.length, 0, 'Disabled context switching adds no review');
@@ -115,10 +121,17 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   assert((await call(third, 'list_tabs')).some(tab => tab.id === 'outside'), 'Declined controller stays in original scope');
   // The built-in chat must bind a collection mention without adopting it before policy checks.
   const bodies = [];
+  let hold = false;
+  let interrupted = false;
   const steps = [{ name: 'resolve_reference', args: { reference: scope } }, { name: 'list_tabs', args: {} }, { name: 'read_page', args: {} }];
   provider = http.createServer((request, response) => {
     let body = ''; request.on('data', chunk => { body += chunk; });
     request.on('end', () => {
+      if (hold) {
+        response.on('close', () => { interrupted = true; });
+        hold = 'started';
+        return;
+      }
       const input = JSON.parse(body); bodies.push(input);
       const step = input.tools?.length && steps.shift();
       const message = step ? { role: 'assistant', tool_calls: [{ id: 'collection-' + bodies.length, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] } : { role: 'assistant', content: 'Collection reviewed.' };
@@ -128,6 +141,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   await evaluate(`test.settings(${JSON.stringify({ endpoint: `http://127.0.0.1:${provider.address().port}/v1`, key: 'fixture-only', model: 'fixture', remember: false, groupContextPolicy: 'always-allow' })})`);
+  main.setBrowserLockAccess(true, true);
   await evaluate(`test.run(${JSON.stringify(`Review this collection: ${scope}`)})`);
   for (let i = 0; i < 150 && (await evaluate('test.status()')).busy; i++) await pause(30);
   assert.equal((await evaluate('test.status()')).busy, false, 'Built-in collection task settles');
@@ -137,6 +151,16 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     try { const pages = JSON.parse(message.content); return Array.isArray(pages) && pages.length === 1 && pages[0].id === 'one'; } catch { return false; }
   }), 'Default chat list_tabs uses the single collection mention');
   assert.equal((await evaluate('test.groups()')).groupId, scope, 'Built-in scope remains visible in existing picker');
+  main.setBrowserLockAccess(false, false);
+  hold = true;
+  await evaluate("test.run('Check for interruption')");
+  for (let i=0; i<100 && hold !== 'started'; i++) await pause(30);
+  assert.equal(hold, 'started');
+  main.setBrowserLockAccess(true, false);
+  for (let i=0; i<100 && !interrupted; i++) await pause(30);
+  assert(interrupted, 'Locking aborts an in-flight assistant request');
+  main.setBrowserLockAccess(false, false);
+  console.log('PASS browser lock: denies new AI requests, stops in-flight chat and respects background opt-in');
   console.log('PASS collection MCP and built-in chat scope: existing context policies, exact members and space, aliases, on-demand reads, moved/archived rejection, session labels, isolated clients and remembered decline.');
   await new Promise(resolve => provider.close(resolve));
   await Promise.all(clients.map(client => client.close()));

@@ -77,3 +77,15 @@ it('silent hook failures remain unread and visible without playing a sound',()=>
   browserActivity().create({title:'Requested notification'},{source:'hook'});
   expect(playActivitySound).toHaveBeenCalledWith('system');
 });
+
+it('does not refresh the unread feed for completions and keeps bulk clear scoped', () => {
+  registerActivity(() => true);
+  const handler = (ipcMain.handle as jest.Mock).mock.calls.find(([channel]) => channel === 'browser-activity')[1];
+  const update = create();
+  mockContents.send.mockClear();
+  browserActivity().create({title:'Completed'}, {source:'hook',groupId:'group',hookRun:true});
+  expect(mockContents.send).toHaveBeenCalledWith('browser-hook-runs-changed');
+  expect(mockContents.send).not.toHaveBeenCalledWith('browser-activity-changed');
+  handler({sender:mockContents,senderFrame:mockContents.mainFrame},{action:'clearAll',hookRuns:true});
+  expect(browserActivity().list().map(entry=>entry.id)).toEqual([update.id]);
+});

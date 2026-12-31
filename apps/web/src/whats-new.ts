@@ -1,5 +1,15 @@
 export const whatsNew = [
   {
+    version: '1.0.78', date: '2026-12-30', title: 'Lock Kudium and stay up to date with fewer interruptions',
+    highlights: [
+      ['Browser lock', 'Set a passcode in Privacy & security. Choose when to lock after inactivity, screen lock or sleep, and whether AI can keep working. On supported Macs, click the lock screen background to use Touch ID.'],
+      ['Website notifications', 'Supported sites can send notifications after you close their tabs. Calendar reminders disappear automatically and can include a link to the event or meeting.'],
+      ['Quieter extension updates', 'Updates with the same or fewer permissions install silently. Kudium still asks before granting broader access.'],
+      ['Page hooks', 'Install a new hook from the panel picker. Routine completions appear under Hook runs in Activity, keeping updates and errors easy to find.'],
+      ['Copy for AI', 'Copy tab, group and collection links even when the page has keyboard focus.'],
+    ],
+  },
+  {
     version: '1.0.77', date: '2026-12-28', title: 'Switch panels faster and clear old data automatically',
     highlights: [
       ['Faster panels', 'Notes, Activity, Chat and Panels open sooner when you have many tabs. Activity shows the latest 100 updates with Show more for the rest.'],

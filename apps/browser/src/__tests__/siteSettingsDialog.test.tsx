@@ -76,6 +76,36 @@ it('shows saved choices and exposes mute, reset, and reload controls', () => {
   expect(close).toHaveBeenCalledWith(false);
 });
 
+it('offers a separate background choice only for eligible notification grants', () => {
+  const command = jest.fn();
+  const origin = 'https://example.com';
+  const renderSite = (backgroundNotifications?: boolean, blocked = false) => (
+    <Theme>
+      <SiteSettingsDialog open onOpenChange={jest.fn()} command={command}
+        state={{
+          id: 'page', url: origin, title: 'Example', loading: false,
+          canGoBack: false, canGoForward: false,
+          siteSettings: { origin, blocked, permissions: { notifications: 'allow' }, backgroundNotifications },
+        }}
+      />
+    </Theme>
+  );
+  const { rerender } = render(renderSite());
+  const name = 'Notify after closing tabs';
+  expect(screen.queryByRole('switch', { name })).toBeNull();
+  rerender(renderSite(false));
+  fireEvent.click(screen.getByRole('switch', { name }));
+  expect(command).toHaveBeenCalledWith({
+    id: 'page', action: 'set-background-notifications', url: origin, choice: 'allow',
+  });
+  rerender(renderSite(true));
+  expect(screen.getByRole('switch', { name })).toBeChecked();
+  fireEvent.click(screen.getByRole('switch', { name }));
+  expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ choice: 'block' }));
+  rerender(renderSite(true, true));
+  expect(screen.getByRole('switch', { name })).toBeDisabled();
+});
+
 it('exposes compact capture modes and PDF export independently of website permissions', async () => {
   const capture = jest.fn();
   render(

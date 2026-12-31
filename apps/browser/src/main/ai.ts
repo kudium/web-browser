@@ -1,3 +1,4 @@
+import { browserAIBlocked, browserLocked, onBrowserAIBlocked, requireBrowserAI } from './browserLockAccess';
 import {isDeviceTool} from '../browser/devices';
 import {devices} from './devices';
 import {DevicePausedError} from './deviceManager';
@@ -461,7 +462,12 @@ return function registerScopedAI(
   ));
   let withSelectedChat = <T>(action: () => T): T => action();
   const ipcMain = {...rawIPC, handle(channel: string, handler: (event: IpcMainInvokeEvent, ...args: any[]) => any) {
-    rawIPC.handle(channel, (event, ...args) => withSelectedChat(() => handler(event, ...args)));
+    rawIPC.handle(channel, (event, ...args) => {
+      if (['ai-run', 'ai-resume', 'ai-resume-external', 'ai-dictate', 'ai-models', 'ai-local-models'].includes(channel)
+          || (channel === 'ai-tasks' && ['draft', 'run'].includes(args[0]))
+          || (channel === 'ai-queue' && args[0]?.action === 'resume')) requireBrowserAI();
+      return withSelectedChat(() => handler(event, ...args));
+    });
   }};
   const dataRoot = privateMode
     ? fs.mkdtempSync(path.join(app.getPath('temp'), 'kudium-private-ai-'))
@@ -2189,6 +2195,16 @@ return function registerScopedAI(
       ...[primaryExecutionState, ...controllers.values()].map(state => state.viewports.resetAll().catch(() => {})),
     ]);
   };
+  const releaseBrowserLock = onBrowserAIBlocked(() => {
+    for (const state of [primaryExecutionState, ...controllers.values()]) {
+      state.authorityRevision++;
+      state.composerQueue?.pause();
+      state.run?.abort();
+      state.externalRun?.abort();
+      state.externalAccessReview.cancel();
+    }
+    void stopOwnedWork().catch(() => {});
+  });
   const takeControl = () => {
     if (!executionState().run && !executionState().externalRun && !controllers.busy()) return;
     executionState().pauseRequested = true;
@@ -6604,6 +6620,7 @@ return function registerScopedAI(
   };
   // Every internal, external and nested tool uses this same diagnostic boundary.
   const tool = async (...parameters: Parameters<typeof executeTool>): Promise<any> => {
+    requireBrowserAI();
     const [name, args, signal] = parameters;
     const identity = activityIdentity();
     const tabId = typeof args.tabId === 'string' ? args.tabId : AI_TOOL_FIELDS[name]?.includes('tabId') ? scopeTab() : undefined;
@@ -6691,6 +6708,11 @@ return function registerScopedAI(
     grantedMode?: AIAccessMode,
     attachedContent: any[] = []
   ): Promise<AITaskOutcome> => {
+    if (browserAIBlocked()) {
+      controller.abort();
+      if (executionState().run === controller) executionState().run = undefined;
+      return { state: 'stopped', summary: 'Kudium is locked.' };
+    }
     const { signal } = controller;
     handoffTabs.delete(executionState());
     if (managedTools()) managedRuns.add(controller);
@@ -7403,6 +7425,7 @@ return function registerScopedAI(
         privateMode
       ),
       async (task, scheduled) => withSelectedChat(async () => {
+        requireBrowserAI();
         if (
           executionState().run ||
           executionState().externalRun ||
@@ -7431,7 +7454,7 @@ return function registerScopedAI(
                 state: 'completed' as const,
                 summary: `Script completed (${result.receipts.length} steps).`,
               };
-            if (!task.instructions.trim() || !host.isVisible())
+            if (!task.instructions.trim() || (!host.isVisible() && !browserLocked()))
               return { state: 'failed' as const, summary: `Script failed: ${result.error ?? 'unknown error'}` };
             emit({ type: 'status', text: `Script failed (${result.error ?? 'unknown error'}); falling back to the instructions.` });
           } catch (reason) {
@@ -7444,13 +7467,14 @@ return function registerScopedAI(
         return execute(task.instructions, executionState().run!, undefined, task.id);
       }),
       (resuming, scheduled, task) =>
+        !browserAIBlocked() &&
         (!!key || isLocalAIEndpoint(settings.endpoint)) &&
         !executionState().run &&
         !executionState().externalRun &&
         !taskDraftRun &&
         !executionState().dialogs.busy() &&
         !host.isDestroyed() &&
-        (host.isVisible() || !!task?.script) &&
+        (host.isVisible() || browserLocked() || !!task?.script) &&
         (!!resuming ||
           (!executionState().activeCheckpoint && (scheduled === false || !humanControl))),
       taskChanged
@@ -8531,6 +8555,7 @@ return function registerScopedAI(
   };
   const makeComposerQueue = () => new AIMessageQueue<{input:string | AIComposerTask;chatId:string;scope:string | null}>(
     controllers.bind(() =>
+      !browserAIBlocked() &&
       !executionState().run &&
       !executionState().externalRun &&
       !taskDraftRun &&
@@ -8766,7 +8791,7 @@ return function registerScopedAI(
     },
     beforeStart: externalShutdown,
     approveConnector: async (clientName) => {
-      if (host.isDestroyed()) return false;
+      if (browserLocked() || host.isDestroyed()) return false;
       focusMCPApproval(host);
       const answer = await showBrowserDialog(host, {
         headerImage: headerImage(),
@@ -8804,6 +8829,7 @@ return function registerScopedAI(
       relay?.mcpChanged(status.enabled && status.running).catch(() => {});
     },
     execute: async (name: MCPTool, args, signal, context) => {
+      requireBrowserAI();
       if (context?.managedControllerId) {
         const id = context.managedControllerId;
         const state = controllers.state(id);
@@ -9213,6 +9239,7 @@ return function registerScopedAI(
     }
   });
   return () => {
+    releaseBrowserLock();
     releaseWorkspaceAccess();
     releaseAITextRequests();
     openCode.dispose();

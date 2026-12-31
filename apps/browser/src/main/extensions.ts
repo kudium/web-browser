@@ -23,6 +23,7 @@ import { showBrowserDialog } from './dialogs';
 import { watchIPCRequest } from './ipcRequestBinding';
 import { initializeExtensionRules } from './extensionFiltering';
 import { prepareExtensionPackage } from './extensionPackage';
+import { addedExtensionPermissions } from './extensionUpdatePermissions';
 import { configureExtensionStoreCompatibility } from './extensionStoreCompatibility';
 import { attachExtensionSidePanels, openExtensionSidePanel } from './extensionSidePanels';
 import { attachExtensionBrowserAPIs } from './extensionBrowserAPIs';
@@ -228,13 +229,37 @@ function change(operation: () => Promise<void>, owner: BrowserWindow) {
   queueMutation(operation).catch(async (error) => {
     await showBrowserDialog(owner, {
       message: 'Extension could not be updated',
+      minimumHeight: 280,
       detail: 'Try again or review the error details below.',
       technicalDetail: String(error),
+      technicalDetailLabel: 'Error details',
       buttons: ['Done'],
     });
   });
 }
 let updateTimer: ReturnType<typeof setInterval> | undefined;
+// A manual check can revisit a declined version during the same app session.
+const declinedUpdates = new Map<string, string>();
+export function checkExtensionUpdates(owner?: BrowserWindow) {
+  return queueMutation(() => updateInstalledExtensions(!owner)).catch(
+    async (error) => {
+      // The next scheduled check retries without interrupting the workspace.
+      if (!owner || owner.isDestroyed()) return;
+      const offline = error instanceof Error &&
+        (error.message === 'fetch failed' || error.name === 'TimeoutError');
+      await showBrowserDialog(owner, {
+        message: offline ? 'Couldn’t reach the Chrome Web Store' : 'Extension update failed',
+        detail: offline
+          ? 'Check your internet connection and try again.'
+          : 'Kudium couldn’t complete all extension updates. Try again later.',
+        technicalDetail: offline ? undefined : String(error),
+        minimumHeight: offline ? undefined : 280,
+        technicalDetailLabel: 'Error details',
+        buttons: ['Done'],
+      });
+    }
+  );
+}
 export function getExtensionProfiles() {
   return [...profiles.values()].filter(
     (profile): profile is Profile & { owner: BrowserWindow } =>
@@ -275,7 +300,7 @@ Object.defineProperty(
     value: extensionRemoteAuthority,
   }
 );
-export async function updateInstalledExtensions() {
+export async function updateInstalledExtensions(background = false) {
   const scope = getExtensionProfiles().map((profile) => ({
     profile,
     owner: profile.owner,
@@ -324,6 +349,9 @@ export async function updateInstalledExtensions() {
       processed.add(update.id);
       const original = read().find((item) => item.id === update.id);
       if (!original || original.path !== update.extension.path) return;
+      const installed = profile.session.extensions.getExtension(update.id);
+      if (!installed || installed.path !== original.path) return;
+      if (background && declinedUpdates.get(update.id) === update.version) return;
       const targets = scope
         .map((entry) => entry.profile)
         .filter((target) => extensionAllowed(original, target.id));
@@ -356,22 +384,40 @@ export async function updateInstalledExtensions() {
         check();
         if (prepared.manifest.version !== update.version)
           throw new Error('Extension update version does not match.');
-        const answer = await showBrowserDialog(owner, {
-          signal: cancellation.signal,
-          title: 'Update extension',
-          message: `Update ${packageName(prepared)}?`,
-          detail: `Version ${prepared.manifest.version}\nApplies to: ${targets
-            .map((target) => target.name)
-            .join(', ')}\nReview all requested permissions before updating.`,
-          permissions: prepared.permissions,
-          buttons: ['Cancel', 'Update extension'],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        check();
-        if (answer.response !== 1) return;
+        const previous = installed.manifest;
+        const comparable = previous?.manifest_version === 3 &&
+          previous.version === installed.version && !!previous.key &&
+          previous.key === prepared.manifest.key;
+        const permissions = addedExtensionPermissions(
+          comparable ? previous : {}, prepared.manifest
+        );
+        if (!comparable || permissions.length) {
+          const answer = await showBrowserDialog(owner, {
+            signal: cancellation.signal,
+            title: 'Update extension',
+            minimumHeight: 300,
+            message: `Update ${packageName(prepared)}?`,
+            detail: (comparable
+              ? `Version ${prepared.manifest.version} needs additional access.`
+              : `Review access for version ${prepared.manifest.version}. Kudium couldn’t compare the installed permissions.`) +
+              `\nApplies to ${targets.map((target) => target.name).join(', ')}.`,
+            permissions: comparable
+              ? permissions
+              : [...new Set([...prepared.permissions, ...permissions])],
+            buttons: ['Cancel', 'Update extension'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          check();
+          if (answer.response !== 1) {
+            declinedUpdates.set(update.id, update.version);
+            return;
+          }
+        }
         await prepared.validate();
         check();
+        if (profile.session.extensions.getExtension(update.id)?.path !== original.path)
+          throw new Error('The installed extension changed during the update.');
         const packagePath = await prepared.commit();
         check();
         const next = {
@@ -399,6 +445,7 @@ export async function updateInstalledExtensions() {
           failures.delete(`${target.id}:${update.id}`);
         }
         prepared.retain();
+        declinedUpdates.delete(update.id);
       } catch (error) {
         failures.set(`${profile.id}:${update.id}`, String(error));
         // Retain the old package: another profile or crash recovery may need it.
@@ -617,8 +664,7 @@ export async function applyExtensions(
   });
   if (!updateTimer) {
     updateTimer = setInterval(() => {
-      const liveOwner = getExtensionProfiles()[0]?.owner;
-      if (liveOwner) change(updateInstalledExtensions, liveOwner);
+      if (getExtensionProfiles().length) void checkExtensionUpdates();
     }, 5 * 60 * 60 * 1000);
     updateTimer.unref();
   }
@@ -1197,7 +1243,7 @@ export function extensionMenu(
     },
     {
       label: nativeMenuLabels.checkForExtensionUpdates,
-      click: () => change(updateInstalledExtensions, owner),
+      click: () => checkExtensionUpdates(owner),
     },
     { label: 'Show all extension icons', click: () => setToolbar(null) },
     { type: 'separator' },

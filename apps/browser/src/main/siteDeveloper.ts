@@ -865,15 +865,13 @@ export function registerDeveloperPage(
                   kind === 'error'
                     ? 'Page hook failed'
                     : 'Page hooks completed',
-                message:
-                  kind === 'error'
-                    ? value.slice(0, 2000)
-                    : 'The hooks finished for this page.',
+                message: kind === 'error' ? value.slice(0, 2000) : undefined,
                 url: event.senderFrame.url,
               },
               {
                 source: 'hook',
                 ...identity,
+                ...(kind === 'success' && { hookRun: true as const }),
                 trigger: {
                   sourceId: identity.sourceId,
                   profile: page.profile,

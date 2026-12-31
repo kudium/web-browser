@@ -144,3 +144,19 @@ export const relayAudit = pgTable('relay_audit', {
   deviceId:text('device_id').notNull().references(()=>relayDevices.id,{onDelete:'cascade'}), tokenId:text('token_id').notNull(),
   at:bigint('at',{mode:'number'}).notNull(), method:text('method'), status:integer('status').notNull(), durationMs:integer('duration_ms').notNull(),
 }, table => [index('relay_audit_device_idx').on(table.deviceId,table.id)]);
+
+// Opaque delivery capabilities only. Origin, profile and decryption keys stay in Kudium.
+export const pushSubscriptions = pgTable('push_subscriptions', {
+  id: text('id').primaryKey(),
+  receiver: text('receiver').notNull(),
+  applicationKey: text('application_key').notNull(),
+  expires: timestamp('expires', { withTimezone: true }).notNull(),
+}, t => [index('push_receiver').on(t.receiver), index('push_expiry').on(t.expires)]);
+export const pushMessages = pgTable('push_messages', {
+  id: text('id').primaryKey(),
+  subscription: text('subscription').notNull().references(() => pushSubscriptions.id, { onDelete: 'cascade' }),
+  payload: text('payload').notNull(),
+  topic: text('topic'),
+  created: timestamp('created', { withTimezone: true }).defaultNow().notNull(),
+  expires: timestamp('expires', { withTimezone: true }).notNull(),
+}, t => [index('push_queue').on(t.subscription, t.created), index('push_message_expiry').on(t.expires)]);

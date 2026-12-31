@@ -707,3 +707,23 @@ test('moving a live extension tab preserves an active tab in each window', async
   expect(store.tabDetailsCache.get(first.id).active).toBe(true);
   expect(store.tabDetailsCache.get(moved.id).active).toBe(true);
 });
+
+test('worker window queries use a single focused window and never widen a missing or conflicting scope', () => {
+  const query = jest.fn((_event, opts) => [{windowId: opts.windowId}]);
+  const f = fixture([['tabs.query', {callback: query}]]);
+  const run = f.router.handlers.get('tabs.query').callback;
+  const worker = {...f.event, type: 'service-worker', sender: {}};
+  expect(run(worker,{currentWindow:true})).toEqual([{windowId:1}]);
+  expect(run(worker,{lastFocusedWindow:true})).toEqual([{windowId:1}]);
+  expect(run(worker,{windowId:2,currentWindow:true})).toEqual([]);
+  const view = [...f.providers.values()][0].createView();
+  const panel = {...worker,type:'frame',sender:view.webContents};
+  const second = {...f.window,id:2};
+  const current = jest.spyOn(f.store,'getCurrentWindow');
+  current.mockReturnValue(second as any);
+  expect(run(panel,{windowId:-2})).toEqual([{windowId:1}]);
+  expect(run(panel,{currentWindow:true,lastFocusedWindow:true})).toEqual([]);
+  expect(run(panel,{lastFocusedWindow:true})).toEqual([{windowId:2}]);
+  current.mockReturnValue(undefined as any);
+  expect(run(worker,{currentWindow:true})).toEqual([]);
+});

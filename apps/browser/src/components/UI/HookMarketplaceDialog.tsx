@@ -85,6 +85,7 @@ export function HookMarketplaceDialog() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const generation = useRef(0);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const allGroupsRef = useRef(false);
   allGroupsRef.current = allGroups;
   const invoke = async (input: HookMarketplaceRequest) => {
@@ -118,9 +119,11 @@ export function HookMarketplaceDialog() {
         hookId?: string;
         url?: string;
         allGroups?: boolean;
+        returnFocus?: HTMLElement | null;
       } = {},
     ) => {
       generation.current += 1;
+      returnFocus.current = detail.returnFocus ?? null;
       setLaunchToken(generation.current);
       setAutoMode(false);
       const { current } = generation;
@@ -365,7 +368,7 @@ export function HookMarketplaceDialog() {
     setCheckingInstalled(true);
     invoke({ action: 'updates', id, allGroups, hookId: state.global.hooks.some(hook => hook.id === existing.id) ? `global:${existing.id}` : existing.id })
       .then((items: HookUpdate[]) => {
-        if (!live) return;
+        if (!live) return undefined;
         const update = items.find(
           (item) =>
             item.hookId === existing.id &&
@@ -377,12 +380,13 @@ export function HookMarketplaceDialog() {
           setSelectedUpdate(update);
           setPreview(update.preview);
         }
-      })
-      .catch((error) => {
-        if (live) setMessage(String(error));
+        return undefined;
       })
       .finally(() => {
         if (live) setCheckingInstalled(false);
+      })
+      .catch((error) => {
+        if (live) setMessage(String(error));
       });
     return () => {
       live = false;
@@ -530,6 +534,14 @@ export function HookMarketplaceDialog() {
     <Dialog.Root open={open} onOpenChange={close}>
       <Dialog.Content
         className="hook-marketplace-dialog"
+        onCloseAutoFocus={(event) => {
+          const trigger = returnFocus.current;
+          returnFocus.current = null;
+          if (trigger?.isConnected && trigger.ownerDocument.hasFocus()) {
+            event.preventDefault();
+            trigger.focus({ preventScroll: true });
+          }
+        }}
         maxWidth={selectedUpdate ? '840px' : '620px'}
       >
         <div className="hook-marketplace-header">

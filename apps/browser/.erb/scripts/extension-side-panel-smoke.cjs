@@ -1,6 +1,7 @@
 /* Real extension frames/workers and native sidebar content in disposable profiles. */
 const { app, BrowserWindow, WebContentsView, session } = require('electron');
 require('./patch-extension-context-menus.cjs').patchInstalled();
+require('./patch-extension-events.cjs').patchInstalled();
 const { ElectronChromeExtensions } = require('electron-chrome-extensions');
 const fs = require('node:fs'),
   os = require('node:os'),
@@ -92,6 +93,7 @@ app
         chrome.contextMenus.create({id:'useBrowser',title:'Use this browser',type:'checkbox',checked:true,contexts:['action']});
         return true;
       })() : message.command === 'groups' ? chrome.tabGroups.query({}) :
+        message.command === 'currentTab' ? chrome.tabs.query({active:true, currentWindow:true}).then(tabs=>tabs.map(tab=>tab.id)) :
         message.command === 'targets' ? chrome.debugger.getTargets() :
         message.command === 'openPopup' ? chrome.windows.create({type:'popup',url:chrome.runtime.getURL('alternate.html')+'?singleActionPopout=save',width:380,height:630}) :
         message.command === 'findPopup' ? chrome.tabs.query({url:chrome.runtime.getURL('alternate.html')+'*'}) :
@@ -286,6 +288,16 @@ app
         `${type} worker debugger API`,
       );
       assert.equal(options.value.path, 'panel.html');
+      // Workers have no tabToWindow entry. Query the last focused workspace
+      // without collecting every window's selected tab.
+      const second = new BrowserWindow({ show:false, webPreferences:{session:profile} });
+      api.addTab(second.webContents, second, true);
+      await second.loadURL('about:blank');
+      second.emit('focus');
+      assert.deepEqual((await rpc({ command: 'currentTab' })).value, [second.webContents.id]);
+      chrome.emit('focus');
+      assert.deepEqual((await rpc({ command: 'currentTab' })).value, [tab.webContents.id]);
+      second.destroy();
       // Password managers find their finished popup through tabs.query to close it.
       await tab.webContents.executeJavaScript(
         `window.removedTabs=[];chrome.tabs.onRemoved.addListener((id,info)=>removedTabs.push([id,info.windowId]));1`,
@@ -474,14 +486,23 @@ app
           nodeIntegration: false,
         },
       });
-      api.addTab(tab2.webContents, chrome);
+      await tab.webContents.executeJavaScript(
+        'window.activations = []; chrome.tabs.onActivated.addListener(info => window.activations.push(info.tabId)); void 0',
+      );
+      api.addTab(tab2.webContents, chrome, false);
       await tab2.webContents.loadURL(
         `chrome-extension://${extension.id}/control.html`,
       );
+      const activeIds = () => tab.webContents.executeJavaScript(
+        'chrome.tabs.query({active:true,currentWindow:true}).then(tabs=>tabs.map(t=>t.id))',
+      );
+      assert.deepEqual(await activeIds(), [tab.webContents.id]);
+      assert.deepEqual(await tab.webContents.executeJavaScript('window.activations'), []);
       await tab.webContents.executeJavaScript(
         `chrome.sidePanel.setOptions({tabId:${tab2.webContents.id},path:'alternate.html'})`,
       );
       api.selectTab(tab2.webContents);
+      assert.deepEqual(await activeIds(), [tab2.webContents.id]);
       assert.match(
         host.state().activeId,
         new RegExp(`:${tab2.webContents.id}$`),

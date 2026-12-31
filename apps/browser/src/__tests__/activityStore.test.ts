@@ -129,3 +129,28 @@ test('notifies only after a new activity is saved, never on reads or deletions',
   store.delete(entry.id);
   expect(created).toHaveBeenCalledTimes(1);
 });
+
+test('automatic hook runs cannot crowd out updates, migrate narrowly and follow Activity retention', () => {
+  const url = 'https://example.test/prices';
+  const legacy: BrowserActivity = {
+    id: 'old', title: 'Page hooks completed', message: 'The hooks finished for this page.',
+    url, source: 'hook', asRead: true, createdAt: 1,
+    trigger: { hookName: 'Page hooks', origin: 'https://example.test', pageURL: url, profile: 'g' },
+  };
+  const explicit = { ...legacy, id: 'explicit', trigger: { ...legacy.trigger!, hookId: 'monitor' } };
+  const { persistence } = fixture();
+  persistence.save([legacy, explicit]);
+  const store = new ActivityStore(persistence, () => 10);
+  expect(store.list().map(item => !!item.hookRun)).toEqual([true, false]);
+  expect(store.prune(undefined)).toBe(0);
+  store.create({ title: 'Important update' }, { source: 'hook' });
+  for (let i = 0; i < 110; i += 1)
+    store.create({ title: 'Ran' }, { source: 'hook', hookRun: true });
+  const runs = store.list().filter(item => item.hookRun);
+  expect(runs).toHaveLength(100);
+  expect(runs.every(item => item.asRead)).toBe(true);
+  expect(store.list().filter(item => !item.hookRun)).toHaveLength(2);
+  expect(store.prune(11)).toBe(102);
+  expect(new ActivityStore(persistence).list()).toEqual([]);
+  expect(() => validateActivity({title:'Update',hookRun:true})).toThrow();
+});

@@ -1,3 +1,4 @@
+import { attachWorkspaceView } from './browserWindowLayers';
 import { BrowserWindow, WebContentsView, type Rectangle, type WebContents } from 'electron';
 export type PageDevToolsDock = 'right' | 'bottom' | 'window' | 'panel';
 
@@ -91,7 +92,7 @@ export class PageDevTools {
     if (!entry?.view || entry.mode === 'panel') return bounds;
     if (entry.owner !== owner) {
       if (entry.owner && !entry.owner.isDestroyed()) entry.owner.contentView.removeChildView(entry.view);
-      owner.contentView.addChildView(entry.view); entry.owner = owner;
+      attachWorkspaceView(owner, entry.view); entry.owner = owner;
     }
     entry.bounds = bounds;
     const right = entry.mode === 'right';

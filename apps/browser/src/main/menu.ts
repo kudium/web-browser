@@ -1,3 +1,4 @@
+import { installBrowserMenu, lockBrowser } from './browserLock';
 import {
   app,
   Menu,
@@ -103,7 +104,7 @@ export default class MenuBuilder {
         ? this.buildDarwinTemplate()
         : this.buildDefaultTemplate()
     );
-    Menu.setApplicationMenu(menu);
+    installBrowserMenu(menu);
     return menu;
   }
 
@@ -130,6 +131,14 @@ export default class MenuBuilder {
         getBrowserPreferences().shortcuts.preferences[0]
       ),
       click: () => showBrowserPreferences(this.actionWindow()),
+    };
+    const lock: MenuItemConstructorOptions = {
+      label: 'Lock Browser',
+      accelerator: mac ? 'Command+Control+L' : 'Control+Alt+Shift+L',
+      click: () => lockBrowser(() => this.createNewWindow?.({
+        view: 'settings', preferencesSection: 'privacy',
+        options: { width: 1080, height: 800, minWidth: 760, minHeight: 600 },
+      })),
     };
     const storage: MenuItemConstructorOptions = {
       label: 'Storage…',
@@ -170,6 +179,7 @@ export default class MenuBuilder {
           ? [
               separator,
               preferences,
+              lock,
               storage,
               separator,
               { label: 'Exit', role: 'quit' as const },
@@ -372,6 +382,7 @@ export default class MenuBuilder {
                 },
                 separator,
                 preferences,
+                lock,
                 storage,
                 separator,
                 { role: 'services' as const },

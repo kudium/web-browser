@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { Fragment, useRef } from 'react';
 import { AddressBarSetting } from './AddressBarSetting';
 import { preferenceControls } from '../../browser/preferences';
 import {
@@ -303,42 +303,64 @@ export function SiteSettingsDialog({
               )}
               <div className="site-settings-group">
                 {rows.map(([permission, label, Icon]) => (
-                  <div className="site-setting-row" key={permission}>
-                    <span className="site-setting-icon">
-                      <Icon size={18} />
-                    </span>
-                    <span
-                      id={`site-permission-${permission}`}
-                      className="site-setting-label"
-                    >
-                      {label}
-                    </span>
-                    <Select.Root
-                      value={
-                        (permission === 'fullscreen' && site?.permissions[permission] !== 'block' ? 'allow' : site?.permissions[permission]) ||
-                        (['camera', 'microphone'].includes(permission)
-                          ? site?.permissions.media
-                          : undefined) ||
-                        'ask'
-                      }
-                      disabled={!site || site.blocked}
-                      onValueChange={(choice) =>
-                        send('set-permission', {
-                          permission,
-                          choice: choice as BrowserCommand['choice'],
-                        })
-                      }
-                    >
-                      <Select.Trigger
-                        aria-labelledby={`site-permission-${permission}`}
-                      />
-                      <Select.Content>
-                        {permission !== 'fullscreen' && <Select.Item value="ask">Ask</Select.Item>}
-                        <Select.Item value="allow">Allow</Select.Item>
-                        <Select.Item value="block">Block</Select.Item>
-                      </Select.Content>
-                    </Select.Root>
-                  </div>
+                  <Fragment key={permission}>
+                    <div className="site-setting-row">
+                      <span className="site-setting-icon">
+                        <Icon size={18} />
+                      </span>
+                      <span
+                        id={`site-permission-${permission}`}
+                        className="site-setting-label"
+                      >
+                        {label}
+                      </span>
+                      <Select.Root
+                        value={
+                          (permission === 'fullscreen' && site?.permissions[permission] !== 'block' ? 'allow' : site?.permissions[permission]) ||
+                          (['camera', 'microphone'].includes(permission)
+                            ? site?.permissions.media
+                            : undefined) ||
+                          'ask'
+                        }
+                        disabled={!site || site.blocked}
+                        onValueChange={(choice) =>
+                          send('set-permission', {
+                            permission,
+                            choice: choice as BrowserCommand['choice'],
+                          })
+                        }
+                      >
+                        <Select.Trigger
+                          aria-labelledby={`site-permission-${permission}`}
+                        />
+                        <Select.Content>
+                          {permission !== 'fullscreen' && <Select.Item value="ask">Ask</Select.Item>}
+                          <Select.Item value="allow">Allow</Select.Item>
+                          <Select.Item value="block">Block</Select.Item>
+                        </Select.Content>
+                      </Select.Root>
+                    </div>
+                    {permission === 'notifications' && site?.backgroundNotifications !== undefined && (
+                      <div className="site-setting-row">
+                        <span className="site-setting-icon" aria-hidden="true" />
+                        <div className="site-setting-label">
+                          <label htmlFor="site-background-notifications">Notify after closing tabs</label>
+                          <span className="preference-note" id="site-background-detail">
+                            Keeps this site’s home page running while Kudium is open. Uses extra memory. Some sites may not send alerts.
+                          </span>
+                        </div>
+                        <Switch
+                          id="site-background-notifications"
+                          aria-describedby="site-background-detail"
+                          checked={site.backgroundNotifications}
+                          disabled={site.blocked}
+                          onCheckedChange={(enabled) => send('set-background-notifications', {
+                            choice: enabled ? 'allow' : 'block',
+                          })}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
                 ))}
               </div>
             </section>

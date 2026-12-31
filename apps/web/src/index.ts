@@ -6,6 +6,7 @@ import { authConfig } from "./config";
 import { createAuth } from "./auth";
 import { createApp } from "./app";
 import { relayWebSocket } from "./relay/websocket";
+import { cleanPushQueue } from "./web-push";
 function required(name: string) {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is required`);
@@ -69,7 +70,12 @@ const cleanImages = async () => {
 const imageCleanup = setInterval(cleanImages, 24 * 60 * 60 * 1000);
 imageCleanup.unref();
 void cleanImages();
+const expirePush = () => cleanPushQueue(db).catch(() => console.error("Push queue cleanup failed."));
+const pushCleanup = setInterval(expirePush, 15 * 60_000);
+pushCleanup.unref();
+void expirePush();
 async function shutdown() {
+  clearInterval(pushCleanup);
   clearInterval(imageCleanup);
   await server.stop(false);
   await client.end();
