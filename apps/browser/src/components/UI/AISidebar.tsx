@@ -1930,7 +1930,7 @@ export function AISidebar({
         } else addFiles(Array.from(event.dataTransfer.files));
       }}
     >
-      <SidebarPageColumns tabs={pageTabs.tabs} pages={openedPages} layoutMode={layoutMode} onLayoutModeChange={onLayoutModeChange} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} maxAreaWidth={maxPageAreaWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange} onDraggingChange={onPanelDraggingChange}>
+      <SidebarPageColumns onNativeDock={onSidebarPaneChange} tabs={pageTabs.tabs} pages={openedPages} layoutMode={layoutMode} onLayoutModeChange={onLayoutModeChange} activation={activation} selectedPage={selectedPage || pane} widths={pageWidths} defaultWidth={defaultPageWidth} maxAreaWidth={maxPageAreaWidth} dockPosition={dockPosition} pageDocks={pageDocks} onPageDockChange={onPageDockChange} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} onReorder={onReorder} onBalance={onBalance} onReset={onResetLayout} onWidthsChange={onPageWidthsChange} onResizingChange={onPageResizingChange} onDraggingChange={onPanelDraggingChange}>
       <SidebarPanelHost id="panels" title="Panels" active={visible && pageOpen('panels')}
         onDock={() => setPane('panels')} onUndock={() => onSidebarClose ? onSidebarClose('panels') : setPane('assistant')}
         onClose={closeSharedPanel}>

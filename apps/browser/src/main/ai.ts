@@ -216,11 +216,12 @@ import {
 import { addRequestRule } from './requestRules';
 import { diffAISnapshot } from '../browser/aiSnapshotDiff';
 import { watchAITabDocument } from './aiTabs';
-import { observeAIPage } from './aiObservation';
+import { popupOpener } from './popupOpener';
+import { observationStamp, observeAIPage, observeStampedPage } from './aiObservation';
 import { aiEvaluateRequest, evaluationFrame, evaluateAIPage, type AIEvaluateResult } from './aiEvaluate';
 import { AIDialogs, AIDepartureBlockedError } from './aiDialogs';
 import { siteActions, checkAISite, aiSiteRestriction } from './aiSiteLimits';
-import { AI_CHECK_REQUIRED, aiVerification, runAIAct, AIStepDispatch, AIStepReceipt } from './aiRun';
+import { AI_CHECK_REQUIRED, aiVerification, observationFields, runAIAct, AIStepDispatch, AIStepReceipt } from './aiRun';
 import { AIScriptAPI } from './aiScriptApi';
 import type { AIScriptRuntime } from './aiScriptRuntime';
 import { installScriptRuntime } from './aiScriptRuntimeWindow';
@@ -344,7 +345,10 @@ import { createAITabState } from './aiTabState';
 import { createAIHumanChecks } from './aiHumanCheck';
 import { createAIActivityRecorder } from './aiActivityRecorder';
 import {
+  aiDialogSurface,
   readAIPageProgram,
+  readAIPageSource,
+  resolveAISelectorSource,
   readAIPage,
   findAIElement,
   resolveAISelector,
@@ -356,6 +360,7 @@ import {
 
 export {
   readAIPageProgram,
+  readAIPageSource,
   readAIPage,
   findAIElement,
   resolveAISelector,
@@ -1629,7 +1634,9 @@ return function registerScopedAI(
   /** The paired external client behind the current external tool call. */
   let externalClient: MCPClientContext | undefined;
   /** Last compact element list per tab, the baseline for then:"diff". */
-  const lastSnapshots = new Map<string, Record<string, unknown>[]>();
+  type StoredSnapshot = { documentId: string; generation: number; snapshotId: string;
+    frameId?: string; frameDocumentId?: string; elements: Record<string, unknown>[] };
+  const lastSnapshots = new Map<string, StoredSnapshot>();
   interface ActiveRun {
     consent: AIRunConsent;
     /** Tabs this run opened; it may close them again without a dialog. */
@@ -2064,10 +2071,13 @@ return function registerScopedAI(
     if (!(AI_TAINTING_READS as readonly string[]).includes(name)) return;
     const tabId = typeof args.tabId === 'string' ? args.tabId : scopeTab();
     const read = output as
-      | { url?: unknown; snapshotId?: unknown; elements?: unknown }
+      | (Partial<StoredSnapshot> & { url?: unknown })
       | undefined;
-    if (tabId && typeof read?.snapshotId === 'string' && Array.isArray(read.elements))
-      executionState().lastSnapshots.set(tabId, read.elements as Record<string, unknown>[]);
+    if (tabId && read?.documentId && typeof read.generation === 'number' && read.snapshotId && Array.isArray(read.elements) &&
+        (name === 'read_page' || name === 'wait_until')) {
+      const { documentId, generation, frameId, frameDocumentId, snapshotId, elements } = read;
+      executionState().lastSnapshots.set(tabId, {documentId, generation, frameId, frameDocumentId, snapshotId, elements});
+    }
     const url =
       name === 'wait_for_email'
         ? EMAIL_TAINT_ORIGIN
@@ -2388,22 +2398,23 @@ return function registerScopedAI(
     name: AITool,
     args: Record<string, unknown>,
     tabId: string,
-    outcome: unknown,
+    outcome: Record<string, unknown>,
+    original: WebContents,
+    pageProgram: (code: string, reading: AbortSignal) => Promise<any>,
     signal: AbortSignal
   ) => {
     const then = args.then;
     const contents = access.contents(tabId);
-    if (!contents || contents.isDestroyed()) return outcome;
+    if (!contents || contents !== original || contents.isDestroyed()) return outcome;
     const blocking = async (result: unknown) => {
       if (!['click', 'double_click', 'click_at', 'press_key'].includes(name) || result === undefined || Array.isArray(result))
         return result;
-      // Pending dialogs come back first; the check can wait for the next action.
-      if (result && typeof result === 'object' && ('dialog' in result || 'pending' in result)) return result;
       const verification = await pendingChallenge(contents, signal);
       if (!verification) return result;
       const extra = { verification, tabLink: aiTabLink(tabId) };
       return result && typeof result === 'object' ? { ...result, ...extra } : { result, ...extra };
     };
+    if ('pending' in outcome || 'dialog' in outcome) return outcome;
     if (then !== 'snapshot' && then !== 'diff') return blocking(outcome);
     if (
       ![
@@ -2419,19 +2430,21 @@ return function registerScopedAI(
       return outcome;
     try {
       const previous = executionState().lastSnapshots.get(tabId);
-      const snapshot = await observeAIPage(contents, signal, (reading) =>
-        executeAIPageProtocol(
-          contents,
-          `(async () => { await (${settleAIPage.toString()})(); return (${compactAIPage.toString()})(${readAIPageProgram(then === 'diff' ? '0' : '4000')}); })()`,
-          reading
-        )
-      );
-      executionState().lastSnapshots.set(tabId, snapshot.elements);
-      const diff = previous ? diffAISnapshot(previous, snapshot.elements) : undefined;
+      const code = `(async () => { await (${settleAIPage.toString()})(); return (${compactAIPage.toString()})(${readAIPageProgram(then === 'diff' ? '0' : '4000')}); })()`;
+      // Use the same isolated world as the next action so returned IDs remain usable.
+      const snapshot = await observeStampedPage(contents, tabId, signal, reading => pageProgram(code, reading));
+      const {documentId, generation, frameId, frameDocumentId, snapshotId, elements} = snapshot;
+      executionState().lastSnapshots.set(tabId, {documentId, generation, frameId, frameDocumentId, snapshotId, elements});
+      const diff = previous && previous.documentId === documentId && previous.frameId === frameId &&
+        previous.generation < Number(outcome.generation) &&
+        previous.frameDocumentId === frameDocumentId && previous.generation < generation &&
+        previous.documentId === outcome.documentId && (!frameId || !!frameDocumentId)
+        ? diffAISnapshot(previous.elements, elements) : undefined;
       const unchanged = !!diff && !diff.added.length && !diff.changed.length && !diff.removed.length;
       const extras = {
         ...(snapshot.verification ? { verification: snapshot.verification, tabLink: aiTabLink(tabId) } : {}),
         ...(snapshot.frames ? { frames: snapshot.frames } : {}),
+        ...(!frameId && { opener: popupOpener(contents) }),
         ...(unchanged && ['click', 'double_click', 'click_at', 'press_key'].includes(name)
           ? { hint: AI_NO_CHANGE_HINT }
           : {}),
@@ -2439,16 +2452,17 @@ return function registerScopedAI(
       const observation =
         then === 'diff' && diff
           ? {
-              snapshotId: snapshot.snapshotId,
+              snapshotId, documentId, generation, frameId, frameDocumentId, tabId, observedAt: snapshot.observedAt,
+              baseSnapshotId: previous?.snapshotId, dialogs: snapshot.dialogs,
               url: snapshot.url,
               title: snapshot.title,
               ...diff,
               ...extras,
             }
           : { ...snapshot, ...extras };
-      return { result: outcome, observation };
+      return { ...outcome, observation };
     } catch (error) {
-      return { result: outcome, observation: { error: (error as Error).message } };
+      return { ...outcome, observation: { error: (error as Error).message } };
     }
   };
   const executeTool = async (
@@ -2504,9 +2518,10 @@ return function registerScopedAI(
         if (executionState().activeRun && executionState().activeRun!.trace.length < 500) {
           // Resolve the target's label now: the snapshot is the only place it exists.
           const stepTab = typeof stepArgs.tabId === 'string' ? stepArgs.tabId : scopeTab();
+          const cached = stepTab && executionState().lastSnapshots.get(stepTab);
           const element =
-            stepTab && typeof stepArgs.elementId === 'number'
-              ? executionState().lastSnapshots.get(stepTab)?.find((entry) => entry.id === stepArgs.elementId)
+            cached && cached.snapshotId === stepArgs.snapshotId && typeof stepArgs.elementId === 'number'
+              ? cached.elements.find((entry) => entry.id === stepArgs.elementId)
               : undefined;
           const { text: _typed, ...rest } = stepArgs;
           executionState().activeRun!.trace.push({
@@ -3208,6 +3223,7 @@ return function registerScopedAI(
             deepLink: tabDeepLink(entry),
             pinned: !!pinned,
             ...(openerTabId ? { openerTabId } : {}),
+            opener: popupOpener(contents),
             ...(pending ? { pendingDialog: { ...pending } } : {}),
           };
         });
@@ -4072,10 +4088,9 @@ return function registerScopedAI(
       const baseline =
         args.compareTo === undefined ? undefined : aiBaselinePath(args.compareTo);
       const threshold = aiDiffThreshold(args.threshold);
-      const captured = await captureAIPage(contents, signal, {
-        format: imageFormat as AIScreenshotFormat | undefined,
-        scale,
-      });
+      const captured = await observeStampedPage(contents, id, signal, reading =>
+        captureAIPage(contents, reading, { format: imageFormat as AIScreenshotFormat | undefined, scale })
+      );
       if (baseline === undefined) return captured;
       signal.throwIfAborted();
       return { ...captured, comparison: compareAIScreenshot(baseline, captured, threshold) };
@@ -5135,7 +5150,7 @@ return function registerScopedAI(
       typeof args.selector === 'string' &&
       args.elementId === undefined;
     // Each frame keeps its target map in an isolated JavaScript world.
-    const pageProgram = (code: string, programSignal = signal) => {
+    const pageProgram = async (code: string, programSignal = signal) => {
       privateBinding?.check();
       if (!contents.getURL() && !tab.openerTabId && !tab.restorationId)
         return Promise.reject(
@@ -5168,23 +5183,21 @@ return function registerScopedAI(
             return result.value;
           });
       };
-      return [
-        'read_page',
-        'read_options',
-        'find_element',
-        'wait_until',
-        'extract_rows',
-      ].includes(name)
-        ? observeAIPage(contents, programSignal, executeProgram)
-        : executeProgram();
+      if (!['read_page','read_options','find_element','wait_until','extract_rows','fill_form'].includes(name))
+        return executeProgram();
+      const stamp = observationStamp(contents, id);
+      const value = await observeAIPage(contents, programSignal, executeProgram);
+      return typeof value?.snapshotId === 'string'
+        ? { ...value, ...stamp, ...(!frameId && {opener: popupOpener(contents)}) }
+        : value;
     };
     if (name === 'find_element' && typeof args.selector === 'string') {
       if (!args.selector.trim() || args.selector.length > 1000)
         throw new Error('selector must be 1–1000 characters.');
       const snapshot = await pageProgram(
-        `(() => { const node = (${resolveAISelector.toString()})(${JSON.stringify(
+        `(() => { const node = (${resolveAISelectorSource()})(${JSON.stringify(
           args.selector
-        )}); return (${readAIPage.toString()})(0, '', '', node); })()`
+        )}); return (${readAIPageSource()})(0, '', '', node); })()`
       );
       if (snapshot.elements.length !== 1)
         throw new Error(
@@ -5209,7 +5222,7 @@ return function registerScopedAI(
       )
         throw new Error('Invalid role.');
       const snapshot = await pageProgram(
-        `(${readAIPage.toString()})(0,${JSON.stringify(label)},${JSON.stringify(
+        `(${readAIPageSource()})(0,${JSON.stringify(label)},${JSON.stringify(
           role
         )})`
       );
@@ -5236,28 +5249,32 @@ return function registerScopedAI(
         const shared = {tabId:id, ...(frameId ? {frameId} : {}), selector:field.selector};
         const action = field.values ? 'select_options' : field.checked !== undefined ? 'click' : 'type';
         try {
+          let evidence: Partial<AIStepReceipt>;
           if (field.checked !== undefined) {
             const observed = await tool('find_element', shared, signal, privateBinding);
+            evidence = observationFields(observed);
             const element = observed.elements[0];
             if (element.role !== 'checkbox' && element.role !== 'radio' && element.role !== 'switch') throw new Error('checked requires a checkbox, radio or switch.');
             if ((element.checked === true || element.checked === 'true') !== field.checked) {
               const clicked = await tool('click', shared, signal, privateBinding);
+              evidence = observationFields(clicked);
               if (aiVerification(clicked)) return { ...clicked, ok: false, receipts };
             }
           } else {
             const filled = await tool(action, {...shared, ...(field.values ? {values:field.values} : {text:field.text, mode:'replace'})}, signal, privateBinding);
+            evidence = observationFields(filled);
             if (aiVerification(filled)) return { ...filled, ok: false, receipts };
           }
-          receipts.push({selector:field.selector,tool:action,ok:true});
+          receipts.push({ ...evidence, selector:field.selector,tool:action,ok:true });
         } catch(error) {
           signal.throwIfAborted();
           receipts.push({selector:field.selector,tool:action,ok:false,error:(error as Error).message});
           break;
         }
       }
-      const verification = await pageProgram(`(${verifyAIForm.toString()})(${JSON.stringify(fields)},${resolveAISelector.toString()})`);
-      const snapshot = await pageProgram(`(${readAIPage.toString()})(0)`);
-      return {ok:receipts.length===fields.length && receipts.every(receipt=>receipt.ok) && verification.every((field:{verified:boolean})=>field.verified),receipts,verification,snapshot};
+      const verification = await pageProgram(`(${verifyAIForm.toString()})(${JSON.stringify(fields)},${resolveAISelectorSource()})`);
+      const snapshot = await pageProgram(`(${readAIPageSource()})(0)`);
+      return {...observationFields(snapshot), submissionVerified:false, ok:receipts.length===fields.length && receipts.every(receipt=>receipt.ok) && verification.every((field:{verified:boolean})=>field.verified),receipts,verification,snapshot};
     }
     if (name === 'wait_until') {
       if (
@@ -5266,12 +5283,13 @@ return function registerScopedAI(
         args.format !== 'detailed'
       )
         throw new Error('format must be compact or detailed.');
-      const observation = readAIPageProgram('');
+      const condition = aiWaitCondition(args);
+      const observation = readAIPageProgram(condition.text
+        ? `18000, '', '', undefined, false, ${JSON.stringify(condition.text)}` : '');
       const observationCode =
         args.format === 'compact'
           ? `(${compactAIPage.toString()})(${observation})`
           : observation;
-      const condition = aiWaitCondition(args);
       // request: a matching request must start after the wait began.
       const waitStartedAt = Date.now();
       const requestLog =
@@ -5311,26 +5329,22 @@ return function registerScopedAI(
             const found = await pageProgram(
               `(${findAIElement.toString()})(${JSON.stringify(
                 condition.label
-              )})`
+              )},(${aiDialogSurface.toString()})().dialogAllows)`
             );
             if (!found) return undefined;
           }
           if (condition.selector) {
             const present = await pageProgram(
-              `(() => { try { (${resolveAISelector.toString()})(${JSON.stringify(
+              `(() => { try { (${resolveAISelectorSource()})(${JSON.stringify(
                 condition.selector
               )}); return true; } catch (error) { if (/matched \\d+ visible/.test(String(error))) throw error; return false; } })()`
             );
             if (present !== (condition.state !== 'hidden')) return undefined;
           }
-          if (condition.text) {
-            const present = await pageProgram(
-              `(document.body ? document.body.innerText : '').includes(${JSON.stringify(
-                condition.text
-              )})`
-            );
-            if (!present) return undefined;
-          }
+
+          if (condition.text && !await pageProgram(
+            `(document.body?.innerText || '').includes(${JSON.stringify(condition.text)})`
+          )) return undefined;
           if (condition.fn) {
             const satisfied = await pageProgram(
               `(() => { try { return !!(${condition.fn}); } catch (error) { return false; } })()`
@@ -5340,6 +5354,7 @@ return function registerScopedAI(
           signal.throwIfAborted();
           const snapshot = await pageProgram(observationCode);
           if (condition.url && snapshot.url !== condition.url) return undefined;
+          if (condition.text && !snapshot.textMatched) return undefined;
           if (
             condition.label &&
             snapshot.elements.filter(
@@ -5397,7 +5412,7 @@ return function registerScopedAI(
                   item.openerTabId === id
               );
             return popup
-              ? { event, tabId: popup.id, url: popup.url, openerTabId: id }
+              ? { event, tabId: popup.id, url: popup.url, openerTabId: id, opener: popupOpener(access.contents(popup.id)) }
               : undefined;
           }
           const record = access.downloads?.(contents).find(
@@ -5609,6 +5624,7 @@ return function registerScopedAI(
       );
     }
     if (name === 'scroll') {
+      const stamp = observationStamp(contents, id);
       const amount = Math.max(
         -2000,
         Math.min(2000, Number(args.amount) || 600)
@@ -5630,10 +5646,11 @@ return function registerScopedAI(
         check();
         await contents.executeJavaScript(`window.scrollBy(0,${amount})`);
       });
-      return 'Scrolled.';
+      return { ...stamp, result: 'Scroll dispatched.', effect: 'unverified', submissionVerified: false };
     }
+    const requestedSnapshot = args.snapshotId;
     if (name === 'click_at' && args.coordinateSpace === 'viewport') {
-      const found = await pageProgram(`(() => {const hit=(${resolveAIPagePoint.toString()})(${JSON.stringify(args.x)},${JSON.stringify(args.y)},${JSON.stringify(args.snapshotId)}); const snapshot=(${readAIPage.toString()})(0,'','',hit.node); return {snapshot,x:hit.x,y:hit.y};})()`);
+      const found = await pageProgram(`(() => {const hit=(${resolveAIPagePoint.toString()})(${JSON.stringify(args.x)},${JSON.stringify(args.y)},${JSON.stringify(args.snapshotId)}); const snapshot=(${readAIPageSource()})(0,'','',hit.node); return {snapshot,x:hit.x,y:hit.y};})()`);
       if (found.snapshot.elements.length !== 1) throw new Error('The page coordinate did not resolve to a visible target.');
       Object.assign(args,{elementId:found.snapshot.elements[0].id,snapshotId:found.snapshot.snapshotId,x:found.x,y:found.y});
     }
@@ -5643,9 +5660,9 @@ return function registerScopedAI(
     // single-element snapshot first, with the same isolated-world program.
     if (typeof args.selector === 'string' && args.elementId === undefined) {
       const found = await pageProgram(
-        `(() => { const node = (${resolveAISelector.toString()})(${JSON.stringify(
+        `(() => { const node = (${resolveAISelectorSource()})(${JSON.stringify(
           args.selector
-        )},${name === 'upload_files'}); return (${readAIPage.toString()})(0, '', '', node,${name === 'upload_files'}); })()`
+        )},${name === 'upload_files'}); return (${readAIPageSource()})(0, '', '', node,${name === 'upload_files'}); })()`
       );
       if (found.elements.length !== 1)
         throw new Error(
@@ -5763,14 +5780,17 @@ return function registerScopedAI(
     const inspectCode = `(${actionSource()})("inspect",${target},"",${
       JSON.stringify(args.snapshotId) || 'undefined'
     },${rebindableAction(name)})`;
-    const observed = await pageProgram(
+    const stamp = observationStamp(contents, id);
+    const observed = await observeAIPage(contents, signal, reading => pageProgram(
       name === 'select_options'
         ? `(() => { const observed = ${inspectCode}; (${actionSource()})("select_preview",${target},${JSON.stringify(
             text
           )},${JSON.stringify(args.snapshotId)}); return observed; })()`
-        : inspectCode
-    );
+        : inspectCode, reading
+    ));
     signal.throwIfAborted();
+    const actionIdentity = { ...stamp, targetSnapshotId: typeof requestedSnapshot === 'string' ? requestedSnapshot : observed.snapshotId,
+      ...(frameId && {frameId, frameDocumentId: observed.frameDocumentId}) };
     if (name === 'type' && observed.editorPrompt)
       throw new Error('This is an editor prompt. Click it, then read the page and type into the new textbox.');
     if (name === 'upload_files' && Array.isArray(filePaths)) {
@@ -5942,7 +5962,7 @@ return function registerScopedAI(
                   throw new Error(
                     'File chooser selection could not be verified. Read before retrying.'
                   );
-                return aiUploadReceipt(selected);
+                return { ...aiUploadReceipt(selected), ...actionIdentity, effect: 'file-selection-verified', submissionVerified: false };
               } finally {
                 document.dispose();
               }
@@ -6101,7 +6121,7 @@ return function registerScopedAI(
             : await withAIProtocol(contents, actionSignal, (send) =>
                 attach(send, (code) => pageProgram(code, actionSignal))
               );
-          return aiUploadReceipt(selected);
+          return { ...aiUploadReceipt(selected), ...actionIdentity, effect: 'file-selection-verified', submissionVerified: false };
         },
         { tabId: tab.id, onCompletion: privateBinding?.retainUntil }
       );
@@ -6600,23 +6620,42 @@ return function registerScopedAI(
             return 'Double-clicked element.';
           }
           check();
-          const result = await actionPageProgram(
-            `(${actionSource(true)})(${JSON.stringify(
-              name
-            )},${target},${JSON.stringify(text)},${JSON.stringify(
-              observed.snapshotId
-            )},${rebindableAction(name)})`
-          );
-          if (name === 'type') {
+          const code = `(${actionSource(true)})(${JSON.stringify(
+            name
+          )},${target},${JSON.stringify(text)},${JSON.stringify(
+            observed.snapshotId
+          )},${rebindableAction(name)})`;
+          if (name !== 'type') return actionPageProgram(code);
+
+          // Chromium announces an out-of-process frame once per attachment.
+          // Verify the edit in that same world, keeping its navigation guard live.
+          const replace = async (run: typeof actionPageProgram) => {
+            const result = await run(code);
             await wait(actionSignal, 100);
-            await verifyTyping('replace', actionPageProgram);
-          }
-          return result;
+            await verifyTyping('replace', run);
+            return result;
+          };
+          if (!frameId) return replace(actionPageProgram);
+          return withAIFrame(contents, frameId, actionSignal, (_send, run) =>
+            replace((program) => {
+              privateBinding?.check();
+              return run(program);
+            })
+          );
         },
         { tabId: id, onCompletion: retainUntil }
       );
     });
-    return observeAfterAction(name, args, id, outcome, signal);
+    const selectionVerified = name === 'select_options' && outcome &&
+      typeof outcome === 'object' && 'confirmed' in outcome && outcome.confirmed === true;
+    const receipt = {
+      ...(outcome && typeof outcome === 'object' ? outcome : { result: outcome }),
+      ...actionIdentity,
+      effect: name === 'type' && typeof outcome === 'string' ? 'edit-verified' :
+        selectionVerified ? 'selection-verified' : 'unverified',
+      submissionVerified: false,
+    };
+    return observeAfterAction(name, args, id, receipt, contents, pageProgram, signal);
   };
   // Every internal, external and nested tool uses this same diagnostic boundary.
   const tool = async (...parameters: Parameters<typeof executeTool>): Promise<any> => {
@@ -6636,8 +6675,9 @@ return function registerScopedAI(
     // Readable context from cached state only: the control's visible label and the site.
     const state = executionState();
     if (!isDeviceTool(name)) allowances.delete(state);
-    const element = tabId && args.elementId !== undefined
-      ? state.lastSnapshots.get(tabId)?.find((entry) => entry.id === args.elementId)
+    const cached = tabId && state.lastSnapshots.get(tabId);
+    const element = cached && cached.snapshotId === args.snapshotId && args.elementId !== undefined
+      ? cached.elements.find((entry) => entry.id === args.elementId)
       : undefined;
     const target = typeof element?.label === 'string' ? element.label.replace(/[\u0000-\u001f]/g, ' ').slice(0, 80) : undefined;
     let site: string | undefined;
@@ -6656,6 +6696,9 @@ return function registerScopedAI(
       if (observedTab && pageTool) {
         const observedPage = access.contents(observedTab);
         if (observedPage && !observedPage.isDestroyed()) {
+          if (['navigate','new_tab','reload','back','forward'].includes(name) && result && typeof result === 'object' && !result.pending) {
+            result = { ...result, ...observationStamp(observedPage, observedTab), opener: popupOpener(observedPage) };
+          }
           const currentTab = access.tabs().find(item => item.id === observedTab && !item.archived);
           if (currentTab) handoffTabs.set(state, {
             id: observedTab, contentsId: observedPage.id, reference: tabDeepLink(currentTab),
@@ -7276,7 +7319,9 @@ return function registerScopedAI(
               if(call.function.name==='hook_session'){
                 const {data,mimeType,...receipt}=output as Record<string,unknown>;
                 output={...receipt,captured:true,tabId};
-              }else output = { captured: true, tabId };
+              } else if (call.function.name === 'screenshot') {
+                output = { captured: true, tabId, ...observationFields(output) };
+              } else output = { captured: true, tabId };
             }
             if (call.function.name !== 'discover_tools')
               recoveryObservation?.completed(call.function.name, tabId);

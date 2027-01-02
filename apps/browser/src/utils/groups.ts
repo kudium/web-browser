@@ -18,12 +18,10 @@ export function isGroupHomeTab(tab: IApp): boolean {
     return false;
   }
 }
-/** The home tab leads the strip, followed by pinned tabs and regular tabs. */
+/** Stable display order within one group. Keep manual order within each tier. */
+const tabRank = (tab: IApp) => tab.tabPinned ? 0 : isGroupHomeTab(tab) ? 1 : 2;
 export function compareGroupTabs(a: IApp, b: IApp): number {
-  return (
-    Number(isGroupHomeTab(b)) - Number(isGroupHomeTab(a)) ||
-    Number(Boolean(b.tabPinned)) - Number(Boolean(a.tabPinned))
-  );
+  return tabRank(a) - tabRank(b);
 }
 export function groupTabs(tabs: IApp[], selected: IApp) {
   return tabs

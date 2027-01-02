@@ -324,6 +324,21 @@ it('reuses owner references while rechecking parent geometry and coverage for ev
   expect(page.debugger.listenerCount('message')).toBe(0);
 });
 
+it('refuses to verify an edit in a replacement iframe document', async () => {
+  await expect(
+    withAIFrame(page, 'child', new AbortController().signal, async (_send, run) => {
+      await run('edit()');
+      page.debugger.emit('message', {}, 'Page.frameNavigated', {
+        frame: { id: 'child' },
+      });
+      return run('verifyEdit()');
+    })
+  ).rejects.toThrow('Frame document changed');
+  expect(send.mock.calls.filter(([method]) => method === 'Runtime.evaluate'))
+    .toHaveLength(1);
+  expect(page.debugger.listenerCount('message')).toBe(0);
+});
+
 it('ends the frame action when a cached owner document navigates', async () => {
   ownerMocks();
   await expect(

@@ -103,6 +103,6 @@ setImmediate(() => {
   assert.equal(sent[2].action, 'open-external');
   assert.equal(sent[2].url, 'https://example.com/running');
   console.log(
-    'External links passed: cold queue, exact destination, running instance, scheme filtering, trusted main-frame handshake, active-group dispatch.'
+    'External links passed: cold queue, exact destination, running instance, scheme filtering, trusted main-frame handshake, external-link dispatch.'
   );
 });

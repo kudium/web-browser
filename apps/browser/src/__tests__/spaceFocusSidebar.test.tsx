@@ -155,7 +155,10 @@ test('focus reveals included unpinned groups once and keeps all three bottom con
 });
 
 test('favorites are omitted while focused and return on exit', () => {
-  const { Component, context } = fixture(favorites, { favorites: items });
+  const { Component, context } = fixture(favorites, {
+    favorites: items, list: true,
+    renderGroup: (item: (typeof items)[0]) => <button key={item.id}>{item.name}</button>,
+  });
   const view = render(<Component />);
   expect(screen.queryByRole('button', { name: 'Pinned' })).toBeNull();
   context.scopeActive = false;

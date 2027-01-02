@@ -1,31 +1,61 @@
-// Actions that wait for approval finish through get_operation, as an outside AI would poll.
-module.exports =
-  (client, tabId) =>
-  async (name, args = {}) => {
-    const result = await client.callTool({
-      name,
-      arguments: ['hand_off', 'act'].includes(name) ? args : { tabId, ...args },
-    });
-    if (result.isError) return result;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const value = JSON.parse(result.content[0].text);
-      if (!value || !value.pending || !value.operationId) return result;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const polled = await client.callTool({
+// Follow only browser operation receipts. Website dialogs are returned to the
+// caller so it can answer them with handle_dialog.
+function withCompletedOperations(callTool) {
+  return async (request, ...options) => {
+    const reply = await callTool(request, ...options);
+    const first = reply.content[0];
+    if (
+      reply.isError ||
+      first?.type !== 'text' ||
+      !first.text.includes('"operationId"') ||
+      !first.text.startsWith('{')
+    )
+      return reply;
+    const receipt = JSON.parse(first.text);
+    if (
+      !receipt.pending ||
+      !receipt.operationId ||
+      receipt.tool !== request.name
+    )
+      return reply;
+
+    const deadline = Date.now() + 30000;
+    for (
+      let delay = 25;
+      Date.now() < deadline;
+      delay = Math.min(delay * 2, 200)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const polled = await callTool({
         name: 'get_operation',
-        arguments: { operationId: value.operationId },
+        arguments: { operationId: receipt.operationId },
       });
       if (polled.isError) return polled;
       const state = JSON.parse(polled.content[0].text);
+      if (state.operationId !== receipt.operationId)
+        throw new Error('Unexpected operation receipt for ' + request.name);
       if (state.pending) continue;
-      if (state.error)
+      if (state.status !== 'completed')
         return {
           isError: true,
-          content: [{ type: 'text', text: JSON.stringify(state.error) }],
+          content: [
+            { type: 'text', text: JSON.stringify(state.error || state.status) },
+          ],
         };
       return {
         content: [{ type: 'text', text: JSON.stringify(state.result) }],
       };
     }
-    throw new Error('Operation did not settle for ' + name);
+    throw new Error('Operation did not settle for ' + request.name);
   };
+}
+
+module.exports = (client, tabId) => {
+  const call = withCompletedOperations(client.callTool.bind(client));
+  return (name, args = {}) =>
+    call({
+      name,
+      arguments: ['hand_off', 'act'].includes(name) ? args : { tabId, ...args },
+    });
+};
+module.exports.withCompletedOperations = withCompletedOperations;

@@ -3,11 +3,13 @@ import {
   setDeveloperView,
   watchDeveloperViews,
 } from '../../browser/developerViews';
-import { useAssistantPanelVisible } from './AssistantPanelContext';
-/* Optional interaction callbacks use parameter defaults. */
-/* eslint-disable react/require-default-props */
+import {
+  AssistantPanelWindowContext,
+  useAssistantPanelVisible,
+} from './AssistantPanelContext';
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -60,6 +62,7 @@ export function DeveloperSidebar({
   onManageGroup?: (id: string) => void;
 }) {
   const panelVisible = useAssistantPanelVisible();
+  const floating = useContext(AssistantPanelWindowContext)?.floating;
   const active = requestedActive && panelVisible;
   const { appList } = useAppList();
   const access = useGroupAccess();
@@ -333,6 +336,7 @@ export function DeveloperSidebar({
             setQuery('');
           }}
           label="Developer group"
+          unselectedLabel={floating ? 'Group' : undefined}
           onContextMenu={onGroupContextMenu}
           disabled={!options.length}
         />

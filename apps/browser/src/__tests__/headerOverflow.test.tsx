@@ -239,7 +239,7 @@ it('keeps an explicit feature close action outside the flexible picker area and 
   expect(screen.getByText('Auto · current group')).toBeVisible();
 });
 
-it('combines placement and layout in one always-visible menu and preserves the close action', async () => {
+it('combines placement and layout and switches from Close to Dock back when floating', async () => {
   width = 600;
   const toggle = jest.fn(),
     close = jest.fn(),
@@ -304,18 +304,23 @@ it('combines placement and layout in one always-visible menu and preserves the c
       expect.objectContaining({ label: 'Balance panel widths' }),
     ]),
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Close Developer' }));
+  expect(close).toHaveBeenCalledTimes(1);
   view.rerender(page(true));
   expect(
     screen
       .getByRole('button', { name: 'Panel options' })
       .closest('.assistant-page-header'),
-  ).toHaveAttribute('draggable', 'false');
+  ).toHaveAttribute('data-floating-titlebar', 'true');
+  expect(screen.queryByRole('button', { name: 'Close Developer' })).toBeNull();
   (browser.nativeMenu as jest.Mock).mockResolvedValueOnce('dock-bottom');
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Panel options' })),
   );
   expect(change).toHaveBeenCalledWith('bottom');
   expect(toggle).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Close Developer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dock panel back' }));
+  expect(toggle).toHaveBeenCalledTimes(2);
+  expect(toggle).toHaveBeenLastCalledWith();
   expect(close).toHaveBeenCalledTimes(1);
 });

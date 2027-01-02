@@ -29,7 +29,7 @@ export function GroupIcon({
   tabs,
   activityFor,
   sidebarStack = false,
-  compact = false,
+  compact = !!item.favorite,
   expanded = false,
 }: {
   item: IApp;
@@ -43,12 +43,7 @@ export function GroupIcon({
   const custom = !!(item.sessionIconEmoji || item.sessionIconImage);
   const compactFolder =
     (compact || inRail) && item.groupDisplay === 'folder' && !item.favorite;
-  if (
-    item.groupDisplay === 'folder' &&
-    !compactFolder &&
-    !item.favorite &&
-    !custom
-  ) {
+  if (item.groupDisplay === 'folder' && !compact && !inRail && !custom) {
     const Icon = expanded ? FolderOpen : Folder;
     return (
       <span className="group-icon-slot" aria-hidden="true">
@@ -85,4 +80,4 @@ export function GroupIcon({
     </span>
   );
 }
-GroupIcon.defaultProps = { sidebarStack: false, compact: false, expanded: false };
+GroupIcon.defaultProps = { sidebarStack: false, expanded: false };

@@ -14,7 +14,6 @@ it('limits external launches to web/mail/phone URLs without embedded credentials
   );
   [
     'file:///tmp/test',
-    // eslint-disable-next-line no-script-url
     'javascript:alert(1)',
     'data:text/html,test',
     'kudiumbrowser:run',
@@ -80,6 +79,9 @@ it('allows only named Assistant blank windows from the main host and protects th
     openInGroup,
     true
   );
+  const titleBar = process.platform === 'darwin'
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 11 } }
+    : { titleBarStyle: 'hidden', titleBarOverlay: { height: 36 } };
   for (const panel of [
     'assistant',
     'notes',
@@ -93,6 +95,7 @@ it('allows only named Assistant blank windows from the main host and protects th
       frameName: `kudium-assistant-${panel}`,
     });
     expect(result.action).toBe('allow');
+    expect(result.overrideBrowserWindowOptions).toMatchObject(titleBar);
     expect(result.overrideBrowserWindowOptions.webPreferences).toMatchObject({
       contextIsolation: true,
       sandbox: true,
@@ -103,7 +106,10 @@ it('allows only named Assistant blank windows from the main host and protects th
   expect(popup({ url: 'about:blank', frameName: 'unrelated' }).action).toBe(
     'deny'
   );
-  expect(popup({ url: 'about:blank', frameName: 'kudium-sidebar-hook-output' }).action).toBe('allow');
+  expect(popup({ url: 'about:blank', frameName: 'kudium-sidebar-hook-output' })).toMatchObject({
+    action: 'allow',
+    overrideBrowserWindowOptions: titleBar,
+  });
   expect(popup({ url: 'about:blank', frameName: 'kudium-sidebar-../private' }).action).toBe('deny');
   expect(
     popup({ url: 'https://example.com', frameName: 'kudium-assistant-notes' })

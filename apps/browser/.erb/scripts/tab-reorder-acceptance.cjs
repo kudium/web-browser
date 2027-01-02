@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async ({ main, evaluate, out, url }) => {
+module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const run = (code) => evaluate(main, code);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const tabs = ['Research', 'Typography', 'Reading', 'Design'].map(
@@ -36,16 +36,23 @@ module.exports = async ({ main, evaluate, out, url }) => {
       `localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(tabs))});localStorage.setItem('user_last_app_id','t0');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify(spaces))});localStorage.setItem('kudiumbrowser-active-space','default');localStorage.setItem('kudiumbrowser-appearance','${appearance}');localStorage.setItem('kudiumbrowser-sidebar-visible-mode','expanded');window.electron.browser.preferences('update',{setupCompleted:true,hoverTabPreviews:false,nestedLinkTabs:true,tabDisplayMode:'horizontal'})`,
     );
     main.setSize(width, 800);
-    main.reload();
-    for (let i = 0; i < 80; i++) {
-      if (await run("!!document.querySelector('#page-tab-t1')")) break;
-      await wait(50);
-    }
-    await wait(300);
-    await run(`window.row=(mode,id)=>mode==='strip'?document.querySelector('#page-tab-'+id).closest('.horizontal-tab'):mode==='group'?document.querySelector('[data-sidebar-group-id="'+id+'"]'):document.querySelector('.sidebar-group-tab-select[data-sidebar-tab-id="'+id+'"]').closest('.sidebar-group-tab');
-   window.fireDrag=(node,type,x,y)=>node.dispatchEvent(new DragEvent(type,{clientX:x,clientY:y,bubbles:true,cancelable:true,dataTransfer:transfer}));
-   if(row('group','studio').getAttribute('aria-expanded')!=='true')row('group','studio').click();undefined`);
-    await wait(250);
+    const reload = async () => {
+      const loaded = new Promise((resolve) =>
+        main.webContents.once('did-finish-load', resolve),
+      );
+      main.reload();
+      await loaded;
+      for (let i = 0; i < 80; i++) {
+        if (await run("!!document.querySelector('#page-tab-t1')")) break;
+        await wait(50);
+      }
+      await wait(300);
+      await run(`window.row=(mode,id)=>mode==='strip'?document.querySelector('#page-tab-'+id).closest('.horizontal-tab'):mode==='group'?document.querySelector('[data-sidebar-group-id="'+id+'"]'):document.querySelector('.sidebar-group-tab-select[data-sidebar-tab-id="'+id+'"]').closest('.sidebar-group-tab');
+     window.fireDrag=(node,type,x,y)=>node.dispatchEvent(new DragEvent(type,{clientX:x,clientY:y,bubbles:true,cancelable:true,dataTransfer:transfer}));
+     if(row('group','studio').getAttribute('aria-expanded')!=='true')row('group','studio').click();undefined`);
+      await wait(250);
+    };
+    await reload();
     const point = await run(`(() => {
       const r = row('sidebar','t1').getBoundingClientRect();
       return {x:Math.round(r.x+24), y:Math.round(r.y+r.height/2)};
@@ -128,6 +135,60 @@ module.exports = async ({ main, evaluate, out, url }) => {
     await drag('group', 'studio', 'work', 'before');
     assert.deepEqual(await order(), ['t0', 't1', 't2', 't3']);
     await drag('sidebar', 't1', 't0', 'nest');
+    // Nesting inserts before the target in storage. Put the child last in
+    // the strip so the Pin action must promote it in both views.
+    await drag('strip', 't1', 't0', 'right');
+    const togglePin = async (id, label) => {
+      await run(
+        `row('sidebar','${id}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));undefined`,
+      );
+      await wait(120);
+      const menu = nativeMenu();
+      const action = menu.items.find((item) => item.label === label);
+      assert(action?.enabled, label);
+      action.click();
+      menu.closePopup(main);
+      await wait(250);
+    };
+    const displayed = async (first, last) => {
+      for (const mode of ['strip', 'sidebar']) {
+        assert(
+          await run(
+            `!!(row('${mode}','${first}').compareDocumentPosition(row('${mode}','${last}')) & Node.DOCUMENT_POSITION_FOLLOWING)`,
+          ),
+          `${mode} should display ${first} before ${last}`,
+        );
+      }
+    };
+    await displayed('t0', 't1');
+    await togglePin('t1', 'Pin');
+    await displayed('t1', 't0');
+    assert.deepEqual(await order(), ['t0', 't1', 't2', 't3']);
+    await run(
+      "row('sidebar','t1').querySelector('.sidebar-group-tab-select').focus();undefined",
+    );
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+    await wait(200);
+    fs.writeFileSync(
+      path.join(out, `tabs-${appearance}-pin.png`),
+      (await main.capturePage()).toPNG(),
+    );
+    main.setSize(width === 1160 ? 720 : 1160, 800);
+    await reload();
+    await displayed('t1', 't0');
+    fs.writeFileSync(
+      path.join(out, `tabs-${appearance}-reload.png`),
+      (await main.capturePage()).toPNG(),
+    );
+    await togglePin('t0', 'Pin');
+    await displayed('t0', 't1');
+    await drag('sidebar', 't1', 't0', 'before');
+    await displayed('t1', 't0');
+    await togglePin('t1', 'Unpin');
+    await displayed('t0', 't1');
+    assert(
+      await run("!!row('sidebar','t1').closest('.folder-tab-branch-children')"),
+    );
     assert.equal(
       await run(
         "JSON.parse(localStorage.getItem('user_apps')).find(t=>t.id==='t1').parentTabId",
@@ -135,5 +196,7 @@ module.exports = async ({ main, evaluate, out, url }) => {
       't0',
     );
   }
-  console.log('PASS Tab strip, expanded groups, nesting and group reorder');
+  console.log(
+    'PASS Tab strip, expanded groups, nesting, pin order across reloads and group reorder',
+  );
 };

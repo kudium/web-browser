@@ -1,3 +1,5 @@
+import { nativePanelHeader, trackNativePanelDrag } from './nativePanelDrag';
+import { panelTitleBar, panelWindowBounds } from './panelWindowBounds';
 import { attachWorkspaceView } from './browserWindowLayers';
 import { registerTabNavigationKeys } from './tabNavigationKeys';
 import { BrowserWindow, ipcMain, WebContentsView } from 'electron';
@@ -7,10 +9,11 @@ import { presentSnapshots, withinSnapshotDeadline } from './snapshotPresentation
 import type { BrowserSnapshot } from '../browser/contracts';
 import { clipSidebarPanelBounds } from '../browser/sidebarPanels';
 import { isWebsiteFullscreen } from './websiteFullscreen';
-import { PANEL_INNER_RADIUS } from '../browser/panelFrame';
+import { PANEL_HEADER_HEIGHT, PANEL_INNER_RADIUS } from '../browser/panelFrame';
 import type {
   SidebarPanelInfo,
   SidebarPanelRequest,
+  PanelDropPoint,
   SidebarPanelState,
   SidebarPanelTarget,
   SidebarPanelBounds,
@@ -275,7 +278,7 @@ export class SidebarPanelRegistry {
       this.publish(); return;
     }
     if (this.floating?.id === id) {
-      this.floating.window.focus();
+      this.focusFloating();
       return;
     }
     if (this.error && entry.view) {
@@ -345,6 +348,7 @@ export class SidebarPanelRegistry {
           publish: frames => { this.snapshot = frames[0]; this.publish(); },
         }, fast ? 80 : undefined);
         if (revision === this.suspensionRevision && entry.view === view) { controller.abort(); this.preparingView = undefined; view.setVisible(false); }
+        return undefined;
       }).catch(() => {
         if (revision === this.suspensionRevision) { controller.abort(); this.preparingView = undefined; view.setVisible(false); }
       });
@@ -462,11 +466,18 @@ export class SidebarPanelRegistry {
     const visible = !this.suspended || this.preparingView === entry.view;
     if (entry.view.getVisible() !== visible) entry.view.setVisible(visible);
   }
+  private focusFloating() {
+    const panel = this.floating?.window;
+    if (!panel || panel.isDestroyed()) return;
+    if (panel.isMinimized()) panel.restore();
+    panel.focus();
+  }
   /** Reparent the existing view so extension state/session survive placement changes. */
-  undock(requestedId?: string) {
-    if (this.independent) { this.laneFor(requestedId || this.activeId || '')?.undock(); return; }
+  undock(requestedId?: string, point?: PanelDropPoint) {
+    if (this.independent) { this.laneFor(requestedId || this.activeId || '')?.undock(requestedId, point); return; }
+    if (requestedId && this.activeId !== requestedId) return;
     if (this.floating) {
-      this.floating.window.focus();
+      this.focusFloating();
       return;
     }
     this.captureController?.abort();
@@ -490,10 +501,13 @@ export class SidebarPanelRegistry {
     const view = entry.view;
     view.setBorderRadius(0);
     const child = new BrowserWindow({
-      parent: this.window,
+      // The registry owns lifetime and routing. A native parent would keep
+      // the panel above the workspace and move it with the browser on macOS.
       title: entry.provider.info.title,
+      ...panelTitleBar,
       width: 520,
       height: 720,
+      ...panelWindowBounds(point),
       minWidth: 320,
       minHeight: 240,
       show: false,
@@ -507,11 +521,17 @@ export class SidebarPanelRegistry {
     this.window.contentView.removeChildView(view);
     attachWorkspaceView(child, view);
     this.floating = { window: child, id, view };
+    trackNativePanelDrag(this.window, child, entry.provider.info);
     entry.shown = false;
     const resize = () => {
       if (child.isDestroyed() || this.floating?.window !== child) return;
       const { width, height } = child.getContentBounds();
-      view.setBounds({ x: 0, y: 44, width, height: Math.max(1, height - 44) });
+      view.setBounds({
+        x: 0,
+        y: PANEL_HEADER_HEIGHT,
+        width,
+        height: Math.max(1, height - PANEL_HEADER_HEIGHT),
+      });
       view.setVisible(!this.error && entry.provider.available?.() !== false);
     };
     child.on('resize', resize);
@@ -523,36 +543,36 @@ export class SidebarPanelRegistry {
     const dockURL = 'https://kudium.invalid/dock-sidebar-panel';
     child.webContents.on('will-navigate', (event, url) => {
       event.preventDefault();
-      if (url === dockURL) this.dock();
+      if (url !== dockURL || this.floating?.window !== child || this.window.isDestroyed()) return;
+      if (this.window.isMinimized()) this.window.restore();
+      this.dock();
+      this.window.focus();
     });
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    const title = entry.provider.info.title.replace(
-      /[&<>"']/g,
-      (value) =>
-        ({
-          '&': '&amp;',
-          '<': '&lt;',
-          '>': '&gt;',
-          '"': '&quot;',
-          "'": '&#39;',
-        })[value]!,
-    );
-    const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>:root{color-scheme:light dark}body{margin:0;font:13px system-ui;background:light-dark(#fff,#202020);color:light-dark(#222,#eee)}header{height:44px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 12px;border-bottom:1px solid #8885}span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{color:inherit;text-decoration:none;padding:5px 10px;border:1px solid #8887;border-radius:6px}a:hover{background:#8883}</style><header><span>${title}</span><a href="${dockURL}" aria-label="Dock panel back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="m17 7-10 10M17 17H7V7"/></svg> Dock back</a></header>`;
+    const html = nativePanelHeader(entry.provider.info.title, dockURL);
     resize();
     void child
       .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
       .then(() => {
         if (this.floating?.window === child && !child.isDestroyed())
-          child.show();
+          return child.show();
+        return undefined;
       })
       .catch(() => {
         if (this.floating?.window === child) this.dock();
       });
     this.publish();
   }
-  dock(id?: string, notify = true) {
-    if (this.independent) { this.laneFor(id || this.activeId || '')?.dock(undefined, notify); return; }
+  dock(id?: string, notify = true, windowId?: number) {
+    if (this.independent) {
+      const lane = this.laneFor(id || this.activeId || '');
+      if (!lane && windowId !== undefined) throw new Error('Panel closed during drag');
+      lane?.dock(id, notify, windowId);
+      return;
+    }
     const floating = this.floating;
+    if (windowId !== undefined && (floating?.id !== id || floating?.window.id !== windowId))
+      throw new Error('Panel changed during drag');
     if (!floating) return;
     this.floating = undefined;
     if (!floating.window.isDestroyed())
@@ -617,8 +637,8 @@ export function registerSidebarPanelWindow(window: BrowserWindow) {
         (request.groupId === undefined || typeof request.groupId === 'string')
       )
         host.setTarget(request.groupId);
-      else if (request.action === 'undock' && (request.id === undefined || typeof request.id === 'string')) host.undock(request.id);
-      else if (request.action === 'dock' && (request.id === undefined || typeof request.id === 'string')) host.dock(request.id);
+      else if (request.action === 'undock' && (request.id === undefined || typeof request.id === 'string')) host.undock(request.id, request.point);
+      else if (request.action === 'dock' && (request.id === undefined || typeof request.id === 'string')) host.dock(request.id, true, request.windowId);
       else if (
         request.action === 'layout' &&
         typeof request.id === 'string' &&
@@ -657,7 +677,8 @@ export function suspendSidebarPanels(
   const work = host?.setSuspended(suspended || isWebsiteFullscreen(window), token !== undefined) ?? Promise.resolve();
   if (suspended && token !== undefined) void work.then(() => {
     if (!window.isDestroyed() && overlayTokens.get(window) === token && hosts.get(window) === host)
-      window.webContents.send('browser-native-overlay-ready', {surface:'panel', token});
+      return window.webContents.send('browser-native-overlay-ready', {surface:'panel', token});
+    return undefined;
   });
 }
 

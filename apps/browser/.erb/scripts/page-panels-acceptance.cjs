@@ -465,28 +465,18 @@ module.exports = async ({ main, evaluate, out, runtimeDir, nativeMenu, insecure 
     return result;
   };
   // Drag a panel by its header: the drop point chooses both side and order.
-  const devtools = main.webContents.debugger;
-  const attached = devtools.isAttached();
-  if (!attached) devtools.attach();
-  await devtools.sendCommand('Input.setInterceptDrags', { enabled: true });
   const placed = () => evaluate(main, `[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>({id:c.dataset.sidebarPage,x:c.getBoundingClientRect().x})).sort((a,b)=>a.x-b.x).map(c=>c.id).join()+'|'+[...document.querySelectorAll('.ai-left-panel-slot .sidebar-page-column:not([hidden])')].map(c=>c.dataset.sidebarPage).join()`);
   const dragPanel = async (id, selector, across, down, name) => {
     const start = await evaluate(main, `(()=>{const t=document.querySelector('[data-sidebar-page="${id}"] .assistant-page-drag-grip').getBoundingClientRect();return {x:Math.round(t.x+t.width/2),y:Math.round(t.y+t.height/2)}})()`);
-    const intercepted = new Promise((resolve) => {
-      const listen = (_event, method, params) => { if (method === 'Input.dragIntercepted') { devtools.off('message', listen); resolve(params.data); } };
-      devtools.on('message', listen);
-    });
     main.webContents.sendInputEvent({ type: 'mouseMove', ...start });
     main.webContents.sendInputEvent({ type: 'mouseDown', ...start, button: 'left', clickCount: 1 });
     main.webContents.sendInputEvent({ type: 'mouseMove', x: start.x + 20, y: start.y + 8, button: 'left', modifiers: ['leftButtonDown'] });
-    const data = await Promise.race([intercepted, wait(5000).then(() => { throw new Error(`${name}: drag did not start`); })]);
     await wait(400);
     const target = await evaluate(main, `(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:Math.round(r.x+r.width*${across}),y:Math.round(r.y+r.height*${down})}})()`);
-    for (const type of ['dragEnter', 'dragOver']) await devtools.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
+    main.webContents.sendInputEvent({ type: 'mouseMove', ...target, button: 'left', modifiers: ['leftButtonDown'] });
     await wait(500);
     assert(await evaluate(main, `!!document.querySelector('.panel-drop-preview')`), `${name}: landing preview`);
     await shot(name);
-    await devtools.sendCommand('Input.dispatchDragEvent', { type: 'drop', ...target, data });
     main.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
     await wait(500);
     assert(!(await evaluate(main, `!!document.querySelector('.sidebar-panel-drop-overlay')`)), `${name}: preview removed`);
@@ -500,8 +490,6 @@ module.exports = async ({ main, evaluate, out, runtimeDir, nativeMenu, insecure 
   await appearance('light');
   assert.equal(await dragPanel('activity', '.browser-viewport', 0.96, 0.5, 'drag-right'), 'notes,activity|notes');
   assert.equal(await dragPanel('notes', '[data-sidebar-page="activity"]', 0.2, 0.5, 'drag-back'), 'notes,activity|');
-  await devtools.sendCommand('Input.setInterceptDrags', { enabled: false });
-  if (!attached) devtools.detach();
   const widest = await resizeArea(-900, 'widest panels');
   assert(widest.page >= 230 && widest.page < 270, `Website minimum: ${JSON.stringify(widest)}`);
   await shot('panels-widest');

@@ -1,5 +1,4 @@
 /* Panel placement is optional; unavailable storage must not interrupt work. */
-/* eslint-disable react/require-default-props */
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PanelOverlayProvider } from './PanelDialog';
@@ -8,6 +7,7 @@ import {
   AssistantPanelVisibilityContext,
   AssistantPanelWindowContext,
 } from './AssistantPanelContext';
+import type { PanelDropPoint } from '../../browser/sidebarPanels';
 import { installFocusModality } from '../../utils/focusModality';
 
 const windows = new Map<string, Window>();
@@ -176,7 +176,7 @@ export function SidebarPanelHost({
     cleanup.current?.();
     cleanup.current = undefined;
   };
-  const undock = () => {
+  const undock = (point?: PanelDropPoint) => {
     if (focusSidebarPanel(panel)) return;
     let geometry = {
       width: 520,
@@ -204,10 +204,14 @@ export function SidebarPanelHost({
     } catch {
       /* Use a comfortable default. */
     }
+    // The main process can place a dragged panel on a different display.
+    const position = point
+      ? `kudiumdropx=${point.x},kudiumdropy=${point.y}`
+      : `left=${geometry.left},top=${geometry.top}`;
     const child = window.open(
       'about:blank',
       windowName,
-      `popup,width=${geometry.width},height=${geometry.height},left=${geometry.left},top=${geometry.top}`,
+      `popup,width=${geometry.width},height=${geometry.height},${position}`,
     );
     if (!child) {
       setError('Could not open the panel window. Try again.');
@@ -321,7 +325,6 @@ export function SidebarPanelHost({
             {error && <p role="alert">{error}</p>}
             {/* Placement callbacks track the current native window lifecycle. */}
             <AssistantPanelWindowContext.Provider
-              // eslint-disable-next-line react/jsx-no-constructed-context-values
               value={{
                 title,
                 floating,

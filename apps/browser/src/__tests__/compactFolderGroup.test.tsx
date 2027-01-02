@@ -122,7 +122,7 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
     hoverTabPreviews: true,
     tabTooltip,
     preview,
-    tabsForPreview: () => tabs,
+    tabsForGroup: () => tabs,
     closePreview: preview.close,
     AppManager: { getAll: () => tabs, set },
     selectGroup: select,
@@ -201,24 +201,24 @@ it('keeps an expanded folder group in one compact stack, opens its shared previe
   expect(context.setRevealRequest).toHaveBeenCalledWith(undefined);
   expect(context.chooseSection).toHaveBeenCalledWith({ groupId: item.sessionId });
   expect(expand).not.toHaveBeenCalled();
-  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  view.rerender(vm.runInContext("renderGroup(appList[0], 'tabs')", context));
   expect(view.container.querySelectorAll('.sidebar-group-tab')).toHaveLength(2);
   expect(view.container.querySelectorAll('.tab-activity-ring[data-activity="ai"]')).toHaveLength(1);
   expect(view.container.querySelector('.sidebar-app-row')).toBeNull();
   context.hoverTabPreviews = false;
-  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  view.rerender(vm.runInContext("renderGroup(appList[0], 'tabs')", context));
   const first = view.container.querySelector('[data-sidebar-tab-id="one"]');
   expect(first?.getAttribute('title')).toContain('AI working: Atlas');
   expect(view.container.querySelector('[data-sidebar-tab-id="two"]')?.getAttribute('title')).not.toContain('Atlas');
   context.aiAttention = 'one';
-  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  view.rerender(vm.runInContext("renderGroup(appList[0], 'tabs')", context));
   expect(view.container.querySelector('.tab-activity-ring')).toHaveAttribute('data-activity', 'attention');
   expect(first?.getAttribute('title')).not.toContain('Atlas');
   context.aiAttention = undefined;
   context.activeAI.clear();
-  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  view.rerender(vm.runInContext("renderGroup(appList[0], 'tabs')", context));
   expect(view.container.querySelector('.tab-activity-ring')).toHaveAttribute('data-activity', 'loading');
   context.lockedGroup = () => true;
-  view.rerender(vm.runInContext('renderGroup(appList[0], true)', context));
+  view.rerender(vm.runInContext("renderGroup(appList[0], 'tabs')", context));
   expect(view.container).toBeEmptyDOMElement();
 });

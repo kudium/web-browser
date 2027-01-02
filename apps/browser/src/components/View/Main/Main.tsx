@@ -165,7 +165,8 @@ import {
   rememberedGroupTab,
 } from '../../../browser/groupFocus';
 import { aiGroupId } from '../../../browser/aiGroups';
-import { resolveLinkRoute } from '../../../browser/linkRouting';
+import { useExternalLinks, openLinkTab } from '../../../utils/hooks/useExternalLinks';
+import { OpenInDialog } from '../../UI/OpenInDialog';
 import type { DownloadRecord } from '../../../browser/downloads';
 import type { AIContextReference } from '../../../browser/aiContext';
 import { AI_CONTEXT_MIME } from '../../../browser/aiContext';
@@ -1542,28 +1543,29 @@ export function Main() {
       group.push(item);
       tabs.set(key, group);
     });
+    // Sort the per-group copies once for both expanded rows and previews.
+    for (const group of tabs.values()) {
+      if (group.length > 1 && group.some(tab => tab.tabPinned || tab.sessionHomeURL))
+        group.sort(compareGroupTabs);
+    }
     tabGroups.forEach((item) => {
       if (!item.folderId) return;
       const group = folders.get(item.folderId) || [];
       group.push(item);
       folders.set(item.folderId, group);
     });
-    return { byId, tabs, folders };
+    const tabsForGroup = (item: IApp) =>
+      tabs.get(`${item.spaceId || 'default'}:${groupKey(item)}`) || [];
+    return { byId, tabs, folders, tabsForGroup };
   }, [appList, tabGroups]);
-  const tabsForPreview = (item: IApp) =>
-    previewIndex.tabs.get(`${item.spaceId || 'default'}:${groupKey(item)}`) ||
-    [];
+  const { tabsForGroup } = previewIndex;
   const previewItems = useMemo(() => {
     const target = previewTarget;
     if (!target) return [];
     if (target.kind === 'folder')
       return (previewIndex.folders.get(target.id) || []).filter(item => !scopeActive || resolvedScope.included.has(groupKey(item)));
     const item = previewIndex.byId.get(target.id);
-    return item
-      ? previewIndex.tabs.get(
-          `${item.spaceId || 'default'}:${groupKey(item)}`
-        ) || []
-      : [];
+    return item ? previewIndex.tabsForGroup(item) : [];
   }, [previewTarget, previewIndex, scopeActive, resolvedScope]);
   const previewEntries = useMemo(
     () =>
@@ -1580,13 +1582,7 @@ export function Main() {
               : item.customName || item.name,
           detail:
             preview.target?.kind === 'folder'
-              ? `${
-                  (
-                    previewIndex.tabs.get(
-                      `${item.spaceId || 'default'}:${groupKey(item)}`
-                    ) || []
-                  ).length
-                } tabs`
+              ? `${previewIndex.tabsForGroup(item).length} tabs`
               : item.url,
           group: preview.target?.kind === 'folder' ? item : undefined,
           focusColor: itemFocusColor(item, preview.target?.kind === 'folder' ? 'group' : 'tab'),
@@ -1613,8 +1609,12 @@ export function Main() {
     [active.id, tabDisplayMode, folderHoverPreviews, closePreview]
   );
   const activeGroupTabs = useMemo(
-    () => (selected ? groupTabs(appList, selected) : []),
-    [appList, selected]
+    () => (selected ? tabsForGroup(selected) : []),
+    [tabsForGroup, selected]
+  );
+  const selectedTabIndex = useMemo(
+    () => activeGroupTabs.findIndex(tab => tab.id === selected?.id),
+    [activeGroupTabs, selected?.id]
   );
   useEffect(() => {
     const scrollTabs = (event: WheelEvent) => {
@@ -1666,7 +1666,7 @@ export function Main() {
       }
     });
     return () => observers.forEach((observer) => observer.disconnect());
-  }, [selected?.id, split, activeGroupTabs.length, tabOverflowMode]);
+  }, [selected?.id, selectedTabIndex, split, activeGroupTabs.length, tabOverflowMode]);
   const select = useCallback(
     (item: IApp, side?: PaneKey, fromFavorites = false) => {
       if (lockedGroup(item)) {
@@ -2258,7 +2258,10 @@ export function Main() {
   const nativeOverlayOpen = nativeOverlay.open;
   const panelOverlay = useNativeOverlayPresentation('.sidebar-feature-content', 'panel', browser.onNativeOverlayReady);
   const panelOverlayOpen = panelOverlay.open;
+  const { enqueue: enqueueExternalLink, dialog: openIn, setRules: setLinkRules } =
+    useExternalLinks(appList, spaces, groupAccess, select, setMoveMessage);
   const overlayOpen =
+    !!openIn ||
     !!tabSwitcher.shown ||
     !!editingGroup ||
     !!pageCapture ||
@@ -2301,6 +2304,7 @@ export function Main() {
   }, [selectedId, state?.siteSettings?.origin]);
   useEffect(() => {
     const save = (preferences: {
+      linkRoutingRules?: BrowserPreferences['linkRoutingRules'];
       workspaceAppearance?: WorkspaceAppearance;
       setupCompleted: boolean;
       searchEngine: string;
@@ -2331,6 +2335,7 @@ export function Main() {
       addressBarExtensionsExpanded?: boolean;
       extensionToolbarOrder?: string[] | null;
     }) => {
+      setLinkRules(preferences.linkRoutingRules || []);
       onboardingCompleted.current = preferences.setupCompleted;
       setShowExtensionIcons(preferences.showExtensionIcons !== false);
       setBrowserAppearance(safeWorkspaceAppearance(preferences.workspaceAppearance));
@@ -2401,13 +2406,13 @@ export function Main() {
           setAddressBarExtensionsExpanded(false);
         return null;
       })
-      .catch(() => {});
+      .catch(() => { if (live) setLinkRules(null); });
     const unsubscribe = browser.onPreferences(save);
     return () => {
       live = false;
       unsubscribe();
     };
-  }, []);
+  }, [setLinkRules]);
   useEffect(() => browser.onSnapshots(setSnapshots), []);
   useEffect(
     () => window.electron.browser.onWindowMirrors?.(setWindowMirrors),
@@ -2932,57 +2937,20 @@ export function Main() {
           try {
             const url = new URL(request.url);
             if (!['http:', 'https:'].includes(url.protocol) && !(request.action === 'open-external' && isLocalFileURL(url.href))) return;
-            const routing = request.action === 'open-sidebar' ? [] : await browser
-              .preferences('get')
-              .then((p) => p.linkRoutingRules || [])
-              .catch(() => []);
-            // Another queued link may have added and selected a tab while
-            // routing preferences loaded. Read tabs and selection together.
+            if (request.action === 'open-external' && !isLocalFileURL(url.href)) {
+              enqueueExternalLink(url);
+              return;
+            }
             const apps = AppManager.getAll();
-            const route = resolveLinkRoute(
-              url.href,
-              routing,
-              SpaceManager.getAll(),
-              apps
-            );
             const activeSpace = SpaceManager.getAll().find(
               (space) => space.id === SpaceManager.activeId()
             );
             const activeId = request.action === 'open-sidebar'
               ? (request.groupId ? apps.find(app=>groupKey(app) === request.groupId && !app.archived)?.id : externalSource.current?.id || activeSpace?.selectedAppId)
               : activeSpace?.selectedAppId || externalSource.current?.id;
-            const source = route
-              ? route.source
-              : apps.find(
-                  (item) =>
-                    item.id === activeId &&
-                    !item.archived &&
-                    !closedGroups.has(aiGroupId(item))
-                );
+            const source = apps.find(item => item.id === activeId && !item.archived && !closedGroups.has(aiGroupId(item)));
             if (request.groupId && !source) return;
-            const destination = commandDestination(
-              route
-                ? apps.filter(
-                    (app) => (app.spaceId || 'default') === route.spaceId
-                  )
-                : apps,
-              source,
-              url.href,
-              !source,
-              route?.spaceId || SpaceManager.activeId()
-            );
-            const item = destination.existing || destination.app;
-            if (!item) return;
-            if (destination.app) {
-              if (source)
-                Object.assign(item, {
-                  favorite: source.favorite,
-                  pinned: source.pinned,
-                  sessionSlug: source.sessionSlug,
-                });
-              AppManager.add(item);
-            }
-            // Update synchronously so several queued links share one group.
+            const item = openLinkTab(apps, source, url, SpaceManager.activeId());
             externalSource.current = item;
             select(item);
           } catch {
@@ -3050,7 +3018,7 @@ export function Main() {
         if (item && request.action === 'nested-tab-closed' && request.sourceId)
           closePageTab(item, 'approved', request.sourceId);
       }),
-    [select, selectGroup, closedGroups, closeGroup, closePageTab]
+    [select, selectGroup, closedGroups, closeGroup, closePageTab, enqueueExternalLink]
   );
   const closeGroupConfirming = useRef(new Set<string>());
   const closeGroupButton = async (item: IApp) => {
@@ -3413,7 +3381,7 @@ export function Main() {
       return;
     }
     event.dataTransfer.setData('application/x-kudiumbrowser-tab', item.id);
-    favoriteDrag.current = event.currentTarget.closest('.favorites-grid')
+    favoriteDrag.current = event.currentTarget.closest('.favorite-row')
       ? event.currentTarget.closest<HTMLElement>('[data-favorite-key]')?.dataset.favoriteKey : undefined;
     if (favoriteDrag.current)
       event.dataTransfer.setData('application/x-kudium-favorite', favoriteDrag.current);
@@ -3674,8 +3642,13 @@ export function Main() {
       ? event.clientY >= bounds.top + bounds.height / 2
       : event.clientX >= bounds.left + bounds.width / 2 };
   };
+  // Let expanded folders handle tab moves before the Favorites capture handlers.
+  const isFolderTabDrop = (event: DragEvent) =>
+    !favoriteDrag.current && dragged?.axis === 'horizontal' &&
+    (event.target as Element).closest('.sidebar-group-content');
   const favoriteDropHandlers = {
     onDragOver: (event: DragEvent) => {
+      if (isFolderTabDrop(event)) return;
       if (!favoriteDrag.current || !event.dataTransfer.types.includes('application/x-kudium-favorite')) {
         sectionDropProps('favorites').onDragOver(event); return;
       }
@@ -3689,6 +3662,7 @@ export function Main() {
         ? `favorite-${target.after ? 'after' : 'before'}:${target.key}` : 'section-favorites');
     },
     onDrop: (event: DragEvent) => {
+      if (isFolderTabDrop(event)) return;
       if (!favoriteDrag.current) { sectionDropProps('favorites').onDrop(event); return; }
       event.preventDefault(); event.stopPropagation();
       const source = favoriteDrag.current;
@@ -3764,6 +3738,9 @@ export function Main() {
           destination = target.folderId
             ? moveGroupToFolder(apps, source, active.id, target.folderId)
             : moveGroupToSection(apps, source.id, sectionOf(target), active.id);
+        } else if (source.tabPinned && !target.tabPinned) {
+          finishDrag();
+          return;
         } else if (parentId !== undefined) {
           destination = dropTabParent(apps, source, parentId);
         }
@@ -4181,7 +4158,7 @@ export function Main() {
   const favoriteMarks = favoriteMarkers(
     favoriteItems.map(({ tab, kind }) => {
       const locked = lockedGroup(tab);
-      const icons = kind === 'group' && !locked ? groupIconTabs(tab, tabsForPreview(tab), 2) : [tab];
+      const icons = kind === 'group' && !locked ? groupIconTabs(tab, tabsForGroup(tab), 2) : [tab];
       return {
         key: favoriteKey(tab, kind),
         name: kind === 'group' ? tab.sessionName || tab.name : tab.customName || tab.name,
@@ -4196,7 +4173,7 @@ export function Main() {
   const shownBeside = new Set(splitIds(split).filter((id) => id !== focusedTab?.id));
   const quickTabs = appList.filter(
     (tab) => isQuickTab(tab) && !tab.archived && (tab.spaceId || 'default') === active.id
-  );
+  ).sort(compareGroupTabs);
   // A quick tab's close timer counts from when it was last on screen.
   useEffect(() => {
     const id = selected?.id;
@@ -4419,18 +4396,21 @@ export function Main() {
       }
     }
   };
-  const renderGroup = (item: IApp, tabsOnly = false) => {
+  const renderGroup = (item: IApp, presentation: 'row' | 'tile' | 'tabs' = 'row') => {
+    const tabsOnly = presentation === 'tabs';
+    const tile = presentation === 'tile';
     const navigationRow = groupView && !item.favorite && !tabsOnly;
     const slot = !item.favorite && !tabsOnly ? groupKeys.byGroup.get(groupKey(item)) : undefined;
     const displayName = sidebarLabel(
       item.sessionName || (item.sessionId ? item.name : 'Saved group')
     );
-    const folderView = !navigationRow && item.groupDisplay === 'folder' && !item.favorite;
-    const expanded = tabsOnly || (!navigationRow && !compact && groupExpansion.isExpanded(item));
+    const folderView = !navigationRow && !tile && item.groupDisplay === 'folder';
+    const expanded = tabsOnly || (!navigationRow && !compact && !tile && groupExpansion.isExpanded(item));
     const renaming =
       renameTarget?.id === item.id && renameTarget.axis === 'vertical';
     const Row = renaming ? 'div' : 'button';
     const locked = lockedGroup(item);
+    const showTabList = folderView && !compact && !locked && (!item.favorite || expanded);
     const activeTab = navigationRow ? selectedGroup : item.favorite ? focusedTab : selected;
     const isActive = (!navigationRow || section === 'group') && !!activeTab && groupKey(activeTab) === groupKey(item);
     const protectedGroup = groupAccess.protected.includes(groupKey(item));
@@ -4438,7 +4418,7 @@ export function Main() {
     const tooltip = `${item.sessionName || item.name}${
       slug ? `\nAI alias: @${slug}` : ''
     }${locked ? '\nLocked group' : ''}`;
-    const groupPreviewTabs = tabsForPreview(item);
+    const groupPreviewTabs = tabsForGroup(item);
     const singlePreviewTab = groupPreviewTabs.length === 1 ? groupPreviewTabs[0] : undefined;
     const hasPreview = !navigationRow &&
       (tabDisplayMode !== 'horizontal-only' || (compact && folderView)) &&
@@ -4485,7 +4465,7 @@ export function Main() {
                             const row = event.currentTarget;
                             const bounds = row.getBoundingClientRect();
                             const position = (event.clientY - bounds.top) / bounds.height;
-                            const nest = nestedLinkTabs && !parentId && position > .25 && position < .75;
+                            const nest = nestedLinkTabs && !source.tabPinned && !parentId && position > .25 && position < .75;
                             const block = branch.children.length
                               ? row.closest<HTMLElement>('.folder-tab-branch') ?? row
                               : row;
@@ -4601,7 +4581,7 @@ export function Main() {
         {...(!expanded ? { inert: true } : {})}
         aria-label={`Tabs in ${item.sessionName || item.name}`}
       >
-        <div className="sidebar-group-content-inner">
+        <div className={item.favorite ? 'sidebar-group-content-inner sidebar-apps' : 'sidebar-group-content-inner'}>
           <div className="sidebar-group-tabs"
             onDragOver={event => { if (dragged?.axis === 'horizontal') { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; } }}
             onDrop={event => dropTab(event, item, 'horizontal', null)}
@@ -4690,7 +4670,7 @@ export function Main() {
           data-favorite-placement={item.favorite ? favoritePlacement(favoriteKey(item, 'group')) : undefined}
           data-folder-view={folderView || undefined}
           data-expanded={
-            (folderView && expanded && !locked && !item.favorite) || undefined
+            (folderView && expanded && !locked) || undefined
           }
         >
           <ContextMenu.Trigger>
@@ -4723,8 +4703,9 @@ export function Main() {
                   ? [tooltip, aiHoverLabel(singlePreviewTab)].filter(Boolean).join('\n') : tooltip}
                 aria-haspopup={hasPreview ? 'dialog' : undefined}
                 aria-expanded={ariaExpanded}
-                aria-controls={folderView && !compact ? `group-tabs-${item.id}` : undefined}
+                aria-controls={showTabList ? `group-tabs-${item.id}` : undefined}
                 onKeyDown={(event) => {
+                  if (item.favorite && event.altKey) return;
                   if (folderView && !compact && !locked && !renaming && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
                     event.preventDefault();
                     closePreview();
@@ -4798,7 +4779,7 @@ export function Main() {
                   tabs={groupPreviewTabs}
                   activityFor={locked ? undefined : tabActivity}
                   sidebarStack={!item.favorite}
-                  compact={compact || !!item.favorite}
+                  compact={compact || tile}
                   expanded={expanded}
                 />
                 {slot && !locked && <ShortcutHint action={groupSlotAction(slot)} />}
@@ -4826,7 +4807,7 @@ export function Main() {
                       save={(name) => saveName(item, 'vertical', name)}
                       cancel={() => setRenameTarget(undefined)}
                     />
-                  ) : folderView && !item.favorite && !compact ? (
+                  ) : folderView && !compact ? (
                     <SidebarFolderLabel
                       title={displayName}
                       expanded={expanded && !locked}
@@ -4877,13 +4858,13 @@ export function Main() {
               )}
             </div>
           </ContextMenu.Trigger>
-          {folderView && !compact && !locked && !item.favorite && tabList()}
+          {showTabList && tabList()}
         </div>
       </ContextMenu.Root>
     );
   };
   const renderApp = (item: IApp) => renderGroup(item);
-  const renderFavorites = (items = favoriteItems) => (
+  const renderFavorites = (items = favoriteItems, list = true) => (
     <nav
       className="favorites-grid"
       data-focus-hidden={scopeActive || undefined}
@@ -4899,6 +4880,7 @@ export function Main() {
       }}
       onKeyDown={(event) => {
         if (!event.altKey || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        if ((event.target as Element).closest('.sidebar-group-content')) return;
         const row = (event.target as Element).closest<HTMLElement>('[data-favorite-key]');
         const items = orderedFavoriteItems(AppManager.getAll());
         const index = items.findIndex(item => item.key === row?.dataset.favoriteKey);
@@ -4909,7 +4891,7 @@ export function Main() {
         if (target) AppManager.set(reorderFavorites(AppManager.getAll(), items[index].key, target.key, after));
       }}
     >
-      {!scopeActive && items.map(({ tab, kind }) => kind === 'group' ? renderApp(tab) : (
+      {!scopeActive && items.map(({ tab, kind }) => kind === 'group' ? renderGroup(tab, list ? 'row' : 'tile') : (
         <FavoriteTab key={`tab:${tab.id}`} tab={tab} activity={tabActivity(tab)} aiLabel={aiHoverLabel(tab)}
           selected={focusedTab?.id === tab.id} locked={lockedGroup(tab)}
           shown={shownBeside.has(tab.id)}
@@ -5399,7 +5381,7 @@ export function Main() {
     fromDeveloper = false,
     renameAxis: 'horizontal' | 'folder' = 'horizontal'
   ) => {
-    const parents = folderTabBranches(appList.filter(tab => !tab.archived && !lockedGroup(tab) && groupKey(tab) === groupKey(item) && (tab.spaceId || 'default') === (item.spaceId || 'default')))
+    const parents = !nestedLinkTabs || item.tabPinned ? [] : folderTabBranches(tabsForGroup(item).filter(tab => !lockedGroup(tab)))
       .filter(branch => branch.tab.id !== item.id);
     const moveParent = (parentId: string | null) => {
       try { AppManager.set(setTabParent(AppManager.getAll(), item.id, parentId)); }
@@ -5619,7 +5601,7 @@ export function Main() {
   })();
   const renderTabStrip = (paneSelected: IApp, side?: PaneKey) => {
     if (lockedGroup(paneSelected)) return null;
-    const paneTabs = groupTabs(appList, paneSelected);
+    const paneTabs = tabsForGroup(paneSelected);
     const shownTabs = new Set(split ? splitIds(split) : [paneSelected.id]);
     const stripFocused = split?.focused === side;
     const strips = new Set(splitIds(split).map((id) => appList.find((tab) => tab.id === id)).map((tab) => tab && groupKey(tab))).size;
@@ -6368,7 +6350,7 @@ export function Main() {
                         }}>
                         {items => items.length ? renderFavorites(items) : <div className="group-view-empty">No favorites yet</div>}
                       </GroupTabFilter>
-                    ) : selectedGroup && renderGroup(selectedGroup, true)}
+                    ) : selectedGroup && renderGroup(selectedGroup, 'tabs')}
                   </div>
                 )}
                 onAutoSwitch={shown => {
@@ -6378,7 +6360,7 @@ export function Main() {
                 onDrop: event => { if (dragged) favoriteDropHandlers.onDrop(event); },
               }} onListMode={() => {
                 setSidebarWidth(width => Math.max(width, Math.min(440, window.innerWidth - 360)));
-              }} favorites={groupLayout ? null : renderFavorites()}>
+              }} favorites={groupLayout ? null : list => renderFavorites(favoriteItems, list)}>
               {!titleLine && !groupLayout && <>{spaceHeading}{spaceSearchModes}</>}
               <div className="sidebar-tab-list-region" data-search-suggestions-open={spaceSearchSuggestionsOpen || undefined}>
               <nav
@@ -7306,7 +7288,7 @@ export function Main() {
               let content = null;
               if (item && locked) content = <GroupAccessGate item={item}><span aria-hidden="true" /></GroupAccessGate>;
               else if (!item || showsBrowserStartPage(item, paneState)) content = (
-                <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? (side ? groupTabs(appList, item) : activeGroupTabs) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} />
+                <BrowserWelcome passive accentColor={startPageAccent} groupSites={item ? (side ? tabsForGroup(item) : activeGroupTabs) : undefined} onSelectSite={selectStartSite} onNavigate={url => navigateStartPage(url, item)} privateMode={windowWorkspace.state()?.private} />
               );
               else content = <PageStatus state={paneState} url={item.url} retry={() => paneCommand({ action: 'reload' })} back={() => paneCommand({ action: 'back' })} allowInsecure={() => paneCommand({ action: 'allow-insecure-page' })} />;
               return (
@@ -7605,6 +7587,8 @@ export function Main() {
           onClose={() => setPageCapture(undefined)}
         />
       )}
+      {openIn && <OpenInDialog {...openIn} current={selected} active={active} access={groupAccess}
+        getRecentTabs={tabSwitcher.getRecentTabs} />}
       <CommandPalette
         open={paletteOpen}
         onOpenChange={(open) => {
@@ -7613,7 +7597,7 @@ export function Main() {
         }}
         initialGroup={paletteGroup}
         initialQuery={paletteQuery}
-        apps={appList.filter((item) => !lockedGroup(item))}
+        apps={appList}
         select={select}
         groupSource={
           selected && !lockedGroup(selected)
@@ -7998,7 +7982,7 @@ export function Main() {
             const item = previewIndex.byId.get(id);
             if (!item) return;
             if (preview.target?.kind === 'folder') {
-              if (item.groupDisplay === 'folder' || (!showHorizontalTabs && tabsForPreview(item).length > 1)) {
+              if (item.groupDisplay === 'folder' || (!showHorizontalTabs && tabsForGroup(item).length > 1)) {
                 const folder = preview.target;
                 const browse = () => {
                   if (lockedGroup(item) || !folder.anchor.isConnected || SpaceManager.activeId() !== active.id) return;

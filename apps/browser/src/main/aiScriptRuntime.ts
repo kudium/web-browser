@@ -171,7 +171,7 @@ export interface ScriptRunResult {
   error?: string;
   logs: string[];
   receipts: AIStepReceipt[];
-  screenshots: { tabId: string; mimeType: string; data: string }[];
+  screenshots: AIScriptAPI['images'];
   durationMs: number;
   budgetMs: number;
 }

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useAssistantPanelDocument } from '../../components/UI/AssistantPanelContext';
 import { browser } from '../../browser/client';
 import type { NativeMenuItem } from '../../browser/nativeUi';
 
@@ -18,14 +19,19 @@ export function useHeaderOverflow(
   const extraMenu = useRef(menu);
   extraMenu.current = menu;
   const alwaysVisible = !!menu;
+  const panelDocument = useAssistantPanelDocument();
   useLayoutEffect(() => {
     const root = header.current,
       trigger = more.current;
     if (!root || !trigger) return undefined;
-    const owner = root.ownerDocument.defaultView || window;
+    const owner = panelDocument.defaultView || window;
+    const actions = root.querySelector<HTMLElement>(
+      '.assistant-page-header-actions',
+    );
     let frame = 0;
     const fits = () => {
       if (root.scrollWidth > root.clientWidth + 1) return false;
+      if (actions && actions.scrollWidth > actions.clientWidth + 1) return false;
       const bounds = root.getBoundingClientRect();
       const controls = [
         ...root.querySelectorAll<HTMLElement>(
@@ -87,9 +93,9 @@ export function useHeaderOverflow(
     const schedule = () => {
       if (!frame) frame = owner.requestAnimationFrame(fit);
     };
-    const resize = new ResizeObserver(schedule);
+    const resize = new owner.ResizeObserver(schedule);
     resize.observe(root);
-    const mutations = new MutationObserver(schedule);
+    const mutations = new owner.MutationObserver(schedule);
     mutations.observe(root, {
       childList: true,
       subtree: true,
@@ -108,7 +114,7 @@ export function useHeaderOverflow(
       }
       overflow.current = [];
     };
-  }, [header, more, alwaysVisible]);
+  }, [header, more, alwaysVisible, panelDocument]);
 
   return async () => {
     const root = header.current;

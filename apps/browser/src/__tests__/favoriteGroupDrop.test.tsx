@@ -27,7 +27,7 @@ const favoriteHandlers: ts.VariableDeclaration[] = [];
 let target: ts.JsxElement;
 let heading: ts.JsxElement;
 const visit = (node: ts.Node) => {
-  if (ts.isVariableDeclaration(node) && ['favoritePlacement', 'favoriteDestination', 'favoriteDropHandlers'].includes(node.name.getText(tree))) favoriteHandlers.push(node);
+  if (ts.isVariableDeclaration(node) && ['favoritePlacement', 'favoriteDestination', 'isFolderTabDrop', 'favoriteDropHandlers'].includes(node.name.getText(tree))) favoriteHandlers.push(node);
   if (
     ts.isVariableDeclaration(node) &&
     node.name.getText(tree) === 'sectionDropProps'
@@ -108,7 +108,13 @@ function fixture(favorites: IApp[] = []) {
     favoriteKey,
     dragged: undefined,
     dropTarget: undefined,
-    renderApp: (item: IApp) => <button key={item.id} onDrop={childDrop}>{item.name}</button>,
+    list: true,
+    renderGroup: (item: IApp) => (
+      <div key={item.id}>
+        <button onDrop={childDrop}>{item.name}</button>
+        <div className="sidebar-group-content" onDrop={childDrop}>Nested tab</div>
+      </div>
+    ),
     active: { id: 'default' },
     AppManager: { getAll: () => tabs, set },
     moveGroupToSection,
@@ -227,6 +233,14 @@ it('captures drops over favorite group tiles before their move-into-group handle
   fireEvent.drop(screen.getByRole('button', { name: 'Personal' }), { dataTransfer });
   expect(set.mock.calls[0][0]).toEqual([{ ...tabs[0], tabFavorite: true }, tabs[1], tabs[2]]);
   expect(childDrop).not.toHaveBeenCalled();
+});
+
+it('leaves drops inside a favorite folder to the tab list', () => {
+  const { start, dataTransfer, set, childDrop } = fixture([tabs[2]]);
+  start('horizontal');
+  fireEvent.drop(screen.getByText('Nested tab'), { dataTransfer });
+  expect(childDrop).toHaveBeenCalledTimes(1);
+  expect(set).not.toHaveBeenCalled();
 });
 
 it('drops one tab on the empty favorite target without favoriting its folder', () => {

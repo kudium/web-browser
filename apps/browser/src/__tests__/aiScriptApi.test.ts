@@ -36,7 +36,7 @@ function api(scopeTab = 't1') {
       case 'find_element':
         return { elementId: 4, snapshotId: `find-${calls.length}` };
       case 'screenshot':
-        return { data: 'abc', mimeType: 'image/jpeg' };
+        return { data: 'abc', mimeType: 'image/jpeg', documentId: 'doc1', generation: 7 };
       case 'list_tabs':
         return [{ id: 't1' }];
       case 'new_tab':
@@ -87,10 +87,14 @@ it('keeps screenshot bytes out of the script and returns them with the result', 
   const { instance } = api();
   await expect(instance.invoke('screenshot', { scale: 1 })).resolves.toEqual({
     captured: true,
+    documentId: 'doc1',
+    generation: 7,
     index: 0,
     mimeType: 'image/jpeg',
   });
-  expect(instance.images).toEqual([{ tabId: 't1', mimeType: 'image/jpeg', data: 'abc' }]);
+  expect(instance.images).toEqual([{ tabId: 't1', mimeType: 'image/jpeg', data: 'abc', documentId: 'doc1', generation: 7 }]);
+  expect(instance.receipts[0]).toMatchObject({ documentId: 'doc1', generation: 7 });
+  expect(instance.receipts[0]).not.toHaveProperty('data');
 });
 
 it('maps session, navigation, waits, extraction and tabs onto tools with receipts', async () => {

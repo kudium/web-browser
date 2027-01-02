@@ -23,6 +23,27 @@ export function cachedWebsiteIcon(tabs: IApp[], url: string, profile: string): s
   return '';
 }
 
+/** Reuse one lazy index for repeated suggestions from the same visible tab list. */
+export function prepareWebsiteIcons(tabs: IApp[]) {
+  let byOrigin: Map<string, IApp[]> | undefined;
+  return (url: string, profile: string) => {
+    const origin = siteIconOrigin(url);
+    if (!origin) return '';
+    if (!byOrigin) {
+      byOrigin = new Map();
+      for (const tab of tabs) {
+        if (!tab.icon || !/^data:image\/png;base64,/i.test(tab.icon)) continue;
+        const key = siteIconOrigin(tab.url);
+        if (!key) continue;
+        const matches = byOrigin.get(key);
+        if (matches) matches.push(tab);
+        else byOrigin.set(key, [tab]);
+      }
+    }
+    return cachedWebsiteIcon(byOrigin.get(origin) || [], url, profile);
+  };
+}
+
 const semanticIcons: Record<string, string> = {
   mail: '✉️', email: '✉️', calendar: '📅', music: '🎵', video: '🎬', photos: '📷',
   maps: '🗺️', books: '📚', docs: '📄', news: '📰', weather: '☀️', games: '🎮',

@@ -41,13 +41,14 @@ export const AI_LOAD_FAILED_HINT =
   'The page failed to load and the person sees an error page. Reload once; if it fails again, tell the person what failed instead of guessing.';
 
 export const AI_NO_CHANGE_HINT =
-  'No change detected. A human check, dialog or invalid field may be blocking. Check verification and frames, or take a screenshot, before acting again. Do not repeat the same action.';
+  'No change detected in sampled controls yet. Delayed changes are possible. Wait for an expected result or read again before concluding an action succeeded or failed. Do not repeat the same action.';
 
 /** The first pending human check on this page, plus how many there are. */
-export function detectAIChallenges(): (AIChallenge & { count: number }) | undefined {
+export function detectAIChallenges(allowed?: (node: Element) => boolean): (AIChallenge & { count: number }) | undefined {
   const action =
     'A human check is waiting. Do not click or solve it. If it does not clear by itself within a few seconds, call hand_off and show the returned tab link so the user can complete it.';
   const box = (element: Element) => {
+    if (allowed && !allowed(element)) return undefined;
     const rect = element.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2 || !element.getClientRects().length) return undefined;
     const style = getComputedStyle(element);
@@ -124,10 +125,11 @@ export function detectAIChallenges(): (AIChallenge & { count: number }) | undefi
  * Visible frames from other websites, whose content the page reader cannot
  * see. Listed by origin and position so the AI knows something is there.
  */
-export function listAIEmbeddedFrames() {
+export function listAIEmbeddedFrames(allowed?: (node: Element) => boolean) {
   const frames: { origin: string; bounds: { x: number; y: number; width: number; height: number } }[] = [];
   for (const frame of Array.from(document.querySelectorAll('iframe'))) {
     if (frames.length >= 10) break;
+    if (allowed && !allowed(frame)) continue;
     let origin: string;
     try {
       origin = new URL(frame.src, window.location.href).origin;

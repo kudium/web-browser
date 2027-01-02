@@ -169,3 +169,30 @@ it.each([false, true])('stops a batch at human verification (nested observation 
   expect(result).toMatchObject({ ok: false, value: output, completed: 1 });
   expect(result.error).toMatch(/human verification/);
 });
+
+it('keeps dispatch evidence separate from submission and stops on an unsuccessful result', async () => {
+  const dispatch = jest.fn()
+    .mockResolvedValueOnce({
+      documentId: 'doc', generation: 4, targetSnapshotId: 'snap',
+      effect: 'unverified', submissionVerified: false, text: 'private page text',
+    })
+    .mockResolvedValueOnce({ ok: false, documentId: 'doc', generation: 5 });
+  const result = await runAIAct(
+    [
+      { tool: 'click', args: { tabId: 't1' } },
+      { tool: 'fill_form', args: { tabId: 't1' } },
+      { tool: 'click', args: { tabId: 't1' } },
+    ],
+    dispatch,
+    new AbortController().signal
+  );
+  expect(result.ok).toBe(false);
+  expect(result.completed).toBe(1);
+  expect(result.receipts[0]).toMatchObject({
+    ok: true, documentId: 'doc', generation: 4, targetSnapshotId: 'snap',
+    effect: 'unverified', submissionVerified: false,
+  });
+  expect(result.receipts[0]).not.toHaveProperty('text');
+  expect(result.receipts[1]).toMatchObject({ ok: false, generation: 5 });
+  expect(dispatch).toHaveBeenCalledTimes(2);
+});

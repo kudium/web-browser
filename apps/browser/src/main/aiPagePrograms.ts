@@ -1,21 +1,168 @@
 /* Fixed page programs for read_page, element lookup and page actions. */
 /* Each program is serialized with .toString() and runs inside the page: keep bodies self-contained. */
 import type { AIAccessMode } from '../browser/aiPermissions';
-import { detectAIChallenges, listAIEmbeddedFrames } from '../browser/aiChallenges';
+import {
+  detectAIChallenges,
+  listAIEmbeddedFrames,
+} from '../browser/aiChallenges';
 
-// Fixed page programs: model output is data, never executable JavaScript.
-/**
- * read_page's in-page program: the page reader plus any human check waiting
- * (reported, never solved) and visible frames from other websites.
- */
+// This factory is also serialized for selector and challenge probes.
+export function aiDialogSurface() {
+  // innerText includes text behind overlays and in opacity-zero dialogs.
+  // Only sample dialog surfaces, never every node of a long document.
+  const dialogSelector =
+    'dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+  const visibility = (node: Element) => {
+    if (
+      node.closest('[hidden],[inert],[aria-hidden="true"]') ||
+      !node.getClientRects().length ||
+      getComputedStyle(node).visibility !== 'visible' ||
+      node.checkVisibility?.({
+        opacityProperty: true,
+        visibilityProperty: true,
+      }) === false
+    )
+      return 'hidden';
+    if (!document.elementFromPoint) return 'visible';
+    const rect = node.getBoundingClientRect();
+    const x = Math.max(0, rect.left),
+      y = Math.max(0, rect.top);
+    const width = Math.min(innerWidth, rect.right) - x;
+    const height = Math.min(innerHeight, rect.bottom) - y;
+    if (width <= 0 || height <= 0) return 'offscreen';
+    for (const [u, v] of [
+      [0.5, 0.5],
+      [0.15, 0.15],
+      [0.85, 0.15],
+      [0.15, 0.85],
+      [0.85, 0.85],
+    ]) {
+      let hit = document.elementFromPoint(x + width * u, y + height * v);
+      while (hit) {
+        if (node.contains(hit)) return 'visible';
+        const inner = hit.shadowRoot?.elementFromPoint(
+          x + width * u,
+          y + height * v,
+        );
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+    }
+    return 'covered';
+  };
+  const dialogs = new Map<Element, string>();
+  const excludedAncestors = new Set<Node>();
+  const inspectDialogs = (root: Document | ShadowRoot) => {
+    const found = root.querySelectorAll(dialogSelector);
+    for (let i = found.length - 1; i >= 0; i--) {
+      // Never leak the text of older layers outside the bounded hit-test budget.
+      const state = dialogs.size < 64 ? visibility(found[i]) : 'unexamined';
+      dialogs.set(found[i], state);
+      if (state === 'visible') continue;
+      let parent: Node | null = found[i].parentNode;
+      while (parent && !excludedAncestors.has(parent)) {
+        excludedAncestors.add(parent);
+        parent = parent instanceof ShadowRoot ? parent.host : parent.parentNode;
+      }
+    }
+  };
+  const dialogAllows = (node: Element, fresh = false) => {
+    let current: Element | null = node;
+    while (current) {
+      const dialog: Element | null = current.closest(dialogSelector);
+      if (
+        dialog &&
+        (fresh ? visibility(dialog) : dialogs.get(dialog)) !== 'visible'
+      )
+        return false;
+      if (dialog?.parentElement) {
+        current = dialog.parentElement;
+        continue;
+      }
+      const root = current.getRootNode();
+      current = root instanceof ShadowRoot ? root.host : null;
+    }
+    return true;
+  };
+  // Keep normal innerText semantics outside excluded subtrees. Never modify
+  // the website to measure it, even briefly.
+  const visibleText = (maxText: number) => {
+    if (maxText === 0 || !document.body) return '';
+    if (!excludedAncestors.size) return document.body.innerText || '';
+    const parts: string[] = [];
+    let length = 0;
+    const stack: Node[] = [document.body];
+    while (stack.length && length <= maxText) {
+      const node = stack.pop()!;
+      if (node instanceof Element) {
+        if (dialogs.has(node) && dialogs.get(node) !== 'visible') continue;
+        if (!excludedAncestors.has(node)) {
+          if (
+            !node.getClientRects().length ||
+            getComputedStyle(node).visibility !== 'visible'
+          )
+            continue;
+          const text = node instanceof HTMLElement ? node.innerText || '' : '';
+          if (text) {
+            parts.push(text);
+            length += text.length + 1;
+          }
+          continue;
+        }
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (
+          !node.parentElement ||
+          getComputedStyle(node.parentElement).visibility !== 'visible'
+        )
+          continue;
+        const text = node.textContent?.trim();
+        if (text) {
+          parts.push(text);
+          length += text.length + 1;
+        }
+      } else {
+        const root = (node instanceof Element && node.shadowRoot) || node;
+        for (let i = root.childNodes.length - 1; i >= 0; i--)
+          stack.push(root.childNodes[i]);
+      }
+    }
+    return parts.join('\n');
+  };
+  return {
+    dialogSelector,
+    dialogs,
+    inspectDialogs,
+    dialogAllows,
+    visibleText,
+    excludedAncestors,
+  };
+}
+
+// Pass the factory explicitly into serialized programs. They cannot import host code.
+export const readAIPageSource = () =>
+  `(maxText,label,role,node,hidden,expectedText) => (${readAIPage.toString()})(maxText,label,role,node,hidden,(${aiDialogSurface.toString()})(),expectedText)`;
+
+export const resolveAISelectorSource = () =>
+  `(selector,hidden) => (${resolveAISelector.toString()})(selector,hidden,(${aiDialogSurface.toString()})().dialogAllows)`;
+
 export const readAIPageProgram = (args: string) =>
-  `(() => { const page = (${readAIPage.toString()})(${args}); const verification = (${detectAIChallenges.toString()})(); const frames = (${listAIEmbeddedFrames.toString()})(); return {...page, ...(verification ? {verification} : {}), ...(frames.length ? {frames} : {})}; })()`;
+  `(() => {
+    const page = (${readAIPageSource()})(${args});
+    const allowed = window.kudiumbrowserAISnapshot.dialogAllows;
+    const verification = (${detectAIChallenges.toString()})(allowed);
+    const frames = (${listAIEmbeddedFrames.toString()})(allowed);
+    return {...page, ...(verification ? {verification} : {}), ...(frames.length ? {frames} : {})};
+  })()`;
+
 export function readAIPage(
   maxText = 18000,
   wantedLabel = '',
   wantedRole = '',
   wantedNode?: Element,
-  allowHiddenFileInput = false
+  allowHiddenFileInput = false,
+  surface = aiDialogSurface(),
+  expectedText?: string
 ) {
   const labelFor = (node: Element) => {
     const root = node.getRootNode() as Document | ShadowRoot;
@@ -160,9 +307,11 @@ export function readAIPage(
     const prompt = labelFor(node).toLowerCase();
     return !!action && prompt !== action && prompt.includes(action);
   };
+  const { dialogs, dialogSelector, inspectDialogs, dialogAllows, visibleText } = surface;
   const nodes: Element[] = [];
   let visitedNodes = 0;
   const collect = (root: Document | ShadowRoot) => {
+    inspectDialogs(root);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     let node = walker.nextNode() as Element | null;
     while (node && nodes.length < 250 && visitedNodes < 50000) {
@@ -179,7 +328,7 @@ export function readAIPage(
           !['HTML', 'BODY'].includes(node.tagName) &&
           !Array.from(node.children).some(child => labelFor(child) === wantedLabel))) &&
         ((allowHiddenFileInput && node === wantedNode && node instanceof HTMLInputElement && node.type === 'file') ||
-          (node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')) &&
+          (node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden' && dialogAllows(node))) &&
         (!wantedLabel || labelFor(node) === wantedLabel) &&
         (!wantedRole || roleFor(node) === wantedRole) &&
         (!wantedNode || node === wantedNode)
@@ -197,7 +346,7 @@ export function readAIPage(
     const priority = new Set<Element>();
     const editor = 'textarea,input:not([type]),input:is([type="text"],[type="search"],[type="email"],[type="url"],[type="tel"]),[role="textbox"],[contenteditable]:not([contenteditable="false"])';
     const keep = (node: Element, focused = false) => {
-      if (node.closest('[hidden],[inert],[aria-hidden="true"]')) return;
+      if (!dialogAllows(node) || node.closest('[hidden],[inert],[aria-hidden="true"]')) return;
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height || getComputedStyle(node).visibility !== 'visible') return;
       if (focused || (rect.bottom > 0 && rect.right > 0 &&
@@ -212,7 +361,7 @@ export function readAIPage(
       for (let i = 0; i < Math.min(candidates.length, 64) && priority.size < limit; i += 1)
         keep(candidates[i]);
     };
-    const dialogs = document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"]');
+    const dialogs = document.querySelectorAll(dialogSelector);
     for (let i = dialogs.length - 1; i >= Math.max(0, dialogs.length - 4); i -= 1) {
       include(dialogs[i], editor, 12);
       include(dialogs[i], 'button,[role="button"]', 20);
@@ -237,6 +386,7 @@ export function readAIPage(
   });
   (window as any).kudiumbrowserAISnapshot = {
     id: snapshotId,
+    dialogAllows,
     url: window.location.href,
     viewport: {width:window.innerWidth,height:window.innerHeight,scrollX:window.scrollX,scrollY:window.scrollY},
     createdAt: Date.now(),
@@ -270,9 +420,13 @@ export function readAIPage(
       height: bounds[index].height,
     })),
   };
-  const pageText = maxText === 0 ? '' : document.body?.innerText || '';
+  const pageText = visibleText(expectedText ? Infinity : maxText);
   return {
     snapshotId,
+    ...(dialogs.size && { dialogs: Array.from(dialogs).slice(0, 64).map(([node, state]) => ({
+      role: node.getAttribute('role') || 'dialog', visibility: state,
+      ...(state === 'visible' && { label: node.getAttribute('aria-label') || undefined }),
+    })) }),
     url: window.location.href,
     title: document.title,
     viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -280,8 +434,10 @@ export function readAIPage(
       (nodes.length === 250 ? 'The 250-control limit was reached.' : 'The page traversal limit was reached.') +
       ' Controls may be missing. Use find_element with role textbox and the exact label or a unique CSS selector. Use the returned elementId and snapshotId together.' }),
     text: pageText.slice(0, maxText),
+    ...(expectedText && { textMatched: pageText.includes(expectedText) }),
     coverage: {
       visitedNodes,
+      ...(dialogs.size > 64 && { dialogsTruncated: true }),
       targetLimitReached: nodes.length === 250,
       traversalLimitReached: visitedNodes === 50000,
       textTruncated: pageText.length > maxText,
@@ -292,13 +448,14 @@ export function readAIPage(
       id: index,
       tag: node.tagName,
       bounds: bounds[index],
-      label: labelFor(node),
+      // An interactive wrapper's textContent may include a whole hidden dialog.
+      label: surface.excludedAncestors.has(node) ? node.getAttribute('aria-label') || '' : labelFor(node),
       role: roleFor(node),
       ...(editorPrompt(node) && { opensEditor: true }),
       ...((node as HTMLElement).isContentEditable && !node.parentElement?.isContentEditable && { contentEditable: true }),
       ...(node.hasAttribute('aria-expanded') ? {expanded:node.getAttribute('aria-expanded')==='true'} : {}),
       ...(node.hasAttribute('aria-selected') ? {selected:node.getAttribute('aria-selected')==='true'} : {}),
-      value: values[index]?.slice(0, 1000),
+      value: surface.excludedAncestors.has(node) ? undefined : values[index]?.slice(0, 1000),
       valueTruncated: (values[index]?.length || 0) > 1000,
       checked:
         node instanceof HTMLInputElement &&
@@ -341,7 +498,7 @@ export function readAIPage(
     })),
   };
 }
-export function findAIElement(label: string) {
+export function findAIElement(label: string, allows = aiDialogSurface().dialogAllows) {
   const labelFor = (node: Element) => {
     const root = node.getRootNode() as Document | ShadowRoot;
     const labelledBy = (node.getAttribute('aria-labelledby') || '')
@@ -404,7 +561,7 @@ export function findAIElement(label: string) {
         node.getClientRects().length &&
         getComputedStyle(node).visibility !== 'hidden'
       ) {
-        if (labelFor(node) === label) matches += 1;
+        if (labelFor(node) === label && allows(node, true)) matches += 1;
       }
       if (node.shadowRoot) visit(node.shadowRoot);
     });
@@ -425,7 +582,8 @@ export function findAIElement(label: string) {
  */
 export function resolveAISelector(
   selector: string,
-  allowHiddenFileInput = false
+  allowHiddenFileInput = false,
+  dialogAllows = aiDialogSurface().dialogAllows
 ): Element {
   const labelFor = (node: Element) => {
     const root = node.getRootNode() as Document | ShadowRoot;
@@ -502,7 +660,7 @@ export function resolveAISelector(
   };
   const visible = (node: Element) =>
     (allowHiddenFileInput && node instanceof HTMLInputElement && node.type === 'file') ||
-    (node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden');
+    (node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' && dialogAllows(node, true));
   const everywhere = (visit: (root: Document | ShadowRoot) => void) => {
     const walk = (root: Document | ShadowRoot) => {
       visit(root);
@@ -787,7 +945,7 @@ export function actAIPage(
   const usable = (candidate: HTMLElement | undefined): candidate is HTMLElement =>
     !!candidate?.isConnected &&
     ((entry.uploadOnly === true && ['inspect', 'file_info'].includes(action) && candidate instanceof HTMLInputElement && candidate.type === 'file') ||
-      (candidate.getClientRects().length > 0 && getComputedStyle(candidate).visibility !== 'hidden'));
+      (candidate.getClientRects().length > 0 && getComputedStyle(candidate).visibility !== 'hidden' && snapshot.dialogAllows(candidate, true)));
   // Read back only the original control. Never rebind or expose its value
   // during verification, even if a framework replaced it after dispatch.
   if (action === 'verify_replace' || action === 'verify_insert') {

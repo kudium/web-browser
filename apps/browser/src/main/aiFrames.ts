@@ -201,7 +201,11 @@ export async function withAIFrame<T>(
               result.exceptionDetails.text ||
               'Frame action failed.'
           );
-        return returnByValue ? result.result.value : result.result;
+        check();
+        const value = returnByValue ? result.result.value : result.result;
+        if (returnByValue && typeof value?.snapshotId === 'string')
+          return { ...value, frameId, frameDocumentId: frame.loaderId };
+        return value;
       };
       let focused = false;
       const resolveOwner = (current: FrameInfo, parent: FrameInfo) => {

@@ -1,13 +1,24 @@
 import type { IApp } from '../types';
-import { groupKey } from './groups';
+import { aiGroupId } from '../browser/aiGroups';
 
+export { normalize as normalizeSearchText };
 const normalize = (value: string) =>
   value
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase();
-const key = (tab: IApp) =>
-  JSON.stringify([tab.spaceId || 'default', tab.sessionId || 'legacy']);
+// The site router, command palette and space filters share one membership rule.
+export function indexGroupTabs(tabs: IApp[]) {
+  const groups = new Map<string, IApp[]>();
+  for (const tab of tabs) {
+    if (tab.archived) continue;
+    const id = aiGroupId(tab);
+    const group = groups.get(id);
+    if (group) group.push(tab);
+    else groups.set(id, [tab]);
+  }
+  return groups;
+}
 
 export function createSearchMatcher(query: string) {
   const terms = normalize(query)
@@ -21,34 +32,38 @@ export function createSearchMatcher(query: string) {
 }
 const matches = (value: string, query: string) => createSearchMatcher(query)(value);
 
-/** Shared, bounded group completion for space search and the command popup. */
-export function suggestSearchGroups(
-  groups: IApp[],
-  query: string,
-  limit = 6,
-): IApp[] {
-  if (limit <= 0) return [];
-  const term = normalize(query.replace(/^@/, '').trim());
-  const terms = term.split(/\s+/).filter(Boolean);
+// Prepare one entry per group when the workspace changes. Exact and prefix
+// matches take priority without sorting the full list for each keystroke.
+export function prepareGroupSearch(groups: IApp[]) {
   const seen = new Set<string>();
-  const ranked: [IApp[], IApp[], IApp[]] = [[], [], []];
+  const entries: { group: IApp; name: string; slug: string; text: string }[] = [];
   for (const group of groups) {
-    const identity = `${group.spaceId || 'default'}:${groupKey(group)}`;
+    const identity = aiGroupId(group);
     if (group.archived || seen.has(identity)) continue;
     seen.add(identity);
     const name = normalize(group.sessionName || group.name);
     const slug = normalize(group.sessionSlug || '');
-    const searchable = `${name} ${slug}`;
-    if (!terms.every((item) => searchable.includes(item))) continue;
-    const score =
-      term && (name === term || slug === term)
-        ? 0
-        : name.startsWith(term) || slug.startsWith(term)
-          ? 1
-          : 2;
-    if (ranked[score].length < limit) ranked[score].push(group);
+    entries.push({group, name, slug, text: `${name} ${slug}`});
   }
-  return ranked.flat().slice(0, limit);
+  return (query: string, limit = 6): IApp[] => {
+    if (limit <= 0) return [];
+    const term = normalize(query.replace(/^@/, '').trim());
+    if (!term) return entries.slice(0,limit).map(entry => entry.group);
+    const terms = term.split(/\s+/);
+    const ranked: [IApp[], IApp[], IApp[]] = [[], [], []];
+    for (const {group, name, slug, text} of entries) {
+      if (!terms.every(item => text.includes(item))) continue;
+      const score = name === term || slug === term ? 0
+        : name.startsWith(term) || slug.startsWith(term) ? 1 : 2;
+      if (ranked[score].length < limit) ranked[score].push(group);
+      if (ranked[0].length === limit) break;
+    }
+    return ranked.flat().slice(0, limit);
+  };
+}
+
+export function suggestSearchGroups(groups: IApp[], query: string, limit = 6) {
+  return prepareGroupSearch(groups)(query, limit);
 }
 
 export function searchSpaceGroupTabs(
@@ -68,7 +83,7 @@ export function searchSpaceGroupTabs(
 
 // Normalizing is the slow part, so each tab's text is prepared once and reused per keystroke.
 const tabText = new WeakMap<IApp, { folder: string; title: string; all: string }>();
-function searchableTab(tab: IApp, folder: string) {
+export function searchableTab(tab: IApp, folder = '') {
   const saved = tabText.get(tab);
   if (saved?.folder === folder) return saved;
   const title = normalize(tab.customName || tab.name);
@@ -113,14 +128,7 @@ export function filterSpaceGroups(
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return groups;
   const names = new Map(folders.map((folder) => [folder.id, folder.name]));
-  const byGroup = new Map<string, IApp[]>();
-  tabs.forEach((tab) => {
-    if (tab.archived) return;
-    const groupKey = key(tab);
-    const groupTabs = byGroup.get(groupKey) || [];
-    groupTabs.push(tab);
-    byGroup.set(groupKey, groupTabs);
-  });
+  const byGroup = indexGroupTabs(tabs);
   return groups.filter((group) => {
     const name = normalize(
       `${group.sessionName || group.name} ${group.sessionSlug || ''} ${
@@ -129,7 +137,7 @@ export function filterSpaceGroups(
     );
     return (
       terms.every((term) => name.includes(term)) ||
-      (byGroup.get(key(group)) || []).some((tab) =>
+      (byGroup.get(aiGroupId(group)) || []).some((tab) =>
         matches(`${name} ${tab.customName || tab.name} ${tab.url}`, query),
       )
     );

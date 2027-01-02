@@ -110,8 +110,10 @@ browsed group. Keep the heading fixed while the results scroll. Quick tabs
 use the shared collapsible link branches when nesting is enabled. Search shows
 matching children without changing the saved expansion state. Opening a favorite tab keeps the Favorites list mounted. Show tab
 in group reveals its parent group instead. Keep the full search and focus views and preserve the underlying
-group display modes. The expanded first column shows each group’s Folder or Stack
-icon. Only the collapsed rail forces stacks. Sidebar stacks use the Favorites
+group display modes. Both the expanded Groups column and every Favorites list
+honor each group’s Folder or Stack setting. In Favorites, folders expand inline
+with the usual tab rows and keyboard controls. Stacks remain shortcuts.
+Only icon tiles and the collapsed Groups rail force stacks. Sidebar stacks use the Favorites
 grid with up to four distinct tab icons, a centered single icon and precedence
 for custom group images or emoji. Below 336px of available space use an icon rail. Wider
 layouts have a per-space collapse button. Check with
@@ -777,10 +779,18 @@ Show a subtle virtual cursor only for trusted AI pointer actions, with short cli
 
 Reviewed the production activity layer in disposable Electron fixtures at 700px, 400px, 320px, and 240px in light/dark views, including dragging, keyboard focus/movement/reset, click feedback, idle fading, narrow resize bounds, reduced motion, and takeover/resume. Protocol/frame tests cover cursor-source isolation and translated embedded-frame coordinates. Physical OS pointer routing and a zoomed-frame full-app visual scenario were not exercised. Evidence: `docs/evidence/ai-pointer/`.
 
+## Open in
+
+For web links from other apps, honor saved Link routing rules first. Open directly when one unlocked saved group is the only group with the exact hostname. Otherwise use the command dialog surface with the hostname, a focused search field, a scrollable list and a fixed footer. Keep full paths and query strings out of the picker. Show the current group and Quick tabs once, followed by exact and related sites and other recent groups. Group names, aliases and space names distinguish destinations. Related domains only inform suggestions. Reveal no site matches for locked groups and request authentication only after selection.
+
+Label the opt-in checkbox **Always open in [group name]**. Use the highlighted destination, limit the rule to the displayed hostname and save only after the link opens successfully. Disable it for Quick tabs. Keep the full label available on hover when a long name truncates.
+
+Use the same site index for the Link routing preview. Render results in batches of 40. Arrow keys move the selection, Enter opens the link, and Escape skips just the current request. Check the production renderer with the background Electron wrapper and `browser-ui-smoke.cjs --external-links-only`.
+
 ## Default browser banner
 Place a quiet default-browser banner above Preferences content when Kudium Browser is not the OS default for HTTP and HTTPS. Reuse the existing registration action and refresh the actual OS status when Preferences regains focus. Keep one supporting line, replacing it with actionable registration feedback when needed. Wrap the action below the text at narrow widths, preserve icon/text clearance, and hide the banner only after confirmed default status.
 
-Reviewed the banner in production Electron fixtures at 1080px and 480px in light/dark, with focused controls, confirmation feedback, and confirmed-state removal. Native checks cover banner/action bounds and external links resolving inside the active group, including queued links with an empty workspace. OS registration and detection were stubbed; actual system confirmation and external-app launch delivery were not exercised. Evidence: `docs/evidence/default-browser/`.
+Reviewed the banner in production Electron fixtures at 1080px and 480px in light/dark, with focused controls, confirmation feedback, and confirmed-state removal. Native checks cover banner/action bounds, unique hostname routing, the Open in picker and queued links with an empty workspace. OS registration and detection were stubbed; actual system confirmation and external-app launch delivery were not exercised. Evidence: `docs/evidence/default-browser/`.
 
 
 The compact composer update verifies one-row footer controls at 320px, 368px, and 480px, with a two-row fallback at 240px. Two and eight attachments remain in a fixed-height thumbnail strip above the prompt. Native layout checks cover control baselines, long group labels, scrolling, open pickers, loading, Stop, and short-window errors; 13 sidebar recovery/context tests pass. Evidence: `docs/evidence/ai-composer/`.
@@ -800,7 +810,7 @@ Native clipboard tests must reconstruct and validate a restorable snapshot befor
 ## Address and action command dialog
 Keep explicit navigation separate from existing-tab suggestions. Use one primary navigation action, including inside a scoped group: Visit for a domain or URL, Search with the default engine for other text. Do not show a separate web-search action for a detected URL. Visit creates a new tab without changing the selected group or login profile, even when the same URL is open. Keep Switch to tab as a separate choice for reusing an existing page. Matching tabs and history must not push these actions below the initial visible results.
 
-Use a restrained rounded surface with one search header, an inset scrolling list, and a fixed keyboard footer. Give results consistent 32px icon tiles, medium-weight titles, secondary context, and a reserved trailing shortcut column so selection does not shift text. Use a quiet neutral selected state and a distinct keyboard focus outline. Keep full addresses available in the input while truncating result text within its available width. Constrain the dialog independently of long input content and keep footer actions visible in short windows.
+Share `CommandDialog` with Open in. Keep search providers, command execution and link routing in their respective callers. Use a restrained rounded surface with one search header, an inset scrolling list, and a fixed keyboard footer. Give results consistent 32px icon tiles, medium-weight titles, secondary context, and a reserved trailing shortcut column so selection does not shift text. Use a quiet neutral selected state and a distinct keyboard focus outline. Keep full addresses available in the input while truncating result text within its available width. Constrain the dialog independently of long input content and keep footer actions visible in short windows.
 
 Provide an explicitly labeled close button. Scoped search uses a compact removable engine chip and the short hint “Backspace to search everywhere”. The footer shows only shortcuts applicable to available results. Preserve the existing arrow/Enter navigation, Tab engine selection, Escape behavior, group isolation, and inline actionable errors.
 
@@ -1261,7 +1271,9 @@ Validation: 33 focused Activity/navigation tests pass, along with TypeScript and
 Call the workspace “Assistant” in navigation, Preferences, menus and shortcuts. It contains Chat, Notes, Activity and Developer panes. Keep the individual pane names and existing sidebar toggles.
 
 ## Independent Assistant panels
-Chat, Notes, Activity, Tasks, and Developer each use the same panel host. All five pages share one compact header with 26px quiet icon controls, a 6px action gap, and consistent vertical spacing. Put the window control at the trailing edge alongside existing header actions; never add a separate window-control row. A quiet arrow button opens the current page in a native window; the floating window offers Dock back. Do not introduce a tab header or combine pages. Existing toolbar buttons focus their floating window when that page is undocked.
+Chat, Notes, Activity, Tasks, Developer, Email and the shared Panels page use the same compact header with 26px quiet icon controls. Keep Open in window and Dock panel back in Panel options. Dragging a docked grip, title or empty header space outside the browser or into the center of the website shows an Open in window preview. Existing toolbar buttons focus their floating window when that page is undocked.
+
+All floating panels, including extensions and hooks, use independent windows with one 36px title bar. Keep the system window controls, title or picker, six-dot docking grip and Dock panel back icon in the same row. Built-in panels keep their own tools in this row and move secondary actions to Panel options when space runs out. Keep history and content below the bar. Drag the title or empty space to move the window. Drag only the grip to dock over the original browser at an edge or beside another panel. Escape cancels the drag. The system close control closes the window. Keep the extension’s own interface intact below the bar.
 
 Move the existing content rather than recreating an editor or conversation. Drafts, undo history, selection, searches, scroll positions, and ongoing AI work must survive docking. DOM-dependent controls use the panel's current document for selection, dismissal, and popup positioning. Floating pages use the same theme, spacing, and shared controls as docked pages.
 

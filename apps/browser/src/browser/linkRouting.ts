@@ -51,3 +51,12 @@ export function resolveLinkRoute(url: string, rules: readonly LinkRoutingRule[],
   } catch { /* Malformed external URLs are not routable. */ }
   return undefined;
 }
+
+/** Remember just this hostname. Keep broader subdomain rules intact. */
+export function rememberLinkRoute(rules: LinkRoutingRule[], hostname: string, source: IApp) {
+  const previous = rules.find(rule => rule.enabled && rule.hostname === hostname && !rule.includeSubdomains);
+  return validateLinkRoutingRules([{
+    id: previous?.id || crypto.randomUUID(), hostname, includeSubdomains: false, enabled: true,
+    spaceId: source.spaceId || 'default', groupId: aiGroupId(source),
+  }, ...rules.filter(rule => rule !== previous)]);
+}

@@ -11,7 +11,7 @@ require('esbuild').buildSync({ entryPoints: ['src/main/ai.ts'], bundle: true, pl
   const win = new BrowserWindow({ show: false });
   await win.loadURL('data:text/html,<body></body>');
   await win.webContents.executeJavaScript("document.body.innerHTML='<button>Action</button>'.repeat(20000)");
-  const current = require(path.join(root, 'ai.cjs')).readAIPage.toString();
+  const current = require(path.join(root, 'ai.cjs')).readAIPageSource();
   const start = current.indexOf('let visitedNodes = 0');
   const end = current.indexOf('collect(document);', start);
   assert(start >= 0 && end > start);

@@ -50,3 +50,17 @@ it('uses up to four distinct sidebar icons and respects a custom group icon', ()
   expect(view.container.querySelector('.sidebar-stack')).toBeNull();
   expect(view.container.textContent).toBe('📚');
 });
+
+it('respects favorite folder icons in lists while tiles retain their page icons', () => {
+  const item = { id: 'one', sessionId: 'group', name: 'Docs', url: 'https://example.com',
+    icon: 'docs', favorite: true, groupDisplay: 'folder' as const };
+  const tabs = [item, { ...item, id: 'two', icon: 'inbox' }];
+  const view = render(<GroupIcon item={item} tabs={tabs} compact />);
+  expect(view.container.querySelector('.group-icons')?.textContent).toBe('docsinbox');
+  view.rerender(<GroupIcon item={item} tabs={tabs} compact={false} />);
+  expect(view.container.querySelector('.group-icon-slot > svg')).not.toBeNull();
+  view.rerender(<GroupIcon item={{ ...item, groupDisplay: 'stack' }} tabs={tabs} compact={false} />);
+  expect(view.container.querySelector('.group-icons')?.textContent).toBe('docsinbox');
+  view.rerender(<GroupIcon item={{ ...item, sessionIconEmoji: '📚' }} tabs={tabs} compact={false} />);
+  expect(view.container.textContent).toBe('📚');
+});

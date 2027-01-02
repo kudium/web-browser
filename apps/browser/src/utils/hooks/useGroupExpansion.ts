@@ -12,7 +12,7 @@ export const GROUP_EXPANSION_SAVE_DELAY = 180;
 
 export const groupExpansionKey = (item: IApp) =>
   JSON.stringify([item.spaceId || 'default', groupKey(item)]);
-type Expansion = { source: boolean | undefined; expanded: boolean };
+type Expansion = { source: boolean | undefined; favorite: boolean; expanded: boolean };
 
 /** Paint the local toggle first; coalesce saved group chrome updates during idle time. */
 export function useGroupExpansion(
@@ -119,7 +119,7 @@ export function useGroupExpansion(
           const tab = representatives.get(key);
           if (
             tab &&
-            !tab.favorite &&
+            !!tab.favorite === change.favorite &&
             !lockedGroup(tab) &&
             tab.sessionChromeCollapsed === change.source
           )
@@ -177,7 +177,7 @@ export function useGroupExpansion(
       if (lockedGroup(item) || item.archived) continue;
       const key = groupExpansionKey(item);
       if (expanded) automaticCollapse.current?.touch(key);
-      const value = { source: item.sessionChromeCollapsed, expanded };
+      const value = { source: item.sessionChromeCollapsed, favorite: !!item.favorite, expanded };
       if (
         value.source !== undefined ||
         persistLegacy ||

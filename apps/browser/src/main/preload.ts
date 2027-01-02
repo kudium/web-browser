@@ -16,7 +16,7 @@ import {
   webUtils,
 } from 'electron';
 import type { AppUpdateAction, AppUpdateState } from '../browser/appUpdates';
-import type { SidebarPanelRequest, SidebarPanelState } from '../browser/sidebarPanels';
+import type { SidebarPanelDrag, SidebarPanelRequest, SidebarPanelState } from '../browser/sidebarPanels';
 import type {
   BrowserWindowRequest,
   BrowserWindowState,
@@ -1133,6 +1133,11 @@ const electronHandler = {
     },
     sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState> {
       return ipcRenderer.invoke('browser-sidebar-panels', request);
+    },
+    onSidebarPanelDrag(callback: (drag: SidebarPanelDrag) => void) {
+      const listener = (_event: IpcRendererEvent, drag: SidebarPanelDrag) => callback(drag);
+      ipcRenderer.on('browser-sidebar-panel-drag', listener);
+      return () => ipcRenderer.removeListener('browser-sidebar-panel-drag', listener);
     },
     onSidebarPanels(callback: (state: SidebarPanelState) => void) {
       const listener = (_event: IpcRendererEvent, state: SidebarPanelState) => callback(state);

@@ -8,8 +8,6 @@ import { useInlineCompletion } from '../../utils/hooks/useInlineCompletion';
 import { SuggestedSearch } from './SuggestedSearch';
 import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { matchSearchEngines, searchUrl, validateSearchEngines, type SearchEngine } from '../../browser/searchEngines';
-/* The shared address input forwards its native editing handlers. */
-/* eslint-disable react/jsx-props-no-spreading */
 import { FormEventHandler, InputHTMLAttributes, ReactNode, useId, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Search,
@@ -142,7 +140,7 @@ export function AddressBar({
     if (!term) return [];
     const searchEngine = engine || defaultSearchEngine(engines);
     const address = !engine && isNavigationAddress(query);
-    const tabs = engine ? [] : matchNavigationTabs(suggestionTabs.filter(tab => tab.url !== 'about:blank' || !!tab.customName), query, 3);
+    const tabs = engine ? [] : matchNavigationTabs(suggestionTabs, query, 3);
     const records = privateMode || engine ? [] : historySuggestions(history, query, {
       excludedURLs: [...tabs.map(tab => tab.url), ...(completion ? [completion.url] : [])], hiddenProfiles: hiddenHistoryProfiles,
     }).slice(0, address ? 6 : 3);

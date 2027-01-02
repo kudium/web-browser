@@ -14,9 +14,9 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   const group = (id, name, list, extra = {}) => list.map(([title, icon], index) => ({ id: `${id}-${index}`, sessionId: id, sessionName: name, name: title, icon, url: `${url}/home?${id}=${index}`, spaceId: 'default', pinned: true, groupDisplay: 'folder', ...extra }));
   const groupView = process.argv.includes('--group-view');
   const tabs = [
-    ...group('social', 'Social', [['I', icons.red], ['F', icons.blue], ['X', icons.dark], ['M', icons.green], ['S', icons.amber]], { favorite: true }),
+    ...group('social', 'Social', [['I', icons.red], ['F', icons.blue], ['X', icons.dark], ['M', icons.green], ['S', icons.amber]], { favorite: true, groupDisplay: 'stack' }),
     ...group('pair', 'Pair', [['I', icons.red], ['F', icons.blue]], { favorite: true }),
-    ...group('hocasa', 'Hocasa', [['Muse', icons.ghost]], { favorite: true }),
+    ...group('hocasa', 'Hocasa', [['Muse', icons.ghost]], { favorite: true, groupDisplay: 'stack' }),
     ...group('studio', 'Studio', [['Muse', icons.ghost]], { favorite: true }),
     ...group('plain', 'Plain', groupView
       ? [['One', icons.amber], ['Two', icons.blue], ['Three', icons.green]]
@@ -121,9 +121,37 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     }
     return;
   }
+  const folder = '.favorites-grid .sidebar-app[aria-label="Pair"]';
+  const checkFavoriteFolder = async name => {
+    await until(`!!document.querySelector('${folder} .group-icon-slot > svg')`, 'favorite folder icon');
+    await hover(folder);
+    await shot('favorite-folder-hover-' + name);
+    await click(folder);
+    const child = '.favorites-grid [data-sidebar-tab-id="pair-1"]';
+    await until(`!!document.querySelector('${child}')?.offsetHeight`, 'expand favorite folder inline');
+    await hover(child);
+    await shot('favorite-folder-open-' + name);
+    if (groupView) {
+      await click(child);
+      await until(`!!document.querySelector('${child}[aria-current="page"]')`, 'select a tab without leaving Favorites');
+      await shot('favorite-folder-selected-' + name);
+    }
+    main.webContents.sendInputEvent({ type: 'mouseMove', x: 110, y: 22 });
+    // Selecting a child gives its native page focus. Return to the sidebar via its remove action.
+    main.webContents.focus();
+    await run(`document.querySelector('${folder} + .favorite-remove').focus();undefined`);
+    for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({type, keyCode: 'Tab', modifiers: ['shift']});
+    await until(`document.activeElement.matches('${folder}:focus-visible')`, 'favorite folder keyboard focus');
+    for (const type of ['keyDown', 'keyUp']) main.webContents.sendInputEvent({type, keyCode: 'Left'});
+    await until(`document.querySelector('${folder}').getAttribute('aria-expanded')==='false'`, 'collapse favorite folder by keyboard');
+    await wait(180);
+    assert(await run(`document.activeElement.matches('${folder}:focus-visible')`), 'Keyboard focus stays on the folder');
+    await shot('favorite-folder-focus-' + name);
+  };
   const checkFavoriteStacks = async expected => {
     const counts = await run(`[...document.querySelectorAll('.favorites-grid .sidebar-app .group-icon-slot')].map(tile => {
       const box = tile.getBoundingClientRect();
+      if (tile.querySelector(':scope > svg')) return 'folder';
       const icons = [...tile.children].map(icon => icon.getBoundingClientRect());
       if (icons.length === 1) {
         return Math.abs(icons[0].left + icons[0].width / 2 - box.left - box.width / 2) < 1 ? 1 : -1;
@@ -358,7 +386,8 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await until("!!document.querySelector('.group-view-tabs .active [data-sidebar-tab-id=mail-1]')", 'remembered tab');
       await click('.group-view-system [title="Favorites"]');
       await until("document.querySelectorAll('.group-view-tabs .favorite-row').length===7", 'favorites');
-      await checkFavoriteStacks([4, 2, 1, 1, 3]);
+      await checkFavoriteStacks([4, 'folder', 1, 'folder', 'folder']);
+      await checkFavoriteFolder('groups-' + theme);
       // Exercise the real four-icon tile against each smaller host's production rules.
       const clipped = await run(`(() => {
         const tile = document.querySelector('.favorites-grid .group-icons');
@@ -477,6 +506,7 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
       await click('[title="Mark all as read"]');
       assert(await run("document.querySelector('.favorites-column').offsetWidth < 60"));
       await click('.group-view-system [title="Favorites"]');
+      await checkFavoriteFolder('rail-' + theme);
       await run(`document.querySelector('[data-favorite-tab-id="dev-1"]').focus();undefined`);
       for (const type of ['keyDown', 'char', 'keyUp']) main.webContents.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' });
       await until(`!!document.querySelector('[data-favorite-tab-id="dev-1"][aria-current="page"]')`, 'keyboard favorite in the rail');
@@ -627,7 +657,8 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
   assert(await run(`document.querySelector('.space-group-search input').getBoundingClientRect().width>70`), 'Narrow search stays usable'); await shot('narrow-search-dark');
   // With the list layout and with the address bar in the sidebar.
   await run(`localStorage.setItem('kudiumbrowser-sidebar-width','440');window.electron.browser.preferences('update',{favoritesLayout:'list'})`); await appearance('dark');
-  await checkFavoriteStacks([4, 2, 1, 1, 1]);
+  await checkFavoriteStacks([4, 'folder', 1, 'folder', 'folder']);
+  await checkFavoriteFolder('list-dark');
   const names = await run(`[...document.querySelectorAll('.favorites-grid .sidebar-app-copy')].map(e=>Math.round(e.getBoundingClientRect().left))`);
   assert.equal(new Set(names).size, 1, `List names share one edge: ${names}`); await shot('list-dark');
   // Too narrow for columns: a hairline separates Favorites from the groups below.
@@ -681,11 +712,13 @@ module.exports = async ({ main, evaluate, out, url, nativeMenu }) => {
     assert.equal(await layout(), 'list', 'A wide sidebar lists Favorites');
     assert(await run(`(()=>{const a=document.querySelector('.favorites-column').getBoundingClientRect(),b=document.querySelector('.current-space-column').getBoundingClientRect();return b.left>=a.right-1&&Math.abs(a.top-b.top)<2&&b.width>190})()`), 'Columns sit side by side');
     assert(await run(`window.keptFavorite===document.querySelector('.favorites-grid .sidebar-app')`), 'Favorites are not rebuilt');
+    await until(`!!document.querySelector('${folder} .group-icon-slot > svg')`, 'Automatic restores the saved folder style');
     await shot(`auto-wide-${theme}`);
     const list = await notice('Favorites are now a list');
     fs.writeFileSync(path.join(out, `auto-toast-${theme}.png`), (await list.webContents.capturePage()).toPNG());
     if (theme === 'light') {
       await drag(edge.x + 150, edge.x); assert.equal(await layout(), 'icons', 'Narrowing returns to icons');
+      await until(`!!document.querySelector('${folder} .group-icons')`, 'Automatic uses compact icons again');
       await notice('Favorites are now icons');
     } else {
       // Undo keeps icons at this width, and the choice is saved.

@@ -163,3 +163,16 @@ it('aborts pending page execution on renderer exit and ignores late resolution',
   expect(value.stop).not.toHaveBeenCalled();
   expect(value.listenerCount('render-process-gone')).toBe(0);
 });
+
+it('rejects a same-URL commit already in flight and discards late image bytes', async () => {
+  const { value, contents } = page();
+  let finish!: (value: string) => void;
+  const pending = observeAIPage(contents, new AbortController().signal,
+    () => new Promise<string>(resolve => { finish = resolve; }));
+  await Promise.resolve();
+  value.emit('did-navigate', {}, contents.getURL(), 200, 'OK');
+  finish('stale capture');
+  await expect(pending).rejects.toThrow('Page changed');
+  expect(value.listenerCount('did-navigate')).toBe(0);
+  expect(value.stop).not.toHaveBeenCalled();
+});

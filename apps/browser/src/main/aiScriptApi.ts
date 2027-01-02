@@ -1,4 +1,4 @@
-import type { AIStepReceipt } from './aiRun';
+import { observationFields, type AIStepReceipt } from './aiRun';
 import { AI_RUN_NESTED_EXCLUDED } from '../browser/aiRun';
 
 export type AIScriptDispatch = (
@@ -60,7 +60,7 @@ export class AIScriptAPI {
 
   readonly receipts: AIStepReceipt[] = [];
 
-  readonly images: { tabId: string; mimeType: string; data: string }[] = [];
+  readonly images: (Pick<AIStepReceipt, 'documentId' | 'generation' | 'observedAt'> & { tabId: string; mimeType: string; data: string })[] = [];
 
   private steps = 0;
 
@@ -119,7 +119,8 @@ export class AIScriptAPI {
       this.signal.throwIfAborted();
       const output = await this.dispatch(tool, args, this.signal);
       receipt.durationMs = Date.now() - startedAt;
-      receipt.ok = tool === 'evaluate' ? (output as {ok:boolean}).ok : true;
+      Object.assign(receipt, observationFields(output));
+      receipt.ok = (output as {ok?:boolean} | undefined)?.ok !== false;
       if (tool === 'evaluate' && !receipt.ok) receipt.error = (output as {error?:string}).error;
       const value = output as { url?: unknown; pending?: unknown } | undefined;
       if (typeof value?.url === 'string') receipt.url = value.url;
@@ -357,9 +358,11 @@ export class AIScriptAPI {
         };
         if (typeof image?.data !== 'string' || typeof image.mimeType !== 'string')
           throw new Error('Screenshot capture returned no image.');
-        this.images.push({ tabId, mimeType: image.mimeType, data: image.data });
+        const stamp = observationFields(image);
+        this.images.push({ ...stamp, tabId, mimeType: image.mimeType, data: image.data });
         // Images never travel into the script; the client receives them with the result.
         const receipt: Record<string, unknown> = {
+          ...stamp,
           captured: true,
           index: this.images.length - 1,
           mimeType: image.mimeType,
@@ -367,7 +370,7 @@ export class AIScriptAPI {
         if (image.comparison) {
           const { diff, ...comparison } = image.comparison;
           if (diff) {
-            this.images.push({ tabId, mimeType: diff.mimeType, data: diff.data });
+            this.images.push({ ...stamp, tabId, mimeType: diff.mimeType, data: diff.data });
             comparison.diffIndex = this.images.length - 1;
           }
           receipt.comparison = comparison;

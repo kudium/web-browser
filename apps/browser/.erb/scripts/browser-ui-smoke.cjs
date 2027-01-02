@@ -56,11 +56,13 @@ require('esbuild').buildSync({entryPoints:['src/main/privateSessions.ts'],bundle
 require('esbuild').buildSync({entryPoints:['src/main/downloads.ts'],bundle:true,platform:'node',external:['electron','./preferences','./privateSessions'],outfile:path.join(runtimeDir,'downloads.js')});
 require('esbuild').buildSync({entryPoints:['src/main/websitePermissions.ts'],bundle:true,platform:'node',external:['electron','./preferences','./dialogs','./siteSettings'],outfile:path.join(runtimeDir,'websitePermissions.js')});
 fs.writeFileSync(path.join(runtimeDir,'browser-entry.ts'),`export * from ${JSON.stringify(path.resolve('src/main/electronBrowser'))};export * from ${JSON.stringify(path.resolve('src/main/groupLocks'))};export * from ${JSON.stringify(path.resolve('src/main/browserWindows'))};export * from ${JSON.stringify(path.resolve('src/main/privateBrowsing'))};export {registerTaskManagerWindow} from ${JSON.stringify(path.resolve('src/main/taskManager'))};export {registerSidebarPanelWindow,sidebarPanelsFor} from ${JSON.stringify(path.resolve('src/main/sidebarPanels'))};export {showHookPanel} from ${JSON.stringify(path.resolve('src/main/hookPanels'))};export {registerHookVisualWindow,setHookVisual,removeHookVisuals} from ${JSON.stringify(path.resolve('src/main/hookVisuals'))};export {default as MenuBuilder} from ${JSON.stringify(path.resolve('src/main/menu'))};export {safeStorage as fixtureSecureStorage} from ${JSON.stringify(path.resolve('src/main/localStorage'))};`);
-require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
+// The preferences network hook and the browser share popup lifecycle state.
+require('esbuild').buildSync({entryPoints:['src/main/popupOpener.ts'],bundle:true,platform:'node',outfile:path.join(runtimeDir,'popupOpener.js')});
+require('esbuild').buildSync({entryPoints:[path.join(runtimeDir,'browser-entry.ts')],bundle:true,platform:'node',external:['electron','./popupOpener','./extensions','./preferences','./downloads','./dialogs','./siteSettings','./history','./privateSessions',require.resolve('node-pty')],alias:{'node-pty':require.resolve('node-pty')},outfile:path.join(runtimeDir,'electronBrowser.js')});
 require('fs').copyFileSync(require.resolve('electron-chrome-extensions/preload'),path.join(runtimeDir,'chrome-extension-api.preload.js'));
 require('fs').copyFileSync(require.resolve('electron-chrome-web-store/preload'),path.join(runtimeDir,'chrome-web-store.preload.js'));
 require('esbuild').buildSync({entryPoints:['src/main/extensions.ts'],bundle:true,platform:'node',external:['electron','./dialogs','./downloads',require.resolve('electron-chrome-extensions'),require.resolve('electron-chrome-web-store')],alias:{'electron-chrome-extensions':require.resolve('electron-chrome-extensions'),'electron-chrome-web-store':require.resolve('electron-chrome-web-store')},outfile:path.join(runtimeDir,'extensions.js')});
-require('esbuild').buildSync({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./extensions','./dialogs'],outfile:path.join(runtimeDir,'preferences.js')});
+require('esbuild').buildSync({entryPoints:['src/main/preferences.ts'],bundle:true,platform:'node',external:['electron','./popupOpener','./extensions','./dialogs'],outfile:path.join(runtimeDir,'preferences.js')});
 let delayTabInitialization;
 if (process.argv.includes('--navigation-sync-only')) {
   const file = path.join(runtimeDir, 'extensions.js');
@@ -88,7 +90,7 @@ if(process.argv.includes('--developer-sidebar-only')) {
   const mainDir=path.join(runtimeDir,'dist/main');fs.mkdirSync(mainDir,{recursive:true});
   fs.renameSync(path.join(runtimeDir,'electronBrowser.js'),path.join(mainDir,'electronBrowser.js'));
   fs.writeFileSync(path.join(runtimeDir,'electronBrowser.js'),"module.exports=require('./dist/main/electronBrowser.js');");
-  for(const name of ['extensions','preferences','downloads','dialogs','siteSettings','history','privateSessions']) fs.writeFileSync(path.join(mainDir,name+'.js'),`module.exports=require('../../${name}.js');`);
+  for(const name of ['extensions','preferences','downloads','dialogs','siteSettings','history','privateSessions','popupOpener']) fs.writeFileSync(path.join(mainDir,name+'.js'),`module.exports=require('../../${name}.js');`);
   for(const name of ['chrome-extension-api.preload.js','chrome-web-store.preload.js']) fs.copyFileSync(path.join(runtimeDir,name),path.join(mainDir,name));
   fs.symlinkSync(path.resolve('release/app/dist/renderer'),path.join(runtimeDir,'dist/renderer'),'dir');
   fs.mkdirSync(path.join(runtimeDir,'.erb/dll'),{recursive:true});fs.copyFileSync(path.join(runtimeDir,'preload.js'),path.join(runtimeDir,'.erb/dll/preload.js'));
@@ -137,7 +139,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const windows = {};
 let groupAuthenticationCalls=0, cancelGroupAuthentication=false, finishGroupAuthentication;
 require(path.join(runtimeDir,'electronBrowser.js')).registerGroupLocks(contents=>Object.values(windows).some(win=>!win.isDestroyed()&&win.webContents===contents),{
-  available:async()=>process.argv.includes('--group-locks-only')||process.argv.includes('--space-switching-only')||process.argv.includes('--page-panels-only'),
+  available:async()=>process.argv.includes('--external-links-only')||process.argv.includes('--group-locks-only')||process.argv.includes('--space-switching-only')||process.argv.includes('--page-panels-only'),
   authenticate:async()=>{groupAuthenticationCalls+=1;if(cancelGroupAuthentication)throw new Error('Authentication cancelled');if(finishGroupAuthentication!==undefined)await new Promise(resolve=>{finishGroupAuthentication=resolve;});}
 });
 eventBus.registerOnMain(ipcMain, windows);
@@ -192,6 +194,11 @@ app
     const aiBodies = [];
     const server = http
       .createServer((req, res) => {
+        if (req.url.startsWith('/auth-return/')) {
+          res.setHeader('Content-Type','text/html');
+          res.end('<title>Return page</title><p>Return page</p>');
+          return;
+        }
         if (req.url === '/search-redirect') {
           res.writeHead(302, {Location: '/search?q=redirected'});
           res.end();
@@ -688,7 +695,7 @@ app
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--tab-reorder-only')) {
-      await require('./tab-reorder-acceptance.cjs')({main,evaluate,out,url});
+      await require('./tab-reorder-acceptance.cjs')({main,evaluate,out,url,nativeMenu:()=>nativeContextMenu});
       Object.values(windows).forEach(win=>{if(!win.isDestroyed())win.destroy();});server.close();app.quit();return;
     }
     if (process.argv.includes('--favorite-tab-drag-only')) {
@@ -1127,31 +1134,12 @@ app
     }
 
     if (process.argv.includes('--external-links-only')) {
-      const fixture = [
-        {id:'work-tab',name:'Work',sessionName:'Research',sessionId:'work-group',sessionProfileId:'shared-login',sessionIconEmoji:'📚',sessionSlug:'research',folderId:'reading',spaceId:'default',pinned:true,url:url+'/work',icon:''},
-        {id:'other-tab',name:'Other',sessionName:'Other',sessionId:'other-group',sessionProfileId:'shared-login',spaceId:'default',url:url+'/external-one',icon:''},
-      ];
-      const seed = async (apps, selectedId) => {
-        await evaluate(main, `localStorage.setItem('user_apps',${JSON.stringify(JSON.stringify(apps))});localStorage.setItem('user_last_app_id',${JSON.stringify(selectedId)});localStorage.setItem('kudiumbrowser-active-space','default');localStorage.setItem('kudiumbrowser-spaces',${JSON.stringify(JSON.stringify([{id:'default',name:'Personal',color:'iris',folders:[{id:'reading',name:'Reading'}],selectedAppId:selectedId}]))});undefined`);
-        await main.reload(); await wait(600);
-      };
-      await seed(fixture,'work-tab');
-      for (const suffix of ['external-one','external-two']) main.webContents.send('browser-tab-request',{action:'open-external',url:url+'/'+suffix});
-      await wait(600);
-      const saved = () => evaluate(main,"JSON.parse(localStorage.getItem('user_apps'))");
-      let apps = await saved();
-      const incoming = apps.filter(tab=>!fixture.some(old=>old.id===tab.id));
-      assert.equal(incoming.length,2,'Both queued external links open');
-      for(const tab of incoming) {
-        assert.equal(tab.sessionId,'work-group','External URLs stay in active group, including a URL existing in another group');
-        assert.equal(tab.sessionProfileId,'shared-login');assert.equal(tab.sessionIconEmoji,'📚');assert.equal(tab.folderId,'reading');assert.equal(tab.pinned,true);assert.equal(tab.sessionSlug,'research');
-      }
-      main.webContents.send('browser-tab-request',{action:'open-external',url:url+'/external-one'});await wait(300);
-      assert.equal((await saved()).length,4,'Reuse a matching tab in current group');
-      main.webContents.send('browser-tab-request',{action:'open-external',url:'javascript:alert(1)'});await wait(100);assert.equal((await saved()).length,4);
-      await seed([],'');
-      for (const suffix of ['empty-one','empty-two']) main.webContents.send('browser-tab-request',{action:'open-external',url:url+'/'+suffix});
-      await wait(500);apps=await saved();assert.equal(apps.length,2);assert.equal(apps[0].sessionId,apps[1].sessionId,'Cold-start burst creates one group');
+      await require('./open-in-acceptance.cjs')({main, evaluate, out, url, wait,
+        authCalls:()=>groupAuthenticationCalls,
+        cancelAuth:value=>{cancelGroupAuthentication=value;},
+        holdAuth:()=>{finishGroupAuthentication=()=>{};},
+        releaseAuth:()=>{finishGroupAuthentication();finishGroupAuthentication=undefined;},
+      });
       let defaultState=false; const registrations=[];
       app.isDefaultProtocolClient=()=>defaultState;
       app.setAsDefaultProtocolClient=protocol=>{registrations.push(protocol);defaultState=true;return true;};
@@ -1172,7 +1160,17 @@ app
       app.setAsDefaultProtocolClient=protocol=>{registrations.push(protocol);defaultState=true;return true;};
       await evaluate(settings,"document.querySelector('.default-browser-banner button').click();undefined");await wait(200);
       assert.deepEqual(registrations,['http','https','http','https']);assert(!await evaluate(settings,"!!document.querySelector('.default-browser-banner')"),'Banner disappears only after confirmed default status');
-      console.log('PASS: active-group external links, queued cold-start links, reuse/isolation, default-browser banner and OS-registration adapters (stubbed). Evidence: '+out);
+      await evaluate(settings,`document.querySelector('[role=tab][id$="-trigger-routing"]').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));undefined`);
+      await wait(300);
+      await evaluate(settings,`(()=>{const field=document.getElementById('routing-test-link');field.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'${url}/test');field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      await wait(200);
+      assert(await evaluate(settings,"document.querySelector('.link-routing-settings').textContent.includes('Personal / Design')"));
+      for (const theme of ['light','dark']) for(const width of [1080,480]){
+        settings.setSize(width,800);
+        await evaluate(settings,`document.querySelectorAll('.radix-themes').forEach(el=>{el.classList.remove('light','dark');el.classList.add('${theme}');});undefined`);await wait(200);
+        await capture('open-in-routing-'+theme+'-'+width);
+      }
+      console.log('PASS: external link picker, unique site routing, queued cold-start links, reuse/isolation, default-browser banner and OS-registration adapters (stubbed). Evidence: '+out);
       server.close();app.exit(0);return;
     }
 
@@ -2922,6 +2920,11 @@ app
         assert.equal(reply.status,'completed',reply.error || 'Operation did not complete');
         return reply.result;
       };
+      if (process.argv.includes('--auth-redirects')) {
+        await require('./popup-redirect-acceptance.cjs')({ web, main, agent, decode, url, wait });
+        await agent.close();
+        main.destroy(); server.close(); app.quit(); return;
+      }
       const listed=decode(await agent.callTool({name:'list_tabs',arguments:{}}));
       const blankTab=listed.find(tab=>tab.url==='about:blank'&&tab.title==='Script-written child');
       assert(blankTab && blankTab.openerTabId==='personal-home','MCP must expose the source tab for the adopted blank child');

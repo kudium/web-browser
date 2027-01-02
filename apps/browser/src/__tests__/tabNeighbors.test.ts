@@ -35,7 +35,7 @@ it('inserts a duplicate after its source and maintains saved positions', () => {
   expect(apps).toHaveLength(3);
 });
 
-it('uses the home-first display order when closing tabs, before pinned tabs', () => {
+it('uses pins, then home, then regular tabs when selecting a neighbor', () => {
   const home = {
     ...tab('home'),
     url: 'https://home.example/',
@@ -44,8 +44,9 @@ it('uses the home-first display order when closing tabs, before pinned tabs', ()
   };
   const pinned = { ...tab('pinned'), tabPinned: true };
   expect(nextGroupTab([pinned, home, tab('regular')], 'home')?.id).toBe(
-    'pinned'
+    'regular'
   );
+  expect(nextGroupTab([tab('regular'), { ...home, archived: false }, pinned], 'pinned')?.id).toBe('home');
 });
 
 it('returns to recent work before a neighboring tab, skipping unavailable and foreign entries', () => {

@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import type { AIEvent, AITool } from '../browser/ai';
 import { detectAIChallenges, isChallengeProviderOrigin, type AIChallenge } from '../browser/aiChallenges';
+import { aiDialogSurface } from './aiPagePrograms';
 import { executeAIPageProtocol } from './aiFrames';
 import type { AITabStateAccess, createAITabState } from './aiTabState';
 
@@ -88,7 +89,7 @@ export function createAIHumanChecks({
     setTimeout(tick, 1000);
   };
   /** A waiting human check on the tab, read in at most 300 ms; never solved or clicked. */
-  const probe = async (contents: WebContents, signal: AbortSignal, watch = false) => {
+  const probe = async (contents: WebContents, signal: AbortSignal, watch = false, visibleOnly = false) => {
     if (signal.aborted) return undefined;
     const reading = new AbortController();
     const stop = () => reading.abort();
@@ -96,11 +97,12 @@ export function createAIHumanChecks({
     const timer = setTimeout(stop, 300);
     try {
       const state = await executeAIPageProtocol(contents, `(() => {
+        ${visibleOnly ? `const surface = (${aiDialogSurface.toString()})();` : ''}
         const active = document.activeElement;
         return {
           ready: document.readyState === 'complete',
           typing: ${watch} && !!active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)),
-          challenge: (${detectAIChallenges.toString()})()
+          challenge: (${detectAIChallenges.toString()})(${visibleOnly ? `node => surface.dialogAllows(node, true)` : ''})
         };
       })()`, reading.signal) as { ready: boolean; typing: boolean; challenge?: AIChallenge & { count: number } };
       return reading.signal.aborted ? undefined : state;
@@ -112,7 +114,8 @@ export function createAIHumanChecks({
     }
   };
   const pendingChallenge = async (contents: WebContents, signal: AbortSignal) =>
-    (await probe(contents, signal))?.challenge;
+    // Keep the original conservative checks for resuming a human handoff.
+    (await probe(contents, signal, false, true))?.challenge;
   const requireClear = async (contents: WebContents, signal: AbortSignal) => {
     const state = await probe(contents, signal);
     signal.throwIfAborted();

@@ -5,6 +5,7 @@ import {
   suspendSidebarPanels,
 } from '../main/sidebarPanels';
 import { EventEmitter } from 'events';
+import { panelWindowBoundsFromFeatures } from '../main/panelWindowBounds';
 import type { BrowserWindow, WebContentsView } from 'electron';
 
 const mockHandle = jest.fn();
@@ -14,6 +15,7 @@ jest.mock('../main/aiScreenshot', () => ({ capturePagePNG: (...args: unknown[]) 
 jest.mock('electron', () => ({
   ipcMain: { handle: (...args: unknown[]) => mockHandle(...args) },
   BrowserWindow: jest.fn(),
+  screen: { getDisplayNearestPoint: () => ({workArea:{x:-1440,y:0,width:1440,height:800}}) },
 }));
 
 function fixture(independent = false) {
@@ -319,11 +321,27 @@ test('sidebar IPC accepts only the registered window main frame', () => {
 });
 
 
+test('dragged windows fit the release display and menu opens keep their saved placement', () => {
+  const size = 'popup,width=560,height=700';
+  expect(panelWindowBoundsFromFeatures(`${size},left=80,top=120`)).toBeUndefined();
+  expect(panelWindowBoundsFromFeatures(`${size},kudiumdropx=-900`)).toBeUndefined();
+  expect(panelWindowBoundsFromFeatures(`${size},kudiumdropx=-900,kudiumdropy=60`)).toEqual({
+    x: -1180, y: 42, width: 560, height: 700,
+  });
+  expect(panelWindowBoundsFromFeatures(
+    'popup,width=1700,height=1200,kudiumdropx=-1440,kudiumdropy=700',
+  )).toEqual({ x: -1440, y: 0, width: 1440, height: 800 });
+});
+
 test('main-window overlays do not blank an undocked panel, including on resize', async () => {
-  const { host, views, createView } = fixture();
+  const { host, window, views, createView } = fixture();
+  const owner = Object.assign(window, {
+    isMinimized: () => true, restore: jest.fn(), focus: jest.fn(),
+  });
   const child = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
     setMenu: jest.fn(), focus: jest.fn(), show: jest.fn(), destroy: jest.fn(),
+    isMinimized: jest.fn().mockReturnValue(true), restore: jest.fn(),
     loadURL: jest.fn().mockResolvedValue(undefined),
     getContentBounds: () => ({ width: 520, height: 720 }),
     contentView: { addChildView: jest.fn(), removeChildView: jest.fn() },
@@ -338,8 +356,21 @@ test('main-window overlays do not blank an undocked panel, including on resize',
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(host.state().snapshot?.image).toBe('data:image/png;base64,fixture');
   expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
-  host.undock();
+  host.undock('stale', { x: -12, y: 700 });
+  expect(host.state().floating).toBe(false);
+  host.undock('extension', { x: -12, y: 700 });
+  expect(() => host.dock('extension', true, 999)).toThrow('Panel changed during drag');
+  expect(child.destroy).not.toHaveBeenCalled();
+  expect(require('electron').BrowserWindow).toHaveBeenLastCalledWith(
+    expect.objectContaining({x:-520,y:80,width:520,height:720}),
+  );
+  const options = (require('electron').BrowserWindow as jest.Mock).mock.calls.at(-1)[0];
+  expect(options.parent).toBeUndefined();
+  expect(options.alwaysOnTop).toBeFalsy();
+  expect(options.titleBarStyle).toBe(process.platform === 'darwin' ? 'hiddenInset' : 'hidden');
+  expect(views[0].setBounds).toHaveBeenLastCalledWith({x:0, y:36, width:520, height:684});
   host.activate('extension');
+  expect(child.restore).toHaveBeenCalled();
   expect(child.focus).toHaveBeenCalled();
   expect(host.state().floating).toBe(true);
   expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
@@ -347,7 +378,10 @@ test('main-window overlays do not blank an undocked panel, including on resize',
   child.emit('resize');
   expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
   expect(createView).toHaveBeenCalledTimes(1);
-  host.dock();
+  child.webContents.emit('will-navigate', { preventDefault: jest.fn() }, 'https://kudium.invalid/dock-sidebar-panel');
+  expect(owner.restore).toHaveBeenCalledTimes(1);
+  expect(owner.focus).toHaveBeenCalledTimes(1);
+  expect(host.state().floating).toBe(false);
   host.layout('extension', { x: 700, y: 100, width: 300, height: 600 });
   expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
   host.setSuspended(false);
@@ -605,15 +639,15 @@ test('parallel panel suspension obeys the capture deadline and ignores late capt
     host.register({ info: { id, title: id, kind: 'feature' }, contentKey: 'v1', createView });
     host.activate(id); host.layout(id, { x: 300, y: 50, width: 300, height: 600 });
   }
-  const resolve: Array<(value: unknown) => void> = [];
-  views.forEach(view => view.webContents.capturePage.mockImplementation(() => new Promise(done => resolve.push(done))));
+  const pendingCaptures: Array<(value: unknown) => void> = [];
+  views.forEach(view => view.webContents.capturePage.mockImplementation(() => new Promise(resolve => pendingCaptures.push(resolve))));
   const work = host.setSuspended(true, true);
-  expect(resolve).toHaveLength(2);
+  expect(pendingCaptures).toHaveLength(2);
   await jest.advanceTimersByTimeAsync(81);
   await work;
   expect(views.every(view => !view.getVisible())).toBe(true);
   await host.setSuspended(false, true);
-  resolve.forEach(done => done({ toDataURL: () => 'late snapshot' }));
+  pendingCaptures.forEach(done => done({ toDataURL: () => 'late snapshot' }));
   await jest.advanceTimersByTimeAsync(100);
   expect(views.every(view => view.getVisible())).toBe(true);
   expect(host.state().openedPanels?.every(panel => !panel.snapshot)).toBe(true);

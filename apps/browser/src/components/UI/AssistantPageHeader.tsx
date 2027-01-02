@@ -5,16 +5,13 @@ import {
 import { usePanelDock } from '../../utils/hooks/usePanelDock';
 import { SidebarPageDockContext } from './SidebarPageDockContext';
 import type { NativeMenuItem } from '../../browser/nativeUi';
-/* eslint-disable react/require-default-props */
 import { ReactNode, useContext, useRef } from 'react';
 import { useHeaderOverflow } from '../../utils/hooks/useHeaderOverflow';
-import { X, Ellipsis, GripVertical } from 'lucide-react';
+import { X, Ellipsis, GripVertical, PanelRightClose } from 'lucide-react';
 import { AssistantPanelWindowContext } from './AssistantPanelContext';
 import { ChromeIconButton } from './ChromeIconButton';
-import {
-  SidebarPageLayoutContext,
-  PANEL_DRAG_MIME,
-} from './SidebarPageLayoutContext';
+import { SidebarPageLayoutContext } from './SidebarPageLayoutContext';
+import type { PanelDropPoint } from '../../browser/sidebarPanels';
 
 /** One toolbar for page actions and window placement in either host. */
 export function AssistantPageHeader({
@@ -36,12 +33,11 @@ export function AssistantPageHeader({
   windowAction?: {
     floating: boolean;
     disabled?: boolean;
-    onToggle: () => void;
+    onToggle: (point?: PanelDropPoint) => void;
   };
 }) {
   const header = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
-  const dragBlocked = useRef(false);
   const hostPlacement = useContext(AssistantPanelWindowContext);
   const placement = windowAction
     ? {
@@ -55,6 +51,11 @@ export function AssistantPageHeader({
   const fallbackDock = usePanelDock();
   const dock = useContext(SidebarPageDockContext) || fallbackDock;
   const { title, floating, toggle, close } = placement || {};
+  const dockBack = floating && !windowAction ? toggle : undefined;
+  const draggable = !!layout?.startDrag && (!floating || !!dockBack);
+  const canFloat = !floating && !windowAction?.disabled && !!toggle;
+  const floatEnabled = useRef(canFloat);
+  floatEnabled.current = canFloat;
   const showMore = useHeaderOverflow(
     header,
     more,
@@ -96,6 +97,15 @@ export function AssistantPageHeader({
         })
       : undefined,
   );
+  const grip = draggable && (
+    <span
+      className="assistant-page-drag-grip"
+      aria-hidden="true"
+      title={dockBack ? 'Drag to dock' : undefined}
+    >
+      <GripVertical size={14} />
+    </span>
+  );
   const closePanel = closeAction?.onClick || close;
   const closeLabel = closeAction?.label || `Close ${title}`;
   return (
@@ -103,36 +113,42 @@ export function AssistantPageHeader({
       ref={header}
       className={`assistant-page-header${edgeToEdge ? ' assistant-page-header-edge' : ''} ${className}`}
       hidden={hidden}
-      draggable={!!layout && !floating}
-      data-panel-draggable={(!!layout && !floating) || undefined}
-      onPointerDownCapture={(event) => {
-        const control = (event.target as HTMLElement).closest(
-          'button, a, input, textarea, select, [contenteditable], [role="button"]',
-        );
-        dragBlocked.current =
-          !!control && !control.hasAttribute('data-header-more');
-      }}
-      onDragStart={(event) => {
-        if (!layout || floating || dragBlocked.current) {
-          event.preventDefault();
+      data-panel-draggable={(draggable && !dockBack) || undefined}
+      data-floating-titlebar={dockBack ? true : undefined}
+      onPointerDown={(event) => {
+        if (
+          !layout?.startDrag ||
+          !draggable ||
+          (dockBack &&
+            !(event.target as Element).closest('.assistant-page-drag-grip')) ||
+          event.button !== 0 ||
+          !event.isPrimary ||
+          event.defaultPrevented ||
+          (event.target as Element).closest(
+            'button, a, input, textarea, select, [contenteditable], [role="button"], [draggable="true"]',
+          )
+        )
           return;
-        }
-        event.stopPropagation();
-        event.dataTransfer.setData(PANEL_DRAG_MIME, layout.page);
-        event.dataTransfer.effectAllowed = 'move';
-        layout.startDrag?.();
-      }}
-      onDragEnd={() => {
-        dragBlocked.current = false;
-        layout?.endDrag?.();
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        layout.startDrag({
+          header: event.currentTarget,
+          dockBack,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          float: canFloat
+            ? (point) => {
+                if (floatEnabled.current) toggle(point);
+              }
+            : undefined,
+        });
       }}
     >
-      {close && <span className="assistant-page-title">{title}</span>}
-      {layout && !floating && (
-        <span className="assistant-page-drag-grip" aria-hidden="true">
-          <GripVertical size={14} />
-        </span>
+      {(close || dockBack) && (
+        <span className="assistant-page-title">{title}</span>
       )}
+      {!dockBack && grip}
       <div className="assistant-page-header-actions">{children}</div>
       <div className="assistant-page-header-controls">
         <ChromeIconButton
@@ -155,14 +171,25 @@ export function AssistantPageHeader({
           hidden={!placement && !layout}
           onClick={showMore}
         />
-        {closePanel && (
+        {dockBack && grip}
+        {dockBack ? (
           <ChromeIconButton
-            icon={X}
-            label={closeLabel}
+            icon={PanelRightClose}
+            label="Dock panel back"
             data-header-essential
-            data-header-close
-            onClick={closePanel}
+            data-header-dock
+            onClick={() => dockBack()}
           />
+        ) : (
+          closePanel && (
+            <ChromeIconButton
+              icon={X}
+              label={closeLabel}
+              data-header-essential
+              data-header-close
+              onClick={closePanel}
+            />
+          )
         )}
       </div>
     </div>

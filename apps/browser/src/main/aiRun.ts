@@ -4,7 +4,33 @@ import {
   AI_RUN_NESTED_EXCLUDED,
 } from '../browser/aiRun';
 
+// Carry only correlation fields into step receipts, never page text or image bytes.
+export function observationFields(output: unknown): Partial<AIStepReceipt> {
+  if (!output || typeof output !== 'object' || !('documentId' in output)) return {};
+  const value = output as Record<string, unknown>;
+  if (typeof value.documentId !== 'string' || typeof value.generation !== 'number') return {};
+  return {
+    documentId: value.documentId, generation: value.generation,
+    ...(typeof value.observedAt === 'number' && { observedAt: value.observedAt }),
+    ...(typeof value.frameId === 'string' && { frameId: value.frameId }),
+    ...(typeof value.frameDocumentId === 'string' && { frameDocumentId: value.frameDocumentId }),
+    ...(typeof value.snapshotId === 'string' && { snapshotId: value.snapshotId }),
+    ...(typeof value.targetSnapshotId === 'string' && { targetSnapshotId: value.targetSnapshotId }),
+    ...(typeof value.effect === 'string' && { effect: value.effect }),
+    ...(value.submissionVerified === false && { submissionVerified: false }),
+  };
+}
+
 export interface AIStepReceipt {
+  documentId?: string;
+  generation?: number;
+  observedAt?: number;
+  frameId?: string;
+  frameDocumentId?: string;
+  snapshotId?: string;
+  targetSnapshotId?: string;
+  effect?: string;
+  submissionVerified?: boolean;
   step: number;
   tool: string;
   tabId?: string;
@@ -112,10 +138,18 @@ export async function runAIAct(
         // eslint-disable-next-line no-await-in-loop
         const output = await dispatch(step.tool, step.args, runSignal);
         receipt.durationMs = Date.now() - startedAt;
-        receipt.ok = true;
+        Object.assign(receipt, observationFields(output));
+        receipt.ok = (output as {ok?: boolean} | undefined)?.ok !== false;
         receipt.tabId = receiptTab(step.args, output);
         receipt.url = receiptURL(output);
         value = output;
+        if (!receipt.ok && !aiVerification(output)) {
+          receipt.error = 'Tool reported an unsuccessful result. Inspect the result before retrying.';
+          receipts.push(receipt);
+          options.onStep?.(receipt, steps.length);
+          error = receipt.error;
+          return;
+        }
         if (aiVerification(output)) {
           receipt.error = AI_CHECK_REQUIRED;
           receipts.push(receipt);

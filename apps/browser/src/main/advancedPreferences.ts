@@ -9,6 +9,7 @@ import {
   dialog,
 } from 'electron';
 import fs from 'fs';
+import { notePopupPolicy } from './popupOpener';
 import path from 'path';
 import { getDomain } from 'tldts';
 import {
@@ -303,6 +304,8 @@ function applySessionNetwork(target: Session, preferences: AdvancedPreferences, 
         if (details.resourceType === 'mainFrame')
           secureResponse(target, details.webContentsId);
         const headers = { ...details.responseHeaders };
+        if (details.resourceType === 'mainFrame')
+          notePopupPolicy(details.webContents, details.url, details.statusCode, headers);
         const settings = configurations.get(target)!;
         const rule = siteRule(settings, pageURL(details));
         if (

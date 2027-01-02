@@ -269,6 +269,9 @@ const views = new Map();
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});app.exit(0);return;
   }
 
+  // The remaining scenarios assert final tool results, including declined reviews.
+  const { withCompletedOperations } = require('./ai-smoke-call.cjs');
+  client.callTool = withCompletedOperations(client.callTool.bind(client));
   if(process.argv.includes('--action-approval-only')) {
     const started=performance.now();const results=[];
     const permissions=mode=>ipcMain._invokeHandlers.get('ai-permissions')({sender:host.webContents,senderFrame:host.webContents.mainFrame},mode);
@@ -290,6 +293,8 @@ const views = new Map();
     let reviews=0;dialog.showMessageBox=async()=>{reviews+=1;return {response:1};};
     assert(!(await action('click','Continue')).isError);assert.equal(reviews,1);assert.equal(await native.executeJavaScript('window.effects'),1);
     results.push({case:'approved interaction',reviews,effects:1});
+    // Standard reuses site consent. Each revocation case needs a new review.
+    await permissions('ask');
     dialog.showMessageBox=async()=>{await native.reload();await new Promise(resolve=>native.once('did-finish-load',resolve));return {response:1};};
     const replaced=await action('click','Continue');assert(replaced.isError,JSON.stringify(replaced));assert.equal(await native.executeJavaScript(`document.querySelector('p').textContent`),'Ready');
     results.push({case:'same URL document reload',blocked:true});
@@ -297,7 +302,7 @@ const views = new Map();
     dialog.showMessageBox=async()=>{tabs[0].sessionProfileId='other-profile';return {response:1};};
     assert((await action('click','Continue')).isError);assert.equal(await native.executeJavaScript('window.effects'),0);delete tabs[0].sessionProfileId;
     results.push({case:'profile reassignment',blocked:true});
-    dialog.showMessageBox=async()=>{await permissions('full');await permissions('standard');return {response:1};};
+    dialog.showMessageBox=async()=>{await permissions('full');await permissions('ask');return {response:1};};
     assert((await action('click','Continue')).isError);assert.equal(await native.executeJavaScript('window.effects'),0);
     results.push({case:'access changed and restored during approval',blocked:true});
     // Hold native key setup inside the actual action lease, open its website dialog,
@@ -315,6 +320,7 @@ const views = new Map();
     releaseSetup();const resumed=await resuming;
     assert(resumed.isError,JSON.stringify(resumed));assert.equal(await native.executeJavaScript('window.effects'),0);delete tabs[0].sessionProfileId;native.debugger.sendCommand=originalSend;
     results.push({case:'owner changed while native dialog holds dispatch',blocked:true});
+    await permissions('standard');
     frameSite=http.createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.end('<p>Destination</p>');});await new Promise(resolve=>frameSite.listen(0,'127.0.0.1',resolve));
     const destination=`http://127.0.0.1:${frameSite.address().port}/`;
     reviews=0;dialog.showMessageBox=async()=>{reviews+=1;return {response:0};};
@@ -354,7 +360,7 @@ const views = new Map();
     const dragging=client.callTool({name:'drag',arguments:{tabId:'first',elementId:source.id,toElementId:destination.id,snapshotId:observed.snapshotId}});
     for(let i=0;i<100&&!held;i+=1)await sleep(10);assert(held,'Native drag must hold its pointer before takeover');
     host.focus();first.webContents.focus();
-    const takingOver=escapeOnly ? (first.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'}),Promise.resolve()) : evaluate('test.takeOver()').then(()=>{returned=true;});
+    const takingOver=escapeOnly ? (first.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'}),Promise.resolve()) : evaluate('test.takeOver()').then(result=>{returned=true;return result;});
     for(let i=0;i<20&&!acknowledge;i+=1)await sleep(5);assert(cleaning&&acknowledge,'Takeover must start pointer cleanup');await sleep(30);if(!escapeOnly)assert(!returned,'Takeover must wait for pointer cleanup acknowledgement');else assert((await evaluate("test.mcp('status')")).paused,'Native Escape must pause access before cleanup finishes');assert(first.webContents.debugger.isAttached());
     acknowledge({});await takingOver;assert((await dragging).isError);assert(!first.webContents.debugger.isAttached(),'Takeover returns after debugger cleanup');assert.equal(await first.webContents.executeJavaScript('window.released'),true,'Held native pointer must be released');first.webContents.debugger.sendCommand=original;
     if(escapeOnly)assert(!(await first.webContents.executeJavaScript('window.keys')).includes('Escape'),'Interruption key must be consumed before page action');
@@ -504,8 +510,35 @@ const views = new Map();
   let approvals=0;dialog.showMessageBox=async()=>{approvals+=1;return {response:1};};
   assert(!(await client.callTool({name:'type',arguments:{tabId:'first',elementId:0,text:'MCP worked'}})).isError);
   assert(!(await client.callTool({name:'click',arguments:{tabId:'first',elementId:1}})).isError);
-  assert(content(await client.callTool({name:'read_page',arguments:{tabId:'first'}})).text.includes('Done MCP worked'));assert.equal(approvals,2);
-  assert((await client.callTool({name:'type',arguments:{tabId:'first',elementId:2,text:'secret'}})).isError);
+  const applied = content(await client.callTool({name:'read_page',arguments:{tabId:'first'}}));
+  assert(applied.text.includes('Done MCP worked'));
+  assert.equal(approvals,2);
+  // Ask first permits explicitly approved input. A denial must preserve the field.
+  const checkDeclinedEdit = async (native, snapshot, edit) => {
+    const password = snapshot.elements.find(element => element.type === 'password');
+    assert(password);
+    const unchanged = `document.querySelector('input[type="password"]').value === ${JSON.stringify(snapshot.frameId ? '' : 'must-not-leak')}`;
+    assert(await native.executeJavaScript(unchanged));
+    const original = dialog.showMessageBox;
+    const reviews = [];
+    dialog.showMessageBox = async (_owner, options) => {
+      reviews.push(options);
+      return {response: 0};
+    };
+    try {
+      const denied = await client.callTool({
+        name: edit.key ? 'press_key' : 'type',
+        arguments: {tabId:'first', frameId:snapshot.frameId, elementId:password.id, snapshotId:snapshot.snapshotId, ...edit},
+      });
+      assert(denied.isError);
+      assert.equal(reviews.length, 1);
+      if (edit.text) assert(!JSON.stringify(reviews).includes(edit.text));
+      assert(await native.executeJavaScript(unchanged));
+    } finally {
+      dialog.showMessageBox = original;
+    }
+  };
+  await checkDeclinedEdit(first.webContents, applied, {text:'fixture-edit'});
   assert((await client.callTool({name:'click',arguments:{elementId:'1'}})).isError);
   assert((await client.callTool({name:'navigate',arguments:{tabId:'first',url:'file:///etc/passwd'}})).isError);
   const stale=content(await client.callTool({name:'read_page',arguments:{tabId:'first'}}));
@@ -533,7 +566,7 @@ const views = new Map();
   assert(!(await client.callTool({name:'press_key',arguments:{tabId:'first',elementId:0,snapshotId:pointerPage.snapshotId,key:process.platform==='darwin'?'Meta+A':'Control+A'}})).isError);
   assert(!(await client.callTool({name:'press_key',arguments:{tabId:'first',elementId:0,snapshotId:pointerPage.snapshotId,key:'b'}})).isError);
   assert.equal(await first.webContents.executeJavaScript(`document.querySelector('input').value`),'b','Platform select-all followed by b replaces observed input');
-  assert((await client.callTool({name:'press_key',arguments:{tabId:'first',elementId:2,snapshotId:pointerPage.snapshotId,key:'a'}})).isError,'Password keyboard input must be blocked');
+  await checkDeclinedEdit(first.webContents, pointerPage, {key:'a'});
   assert((await client.callTool({name:'press_key',arguments:{tabId:'first',elementId:0,key:'Control+Control+A'}})).isError,'Malformed chord must fail');
   await first.webContents.executeJavaScript(`(()=>{const source=document.createElement('div');source.setAttribute('role','slider');source.setAttribute('aria-label','Drag source');source.style='display:inline-block;width:80px;height:40px;background:lightblue';const destination=document.createElement('div');destination.setAttribute('role','button');destination.setAttribute('aria-label','Drop target');destination.style='display:inline-block;width:80px;height:40px;margin-left:80px;background:lightgreen';let moving=false;source.addEventListener('pointerdown',event=>{moving=true;document.body.dataset.dragTrusted=String(event.isTrusted);});destination.addEventListener('pointerup',event=>{if(moving)document.body.dataset.dropped=String(event.isTrusted);moving=false;});document.body.append(source,destination);})()`);
   const dragPage=content(await client.callTool({name:'read_page',arguments:{tabId:'first'}}));
@@ -598,6 +631,17 @@ const views = new Map();
   await first.webContents.executeJavaScript(`(()=>{const input=document.createElement('input');input.type='file';input.id='agent-upload';input.setAttribute('aria-label','Attach artifact');input.style='position:fixed;left:20px;top:20px';input.addEventListener('change',e=>document.body.dataset.fileEventTrusted=String(e.isTrusted));document.body.append(input);})()`);
   const uploadPage=content(await client.callTool({name:'find_element',arguments:{tabId:'first',label:'Attach artifact'}}));
   const uploadArgs={tabId:'first',elementId:uploadPage.elementId,snapshotId:uploadPage.snapshotId,paths:[uploadPath]};
+  // Managed workspaces reject raw paths. The local file and folder tests
+  // require a linked project, with uploads outside it still subject to review.
+  const confined = await client.callTool({name:'upload_files',arguments:uploadArgs});
+  assert(confined.isError && confined.content[0].text.includes('staged upload IDs'));
+  const project = path.join(root, 'upload-project');
+  fs.mkdirSync(project);
+  const [{groupId}] = content(await client.callTool({name:'list_tabs',arguments:{}}));
+  assert(groupId);
+  fs.writeFileSync(path.join(root,'developer-projects.json'), JSON.stringify({[groupId]:project}));
+  const scoped = await client.callTool({name:'set_scope',arguments:{groupId}});
+  assert(!scoped.isError,JSON.stringify(scoped));
   dialog.showMessageBox=async()=>({response:0});assert((await client.callTool({name:'upload_files',arguments:uploadArgs})).isError);assert.equal(await first.webContents.executeJavaScript(`document.querySelector('#agent-upload').files.length`),0,'Declined upload must leave files unchanged');
   dialog.showMessageBox=async()=>({response:1});
   const uploaded=await client.callTool({name:'upload_files',arguments:uploadArgs});assert(!uploaded.isError,JSON.stringify(uploaded));assert.equal(content(uploaded).files[0].name,'agent-artifact.txt');assert(!JSON.stringify(content(uploaded)).includes(root),'Upload receipt must not expose local paths');
@@ -706,7 +750,7 @@ const views = new Map();
   downloadManager.bindDownloadSource(replacementDownloadView.webContents,'["mcp-test","first"]');
   assert.equal(downloadManager.getDownloadsForContents(replacementDownloadView.webContents)[0].id,downloadRecord.id,'Replacement WebContents must retain download ownership');
   replacementDownloadView.webContents.close();
-  const otherDownloadView=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set('other-download',otherDownloadView);tabs.push({id:'other-download',name:'Other tab',url,icon:''});await otherDownloadView.webContents.loadURL(url);
+  const otherDownloadView=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set('other-download',otherDownloadView);tabs.push({id:'other-download',sessionId:'mcp-test',name:'Other tab',url,icon:''});await otherDownloadView.webContents.loadURL(url);
   assert((await client.callTool({name:'get_download',arguments:{tabId:'other-download',downloadId:downloadRecord.id}})).isError,'A different tab must not expose the artifact');
   assert.equal(content(await client.callTool({name:'list_downloads',arguments:{tabId:'other-download'}})).downloads.length,0);
   otherDownloadView.webContents.close();views.delete('other-download');tabs.splice(tabs.findIndex(tab=>tab.id==='other-download'),1);
@@ -732,7 +776,7 @@ const views = new Map();
   const slowRecord=content(await client.callTool({name:'list_downloads',arguments:{tabId:'first'}})).downloads.find(item=>item.name==='slow-artifact.bin');assert(slowRecord&&slowRecord.active);
   const slowArgs={tabId:'first',downloadId:slowRecord.id};
   const pendingArtifact=content(await client.callTool({name:'get_download',arguments:slowArgs}));assert(!pendingArtifact.available&&!pendingArtifact.file,'Incomplete files must not be offered as artifacts');
-  const otherControlView=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set('other-control',otherControlView);tabs.push({id:'other-control',name:'Other controller',url,icon:''});await otherControlView.webContents.loadURL(url);
+  const otherControlView=new WebContentsView({webPreferences:{partition:'persist:mcp-test'}});views.set('other-control',otherControlView);tabs.push({id:'other-control',sessionId:'mcp-test',name:'Other controller',url,icon:''});await otherControlView.webContents.loadURL(url);
   assert((await client.callTool({name:'control_download',arguments:{tabId:'other-control',downloadId:slowRecord.id,action:'cancel'}})).isError,'Another tab must not control the download');
   otherControlView.webContents.close();views.delete('other-control');tabs.splice(tabs.findIndex(tab=>tab.id==='other-control'),1);
   dialog.showMessageBox=async()=>({response:0});assert((await client.callTool({name:'control_download',arguments:{...slowArgs,action:'cancel'}})).isError);
@@ -872,7 +916,11 @@ const views = new Map();
   const frameFound=content(await client.callTool({name:'find_element',arguments:{tabId:'first',frameId:crossFrame.id,label:'Frame input'}}));assert.equal(frameFound.elements[0].label,'Frame input');
   const framePage=content(await client.callTool({name:'wait_until',arguments:{tabId:'first',frameId:crossFrame.id,label:'Frame input',timeoutMs:2000,format:'compact'}}));assert.equal(framePage.format,'compact');
   assert.equal(framePage.url,frameURL);assert.equal(framePage.elements[0].label,'Frame input');
-  assert(!(await client.callTool({name:'type',arguments:{tabId:'first',frameId:crossFrame.id,elementId:0,snapshotId:framePage.snapshotId,text:'Frame worked'}})).isError);
+  const frameEdit = await client.callTool({name:'type',arguments:{tabId:'first',frameId:crossFrame.id,elementId:0,snapshotId:framePage.snapshotId,text:'Frame worked'}});
+  assert(!frameEdit.isError,JSON.stringify(frameEdit));
+  assert.equal(content(frameEdit).effect,'edit-verified');
+  assert(framePage.frameDocumentId);
+  assert.equal(content(frameEdit).frameDocumentId,framePage.frameDocumentId);
   assert(!(await client.callTool({name:'click',arguments:{tabId:'first',frameId:crossFrame.id,elementId:1,snapshotId:framePage.snapshotId}})).isError);
   let frameResult=content(await client.callTool({name:'read_page',arguments:{tabId:'first',frameId:crossFrame.id}}));assert(frameResult.text.includes('Frame worked'));
   const selectFrame=first.webContents.mainFrame.framesInSubtree.find(frame=>frame.url===frameURL);assert(selectFrame);await testSelectOptions(crossFrame.id,selectFrame);
@@ -930,7 +978,7 @@ const views = new Map();
   const frameKeyed=await client.callTool({name:'press_key',arguments:{tabId:'first',frameId:crossFrame.id,elementId:0,snapshotId:frameResult.snapshotId,key:'z'}});assert(!frameKeyed.isError,JSON.stringify(frameKeyed));
   assert.equal(await keyFrame.executeJavaScript(`document.querySelector('input').value`),'z','Frame-local keyboard shortcut must replace input');
   assert.equal(await keyFrame.executeJavaScript(`document.body.dataset.frameKeyTrusted`),'true');
-  assert((await client.callTool({name:'press_key',arguments:{tabId:'first',frameId:crossFrame.id,elementId:2,snapshotId:frameResult.snapshotId,key:'x'}})).isError,'Frame password keyboard entry must be refused');
+  await checkDeclinedEdit(keyFrame, frameResult, {key:'x'});
 
   await keyFrame.executeJavaScript(`(()=>{const panel=document.createElement('div');panel.id='frame-scroll';panel.style='position:fixed;top:65px;left:10px;width:220px;height:65px;overflow:auto';panel.innerHTML='<div style="width:650px;height:1000px"><button aria-label="Frame scroll target">Scroll here</button></div>';panel.addEventListener('wheel',e=>document.body.dataset.frameWheelTrusted=String(e.isTrusted));document.body.append(panel);})()`);
   const wheelFramePage=content(await client.callTool({name:'find_element',arguments:{tabId:'first',frameId:crossFrame.id,label:'Frame scroll target'}}));

@@ -3,7 +3,9 @@ import { groupTabs, isGroupHomeTab, loginProfileKey } from '../utils/groups';
 import type { IApp } from '../types';
 
 export interface TabBranch { tab: IApp; children: TabBranch[] }
-export const tabParentId = (tab: IApp) => tab.parentTabId === undefined ? tab.openerTabId : tab.parentTabId;
+const savedParentId = (tab: IApp) => tab.parentTabId === undefined ? tab.openerTabId : tab.parentTabId;
+// A pin is always visible at the group root. Unpinning restores the saved link.
+export const tabParentId = (tab: IApp) => tab.tabPinned ? undefined : savedParentId(tab);
 /** Visual hierarchy only. Chromium continues to own opener and session state. */
 export function tabBranches(tabs: IApp[]): TabBranch[] {
   const nodes = new Map(tabs.map(tab => [tab.id, { tab, children: [] } as TabBranch]));
@@ -49,7 +51,8 @@ export function setTabParent(tabs: IApp[], sourceId: string, parentId: string | 
     while (current) {
       if (current.id === sourceId || visited.has(current.id)) throw new Error('A tab cannot be nested inside itself.');
       visited.add(current.id);
-      const next = tabParentId(current);
+      // Check dormant links too, so unpinning cannot create a cycle.
+      const next = savedParentId(current);
       current = next ? tabs.find(tab => tab.id === next && !tab.archived) : undefined;
     }
   }
@@ -57,6 +60,7 @@ export function setTabParent(tabs: IApp[], sourceId: string, parentId: string | 
 }
 /** Reordering a tab already on the main list is not a request to keep it there. */
 export function dropTabParent(tabs: IApp[], source: IApp, parentId: string | null): IApp[] {
+  if (source.tabPinned) return tabs;
   return parentId === null && !nestedTabParent(tabs, source) ? tabs : setTabParent(tabs, source.id, parentId);
 }
 /** Folder presentation stays one level deep without rewriting Chromium openers. */
@@ -129,8 +133,8 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, movable?: ReadonlySet<s
     const { tab } = branch;
     // A manual move to the main list is an explicit opt-out from automatic nesting.
     if (movable && tab.parentTabId === null && !branch.children.length && !tab.tabPinned && !isGroupHomeTab(tab)) continue;
-    // Leave malformed cycles alone.
-    if (memberIds.has(tabParentId(tab) || '')) continue;
+    // Skip cycles and pins that will return to a parent when unpinned.
+    if (memberIds.has(savedParentId(tab) || '')) continue;
     let url: URL;
     try { url = new URL(tab.url); } catch { continue; }
     if (!['https:', 'http:'].includes(url.protocol)) continue;
@@ -151,7 +155,8 @@ export function tidyGroupTabs(tabs: IApp[], group: IApp, movable?: ReadonlySet<s
   const protectedRoot = (tab: IApp) => tab.tabPinned || isGroupHomeTab(tab);
   for (const related of sites.values()) {
     if (related.length < 2) continue;
-    const parent = related.find(branch => protectedRoot(branch.tab)) ||
+    const parent = related.find(branch => isGroupHomeTab(branch.tab)) ||
+      related.find(branch => branch.tab.tabPinned) ||
       related.find(branch => branch.children.length) ||
       related.find(branch => !fresh?.has(branch.tab.id)) || related[0];
     for (const branch of related) {

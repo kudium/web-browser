@@ -4,7 +4,10 @@ import {
   type PanelDockPosition,
 } from '../../utils/panelDock';
 import type { NativeMenuItem } from '../../browser/nativeUi';
-import { SidebarPageLayoutContext } from './SidebarPageLayoutContext';
+import {
+  SidebarPageLayoutContext,
+  type PanelDrag,
+} from './SidebarPageLayoutContext';
 import { PanelDropLayer } from './PanelDropLayer';
 import { createPortal } from 'react-dom';
 import { SidebarPageDockContext } from './SidebarPageDockContext';
@@ -22,7 +25,6 @@ import { frameResizeObserver } from '../../utils/frameResizeObserver';
 import {
   Children,
   useCallback,
-  useEffect,
   isValidElement,
   useLayoutEffect,
   useRef,
@@ -58,6 +60,7 @@ export function SidebarPageColumns({
   layoutMode = 'multiple',
   onLayoutModeChange,
   onDraggingChange,
+  onNativeDock,
 }: {
   pages?: readonly SidebarPage[];
   tabs?: ReactNode;
@@ -82,6 +85,7 @@ export function SidebarPageColumns({
   layoutMode?: SidebarLayoutMode;
   onLayoutModeChange?: (mode: SidebarLayoutMode) => void;
   onDraggingChange?: (dragging: boolean) => void;
+  onNativeDock?: (page: SidebarPage) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [rightTarget, setRightTarget] = useState<HTMLDivElement | null>(null);
@@ -89,42 +93,23 @@ export function SidebarPageColumns({
     root.current = node;
     setRightTarget(node);
   }, []);
-  const [dragging, setDragging] = useState<SidebarPage | null>(null);
-  const dragPage = useRef<SidebarPage | null>(null);
-  const dragCallback = useRef(onDraggingChange);
-  dragCallback.current = onDraggingChange;
-  const finishDrag = useCallback(() => {
-    if (!dragPage.current) return;
-    dragPage.current = null;
-    setDragging(null);
-    dragCallback.current?.(false);
-  }, []);
-  useEffect(() => {
-    const cancel = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') finishDrag();
-    };
-    document.addEventListener('dragend', finishDrag);
-    document.addEventListener('drop', finishDrag);
-    document.addEventListener('keydown', cancel);
-    window.addEventListener('blur', finishDrag);
-    return () => {
-      document.removeEventListener('dragend', finishDrag);
-      document.removeEventListener('drop', finishDrag);
-      document.removeEventListener('keydown', cancel);
-      window.removeEventListener('blur', finishDrag);
-      if (dragPage.current) dragCallback.current?.(false);
-    };
-  }, [finishDrag]);
-  useEffect(() => {
-    if (dragPage.current && !pages?.includes(dragPage.current)) finishDrag();
-  }, [pages, finishDrag]);
+  const [gesture, setGesture] = useState<
+    (PanelDrag & { page: SidebarPage }) | null
+  >(null);
+  useLayoutEffect(() => {
+    if (gesture && !gesture.dockBack && !pages?.includes(gesture.page))
+      setGesture(null);
+  }, [pages, gesture]);
   const dropHost =
     rightTarget?.closest<HTMLElement>('.browser-body') ||
     rightTarget?.parentElement?.parentElement;
   const [areaWidths, setAreaWidths] = useState<
     Partial<Record<PanelDockPosition, number>>
   >({});
-  const position = (page: SidebarPage) => pageDocks?.[page] || dockPosition;
+  const position = useCallback(
+    (page: SidebarPage) => pageDocks?.[page] || dockPosition,
+    [pageDocks, dockPosition],
+  );
   const targets: Record<PanelDockPosition, HTMLElement | null | undefined> = {
     right: rightTarget,
     left: leftTarget,
@@ -133,8 +118,10 @@ export function SidebarPageColumns({
   };
   // A single dock has one tab strip. Keep it outside the individual page
   // portals so switching pages preserves pointer targets, focus and scroll.
-  const tabTarget = layoutMode === 'single' && pages?.length
-    ? targets[position(pages[0])] : undefined;
+  const tabTarget =
+    layoutMode === 'single' && pages?.length
+      ? targets[position(pages[0])]
+      : undefined;
   const displayWidths: SidebarPageWidths = { ...widths };
   for (const dock of PANEL_DOCK_POSITIONS) {
     const group = pages?.filter((page) => position(page) === dock) || [];
@@ -216,8 +203,7 @@ export function SidebarPageColumns({
     scrollPages,
     scrollPage,
     scrollActivation,
-    dockPosition,
-    pageDocks,
+    position,
     bottomTarget,
     leftTarget,
     topTarget,
@@ -238,19 +224,22 @@ export function SidebarPageColumns({
   return (
     <div className="sidebar-page-columns" ref={setRoot}>
       {tabs && tabTarget && createPortal(tabs, tabTarget)}
-      {dragging && dropHost && (
+      {dropHost && (
         <PanelDropLayer
-          page={dragging}
+          gesture={gesture}
+          onDraggingChange={onDraggingChange}
           host={dropHost}
           pages={pages}
           position={position}
-          width={displayWidths[dragging] ?? defaultWidth}
-          onFinish={finishDrag}
-          onDrop={(slot) => {
-            if (slot.dock !== position(dragging)) {
+          width={(page) => displayWidths[page] ?? defaultWidth}
+          onNativeDock={(page) => onNativeDock?.(page)}
+          onFinish={() => setGesture(null)}
+          onDrop={(dragging, slot, dockBack) => {
+            if (dockBack || slot.dock !== position(dragging)) {
               if (!onPageDockChange) return;
               onPageDockChange(dragging, slot.dock);
             }
+            dockBack?.();
             if (slot.ordered) onReorder?.(dragging, slot.before);
           }}
         />
@@ -348,7 +337,6 @@ export function SidebarPageColumns({
               className="sidebar-page-column"
               data-sidebar-page={id}
               data-hook-panel-surface={id}
-              data-panel-dragging={dragging === id || undefined}
               hidden={!pages.includes(id)}
             >
               <SidebarPageLayoutContext.Provider
@@ -359,19 +347,12 @@ export function SidebarPageColumns({
                         items,
                         select,
                         move,
-                        startDrag: () => {
-                          dragPage.current = id;
-                          setDragging(id);
-                          dragCallback.current?.(true);
-                        },
-                        endDrag: finishDrag,
+                        startDrag: (drag) => setGesture({ ...drag, page: id }),
                       }
                     : null
                 }
               >
-                <div className="sidebar-page-retained-content">
-                  {host}
-                </div>
+                <div className="sidebar-page-retained-content">{host}</div>
               </SidebarPageLayoutContext.Provider>
             </div>
             {pages.includes(id) && nextId && onWidthsChange && (
@@ -380,9 +361,7 @@ export function SidebarPageColumns({
                 className="sidebar-column-resize-handle"
                 width={width}
                 minWidth={
-                  isPanelRow(position(id))
-                    ? 240
-                    : Math.max(240, total - 1200)
+                  isPanelRow(position(id)) ? 240 : Math.max(240, total - 1200)
                 }
                 maxWidth={Math.min(1200, total - 240)}
                 resetWidth={Math.round(total / 2)}
@@ -461,7 +440,8 @@ function RetainedColumn({
         : null;
     const area = target || fallback.current;
     if (!area) return;
-    if (container.dataset.columnPage !== page) container.dataset.columnPage = page;
+    if (container.dataset.columnPage !== page)
+      container.dataset.columnPage = page;
     // Only multi-column ordering requires moving already attached shells.
     if (!sequence && container.parentElement === area) return;
     const group = sequence.split(' ');

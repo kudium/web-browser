@@ -147,6 +147,7 @@ import { registerShortcutHintInput } from './shortcutHintInput';
 import { nativeMenuLabels } from '../browser/menuLabels';
 import { excludedFromSleep } from '../browser/sleepingTabs';
 import { retainTabHistory, showsBrowserStartPage, tabResumeURL } from '../browser/tabDefaults';
+import { adoptPopup, livePopupRelationship, trackPopup } from './popupOpener';
 import { inspectDiscardCandidate, liveDiscardContents } from './tabDiscard';
 import { registerTaskSource } from './taskManager';
 import type { BrowserTask } from '../browser/taskManager';
@@ -993,6 +994,7 @@ export function registerElectronBrowser(
               ).autoplayPolicy,
             },
           });
+        if (adopted || item.openerTabId) adoptPopup(view.webContents, sleeping.has(item.id));
         // Page frames and captures in the renderer use the same shared radius.
         view.setBorderRadius(PANEL_RADIUS);
         views.set(item.id, view);
@@ -1338,6 +1340,7 @@ export function registerElectronBrowser(
               });
               child.setVisible(false);
               child.setBounds({ x: 0, y: 0, width: 1, height: 1 });
+              trackPopup(child.webContents, contents);
               // A popup may enter or leave Google Accounts before tab adoption.
               applyBrowserPreferences(child.webContents, profileId, url);
               attachWorkspaceView(window, child);
@@ -1567,7 +1570,14 @@ export function registerElectronBrowser(
                   }
                 : undefined;
             })],
-            () => { void pageDevTools.open(contents, pageDevTools.mode(contents) || 'right').then(() => { if (!contents.isDestroyed()) contents.inspectElement(params.x, params.y); }).catch(error => console.warn('Could not inspect page', error)); },
+            async () => {
+              try {
+                await pageDevTools.open(contents, pageDevTools.mode(contents) || 'right');
+                if (!contents.isDestroyed()) contents.inspectElement(params.x, params.y);
+              } catch (error) {
+                console.warn('Could not inspect page', error);
+              }
+            },
             privateMode ? undefined : async (kind, text) => {
               const current = configurations.get(item.id);
               if (!current || contents.isDestroyed() || contents.getURL() !== menuURL || isGroupLocked(current)) return;
@@ -1670,7 +1680,7 @@ export function registerElectronBrowser(
         let themeRevision = 0;
         let themeTarget = contents.getURL();
         const themeContext = () => JSON.stringify([permissionProfile, nativeTheme?.shouldUseDarkColors ? 'dark' : 'light']);
-        const useCachedTheme = (url: string) => {
+        const applyCachedTheme = (url: string) => {
           const cached = primaryColorCache.get(url, themeContext());
           if (cached) themeColors.set(contents, cached);
           else themeColors.delete(contents);
@@ -1679,22 +1689,25 @@ export function registerElectronBrowser(
           if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) {
             primaryColorCache.set(url, color, themeContext());
             themeColors.set(contents, color);
-          } else useCachedTheme(url);
+          } else applyCachedTheme(url);
         };
-        const refreshWebsiteTheme = () => {
+        const refreshWebsiteTheme = async () => {
           const revision = ++themeRevision;
           const expected = contents.getURL();
           const expectedContext = themeContext();
           if (!/^https?:/.test(expected) || expected !== themeTarget || contents.isDestroyed()) return;
-          void contents.mainFrame.executeJavaScript(`(${extractWebsitePrimaryColor.toString()})()`).then((color) => {
+          try {
+            const color = await contents.mainFrame.executeJavaScript(`(${extractWebsitePrimaryColor.toString()})()`);
             if (contents.isDestroyed() || revision !== themeRevision || contents.getURL() !== expected || themeContext() !== expectedContext) return;
             applyWebsiteTheme(color, expected);
             publish(item.id, browserView);
-          }).catch(() => {});
+          } catch {
+            // The frame can disappear while a page is navigating.
+          }
         };
         contents.on('did-change-theme-color', (_, color) => {
           if (contents.getURL() === themeTarget) applyWebsiteTheme(color, themeTarget);
-          else useCachedTheme(themeTarget);
+          else applyCachedTheme(themeTarget);
           publish(item.id, browserView);
           if (!color && !contents.isLoadingMainFrame()) refreshWebsiteTheme();
         });
@@ -1707,7 +1720,7 @@ export function registerElectronBrowser(
           if (mainFrame && !inPlace) {
             themeRevision += 1;
             themeTarget = url;
-            useCachedTheme(url);
+            applyCachedTheme(url);
             publish(item.id, browserView);
           }
         });
@@ -1724,7 +1737,7 @@ export function registerElectronBrowser(
             faviconResolver.cancel(item.id);
             if (siteIconOrigin(faviconPageURL) !== siteIconOrigin(url))
               icons.set(item.id, cachedIconFor(item, url, contents));
-            useCachedTheme(url);
+            applyCachedTheme(url);
             failures.delete(item.id);
             publish(item.id, browserView);
           }
@@ -2937,7 +2950,7 @@ export function registerElectronBrowser(
     const eligible = (id: string, view: WebContentsView) => {
       const item = configurations.get(id);
       const contents = liveDiscardContents(view);
-      if (!contents) return false;
+      if (!contents || livePopupRelationship(contents)) return false;
       const permissions = lastStates.get(id)?.siteSettings?.permissions || {};
       return !!item && !activeGroups().has(key(item)) && !visible.has(id) && !windows?.visibleElsewhere(window, id) &&
         !isGroupLocked(item) && !edited.has(id) && !playingMedia.has(id) && !pictureInPicture.get(id)?.state.active &&
@@ -2993,6 +3006,7 @@ export function registerElectronBrowser(
       return (
         hidden !== undefined &&
         Date.now() - hidden >= threshold &&
+        !livePopupRelationship(contents) &&
         !visible.has(id) &&
         focusedId !== id &&
         !(
@@ -3045,6 +3059,7 @@ export function registerElectronBrowser(
           playingMedia.has(id) ||
           pictureInPicture.get(id)?.state.active ||
           liveDiscardContents(view) !== contents ||
+          livePopupRelationship(contents) ||
           contents.isCurrentlyAudible() ||
           contents.isLoading() ||
           hasActiveDownloads(contents.session) ||

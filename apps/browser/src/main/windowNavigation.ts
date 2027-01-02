@@ -1,4 +1,9 @@
 import type { WebContents } from 'electron';
+import {
+  panelTitleBar,
+  panelWindowBoundsFromFeatures,
+  panelWindowMinWidth,
+} from './panelWindowBounds';
 
 const panelOwners = new WeakMap<WebContents, WebContents>();
 const linkHandlers = new WeakMap<WebContents, (url: string, groupId?: string) => Promise<void>>();
@@ -69,9 +74,8 @@ export function protectWindowNavigation(
       }
     });
     protectWindowNavigation(child.webContents, 'about:blank', openExternal);
-    child.setMinimumSize(320, 360);
   });
-  contents.setWindowOpenHandler(({ url, frameName }) => {
+  contents.setWindowOpenHandler(({ url, frameName, features }) => {
     if (
       assistantPanels &&
       url === 'about:blank' &&
@@ -81,6 +85,10 @@ export function protectWindowNavigation(
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
+          ...panelTitleBar,
+          minWidth: panelWindowMinWidth,
+          minHeight: 360,
+          ...panelWindowBoundsFromFeatures(features),
           autoHideMenuBar: true,
           webPreferences: {
             contextIsolation: true,

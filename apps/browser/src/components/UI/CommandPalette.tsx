@@ -2,8 +2,10 @@ import {isDeviceLink} from '../../browser/devices';
 import {Smartphone} from 'lucide-react';
 import { matchNavigationTabs, isNavigationAddress } from '../../utils/navigationSuggestions';
 import { isQuickTab, quickTabSource } from '../../utils/quickTabs';
-import { suggestSearchGroups } from '../../utils/spaceGroupSearch';
-import { Dialog, Kbd, TextField, Text } from '@radix-ui/themes';
+import { indexGroupTabs, prepareGroupSearch } from '../../utils/spaceGroupSearch';
+import { aiGroupId } from '../../browser/aiGroups';
+import { Kbd } from '@radix-ui/themes';
+import { CommandDialog } from './CommandDialog';
 import {
   Globe2,
   Layers,
@@ -11,9 +13,6 @@ import {
   Search,
   Settings2,
   Blocks,
-  ArrowUpRight,
-  ArrowLeft,
-  X,
   Tag,
   History,
   Activity,
@@ -37,12 +36,11 @@ import { resolveAddress, cachedSearchEngines, defaultSearchEngine } from '../../
 import { completionSuffix, siteSuggestions, topSites } from '../../utils/siteSuggestions';
 import { useSearchSuggestions } from '../../utils/hooks/useSearchSuggestions';
 import { useInlineCompletion } from '../../utils/hooks/useInlineCompletion';
-import { SuggestedSearch } from './SuggestedSearch';
 import { commandDestination } from '../../utils/commandNavigation';
 import { isLocalFileURL, localPathURL } from '../../utils/localFileURL';
 import { IApp } from '../../types';
 import { insertTabAfter } from '../../utils/tabNeighbors';
-import { cachedWebsiteIcon } from '../../browser/siteIcons';
+import { cachedWebsiteIcon, prepareWebsiteIcons } from '../../browser/siteIcons';
 import { AppManager } from '../../utils/AppManager';
 import { SpaceManager, useSpaces } from '../../utils/SpaceManager';
 import { browser } from '../../browser/client';
@@ -64,54 +62,53 @@ interface CommandResult {
   group?: IApp;
   suggestion?: boolean;
 }
-export function CommandPalette({
-  open,
-  onOpenChange,
-  apps,
-  select,
-  groupSource,
-  initialGroup = undefined,
-  initialQuery = '',
-  newSpace,
-}: {
+interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   apps: IApp[];
   select: (app: IApp) => void;
   groupSource: IApp | undefined;
-  // eslint-disable-next-line react/require-default-props -- Defaults to undefined for ordinary command-bar entry.
   initialGroup?: IApp;
   initialQuery?: string;
   newSpace: () => void;
-}) {
-  const [query, setQuery] = useState(initialQuery);
-  useEffect(() => { if (open && initialQuery) { setQuery(initialQuery); setActiveResult(0); } }, [open, initialQuery]);
+}
+
+// Keep the shortcut listener alive while the expensive search surface is unmounted.
+export function CommandPalette({open, ...props}: CommandPaletteProps) {
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => browser.onShortcut(action => {
+    if (action === 'new-session') setFresh(true);
+  }), []);
+  useEffect(() => { if (!open) setFresh(false); }, [open]);
+  return open ? <PaletteContent {...props} fresh={fresh} setFresh={setFresh}/> : null;
+}
+
+function PaletteContent({
+  apps: allTabs, initialGroup, initialQuery = '', groupSource, newSpace, select, onOpenChange, fresh, setFresh,
+}: Omit<CommandPaletteProps, 'open'> & {fresh: boolean; setFresh: (value: boolean)=>void}) {
+  const [query, setQuery] = useState(initialGroup ? '' : initialQuery);
+  useEffect(() => { if (initialQuery) setQuery(initialQuery); }, [initialQuery]);
   const [tagScope, setTagScope] = useState<string | null>(null);
-  const [groupScope, setGroupScope] = useState<IApp | null>(null);
+  const [groupScope, setGroupScope] = useState<IApp | null>(initialGroup || null);
   const sourceGroup = groupScope || groupSource;
   const searchInput = useRef<HTMLInputElement>(null);
   const [engines, setEngines] = useState(cachedSearchEngines);
   const [searchScope, setSearchScope] = useState<SearchEngine | null>(null);
   const [error, setError] = useState('');
-  const [fresh, setFresh] = useState(false);
   const openInNewGroup = !groupScope && (fresh || !groupSource);
-  // A result keeps its highlight when later suggestions arrive around it.
-  const [activeResult, setActiveResult] = useState<string | 0>(0);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const access = useGroupAccess();
   const { spaces, active } = useSpaces();
-  useEffect(
-    () =>
-      browser.onShortcut((action) => {
-        if (action === 'new-session') setFresh(true);
-      }),
-    []
-  );
+  const {apps,hiddenProfiles} = useMemo(() => {
+    const hiddenProfiles = new Set<string>();
+    const apps = allTabs.filter(tab => {
+      if (!lockedGroup(tab, access)) return true;
+      hiddenProfiles.add(loginProfileKey(tab));
+      return false;
+    });
+    return {apps,hiddenProfiles};
+  },[allTabs,access]);
   useEffect(() => {
-    if (!open) {
-      setHistory([]);
-      return undefined;
-    }
     let live = true;
     let changed = false;
     const stop = browser.onHistory((records) => {
@@ -131,36 +128,21 @@ export function CommandPalette({
       live = false;
       stop();
     };
-  }, [open]);
+  }, []);
   useEffect(() => {
-    if (open && initialGroup) {
+    if (initialGroup) {
       setGroupScope(initialGroup);
       setFresh(false);
       setQuery('');
-      setActiveResult(0);
     }
-  }, [open, initialGroup]);
+  }, [initialGroup, setFresh]);
   const leaveGroup = () => {
     setGroupScope(null);
     setFresh(true);
-    setActiveResult(0);
     setError('');
   };
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      setSearchScope(null);
-      setGroupScope(null);
-      setTagScope(null);
-      setFresh(false);
-      setError('');
-      setActiveResult(0);
-    }
-  }, [open]);
-  useEffect(() => {
-    if (!open) return undefined;
     let live = true;
-    setEngines(cachedSearchEngines());
     browser
       .preferences('get')
       .then((preferences) => {
@@ -172,11 +154,10 @@ export function CommandPalette({
     return () => {
       live = false;
     };
-  }, [open]);
+  }, []);
   const chooseEngine = (engine: SearchEngine) => {
     setSearchScope(engine);
     setQuery('');
-    setActiveResult(0);
     setError('');
     searchInput.current?.focus();
   };
@@ -239,27 +220,28 @@ export function CommandPalette({
     /* Input errors appear when activated. */
   }
   const term = query.trim().toLowerCase();
-  const matching = useMemo(() => {
-    const scopedApps = groupScope ? groupTabs(apps, groupScope) : apps;
-    return matchNavigationTabs(scopedApps.filter(app => (!tagScope || app.tags?.includes(tagScope)) && !lockedGroup(app, access)), term);
-  }, [apps, groupScope, tagScope, term, access]);
+  const groups = useMemo(() => indexGroupTabs(apps), [apps]);
+  const websiteIcon = useMemo(() => prepareWebsiteIcons(apps), [apps]);
+  const searchGroups = useMemo(() => {
+    const saved = Array.from(groups.values(), tabs => tabs[0]).filter(tab => !isQuickTab(tab));
+    return prepareGroupSearch([...saved, quickTabSource(active.id)]);
+  }, [groups, active.id]);
+  const groupMembers = (group: IApp) => groups.get(aiGroupId(group)) || [];
+  const candidates = useMemo(() => {
+    const scoped = groupScope ? groupTabs(groups.get(aiGroupId(groupScope)) || [], groupScope) : apps;
+    return tagScope ? scoped.filter(tab => tab.tags?.includes(tagScope)) : scoped;
+  }, [groups, apps, groupScope, tagScope]);
+  const matching = useMemo(() => matchNavigationTabs(candidates, term), [candidates, term]);
   const plainText = !tagScope && !/^[@#]/.test(term);
   // Quick tabs suggest from every unlocked group, not only their own history.
   const quickScope = Boolean(groupScope && isQuickTab(groupScope));
   const historyProfile = groupScope && !quickScope ? loginProfileKey(groupScope) : undefined;
   const known = useMemo(() => {
-    if (!open || searchScope || !plainText) return { sites: [] };
-    const hiddenProfiles = new Set(
-      AppManager.getAll().filter((item) => lockedGroup(item, access)).map(loginProfileKey)
-    );
+    if (searchScope || !plainText) return { sites: [] };
     return siteSuggestions(history, query, { hiddenProfiles, profile: historyProfile });
-  }, [open, history, query, access, historyProfile, searchScope, plainText]);
-  const matchingGroups = useMemo(
-    // Quick tabs is a group of the current space, listed even before it has tabs.
-    () => open ? suggestSearchGroups([...apps.filter(item=>!isQuickTab(item)&&!lockedGroup(item,access)),quickTabSource(active.id)],query) : [],
-    [open,apps,query,access,active.id],
-  );
-  const searches = useSearchSuggestions(query, open && plainText, searchScope?.id);
+  }, [history, query, hiddenProfiles, historyProfile, searchScope, plainText]);
+  const matchingGroups = useMemo(() => searchGroups(query), [searchGroups, query]);
+  const searches = useSearchSuggestions(query, plainText, searchScope?.id);
   const commands: CommandResult[] = [
     {
       id: 'task-manager', title: 'Task Manager', detail: 'Tab CPU, memory and resource usage',
@@ -342,7 +324,7 @@ export function CommandPalette({
     title: navigationTitle,
     detail: `Current group · ${sourceGroup?.sessionName || sourceGroup?.name}`,
     icon: sourceGroup ? (
-      <GroupIcon item={sourceGroup} tabs={apps} />
+      <GroupIcon item={sourceGroup} tabs={groupMembers(sourceGroup)} />
     ) : (
       <Globe2 size={18} />
     ),
@@ -380,7 +362,7 @@ export function CommandPalette({
         id: 'group-home',
         title: 'Group home',
         detail: sourceGroup.sessionHomeURL,
-        icon: <GroupIcon item={sourceGroup} tabs={apps} />,
+        icon: <GroupIcon item={sourceGroup} tabs={groupMembers(sourceGroup)} />,
         run: () => {
           const home = groupTabs(
             AppManager.getAll().filter((app) => !lockedGroup(app)),
@@ -420,17 +402,12 @@ export function CommandPalette({
   });
   const historyMatches = useMemo(() => {
     if (searchScope || tagScope) return [];
-    const hiddenProfiles = new Set(
-      AppManager.getAll()
-        .filter((item) => lockedGroup(item, access))
-        .map(loginProfileKey)
-    );
     return historySuggestions(history, query, {
       excludedURLs: [...matching.map((item) => item.url), ...(completion ? [completion.url] : [])],
       hiddenProfiles,
       profile: historyProfile,
     });
-  }, [history, query, matching, completion, access, historyProfile, searchScope, tagScope]);
+  }, [history, query, matching, completion, hiddenProfiles, historyProfile, searchScope, tagScope]);
   const historyResults: CommandResult[] = historyMatches.map((record) => ({
     id: `history-${record.id}`,
     title: record.title || new URL(record.url).hostname,
@@ -438,11 +415,11 @@ export function CommandPalette({
     icon: <History size={18} />,
     run: () => navigate(record.url),
   }));
-  const openHosts = new Set(
+  const openHosts = useMemo(() => new Set(
     matching.map((item) => {
       try { return new URL(item.url).host.replace(/^www\./, ''); } catch { return ''; }
     })
-  );
+  ), [matching]);
   const siteResults: CommandResult[] = known.sites
     .filter((site) => site.host !== completion?.host && !openHosts.has(site.host) && !historyMatches.some((record) => record.url === site.url))
     .slice(0, isAddress || completion ? 2 : 1)
@@ -450,22 +427,17 @@ export function CommandPalette({
       id: `site-${site.host}`,
       title: site.host,
       detail: `${site.visited ? 'Visited site' : 'Website'}${site.name ? ` · ${site.name}` : ''}`,
-      icon: <AppIcon icon={sourceGroup ? cachedWebsiteIcon(apps, site.url, loginProfileKey(sourceGroup)) : ''} title={site.name || site.host} url={site.url} />,
+      icon: <AppIcon icon={sourceGroup ? websiteIcon(site.url, loginProfileKey(sourceGroup)) : ''} title={site.name || site.host} url={site.url} />,
       run: () => navigate(site.url),
     }));
   // An empty Quick tabs bar suggests where to go: recent searches, then frequent websites.
   const quickStart = useMemo(() => {
-    if (!open || !quickScope || query.trim()) return { searches: [] as string[], sites: [] as ReturnType<typeof topSites> };
-    const hiddenProfiles = new Set(
-      AppManager.getAll().filter((item) => lockedGroup(item, access)).map(loginProfileKey)
-    );
+    if (!quickScope || query.trim()) return { searches: [] as string[], sites: [] as ReturnType<typeof topSites> };
     return {
       searches: recentSearches(engines, history, { hiddenProfiles, limit: 3 }),
       sites: topSites(history, { hiddenProfiles, excludedHosts: openHosts, limit: 6 }),
     };
-    // openHosts follows matching.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, quickScope, query, history, engines, access, matching]);
+  }, [quickScope, query, history, engines, hiddenProfiles, openHosts]);
   const recentSearchResults: CommandResult[] = quickStart.searches.map((text) => ({
     id: `recent-search-${text}`,
     title: text,
@@ -477,7 +449,7 @@ export function CommandPalette({
     id: `top-site-${site.host}`,
     title: site.name || site.host,
     detail: site.name ? `Frequently visited · ${site.host}` : 'Frequently visited',
-    icon: <AppIcon icon={cachedWebsiteIcon(apps, site.url, site.profile)} title={site.name || site.host} url={site.url} />,
+    icon: <AppIcon icon={websiteIcon(site.url, site.profile)} title={site.name || site.host} url={site.url} />,
     run: () => navigate(site.url),
   }));
   // An engine scope builds its own address from the text.
@@ -517,7 +489,6 @@ export function CommandPalette({
     setGroupScope(group);
     setSearchScope(null);
     setQuery('');
-    setActiveResult(0);
     searchInput.current?.focus();
   };
   const groupResults: CommandResult[] = matchingGroups
@@ -525,17 +496,12 @@ export function CommandPalette({
       id: `group-${item.id}`,
       title: item.sessionName || item.name,
       detail: isQuickTab(item) ? 'Group · Closes when unused' : item.sessionSlug ? `Group · @${item.sessionSlug}` : 'Group',
-      icon: <GroupIcon item={item} tabs={apps} />,
+      icon: <GroupIcon item={item} tabs={groupMembers(item)} />,
       group: item,
       run: () => enterGroup(item),
     }));
-  const tagResults: CommandResult[] = [
-    ...new Set(
-      apps
-        .filter((app) => !app.archived && !lockedGroup(app))
-        .flatMap((app) => app.tags || [])
-    ),
-  ]
+  const tags = useMemo(() => [...new Set(apps.flatMap(tab => tab.archived ? [] : tab.tags || []))], [apps]);
+  const tagResults: CommandResult[] = tags
     .filter((tag) => tag.toLowerCase().includes(term.replace(/^#/, '')))
     .slice(0, 6)
     .map((tag) => ({
@@ -546,7 +512,6 @@ export function CommandPalette({
       run: () => {
         setTagScope(tag);
         setQuery('');
-        setActiveResult(0);
       },
     }));
   const folderResults: CommandResult[] = spaces.flatMap((space) =>
@@ -614,12 +579,6 @@ export function CommandPalette({
       ...historyResults,
       ...spaceResults,
     ];
-  const selectedIndex = Math.max(0, results.findIndex((item) => item.id === activeResult));
-  useEffect(() => {
-    document
-      .getElementById(`command-result-${selectedIndex}`)
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [selectedIndex]);
   let placeholder = 'Search or enter a URL…';
   let scopeLabel = '';
   let clearScope = () => {};
@@ -642,229 +601,78 @@ export function CommandPalette({
     scopeKind = 'tag';
     clearScope = () => setTagScope(null);
   }
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content
-        maxWidth="600px"
-        className="command-dialog smart-command"
-        onEscapeKeyDown={(event) => {
-          if (groupScope || searchScope || tagScope) {
-            event.preventDefault();
-            if (groupScope) leaveGroup();
-            setTagScope(null);
-            setSearchScope(null);
-            setActiveResult(0);
-          }
-        }}
-      >
-        <Dialog.Title className="command-accessible-title">
-          Open a website or run a command
-        </Dialog.Title>
-        <Dialog.Description className="command-accessible-title">
-          Type a URL, search, or choose an open tab or a page from history. Use
-          arrow keys to select and Enter to open. Type a group name or @alias,
-          then Tab to search its tabs. Type a search engine name and press
-          Tab to search that site.
-        </Dialog.Description>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            results[selectedIndex]?.run();
-          }}
-        >
-          <TextField.Root
-            ref={searchInput}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- The command dialog starts with its search input focused.
-            autoFocus
-            size="3"
-            aria-label="Search tabs or enter a website"
-            role="combobox"
-            aria-autocomplete="both"
-            aria-expanded={open}
-            aria-controls="command-results"
-            aria-activedescendant={
-              results.length ? `command-result-${selectedIndex}` : undefined
-            }
-            placeholder={placeholder}
-            value={selectedIndex === 0 ? query + inline.suffix : query}
-            onChange={(event) => {
-              inline.track(event);
-              setQuery(event.target.value);
-              setActiveResult(0);
-              setError('');
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (
-                event.key === 'Tab' &&
-                !event.shiftKey &&
-                !searchScope &&
-                !groupScope
-              ) {
-                const group = results[selectedIndex]?.group || (!results[selectedIndex]?.engine ? groupResults[0]?.group : undefined);
-                if (group) {
-                  event.preventDefault();
-                  enterGroup(group);
-                  return;
-                }
-                const engine =
-                  results[selectedIndex]?.engine || engineMatches[0];
-                if (engine) {
-                  event.preventDefault();
-                  chooseEngine(engine);
-                  return;
-                }
-              }
-              if (
-                completion &&
-                selectedIndex === 0 &&
-                !event.shiftKey &&
-                ['Tab', 'ArrowRight', 'End'].includes(event.key)
-              ) {
-                if (event.key === 'Tab') event.preventDefault();
-                inline.dismiss();
-                setQuery(query + inline.suffix);
-                return;
-              }
-              if (event.key === 'Backspace' && tagScope && !query) {
-                event.preventDefault();
-                setTagScope(null);
-              }
-              if (event.key === 'Backspace' && groupScope && !query) {
-                event.preventDefault();
-                leaveGroup();
-              }
-              if (event.key === 'Backspace' && searchScope && !query) {
-                event.preventDefault();
-                setQuery(searchScope.keyword || searchScope.name);
-                setSearchScope(null);
-                setActiveResult(0);
-              }
-              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                const next =
-                  (selectedIndex +
-                    (event.key === 'ArrowDown' ? 1 : -1) +
-                    results.length) %
-                  Math.max(1, results.length);
-                setActiveResult(next ? results[next].id : 0);
-              }
-            }}
-          >
-            <TextField.Slot>
-              {scopeLabel ? (
-                <span className="command-search-scope">
-                  <span>{scopeLabel}</span>
-                  <button
-                    type="button"
-                    aria-label={`Clear ${scopeKind} scope`}
-                    title={
-                      scopeKind === 'group' ? 'Back · clear group' : undefined
-                    }
-                    onClick={() => {
-                      clearScope();
-                      setActiveResult(0);
-                      searchInput.current?.focus();
-                    }}
-                  >
-                    {scopeKind === 'group' ? (
-                      <ArrowLeft size={14} />
-                    ) : (
-                      <X size={12} />
-                    )}
-                  </button>
-                </span>
-              ) : (
-                <Search size={19} />
-              )}
-            </TextField.Slot>
-            <TextField.Slot>
-              <button
-                className="command-dismiss"
-                type="button"
-                aria-label="Close command dialog"
-                title="Close · Esc"
-                onClick={close}
-              >
-                <X size={16} />
-              </button>
-            </TextField.Slot>
-          </TextField.Root>
-        </form>
-        {searchScope && !query.trim() && (
-          <p className="command-search-hint">Backspace to search everywhere.</p>
-        )}
-        {!error && query.trim() && !results.length && (
-          <p className="command-search-hint" role="status">No matches found.</p>
-        )}
-        {error && (
-          <Text className="command-error" color="red" role="alert">
-            {error}
-          </Text>
-        )}
-        <div
-          className="command-results"
-          id="command-results"
-          role="listbox"
-          aria-label="Suggestions"
-        >
-          {results.map((item, index) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={index === selectedIndex}
-              id={`command-result-${index}`}
-              className="command-result"
-              data-suggestion={item.suggestion || undefined}
-              key={item.id}
-              onMouseMove={() => setActiveResult(index ? item.id : 0)}
-              onClick={item.run}
-            >
-              <span className="command-result-icon" aria-hidden="true">
-                {item.icon}
-              </span>
-              <span className="command-result-copy">
-                {item.suggestion ? (
-                  <SuggestedSearch text={item.title} typed={query} />
-                ) : (
-                  <>
-                    <strong title={item.title}>{item.title}</strong>
-                    <Text size="1" color="gray" title={item.detail}>
-                      {item.detail}
-                    </Text>
-                  </>
-                )}
-              </span>
-              <span className="command-result-key" aria-hidden="true">
-                {(item.engine || item.group) && index === selectedIndex ? (
-                  <Kbd>Tab</Kbd>
-                ) : (
-                  index === selectedIndex && <ArrowUpRight size={16} />
-                )}
-              </span>
-            </button>
-          ))}
-        </div>
-        <footer className="command-footer">
-          <span>
-            {results.length ? (
-              <>
-                <Kbd>↑</Kbd>
-                <Kbd>↓</Kbd> choose <Kbd>↵</Kbd> open
-                {results[selectedIndex]?.group && (
-                  <>
-                    <Kbd>Tab</Kbd> browse group
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <Kbd>Esc</Kbd> {searchScope ? 'all commands' : 'close'}
-              </>
-            )}
-          </span>
-        </footer>
-      </Dialog.Content>
-    </Dialog.Root>
-  );
+  return <CommandDialog
+    title="Open a website or run a command"
+    description="Choose a tab, website or command. Use Tab to search within a group or search engine."
+    label="Search tabs or enter a website"
+    placeholder={placeholder}
+    inputRef={searchInput}
+    query={query}
+    suffix={inline.suffix}
+    scope={scopeLabel ? {label: scopeLabel, kind: scopeKind, clear: clearScope} : undefined}
+    hint={searchScope && !query.trim() ? 'Backspace to search everywhere.' : undefined}
+    error={error}
+    dismiss={close}
+    wrap
+    onEscape={groupScope || searchScope || tagScope ? () => {
+      if (groupScope) leaveGroup();
+      setTagScope(null);
+      setSearchScope(null);
+    } : undefined}
+    onChange={event => {
+      inline.track(event);
+      setQuery(event.target.value);
+      setError('');
+    }}
+    onKeyDown={(event, choice, selectedIndex) => {
+      if (
+        event.key === 'Tab' &&
+        !event.shiftKey &&
+        !searchScope &&
+        !groupScope
+      ) {
+        const group = choice?.group || (!choice?.engine ? groupResults[0]?.group : undefined);
+        if (group) {
+          event.preventDefault();
+          enterGroup(group);
+          return;
+        }
+        const engine =
+          choice?.engine || engineMatches[0];
+        if (engine) {
+          event.preventDefault();
+          chooseEngine(engine);
+          return;
+        }
+      }
+      if (
+        completion &&
+        selectedIndex === 0 &&
+        !event.shiftKey &&
+        ['Tab', 'ArrowRight', 'End'].includes(event.key)
+      ) {
+        if (event.key === 'Tab') event.preventDefault();
+        inline.dismiss();
+        setQuery(query + inline.suffix);
+        return;
+      }
+      if (event.key === 'Backspace' && tagScope && !query) {
+        event.preventDefault();
+        setTagScope(null);
+      }
+      if (event.key === 'Backspace' && groupScope && !query) {
+        event.preventDefault();
+        leaveGroup();
+      }
+      if (event.key === 'Backspace' && searchScope && !query) {
+        event.preventDefault();
+        setQuery(searchScope.keyword || searchScope.name);
+        setSearchScope(null);
+      }
+    }}
+    results={results}
+    select={item => item.run()}
+    row={item => ({ ...item, shortcut: item.engine || item.group ? 'Tab' : undefined })}
+    footer={item => item?.group ? <span><Kbd>Tab</Kbd> browse group</span> : null}
+  />;
 }

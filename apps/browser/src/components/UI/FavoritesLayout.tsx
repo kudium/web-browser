@@ -28,7 +28,7 @@ export function FavoritesLayout({ groupFilter, groupPanel, layoutMenu, onReset, 
   layoutMenu?: () => NativeMenuItem;
   onReset?: () => void;
   spaceId?: string;
-  favorites: ReactNode;
+  favorites: ReactNode | ((list: boolean) => ReactNode);
   children: ReactNode;
   enabled: boolean;
   layout: Layout;
@@ -184,7 +184,8 @@ export function FavoritesLayout({ groupFilter, groupPanel, layoutMenu, onReset, 
           ) : <span>{groups ? 'Groups' : 'Favorites'}</span>}
           <button type="button" className="chrome-icon-button workspace-row-action" aria-label={groups ? 'Sidebar layout options' : 'Favorites layout options'} aria-haspopup="menu" disabled={pending} onClick={() => void showMenu()}><MoreHorizontal size={14} /></button>
         </div>}
-        {groups ? <GroupRailContext.Provider value={collapsedGroups}>{children}</GroupRailContext.Provider> : favorites}
+        {groups ? <GroupRailContext.Provider value={collapsedGroups}>{children}</GroupRailContext.Provider>
+          : typeof favorites === 'function' ? favorites(list) : favorites}
         {error && <p className="favorites-layout-error" role="alert">{error}</p>}
         {onWidgetColumns && <div ref={leftWidgets} className="widget-stack" data-column="left" />}
       </div>

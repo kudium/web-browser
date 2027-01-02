@@ -620,12 +620,11 @@ export function SidebarPanels({
                   floating: Boolean(state.floating),
                   disabled:
                     showDevices || showRecent || !state.activeId || Boolean(state.error),
-                  onToggle: () => {
+                  onToggle: (point) => {
                     void browser
-                      .sidebarPanels({
-                        action: state.floating ? 'dock' : 'undock',
-                        id: state.activeId,
-                      })
+                      .sidebarPanels(state.floating
+                        ? { action: 'dock', id: state.activeId }
+                        : { action: 'undock', id: state.activeId, ...(point && { point }) })
                       .catch(() => {});
                   },
                 }

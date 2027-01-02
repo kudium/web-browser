@@ -1,6 +1,6 @@
 import type {DeviceRequest, DeviceReply} from './devices';
 import type { AppUpdateAction, AppUpdateState } from './appUpdates';
-import type { SidebarPanelRequest, SidebarPanelState } from './sidebarPanels';
+import type { SidebarPanelDrag, SidebarPanelRequest, SidebarPanelState } from './sidebarPanels';
 import type { SiteDeveloperConfig, SiteDeveloperState } from './siteDeveloper';
 import type { PageCaptureRequest, PageCaptureResult } from './pageCapture';
 import type { HistoryAction, HistoryRecord } from './history';
@@ -278,6 +278,7 @@ export interface BrowserClient {
   onDevices(callback: () => void): () => void;
   onDeviceReveal(callback: () => void): () => void;
   sidebarPanels(request: SidebarPanelRequest): Promise<SidebarPanelState>;
+  onSidebarPanelDrag(callback: (drag: SidebarPanelDrag) => void): () => void;
   onSidebarPanels(callback: (state: SidebarPanelState) => void): () => void;
   taskManager(request: TaskManagerRequest): Promise<TaskManagerState>;
   removeGroup(

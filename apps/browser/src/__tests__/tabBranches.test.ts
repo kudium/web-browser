@@ -1,5 +1,6 @@
 import { tidyGroupTabs, dropTabParent, closeTabInTree, nestedTabParent, tabBranches, folderTabBranches, branchDescendants, dismissTabLinks, setTabParent } from '../browser/tabBranches';
 import type { IApp } from '../types';
+import { groupTabs } from '../utils/groups';
 const tab = (id: string, openerTabId?: string, sessionId = 'group'): IApp => ({ id, openerTabId, sessionId, name:id, url:'https://example.com', icon:'' });
 it('nests source links in opening order and includes deeper children for dismissal', () => {
   const roots = tabBranches([tab('source'), tab('first','source'), tab('second','source'), tab('deep','first'), tab('other')]);
@@ -28,6 +29,25 @@ it('shows multiple children at one level in opening order without changing opene
   expect(roots[0].children.every(node => !node.children.length)).toBe(true);
   expect(tabs[3].openerTabId).toBe('first');
   expect(dismissTabLinks(tabs, 'source').ids).toEqual(['first', 'deep', 'deeper', 'second']);
+});
+
+it('promotes pins out of collapsed branches and restores saved nesting on unpin', () => {
+  const root = { ...tab('root'), tabLinksCollapsed: true };
+  const pin = { ...tab('pin', 'root'), tabPinned: true };
+  const second = { ...tab('second'), parentTabId: 'root', tabPinned: true };
+  const tabs = [root, pin, tab('regular'), second];
+  const ordered = groupTabs(tabs, root);
+  for (const nested of [true, false]) {
+    expect(folderTabBranches(ordered, nested).map(branch => branch.tab.id))
+      .toEqual(['pin', 'second', 'root', 'regular']);
+  }
+  expect(nestedTabParent(tabs, pin)).toBeUndefined();
+  expect(dismissTabLinks(tabs, root.id).ids).toEqual([]);
+  expect(dropTabParent(tabs, second, 'pin')).toBe(tabs);
+  expect(() => setTabParent(tabs, 'root', 'second')).toThrow(/itself/);
+  expect(tidyGroupTabs(tabs, root).find(t => t.id === 'root')?.parentTabId).toBeUndefined();
+  const unpinned = tabs.map(t => ({ ...t, tabPinned: false }));
+  expect(folderTabBranches(unpinned)[0].children.map(child => child.tab.id)).toEqual(['pin', 'second']);
 });
 
 it('disabling nesting restores the flat list without discarding tabs or openers', () => {

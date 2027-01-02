@@ -65,13 +65,26 @@ export interface SidebarPanelState {
   targetGroup?: string;
   snapshot?: import('./contracts').BrowserSnapshot;
 }
+export interface PanelDropPoint {
+  x: number;
+  y: number;
+}
+export interface SidebarPanelDrag {
+  panel: Pick<SidebarPanelInfo, 'id' | 'key' | 'kind' | 'sourceId'>;
+  windowId: number;
+  phase: 'move' | 'drop' | 'cancel';
+  /** Owner content coordinates, absent when the pointer is still over the child. */
+  point?: PanelDropPoint;
+}
 export type SidebarPanelRequest =
   | { action: 'list' }
   | { action: 'back' | 'forward' }
   | { action: 'manage'; id: string }
   | { action: 'activate'; id: string; reveal?: boolean }
   | { action: 'target'; groupId?: string }
-  | { action: 'close' | 'undock' | 'dock'; id?: string }
+  | { action: 'close'; id?: string }
+  | { action: 'dock'; id?: string; windowId?: number }
+  | { action: 'undock'; id?: string; point?: PanelDropPoint }
   | {
       action: 'layout';
       id: string;

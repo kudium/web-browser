@@ -119,7 +119,7 @@ const page = (id: string, url: string, patch: Partial<IApp> = {}): IApp => ({
   spaceId: 'default',
   ...patch,
 });
-it('registers a missing home as the first tab with the same group identity and login', () => {
+it('registers a missing home with the group identity and displays it after pins', () => {
   const tabs = [
     page('other', 'https://home.example/', { sessionId: 'other' }),
     page('work', 'https://work.example/', {
@@ -144,8 +144,21 @@ it('registers a missing home as the first tab with the same group identity and l
     tabs[2].url,
   ]);
   expect(next[0].id).toBe('other');
-  expect(groupTabs(next, next[2])[0].id).toBe(home.id);
+  expect(groupTabs(next, next[2]).map(tab => tab.id)).toEqual(['work', home.id, 'last']);
   expect(updateGroupSettings(next, next[2], homeSettings)).toHaveLength(4);
+});
+it('keeps the saved order within pinned and regular tabs without moving other groups', () => {
+  const pages = [
+    page('a', 'https://a.example'),
+    page('pin1', 'https://b.example', { tabPinned: true }),
+    page('b', 'https://c.example'),
+    page('foreign', 'https://d.example', { tabPinned: true, spaceId: 'elsewhere' }),
+    page('closed', 'https://e.example', { tabPinned: true, archived: true }),
+    page('pin2', 'https://f.example', { tabPinned: true }),
+  ];
+  const original = pages.slice();
+  expect(groupTabs(pages, pages[0]).map(tab => tab.id)).toEqual(['pin1', 'pin2', 'a', 'b']);
+  expect(pages).toEqual(original);
 });
 it('reuses and moves an existing home tab without changing its ID or custom title', () => {
   const tabs = [

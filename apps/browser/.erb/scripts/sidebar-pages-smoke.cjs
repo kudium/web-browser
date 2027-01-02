@@ -25,8 +25,11 @@ import {useSidebarLayout} from './src/utils/hooks/useSidebarLayout';
 import {useTabSwitcher} from './src/utils/hooks/useTabSwitcher';
 import {tabThumbnailIdentity} from './src/browser/tabThumbnails';
 import {loginProfileKey} from './src/utils/groups';
+document.documentElement.dataset.platform='${process.platform}';
 const recentItems=[{id:'atlas',name:'Atlas board',url:'https://atlas.example/board',sessionId:'work',sessionName:'Atlas Studio',icon:''},{id:'notes',name:'Release notes',url:'https://notes.example',sessionId:'work',sessionName:'Atlas Studio',icon:''},{id:'design',name:'Design brief',url:'https://design.example',sessionId:'work',sessionName:'Atlas Studio',icon:''}];
 function App(){
+ const [feature,setFeature]=useState({});window.setFeature=setFeature;
+ const [nativePanels,setNativePanels] = useState();window.setNativePanels=setNativePanels;
  const [recentId,setRecentId]=useState('atlas'),[recentFrames,setRecentFrames]=useState({});
  const mru=useTabSwitcher(recentItems,recentId,tab=>setRecentId(tab.id),'work');
  window.visitRecent=setRecentId; window.closeRecent=()=>sidebar.closePage('panels');
@@ -47,12 +50,12 @@ function App(){
  const leftWidth=Math.min(maxArea,sidebarAreaWidth(left,fittedSidebarPageWidths(left,widths.widths,368,maxArea)));
  const rightWidths=fittedSidebarPageWidths(right,widths.widths,368,maxArea);
  const width=Math.min(maxArea,sidebarAreaWidth(right,rightWidths));
- window.openPage=page=>{setSelected(page);sidebar.openPage(page)};
+ window.closePage=sidebar.closePage;window.openPage=page=>{setSelected(page);sidebar.openPage(page)};
  window.pageActivation=sidebar.activation; window.setPageWidths=widths.changeWidths;window.reorderPage=sidebar.reorder;
  window.dockBottom=()=>sidebar.pages.forEach(page=>docks.changeDock(page,'bottom'));
  window.metrics=()=>({docks:docks.docks,widths:widths.widths,pages:sidebar.pages,mode:sidebar.layoutMode,scroll:document.querySelector('.ai-sidebar').scrollLeft,overflow:(()=>{const s=document.querySelector('.ai-sidebar');return s.scrollWidth-s.clientWidth})(),viewport:(()=>{const r=viewport.current.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})(),columns:[...document.querySelectorAll('.sidebar-page-column:not([hidden])')].map(c=>{const r=c.getBoundingClientRect();return{id:c.dataset.sidebarPage,x:r.x,y:r.y,width:r.width,height:r.height}})});
  const [appearance,setAppearance]=useState('dark');window.appearance=setAppearance;
- return <Theme appearance={appearance}><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle pages={right} widths={rightWidths} maxAreaWidth={maxArea} target={workspaceTarget} onChange={widths.changeWidths} onResizingChange={()=>{}}/><AISidebar recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} maxPageAreaWidth={maxArea} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
+ return <Theme appearance={appearance}><div ref={workspaceTarget} className="workspace hidden-sidebar" data-panel-dock="independent" style={{'--ai-sidebar-width':'368px','--right-panels-width':width+'px','--panel-bottom-height':bottomHeight+'px','--panel-top-height':topHeight+'px','--left-panels-width':leftWidth+'px'}}><main className="browser-shell"><div className="browser-chrome" style={{height:44}}>Independent sidebar pages</div><div className="browser-body"><div className="browser-viewport" ref={viewport}/><div className={'ai-panel-slot '+(right.length?'ai-panel-open':'')}><SidebarPageAreaResizeHandle pages={right} widths={rightWidths} maxAreaWidth={maxArea} target={workspaceTarget} onChange={widths.changeWidths} onResizingChange={()=>{}}/><AISidebar {...feature} sidebarPanels={nativePanels} recentTabsSource={recentSource} openedPages={sidebar.visiblePages} retainedPages={sidebar.pages} layoutMode={sidebar.layoutMode} onLayoutModeChange={sidebar.setLayoutMode} activation={sidebar.activation} selectedPage={sidebar.activePage} onReorder={sidebar.reorder} dockPosition="right" pageDocks={docks.docks} onPageDockChange={docks.changeDock} onPanelDraggingChange={next=>window.fixture.dragging(next)} bottomTarget={bottomTarget} leftTarget={leftTarget} topTarget={topTarget} maxPageAreaWidth={maxArea} pageWidths={widths.widths} onPageWidthsChange={widths.changeWidths} sidebarPane={selected} onSidebarPaneChange={page=>{setSelected(page);sidebar.openPage(page)}} onSidebarClose={sidebar.closePage}/></div><div className={'ai-bottom-panel-slot '+(bottom.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setBottomTarget}/></aside></div><div className={'ai-left-panel-slot '+(left.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setLeftTarget}/></aside></div><div className={'ai-top-panel-slot '+(top.length?'ai-panel-open':'')}><aside className="ai-sidebar ai-sidebar-multi"><div className="sidebar-page-columns" ref={setTopTarget}/></aside></div></div></main></div></Theme>
 };createRoot(document.getElementById('root')).render(<App/>);
 `,
   },
@@ -76,8 +79,18 @@ fs.writeFileSync(
   `
 const {contextBridge,ipcRenderer}=require('electron');
 const stop=()=>()=>{};
-const ai={taskStatus:async()=>({busy:false,resumable:false}),queue:async()=>({messages:[],paused:false}),onQueue:stop,settings:async()=>({endpoint:'http://127.0.0.1:9/v1',model:'Fixture',hasKey:true,remembered:false}),mcpStatus:async()=>({running:false}),onMCP:stop,onSettings:stop,onEvent:stop,groups:async()=>({groupId:null,groups:[]}),skills:async()=>[],takeOver:async()=>true,resumeExternal:async()=>true};
-contextBridge.exposeInMainWorld('electron',{ai,activity:async()=>[],onActivityChanged:stop,ipcRenderer:{on:stop,sendMessage:()=>{}},browser:{onState:stop,onTabRequest:stop,nativeMenu:items=>ipcRenderer.invoke('sidebar-pages-menu',items)}});
+const ai={conversations:async()=>({selectedId:'fixture',conversations:[],draft:'',history:[]}),tasks:async()=>[],onTasks:stop,taskStatus:async()=>({busy:false,resumable:false}),queue:async()=>({messages:[],paused:false}),onQueue:stop,settings:async()=>({endpoint:'http://127.0.0.1:9/v1',model:'Fixture',hasKey:true,remembered:false}),mcpStatus:async()=>({running:false}),onMCP:stop,onSettings:stop,onEvent:stop,groups:async()=>({groupId:null,groups:[]}),skills:async()=>[],takeOver:async()=>true,resumeExternal:async()=>true};
+contextBridge.exposeInMainWorld('electron',{ai,
+  passwordManager:async request=>request.action==='autofillPanel'?{status:{items:[],enabled:false,autofill:false}}:[],
+  onPasswordManagerChanged:stop,onPasswordManagerLock:stop,activity:async()=>[],onActivityChanged:stop,ipcRenderer:{on:stop,sendMessage:()=>{}},browser:{onState:stop,onTabRequest:stop,
+  devices:async()=>({prefs:{enabled:false},phones:[]}),onDevices:stop,
+  sidebarPanels: request=>ipcRenderer.invoke('browser-sidebar-panels',request),
+  onSidebarPanelDrag: callback=>{
+    const listener=(_,drag)=>callback(drag);
+    ipcRenderer.on('browser-sidebar-panel-drag',listener);
+    return ()=>ipcRenderer.removeListener('browser-sidebar-panel-drag',listener);
+  },
+  nativeMenu:items=>ipcRenderer.invoke('sidebar-pages-menu',items)}});
 contextBridge.exposeInMainWorld('fixture',{geometry:bounds=>ipcRenderer.invoke('sidebar-pages-geometry',bounds),dragging:active=>ipcRenderer.invoke('sidebar-pages-dragging',active)});
 `,
 );
@@ -124,6 +137,7 @@ app
           .find((item) => item.label === menuChoice)?.id || null
       );
     });
+    let panelAtShutdown;
     const js = (source) => win.webContents.executeJavaScript(source);
     try {
       await page.webContents.loadURL(
@@ -132,8 +146,398 @@ app
             '<style>body{background:#eff4f8;font:20px system-ui}</style><input value="Retained page draft"><p>The web page stays live.</p>',
           ),
       );
+      esbuild.buildSync({entryPoints:['src/main/windowNavigation.ts'],bundle:true,platform:'node',external:['electron'],outfile:temp+'/navigation.cjs'});
+      // Electron creates window.open children internally, outside the background
+      // wrapper's BrowserWindow constructor. Make them inert before first paint.
+      const setOpenHandler = win.webContents.setWindowOpenHandler.bind(win.webContents);
+      win.webContents.setWindowOpenHandler = handler => setOpenHandler(details => {
+        const result = handler(details);
+        if (result.action !== 'allow') return result;
+        return {...result,overrideBrowserWindowOptions:{
+          ...result.overrideBrowserWindowOptions,show:false,opacity:0,
+          focusable:false,hiddenInMissionControl:true,
+          webPreferences:{...result.overrideBrowserWindowOptions.webPreferences,backgroundThrottling:false},
+        }};
+      });
+      win.webContents.on('did-create-window', child=>{
+        child.setIgnoreMouseEvents(true);
+        child.showInactive();
+        child.webContents.focus();
+      });
+      require(temp+'/navigation.cjs').protectWindowNavigation(win.webContents,require('url').pathToFileURL(temp+'/index.html').href,async()=>{},true);
+      esbuild.buildSync({entryPoints:['src/main/sidebarPanels.ts'],bundle:true,platform:'node',external:['electron'],outfile:temp+'/registry.cjs'});
+      const registry = require(temp+'/registry.cjs');
+      registry.registerSidebarPanelWindow(win);
       await win.loadFile(temp + '/index.html');
       await wait(150);
+      const dragTo = target => win.webContents.sendInputEvent({
+        type: 'mouseMove', ...target, button: 'left', modifiers: ['leftButtonDown'],
+      });
+      const cancelDrag = () => {
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      };
+      const beginHeaderDrag = async (id) => {
+        await js(`openPage('${id}');undefined`);
+        await wait(100);
+        const start = await js(`(()=>{const header=document.querySelector('[data-sidebar-page="${id}"] .assistant-page-header');const title=[...header.querySelectorAll('.assistant-page-title,h2')].find(element=>element.getClientRects().length)||header;const r=title.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+        win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
+        win.webContents.sendInputEvent({ type: 'mouseDown', ...start, button: 'left', clickCount: 1 });
+        win.webContents.sendInputEvent({ type: 'mouseMove', x: start.x+24, y: start.y+8, button: 'left', modifiers: ['leftButtonDown'] });
+        for (let retry=0;retry<30 && !await js(`!!document.querySelector('[data-panel-dragging]')`);retry++) await wait(25);
+        assert.equal(await js("document.querySelector('[data-panel-dragging]')?.dataset.sidebarPage"), id, 'Drag starts from the visible header');
+        for (let retry=0; retry<10 && page.getVisible(); retry++) await wait(30);
+        assert(!page.getVisible(), 'The drop overlay temporarily hides the native page without destroying it: '+JSON.stringify({changes:dragChanges,overlay:await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`)}));
+      };
+      const output = process.env.KUDIUMBROWSER_SMOKE_OUTPUT;
+      const capture = async (name) => {
+        if (!output) return;
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(
+          `${output}/${name}.png`,
+          (await win.webContents.capturePage()).toPNG(),
+        );
+      };
+      const checkFloating = async () => {
+        await js(`metrics().pages.forEach(closePage);resetPageDocks();openPage('assistant');undefined`);
+        await wait(240);
+        await js(`window.dragDraft=document.querySelector('[aria-label="Task for AI"]');dragDraft.focus();undefined`);
+        win.webContents.focus();
+        await win.webContents.insertText('Panel drag test');
+        const draft = await js('dragDraft.value');
+        assert(draft.includes('Panel drag test'));
+        for (const theme of ['light', 'dark']) {
+          for (const width of [368, 240]) {
+            const narrow = width === 240;
+            win.setContentSize(narrow ? 680 : 1120, narrow ? 540 : 740);
+            await js(`appearance('${theme}');setPageWidths({assistant:${width}});undefined`);
+            await wait(160);
+            const options = '[data-sidebar-page="assistant"] [data-header-more]';
+            const button = await js(`(()=>{const r=document.querySelector('${options}').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+            win.webContents.sendInputEvent({type:'mouseMove', ...button});
+            await wait(80);
+            await capture(`hover-${theme}-${width}`);
+            win.webContents.sendInputEvent({type:'mouseMove', x:10,y:20});
+            win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+            win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+            await js(`document.querySelector('${options}').focus({focusVisible:true});undefined`);
+            await wait(80);
+            await capture(`focus-${theme}-${width}`);
+            await beginHeaderDrag('assistant');
+            const target = await js(`(()=>{const r=document.querySelector('.browser-viewport').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);
+            dragTo(target);
+            await wait(120);
+            assert(await js(`!!document.querySelector('.panel-float-preview')`),'Center shows a floating window');
+            await capture(`float-${theme}-${width}`);
+            if (narrow) {
+              target.x = -50;
+              dragTo(target);
+              await wait(100);
+              assert(await js(`!!document.querySelector('.panel-float-preview')`),'Capture follows pointer outside');
+              await capture(`outside-${theme}`);
+            }
+            await js(`window.addEventListener('pointerup',e=>window.lastDrop={x:e.screenX,y:e.screenY},{once:true,capture:true});undefined`);
+            const blocked = theme === 'light' && narrow;
+            if (blocked) await js('window.savedOpen=window.open;window.open=()=>null;undefined');
+            else if (theme==='light') cancelDrag();
+            const origin = win.getContentBounds();
+            win.webContents.sendInputEvent({type:'mouseUp', ...target, globalX:origin.x+target.x, globalY:origin.y+target.y, button:'left', clickCount:1});
+            await wait(250);
+            assert(page.getVisible(), 'Releasing restores the native page');
+            const child=BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+            if (blocked) {
+              await js('window.open=window.savedOpen;delete window.savedOpen;undefined');
+              assert(!child && await js(`dragDraft.isConnected && !!document.querySelector('[role="alert"]')`), 'A blocked window leaves the draft docked with retry feedback');
+              await capture('blocked-narrow');
+              continue;
+            }
+            if (theme==='light') {
+              assert(!child,'Escape cancels floating');
+              continue;
+            }
+            assert(child,'Release opens a window');
+            assert.deepEqual((await js('metrics()')).pages,[]);
+            assert.equal(await child.webContents.executeJavaScript(`document.querySelector('[aria-label="Task for AI"]').value`),draft);
+            const bounds = child.getBounds();
+            const release = await js('lastDrop');
+            const area = require('electron').screen.getDisplayNearestPoint(release).workArea;
+            const expectedX = Math.max(area.x,Math.min(area.x+area.width-bounds.width, release.x-Math.round(bounds.width/2)));
+            assert(Math.abs(bounds.x-expectedX)<=1,JSON.stringify({bounds,area,release,expectedX}));
+            assert(bounds.x>=area.x && bounds.y>=area.y && bounds.x+bounds.width<=area.x+area.width && bounds.y+bounds.height<=area.y+area.height,JSON.stringify({bounds,area}));
+            const childJS = code => child.webContents.executeJavaScript(code);
+            const send = (type, point) => child.webContents.sendInputEvent({
+              type, ...point, globalX: from.x + point.x, globalY: from.y + point.y,
+              button: 'left', clickCount: 1,
+              ...(type === 'mouseMove' && { modifiers: ['leftButtonDown'] }),
+            });
+            const size = narrow ? 320 : 480;
+            child.setContentSize(size, 480);
+            const owner = win.getContentBounds();
+            child.setPosition(owner.x + owner.width - size, owner.y + 15);
+            await wait(180);
+            const from = child.getContentBounds();
+            const toChild = (x,y) => ({x:Math.round(owner.x+x-from.x),y:Math.round(owner.y+y-from.y)});
+            const outside = toChild(-80,100);
+            const left = toChild(22,owner.height/2);
+            const start = await childJS(`(()=>{const r=document.querySelector('.assistant-page-drag-grip').getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+            const begin = async () => {
+              child.webContents.sendInputEvent({type:'mouseMove',...start});
+              send('mouseDown',start);
+              send('mouseMove',{x:start.x+12,y:start.y+6});
+              await wait(40);
+            };
+            const move = async point => {
+              send('mouseMove',point);
+              if(point===left){
+                for(let i=0;i<30 && !await js(`!!document.querySelector('.panel-drop-preview')`);i++) await wait(25);
+              }
+              await wait(100);
+            };
+            for (const mode of ['light','dark']) {
+              await js(`appearance('${mode}');undefined`);
+              child.webContents.sendInputEvent({type:'mouseMove',...start});
+              await wait(160);
+              if (output) fs.writeFileSync(`${output}/return-${mode}-${size}.png`, (await child.webContents.capturePage()).toPNG());
+              await childJS(`document.querySelector('[data-header-more]').focus({focusVisible:true});undefined`);
+              await wait(60);
+              if (output) fs.writeFileSync(`${output}/return-focus-${mode}-${size}.png`, (await child.webContents.capturePage()).toPNG());
+            }
+            await begin();
+            await move(outside);
+            send('mouseUp',outside);
+            await wait(120);
+            assert(!child.isDestroyed() && page.getVisible(), 'Outside drop keeps the child open');
+            assert(!await js(`!!document.querySelector('.sidebar-panel-drop-overlay')`));
+            await begin();
+            await move(left);
+            assert.equal(await js(`document.querySelector('.panel-drop-preview')?.dataset.dock`),'left','Floating header previews the owner dock');
+            await capture(`return-left-${size}`);
+            child.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+            child.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+            send('mouseUp',left);
+            await wait(140);
+            assert(!child.isDestroyed() && page.getVisible(), 'Escape cancels the return');
+            await begin();
+            await move(left);
+            assert.equal(await js(`document.querySelector('.panel-drop-preview')?.dataset.dock`),'left','Repeat drag shows the same dock');
+            send('mouseUp',left);
+            for(let i=0;i<40 && (!child.isDestroyed() || !(await js('metrics()')).pages.length);i++) await wait(30);
+            await wait(100);
+            assert.equal((await js('metrics()')).docks.assistant,'left');
+            assert(page.getVisible(), 'Return restores the page');
+            assert(child.isDestroyed());
+            assert(await js(`document.querySelector('[aria-label="Task for AI"]')===dragDraft`),'Docking retains the original editor');
+            assert.equal(await js('dragDraft.value'),draft);
+            await js(`resetPageDocks();undefined`);
+            await wait(150);
+          }
+        }
+        // Extension contents stay in the registry. Drag the separate trusted header.
+        win.setContentSize(1120,740);
+        await js(`setPageDock('assistant','left');undefined`);
+        const registryHost = registry.sidebarPanelsFor(win);
+        const extension = new WebContentsView();
+        await extension.webContents.loadURL('data:text/html,<input value="Retained extension draft">');
+        registryHost.register({
+          info: {id:'demo',kind:'extension',title:'Fixture extension panel with a long name'},
+          contentKey:'demo',createView:()=>extension,
+        });
+        registryHost.activate('demo');
+        registryHost.undock('demo');
+        await js(`setNativePanels(${JSON.stringify(registryHost.state())});undefined`);
+        await wait(250);
+        const child = BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+        assert(child);
+        assert.equal(child.getParentWindow(), null, 'The panel stacks independently of its workspace');
+        assert(!child.isAlwaysOnTop());
+        assert.equal(child.getTitle(), 'Fixture extension panel with a long name');
+        const beforeMove = child.getBounds();
+        const [ox,oy] = win.getPosition();
+        win.setPosition(ox+12,oy+8);
+        await wait(120);
+        assert.deepEqual(child.getBounds(),beforeMove,'Moving the workspace leaves the panel in place');
+        win.setPosition(ox,oy);
+        const owner = win.getContentBounds();
+        const {nativeTheme} = require('electron');
+        const originalTheme = nativeTheme.themeSource;
+        let grip;
+        for (const width of [520,320]) {
+          child.setBounds({x:owner.x+owner.width-width,y:owner.y+8,width,height:480});
+          await wait(150);
+          const geometry = await child.webContents.executeJavaScript(`(()=>{
+            const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+            return {title:rect('b'),grip:rect('span'),dock:rect('a'),height:rect('header').height,
+              regions:['header','span','a'].map(selector=>getComputedStyle(document.querySelector(selector)).webkitAppRegion)};
+          })()`);
+          assert.equal(geometry.height,36);
+          assert.equal(extension.getBounds().y,geometry.height);
+          assert.deepEqual(geometry.regions,['drag','no-drag','no-drag']);
+          assert(geometry.grip.right <= geometry.dock.left);
+          if (process.platform === 'darwin') {
+            assert(geometry.title.left >= 80 && geometry.title.right <= geometry.grip.left);
+            assert.equal(child.getContentBounds().height,child.getBounds().height,'No second system title bar');
+            assert.deepEqual(child.getWindowButtonPosition(),{x:12,y:11});
+          }
+          const center = r=>({x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)});
+          grip=center(geometry.grip);
+          const saveHeader=async label=>{
+            await wait(90);
+            if(output) fs.writeFileSync(`${output}/native-${label}-${width}.png`,(await child.webContents.capturePage()).toPNG());
+          };
+          for (const mode of ['light','dark']) {
+            nativeTheme.themeSource=mode;
+            child.webContents.sendInputEvent({type:'mouseMove',x:Math.round(width/2),y:18});
+            await saveHeader('rest-'+mode);
+            child.webContents.sendInputEvent({type:'mouseMove',...center(geometry.dock)});
+            await saveHeader(mode);
+            child.webContents.sendInputEvent({type:'mouseMove',...grip});
+            await saveHeader('grip-'+mode);
+            child.webContents.sendInputEvent({type:'mouseMove',x:Math.round(width/2),y:18});
+            await child.webContents.executeJavaScript(`document.querySelector('a').focus({focusVisible:true});undefined`);
+            await saveHeader('focus-'+mode);
+            await child.webContents.executeJavaScript(`document.activeElement.blur();undefined`);
+          }
+        }
+        nativeTheme.themeSource=originalTheme;
+        await wait(140);
+        const from=child.getContentBounds();
+        const moveNative=(type,x,y)=>child.webContents.sendInputEvent({
+          type,button:'left',clickCount:1,x,y,globalX:x+from.x,globalY:y+from.y,
+          ...(type==='mouseMove'&&{modifiers:['leftButtonDown']}),
+        });
+        if(output) fs.writeFileSync(`${output}/return-native.png`,(await child.webContents.capturePage()).toPNG());
+        const target = await js(`(()=>{const r=document.querySelector('[data-sidebar-page="assistant"]').getBoundingClientRect();return {x:Math.round(r.left+24),y:Math.round(r.top+160)}})()`);
+        const x=target.x+owner.x-from.x, y=target.y+owner.y-from.y;
+        moveNative('mouseDown',grip.x,grip.y);
+        moveNative('mouseMove',x,y);
+        await wait(180);
+        assert(await js(`!!document.querySelector('.panel-drop-preview[data-between]')`),'Native return previews ordering');
+        child.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+        child.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+        moveNative('mouseUp',x,y);
+        await wait(150);
+        assert(page.getVisible() && !child.isDestroyed(),'Escape leaves native panel floating');
+        moveNative('mouseDown',grip.x,grip.y);
+        moveNative('mouseMove',x,y);
+        await wait(150);
+        moveNative('mouseUp',x,y);
+        await wait(240);
+        assert(child.isDestroyed(),'Native drag closes the empty window');
+        await js(`setNativePanels(${JSON.stringify(registryHost.state())});undefined`);
+        await wait(170);
+        const layout=await js('metrics()');
+        assert.equal(layout.pages.length,2);
+        assert.equal(layout.pages[1],'assistant');
+        assert.equal(layout.docks[layout.pages[0]],'left');
+        assert(win.contentView.children.includes(extension));
+        assert.equal(await extension.webContents.executeJavaScript('document.querySelector("input").value'),'Retained extension draft');
+        registryHost.undock('demo');
+        panelAtShutdown = BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+        assert(panelAtShutdown && !panelAtShutdown.isDestroyed());
+      };
+      const checkTitleBars = async () => {
+        await js('metrics().pages.forEach(closePage);resetPageDocks();undefined');
+        await wait(160);
+        for (const name of ['assistant','tasks','developer','email','activity','notes','panels','devices','autofill']) {
+          const id = ['devices','autofill'].includes(name) ? 'panels' : name;
+          if (name==='devices') await js('setFeature({deviceRequest:1});undefined');
+          if (name==='autofill') await js('setFeature({externalAutofillRequest:1});undefined');
+          await js(`openPage('${id}');undefined`);
+          await wait(180);
+          menuChoice = 'Open in window';
+          await js(`window.originalHeader=document.querySelector('[data-sidebar-page="${id}"] .assistant-page-header');originalHeader.querySelector('[data-header-more]').click();undefined`);
+          await wait(240);
+          menuChoice = undefined;
+          const child = BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+          assert(child, name+' can float');
+          assert.equal(child.getParentWindow(), null);
+          assert(!child.isAlwaysOnTop());
+          if (process.platform==='darwin') {
+            assert.deepEqual(child.getWindowButtonPosition(),{x:12,y:11});
+            assert.equal(child.getContentBounds().height,child.getBounds().height,'No extra native title row');
+          }
+          const pane = code => child.webContents.executeJavaScript(code);
+          if (id==='panels') {
+            const selected = await pane(`document.querySelector('[data-floating-titlebar] .sidebar-feature-panel-picker').title`);
+            assert(selected.toLowerCase().includes(name==='panels'?'recent tabs':name),selected);
+          }
+          for (const width of [520,process.platform==='darwin'?320:400]) {
+            child.setContentSize(width,540);
+            for (const mode of ['light','dark']) {
+              await js(`appearance('${mode}');undefined`);
+              await wait(160);
+              const bar = await pane(`(()=>{
+                const h=document.querySelector('[data-floating-titlebar]');
+                const region=element=>getComputedStyle(element).webkitAppRegion;
+                const grip=h.querySelector('.assistant-page-drag-grip'),dock=h.querySelector('[data-header-dock]');
+                const controls=[...h.querySelectorAll('button,.assistant-page-drag-grip')].filter(el=>el.offsetWidth).map(el=>{
+                  const r=el.getBoundingClientRect();
+                  return {x:r.left,right:r.right,label:el.ariaLabel||el.title,region:region(el)};
+                }).sort((a,b)=>a.x-b.x);
+                return {height:h.offsetHeight,y:h.getBoundingClientRect().top,region:region(h),controls,
+                  grip:grip.getBoundingClientRect().x,dock:dock.getBoundingClientRect().x,w:innerWidth};
+              })()`);
+              const info = name+' '+mode+' '+JSON.stringify(bar);
+              child.webContents.sendInputEvent({type:'mouseMove',x:Math.round(bar.dock+13),y:18});
+              if (mode==='dark') {
+                child.webContents.sendInputEvent({type:'mouseMove',x:12,y:80});
+                await pane(`document.querySelector('[data-header-more]').focus();undefined`);
+                child.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab'});
+                child.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab'});
+              }
+              await wait(100);
+              if (output) fs.writeFileSync(`${output}/bar-${name}-${mode}-${width}.png`,(await child.webContents.capturePage()).toPNG());
+              if (mode==='dark') assert(await pane(`document.activeElement.matches('[data-header-dock]')`), 'Tab reaches dock control. '+info);
+              assert(bar.height===36 && bar.y===0 && bar.region==='drag',info);
+              assert(bar.controls.every((c,i)=>c.region==='no-drag' && c.right<=bar.w && c.x>=(i?bar.controls[i-1].right:process.platform==='darwin'?82:0)-1),info);
+              if (process.platform==='darwin') assert(bar.grip===width-64 && bar.dock===width-34,info);
+            }
+          }
+          if (id==='notes' || id==='assistant') {
+            await pane(`document.querySelector('[data-floating-titlebar] [aria-controls$="-history-panel"]').click();undefined`);
+            await wait(150);
+            if (output) fs.writeFileSync(`${output}/history-${id}.png`,(await child.webContents.capturePage()).toPNG());
+            assert(await pane(`document.querySelector('.ai-chat-history-panel').getBoundingClientRect().top>=36`), id+' history stays below the title bar');
+            await pane(`document.querySelector('.ai-chat-history-panel [aria-label^="Close "]').click();undefined`);
+            await wait(120);
+          }
+          if (id==='notes') {
+            await pane(`document.querySelector('[data-floating-titlebar] [aria-label="New note"]').click();undefined`);
+            await wait(220);
+            if (output) fs.writeFileSync(`${output}/editor-notes.png`,(await child.webContents.capturePage()).toPNG());
+            assert(await pane(`!!document.querySelector('.notes-document') && [...document.querySelectorAll('[data-floating-titlebar] .assistant-page-header-actions button[aria-haspopup]')].every(button=>button.offsetWidth && button.getBoundingClientRect().right<=document.querySelector('[data-header-more]').getBoundingClientRect().left)`),'Note editor menu triggers stay visible');
+          }
+          await pane(`document.querySelector('[data-header-dock]').click();undefined`);
+          await wait(180);
+          assert(child.isDestroyed(), id+' can dock back');
+          assert(await js(`originalHeader===document.querySelector('[data-sidebar-page="${id}"] .assistant-page-header')`), id+' retains its header');
+          if (id==='notes') {
+            menuChoice = 'Open in window';
+            await js(`window.editor=document.querySelector('.notes-document');originalHeader.querySelector('[data-header-more]').click();undefined`);
+            await wait(240);
+            menuChoice = undefined;
+            const reopened = BrowserWindow.getAllWindows().find(candidate=>candidate!==win);
+            reopened.close();
+            await wait(180);
+            assert.deepEqual((await js('metrics()')).pages, [],'Closing a window does not reopen its dock');
+            await js(`openPage('notes');undefined`);
+            await wait(160);
+            assert(await js(`editor && editor===document.querySelector('.notes-document')`),'Reopening Notes retains the editor');
+          }
+          await js(`closePage('${id}');undefined`);
+          await wait(120);
+        }
+      };
+      if (process.argv.includes('--titlebars-only')) {
+        await checkTitleBars();
+        console.log('PASS: independent, compact floating windows and retained headers across all built-in panel hosts');
+        return;
+      }
+      if (process.argv.includes('--float-only')) {
+        await checkFloating();
+        console.log('PASS: floating and drag-back for retained Chat and native extension views, cancellation and draft retention');
+        return;
+      }
       const cached = (await page.webContents.capturePage()).toDataURL();
       await js(`cacheRecent(${JSON.stringify(cached)});openPage('panels');undefined`);
       await wait(150);
@@ -157,7 +561,10 @@ app
       assert(recentWindow,'Recent tabs can use the shared floating host');
       assert.equal(await recentWindow.webContents.executeJavaScript(`document.querySelectorAll('.recent-tabs-row').length`),3);
       assert.deepEqual((await js('metrics()')).pages,[],'Pop-out closes only its docked column');
-      await js(`visitRecent('notes');undefined`);await wait(80);
+      // Recent tabs intentionally defer reordering while hovered or focused.
+      recentWindow.webContents.sendInputEvent({type:'mouseMove',x:12,y:10});
+      await recentWindow.webContents.executeJavaScript(`document.activeElement?.blur();document.querySelector('.recent-tabs-panel').dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:document.body}));undefined`);
+      await js(`visitRecent('notes');undefined`);await wait(200);
       assert.equal(await recentWindow.webContents.executeJavaScript(`document.querySelector('.recent-tabs-copy > span').textContent`),'Release notes','Floating recent list remains live');
       menuChoice='Dock panel back';
       await recentWindow.webContents.executeJavaScript(`document.querySelector('[aria-label="Panel options"]').click();undefined`);await wait(180);
@@ -343,48 +750,11 @@ app
       assert(draftState.same&&draftState.value==='Keep this draft through panel layout changes', 'Mode changes retain the same editor and its draft: '+JSON.stringify(draftState));
       assert.equal(await page.webContents.executeJavaScript('document.querySelector("input").value'), 'Retained page draft', 'Panel layout changes preserve the live native webpage');
       menuChoice = undefined;
-      // Native header input must initiate HTML panel dragging rather than moving the window.
-      win.webContents.debugger.attach('1.3');
-      await win.webContents.debugger.sendCommand('Input.setInterceptDrags', { enabled: true });
-      const beginHeaderDrag = async (id) => {
-        await js(`openPage('${id}');undefined`);
-        await wait(100);
-        const start = await js(`(()=>{const header=document.querySelector('[data-sidebar-page="${id}"] .assistant-page-header');const title=[...header.querySelectorAll('.assistant-page-title,h2')].find(element=>element.getClientRects().length)||header;const r=title.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
-        let timeout;
-        const intercepted = new Promise((resolve, reject) => {
-          const listener = (_event, method, params) => {
-            if (method !== 'Input.dragIntercepted') return;
-            clearTimeout(timeout);
-            win.webContents.debugger.removeListener('message', listener);
-            resolve(params.data);
-          };
-          win.webContents.debugger.on('message', listener);
-          timeout = setTimeout(() => { win.webContents.debugger.removeListener('message', listener); reject(new Error('Header did not start a panel drag: '+id+' '+JSON.stringify(start))); }, 2000);
-        });
-        win.webContents.sendInputEvent({ type: 'mouseMove', ...start });
-        win.webContents.sendInputEvent({ type: 'mouseDown', ...start, button: 'left', clickCount: 1 });
-        win.webContents.sendInputEvent({ type: 'mouseMove', x: start.x+24, y: start.y+8, button: 'left', modifiers: ['leftButtonDown'] });
-        const data = await intercepted;
-        await wait(100);
-        assert(data.items.some(item=>item.mimeType==='application/x-kudium-sidebar-page' && item.data===id), 'The header starts a panel move with its own identity');
-        for (let retry=0; retry<10 && page.getVisible(); retry++) await wait(30);
-        assert(!page.getVisible(), 'The drop overlay temporarily hides the native page without destroying it: '+JSON.stringify({changes:dragChanges,overlay:await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`)}));
-        return data;
-      };
-      const output = process.env.KUDIUMBROWSER_SMOKE_OUTPUT;
-      const capture = async (name) => {
-        if (!output) return;
-        fs.mkdirSync(output, { recursive: true });
-        fs.writeFileSync(
-          `${output}/${name}.png`,
-          (await win.webContents.capturePage()).toPNG(),
-        );
-      };
       const dropDock = async (id, dock) => {
-        const data = await beginHeaderDrag(id);
+        await beginHeaderDrag(id);
         // The website's nearest edge chooses the side; there are no fixed boxes to find.
         const target = await js(`(()=>{const r=document.querySelector('.browser-viewport').getBoundingClientRect(),d='${dock}';return{x:Math.round(d==='left'?r.left+12:d==='right'?r.right-12:r.left+r.width/2),y:Math.round(d==='top'?r.top+12:d==='bottom'?r.bottom-12:r.top+r.height/2)}})()`);
-        for (const type of ['dragEnter','dragOver','drop']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
+        dragTo(target);
         win.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
         await wait(180);
         assert.equal((await js('metrics()')).docks[id], dock, 'Header drops change only their panel dock');
@@ -414,14 +784,13 @@ app
       await dropDock('assistant','right');
       // Any panel can land on either side of any other, on any side of the website.
       const dropBeside = async (id, beside, after, shot) => {
-        const data = await beginHeaderDrag(id);
+        await beginHeaderDrag(id);
         const target = await js(`(()=>{const r=document.querySelector('[data-sidebar-page="${beside}"]').getBoundingClientRect();return{x:Math.round(r.left+r.width*${after ? 0.8 : 0.2}),y:Math.round(r.top+r.height/2)}})()`);
-        for (const type of ['dragEnter','dragOver']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data });
-        await wait(220);
+        dragTo(target);
+        for (let retry = 0; retry < 30 && !await js(`!!document.querySelector('.panel-drop-preview[data-between]')`); retry++) await wait(25);
         const preview = await js(`(()=>{const e=document.querySelector('.panel-drop-preview');return e&&{dock:e.dataset.dock,between:e.hasAttribute('data-between'),width:e.offsetWidth}})()`);
-        assert(preview?.between && preview.width === 4, `A bar marks the place beside ${beside}: ${JSON.stringify(preview)}`);
+        assert(preview?.between && preview.width === 4, `A bar marks the place beside ${beside}: ${JSON.stringify({preview,target,layout:await js('metrics()')})}`);
         if (shot) await capture(shot);
-        await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type: 'drop', ...target, data });
         win.webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
         await wait(180);
         const { columns } = await js('metrics()');
@@ -439,10 +808,10 @@ app
       assert.deepEqual((await js('metrics()')).columns.map((column) => column.id), ['developer', 'email', 'assistant'], 'Panels keep the dropped order');
       assert.equal(await js(`document.querySelector('[aria-label="Task for AI"]')===layoutDraft && layoutDraft.value==='Keep this draft through panel layout changes'`), true, 'Reordering keeps the same live draft');
       // An empty side shows the panel-sized landing area.
-      const areaData = await beginHeaderDrag('assistant');
+      await beginHeaderDrag('assistant');
       for (const [side, x, y] of [['left', 0.05, 0.5], ['bottom', 0.5, 0.95]]) {
         const target = await js(`(()=>{const r=document.querySelector('.browser-viewport').getBoundingClientRect();return{x:Math.round(r.left+r.width*${x}),y:Math.round(r.top+r.height*${y})}})()`);
-        for (const type of ['dragEnter', 'dragOver']) await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type, ...target, data: areaData });
+        dragTo(target);
         await wait(220);
         assert.equal(await js(`document.querySelector('.panel-drop-preview')?.dataset.dock`), side);
         await capture(`drop-${side}-area`);
@@ -451,17 +820,15 @@ app
       await wait(300);
       await capture('drop-area-light');
       await js(`document.querySelector('.radix-themes').classList.replace('light','dark')`);
-      await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type: 'dragCancel', x: 20, y: 20, data: areaData });
+      cancelDrag();
       win.webContents.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 });
       await wait(150);
-      const cancelData = await beginHeaderDrag('assistant');
-      await win.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type:'dragCancel', x:20, y:20, data:cancelData });
+      await beginHeaderDrag('assistant');
+      cancelDrag();
       win.webContents.sendInputEvent({ type:'mouseUp', x:20, y:20, button:'left', clickCount:1 });
       await wait(150);
       assert.equal(await js(`document.querySelectorAll('.sidebar-panel-drop-overlay').length`), 0, 'Cancelling the native drag removes the hints');
       assert.equal((await js('metrics()')).docks.assistant, 'right', 'Cancelling preserves placement');
-      await win.webContents.debugger.sendCommand('Input.setInterceptDrags', { enabled: false });
-      win.webContents.debugger.detach();
       await js(`resetPageDocks();undefined`);
       await wait(100);
       const resizePair = async (label, delta) => {
@@ -787,12 +1154,15 @@ app
       } finally {
         restored.destroy();
       }
+      await checkTitleBars();
+      await checkFloating();
       console.log(
-        'PASS: live Recent tabs with cached previews; actual Developer, Email and Chat columns in opening order; independent close/reopen; retained input and live native page; narrow scrolling, four-side header dragging, native cancellation, simultaneous docks, and independent divider drags.',
+        'PASS: floating and drag-back for retained Chat and native extension views, cancellation, live Recent tabs with cached previews; actual Developer, Email and Chat columns in opening order; independent close/reopen; retained input and live native page; narrow scrolling, four-side header dragging, native cancellation, simultaneous docks, and independent divider drags.',
       );
     } finally {
       if (!page.webContents.isDestroyed()) page.webContents.close();
       win.destroy();
+      if (panelAtShutdown) assert(panelAtShutdown.isDestroyed(), 'Workspace shutdown closes its independent panel');
       ipcMain.removeHandler('sidebar-pages-geometry');
       ipcMain.removeHandler('sidebar-pages-menu');
     }

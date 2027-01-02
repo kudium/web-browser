@@ -72,6 +72,7 @@ app.whenReady().then(async () => {
       await clear(); await type('weather');
       now = await field();
       assert.equal(now.value, 'weather'); assert(now.rows.includes('weather london'), JSON.stringify(now.rows));
+      assert(!now.rows.some((row) => row.includes('about:blank')), 'Blank tabs are not suggested');
       assert(now.rows.findIndex((row) => row.includes('Weather station notes')) < now.rows.indexOf('weather today'), 'Open tabs stay above web suggestions');
       for (let i = now.rows.indexOf('weather london'); i > 0; i--) await key('Down');
       assert.equal((await field()).active, 'weather london'); await shot('search');
@@ -79,7 +80,6 @@ app.whenReady().then(async () => {
       if (view !== 'command') {
         const list = await run(`(()=>{const p=document.querySelector('.address-suggestions').getBoundingClientRect(),i=document.querySelector('form').getBoundingClientRect(),a=document.querySelector('.address-suggestion-actions').getBoundingClientRect();return{width:p.width,gap:p.left-i.left,actions:a.bottom<=p.bottom&&a.height>0}})()`);
         assert(list.width <= 640 && list.actions && (width < 1280 || view === 'sidebar' || Math.abs(list.gap) <= 2), JSON.stringify(list));
-        assert(!now.rows.some((row) => row.includes('about:blank')), 'Blank tabs are not suggested');
       }
       assert(layout.inside && !layout.overflow, JSON.stringify(layout));
       await key('Return'); assert.equal(await run('window.opened'), 'https://duckduckgo.com/?q=weather%20london');

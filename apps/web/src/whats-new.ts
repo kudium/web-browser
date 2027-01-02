@@ -1,5 +1,16 @@
 export const whatsNew = [
   {
+    version: '1.0.79', date: '2027-01-01', title: 'Float panels and choose where links open',
+    highlights: [
+      ['Independent panel windows', 'Drag a built-in panel, extension or hook out of the browser. Move the window by its title or drag the six-dot grip back to the browser to dock it.'],
+      ['Open in', 'Search tab groups or choose Quick tabs for links from other apps. Choose Always open in to remember a group for that hostname. A single matching unlocked group can open directly.'],
+      ['Pinned tabs first', 'Pinned tabs appear at the top of their group. Unpin a nested tab to return it to its previous parent when available.'],
+      ['AI page reports', 'Kudium distinguishes visible dialogs from hidden and covered ones. Page identifiers help detect when a screenshot or action report is out of date.'],
+      ['Sign-in popups', 'Popups stay connected to their original tab when website and browser security rules allow it.'],
+      ['Compact alerts', 'A countdown shows when an alert will close. Actions stay within reach in narrow windows.'],
+    ],
+  },
+  {
     version: '1.0.78', date: '2026-12-30', title: 'Lock Kudium and stay up to date with fewer interruptions',
     highlights: [
       ['Browser lock', 'Set a passcode in Privacy & security. Choose when to lock after inactivity, screen lock or sleep, and whether AI can keep working. On supported Macs, click the lock screen background to use Touch ID.'],

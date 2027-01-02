@@ -787,11 +787,16 @@ updates and preference commits only on release. An outer side handle sizes the
 whole dock: the panel nearest the website moves first, then pushes its neighbours
 (`resizedSidebarPageWidths`). It stops where the website reaches its minimum.
 Top/bottom edge handles control their own row height.
-Dragging a panel header has no fixed targets. `panelDropSlot` turns the pointer into
-a side and an order: over a panel, the nearer half places it before or after; over the
-website, the nearest edge chooses the side. `PanelDropLayer` listens on the whole body
-and shows a bar between panels or a frame on an empty side, and nothing where the panel
-would stay put. Columns then follow the saved order within each side, moving only the
+A docked header captures the primary pointer. Movement of at least 6 CSS pixels
+activates the drag. For panels that support Open in window, releasing outside
+the browser or in the central half of the website on both axes floats the panel.
+The latter also works in full screen. The preview follows the pointer once per
+animation frame. Release resolves the final coordinates directly. The existing
+Open in window action moves the retained content into a window at the release
+point, constrained to the nearest display’s work area.
+Elsewhere, `panelDropSlot` chooses the nearest website edge or the nearer half
+of another panel. `PanelDropLayer` shows a bar between panels or a frame on
+an empty side and nothing where the panel would stay put. Columns then follow the saved order within each side, moving only the
 ones out of place so scrolling is kept.
 `useSidebarPageDocks` stores each page’s placement independently. Each shared
 Panel options menu uses its column’s context, leaving other pages in place. All four
@@ -810,10 +815,22 @@ and empty space, supports dragging. Buttons, pickers and inputs keep their
 ordinary interactions. Left, right, top and bottom docking hints appear only during a drag,
 including when that dock is empty. Dropping on another panel reorders it and
 adopts that panel’s dock; dropping on an edge hint changes only the dragged
-panel’s dock. Cancellation or closing the source clears the hints without
-changing preferences. Hosts and native documents stay retained while the
-overlaid drop surface temporarily hides native content. Floating-window headers
-retain native window dragging. Clicking Panel options constructs the native
+panel’s dock. Escape, loss of pointer capture, window blur or closing the source clears the
+hints without changing preferences. Hosts and native documents stay retained while the
+overlaid drop surface temporarily hides native content.
+
+All floating panels use one 36px title bar. Both hosts share the window
+options in `panelWindowBounds.ts`. Drag the title or empty space to move
+the independent window. Drag the six-dot grip onto the original browser to
+dock, or activate Dock panel back to restore the previous location.
+Returning panels use the same edge and insertion previews. Release over the
+floating window or outside the owner leaves the panel floating. Portal panels
+capture pointer events in their current window and use the owner’s coordinates
+for placement. Native panels forward only the trusted shell header’s drag to
+the owner. The registry checks the panel and window IDs before moving the
+existing view. The extension document has no access to the drag channel.
+
+Clicking Panel options constructs the native
 menu on demand, including movement, Balance panel widths and Reset panel layout. Reset restores standard ordering, widths,
 right docking and standard top/bottom heights while preserving open content.
 
@@ -854,30 +871,36 @@ remote email or AI operations.
 
 ## Responsive panel headers
 
-Empty frame margins and floating-panel header surfaces are native window drag
-regions. Docked panel headers instead use HTML panel dragging. Header
+Empty frame margins and floating title bars are native window drag regions. Docked panel headers and floating grips use pointer capture for panel placement. Header
 controls, content surfaces and popup overlays remain excluded. HorizontalTabList
 keeps one viewport-wide exclusion for scrolling controls, then restores only
 visible empty rectangles through tabStripDragRegions. Reuse its animation-frame
 measurement for resize and scroll updates; individual offscreen tab exclusions
 can otherwise disable dragging in neighboring headers.
 
-The shared header keeps Panel options and Close in a nonshrinking controls section, outside
-its flexible picker/action area. Feature panels supply `closeAction` to reuse this
-slot instead of putting a second close button beside percentage-width pickers.
+The shared header keeps Panel options and Close outside the flexible picker and
+action area. In floating windows, the system owns Close and the header shows
+the grip and Dock panel back instead. Allow 82px for the macOS traffic lights
+and reserve the caption overlay on Windows and Linux. The minimum built-in
+window width is 320px on macOS and 400px with the wider caption controls.
+Docked feature panels supply `closeAction` to reuse the shared Close slot.
 Picker labels share the remaining width with zero flex basis and truncate before
 reaching the controls; compact headers reduce their minimum width. Header overflow
 continues to retain popup anchors and route secondary actions through the same menu.
 
-AssistantPageHeader measures only its own controls with resize and mutation
-observers. Secondary page buttons collapse into Panel options when controls overlap or the
-row overflows, and return when it widens. Dock position and window actions always
-live in that menu. Keep titles, Close,
-Panel options and picker/popup anchors in the header. Data-header-essential marks any
+AssistantPageHeader measures its own controls with resize and mutation
+observers bound to the current panel document. Secondary page buttons collapse
+into Panel options when controls overlap or the row overflows, and return
+when it widens. Dock position and window actions always
+live in that menu. Keep titles, placement controls and picker or popup anchors
+in the header. Data-header-essential marks any
 feature-specific control that must remain visible. Overflow controls stay mounted;
 Panel options builds native menu metadata only on click and dispatches the existing action
 or select change. Recheck disabled state, connection and header visibility after
 selection so stale menu choices cannot operate on closed pages.
+
+Run `node .erb/scripts/background-electron.cjs sidebar-pages-smoke.cjs --titlebars-only`
+from `apps/browser` to exercise the built-in windows in both themes.
 
 The sidebar page Electron fixture checks narrow Chat and Activity headers, button
 bounds and independent docking from Panel options. It uses local disposable data.
@@ -896,7 +919,12 @@ sidebar. Opening a floating app panel focuses its window; Dock back reopens its
 column with its saved width and dock side, beside any other open pages. Closing
 the floating window closes that panel instead of briefly reopening its column.
 
-Native extension/hook panels retain their main-process view and lane while floating.
+Native extension and hook panels use independent top-level windows so the
+browser can move in front of them. The registry keeps the original workspace,
+view and lane, and closes the window on profile change or workspace shutdown.
+The script-free shell and native view share `PANEL_HEADER_HEIGHT`. Only the
+grip starts a docking gesture. The rest of the bar supports system window
+dragging and the dock control has its own hit target.
 Their state closes only the corresponding renderer column; a floating-to-docked
 transition reopens it. Reopening an already-floating panel focuses its window.
 Explicit Dock back restores its column, while closing its window hides the panel.

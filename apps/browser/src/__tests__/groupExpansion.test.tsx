@@ -130,6 +130,19 @@ test('updates the visible toggle immediately and coalesces rapid clicks into one
   expect(result.current.isExpanded(tabs[0])).toBe(false);
 });
 
+test('saves explicit favorite folder toggles without changing placement or another space', () => {
+  tabs = tabs.map(tab => ({ ...tab, favorite: true, groupDisplay: 'folder' }));
+  const { result } = renderHook(() => useGroupExpansion(tabs, jest.fn()));
+  act(() => result.current.setExpanded(tabs[0], false));
+  flush();
+  expect(tabs.map(tab => tab.sessionChromeCollapsed)).toEqual([true, true, false]);
+  expect(tabs.every(tab => tab.favorite && tab.groupDisplay === 'folder')).toBe(true);
+  act(() => result.current.setExpanded(tabs[0], true));
+  tabs = tabs.map(tab => ({ ...tab, favorite: false }));
+  flush();
+  expect(AppManager.set).toHaveBeenCalledTimes(1);
+});
+
 test('legacy view state does not write workspace data and an external unload takes precedence', () => {
   const legacy: IApp = { ...base, sessionChromeCollapsed: undefined };
   const { result, rerender } = renderHook(

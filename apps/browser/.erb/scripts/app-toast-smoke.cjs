@@ -5,6 +5,54 @@ app.setPath('userData', temporary);
 require('esbuild').buildSync({entryPoints:['src/main/appToast.ts'],bundle:true,platform:'node',external:['electron'],outfile:path.join(temporary,'toast.cjs')});
 const {showAppToast,showCopyForAIToast} = require(path.join(temporary,'toast.cjs'));
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+
+async function checkActionLayout(owner, width, theme, evidence) {
+  const message = 'Your draft is still here. Check your internet connection and try saving your changes again when you’re back online.';
+  await showAppToast(owner, {
+    id: 'save-error', type: 'error', title: 'Couldn’t save', message,
+    action: { label: 'Try again', run: () => {} },
+  });
+  const toast = owner.getChildWindows()[0];
+  const view = code => toast.webContents.executeJavaScript(code);
+  const capture = async state => {
+    if (evidence) fs.writeFileSync(path.join(evidence, `${width}-${theme}-error-${state}.png`), (await toast.capturePage()).toPNG());
+  };
+  const layout = await view(`(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const icon = rect('#icon'), title = rect('#title'), action = rect('.action');
+    const message = document.querySelector('#message'), body = rect('#message');
+    return {
+      aligned: icon.top === title.top && icon.left === body.left,
+      inline: action.left > body.right && action.top < body.bottom && action.bottom > title.top,
+      below: action.top > body.bottom,
+      lines: body.height / parseFloat(getComputedStyle(message).lineHeight),
+      tooltip: message.title,
+      color: getComputedStyle(document.querySelector('.action')).backgroundColor,
+      point: {x: Math.round(action.x + 8), y: Math.round(action.y + 8)},
+    };
+  })()`);
+  assert(layout.aligned, 'Status icon leads the title, with the message using the full text column');
+  assert(width === 800 ? layout.inline : layout.below, 'Action adapts to available width');
+  assert.equal(layout.lines, width === 800 ? 2 : 3);
+  assert.equal(layout.tooltip, message, 'Full text remains available when truncated');
+  await capture('default');
+  toast.webContents.sendInputEvent({type:'mouseMove', ...layout.point});
+  await wait(80);
+  assert.notEqual(await view("getComputedStyle(document.querySelector('.action')).backgroundColor"), layout.color);
+  await capture('hover');
+  toast.webContents.sendInputEvent({type:'mouseMove', x:1, y:1});
+  toast.webContents.focus();
+  for (const selector of ['.action', '.dismiss']) {
+    toast.webContents.sendInputEvent({type:'keyDown', keyCode:'Tab'});
+    toast.webContents.sendInputEvent({type:'keyUp', keyCode:'Tab'});
+    await wait(80);
+    assert(await view(`document.activeElement.matches('${selector}:focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`));
+    await capture(selector.slice(1) + '-focus');
+  }
+  toast.destroy();
+}
+
 app.whenReady().then(async()=>{
   const owner = new BrowserWindow({show:true,width:800,height:600});
   const page = new WebContentsView(); owner.contentView.addChildView(page);page.setBounds({x:0,y:40,width:800,height:560});
@@ -87,14 +135,16 @@ app.whenReady().then(async()=>{
     }
     owner.setContentSize(800,600);
     const moveListeners = owner.listenerCount('move');
-    for (let index=0;index<5;index++) await showAppToast(owner,{id:'stack-'+index,title:'Notice '+index,message:'Stacked message',durationMs:1000,onDismiss:()=>{acknowledgements++}});
+    // Allow all five native windows to load before the first countdown expires.
+    const stackDuration = 4000;
+    for (let index=0;index<5;index++) await showAppToast(owner,{id:'stack-'+index,title:'Notice '+index,message:'Stacked message',durationMs:stackDuration,onDismiss:()=>{acknowledgements++}});
     const stack=owner.getChildWindows().sort((a,b)=>a.getBounds().y-b.getBounds().y);
     assert.equal(stack.length,5,'All notifications retained');
     assert.equal(stack.filter(item=>item.isVisible()).length,3,'Only three visible');
     assert.equal(owner.listenerCount('move'),moveListeners+1,'Stack shares owner listeners');
     for(let index=1;index<3;index++) assert(stack[index].getBounds().y>=stack[index-1].getBounds().y+stack[index-1].getBounds().height+8,'No overlap: '+JSON.stringify(stack.map(item=>item.getBounds())));
     assert.equal(await stack[0].webContents.executeJavaScript("document.querySelector('.dismiss-all').hidden"),false,'Dismiss all shown');
-    await wait(1150);
+    await wait(stackDuration + 150);
     assert(stack.slice(0,3).every(item=>item.isDestroyed()),'Visible countdowns expire independently');
     assert(stack.slice(3).every(item=>!item.isDestroyed()&&item.isVisible()),'Queue becomes visible without expiring early');
     await stack[3].webContents.executeJavaScript("document.querySelector('.dismiss-all').click()");
@@ -134,6 +184,7 @@ app.whenReady().then(async()=>{
       assert(copied.isDestroyed(),'Repeated copies replace feedback');
       assert.equal(owner.getChildWindows().length,1,'Copy feedback does not accumulate');
       owner.getChildWindows()[0].destroy();
+      await checkActionLayout(owner, width, theme, evidence);
     }
     await showCopyForAIToast(owner);
     const expiring = owner.getChildWindows()[0];

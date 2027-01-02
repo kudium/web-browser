@@ -9,6 +9,7 @@ export const browser: BrowserClient = {
   onDevices: callback => window.electron.browser.onDevices(callback),
   onDeviceReveal: callback => window.electron?.browser?.onDeviceReveal?.(callback) ?? (() => {}),
   sidebarPanels: (request) => window.electron?.browser?.sidebarPanels?.(request) ?? Promise.resolve(EMPTY_SIDEBAR_PANELS),
+  onSidebarPanelDrag: callback => window.electron?.browser?.onSidebarPanelDrag?.(callback) ?? (() => {}),
   onSidebarPanels: (callback) => window.electron?.browser?.onSidebarPanels?.(callback) ?? (() => {}),
   taskManager: (request) => window.electron.browser.taskManager(request),
   visualRequest: request => window.electron?.hookVisuals?.request(request) ?? Promise.resolve(),

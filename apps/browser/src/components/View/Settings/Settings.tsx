@@ -482,7 +482,7 @@ export function Settings() {
               <strong>Make Kudium Browser your default browser</strong>
               <p role={defaultBrowserMessage ? 'status' : undefined}>
                 {defaultBrowserMessage ||
-                  'Open links from other apps in your active group.'}
+                  'Open links from other apps in the right tab group.'}
               </p>
             </div>
             <Button
